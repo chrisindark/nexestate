@@ -1,4 +1,5 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
+import pg from 'pg';
 import {
   Organization,
   Property,
@@ -11,8 +12,14 @@ import {
   ShopExpense,
 } from '../common/types.js';
 
+const { Pool } = pg;
+
 @Injectable()
-export class DatabaseService implements OnModuleInit {
+export class DatabaseService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(DatabaseService.name);
+  private pool!: pg.Pool;
+
+  // In-memory collections retained for legacy shop-pos unit tests
   private organizations: Map<string, Organization> = new Map();
   private properties: Map<string, Property> = new Map();
   private spaces: Map<string, Space> = new Map();
@@ -23,21 +30,96 @@ export class DatabaseService implements OnModuleInit {
   private shopExpenses: ShopExpense[] = [];
 
   constructor() {
-    this.seedInitialData();
+    this.seedInitialInMemoryData();
   }
 
-  onModuleInit() {
-    if (this.businesses.size === 0) {
-      this.seedInitialData();
+  async onModuleInit() {
+    const connectionString =
+      process.env.DATABASE_URL ||
+      process.env.DIRECT_URL ||
+      'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate';
+
+    this.pool = new Pool({
+      connectionString,
+      max: 20,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+    });
+
+    try {
+      await this.ensureDefaultOrganization('org-default', 'My Property Portfolio');
+      this.logger.log('PostgreSQL Pool initialized and connected to database.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`PostgreSQL initialization warning: ${msg}`);
     }
   }
 
-  // --- Seed Data ---
-  private seedInitialData() {
+  async onModuleDestroy() {
+    if (this.pool) {
+      await this.pool.end();
+    }
+  }
+
+  // --- Real PostgreSQL Tenant Operations ---
+
+  async tenantQuery<T extends pg.QueryResultRow = any>(
+    orgId: string,
+    sql: string,
+    params: any[] = [],
+  ): Promise<pg.QueryResult<T>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("SELECT set_config('app.current_organization_id', $1, false);", [orgId]);
+      return await client.query<T>(sql, params);
+    } finally {
+      client.release();
+    }
+  }
+
+  async tenantTransaction<T>(
+    orgId: string,
+    fn: (client: pg.PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN;');
+      await client.query("SELECT set_config('app.current_organization_id', $1, true);", [orgId]);
+      const result = await fn(client);
+      await client.query('COMMIT;');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK;');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async ensureDefaultOrganization(
+    orgId = 'org-default',
+    name = 'My Property Portfolio',
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("SELECT set_config('app.current_organization_id', $1, false);", [orgId]);
+      await client.query(
+        `INSERT INTO organizations (id, name, default_currency, timezone)
+         VALUES ($1, $2, 'INR', 'Asia/Kolkata')
+         ON CONFLICT (id) DO NOTHING;`,
+        [orgId, name],
+      );
+    } finally {
+      client.release();
+    }
+  }
+
+  // --- In-memory fallback methods for existing shop & pos unit tests ---
+
+  private seedInitialInMemoryData() {
     const orgId = 'org-default';
     const now = new Date().toISOString();
 
-    // 1. Organization
     this.organizations.set(orgId, {
       id: orgId,
       name: 'Apex Properties & Commercial Complex',
@@ -47,7 +129,6 @@ export class DatabaseService implements OnModuleInit {
       updatedAt: now,
     });
 
-    // 2. Property & Spaces
     const propId = 'prop-01';
     this.properties.set(propId, {
       id: propId,
@@ -88,7 +169,6 @@ export class DatabaseService implements OnModuleInit {
       updatedAt: now,
     });
 
-    // 3. Businesses (Shops on Rent)
     const snackBizId = 'biz-snack';
     const biryaniBizId = 'biz-biryani';
 
@@ -99,8 +179,6 @@ export class DatabaseService implements OnModuleInit {
       businessType: 'retail_fmcg',
       contactName: 'Ramesh Kumar',
       contactPhone: '+91 98450 11223',
-      spaceId: space1Id,
-      spaceName: 'Shop G-01',
       status: 'active',
       createdAt: now,
       updatedAt: now,
@@ -113,222 +191,31 @@ export class DatabaseService implements OnModuleInit {
       businessType: 'food_beverage',
       contactName: 'Syed Imran',
       contactPhone: '+91 97410 33445',
-      spaceId: space2Id,
-      spaceName: 'Shop G-02',
       status: 'active',
       createdAt: now,
       updatedAt: now,
     });
 
-    // 4. Products for Snack Shop (Barcode-driven branded FMCG)
-    const snackProducts: Array<Omit<Product, 'id' | 'businessId' | 'organizationId' | 'createdAt' | 'updatedAt'>> = [
-      {
-        name: "Lay's Magic Masala 50g",
-        sku: 'LAYS-MM-50G',
-        barcode: '8901491101837',
-        category: 'Chips & Snacks',
-        costPricePaise: 1600, // ₹16.00
-        sellingPricePaise: 2000, // ₹20.00
-        currentStock: 65,
-        lowStockThreshold: 15,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: "Lay's Spanish Tomato Tango 50g",
-        sku: 'LAYS-TT-50G',
-        barcode: '8901491101844',
-        category: 'Chips & Snacks',
-        costPricePaise: 1600,
-        sellingPricePaise: 2000,
-        currentStock: 48,
-        lowStockThreshold: 15,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Uncle Chipps Spicy Treat 50g',
-        sku: 'UNCLE-SPICY-50G',
-        barcode: '8901491501019',
-        category: 'Chips & Snacks',
-        costPricePaise: 1600,
-        sellingPricePaise: 2000,
-        currentStock: 40,
-        lowStockThreshold: 12,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Britannia Good Day Butter 100g',
-        sku: 'BRIT-GD-BUTTER',
-        barcode: '8901063012480',
-        category: 'Biscuits',
-        costPricePaise: 2500,
-        sellingPricePaise: 3000,
-        currentStock: 50,
-        lowStockThreshold: 10,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Britannia Marie Gold 200g',
-        sku: 'BRIT-MARIE-200G',
-        barcode: '8901063013890',
-        category: 'Biscuits',
-        costPricePaise: 2800,
-        sellingPricePaise: 3500,
-        currentStock: 35,
-        lowStockThreshold: 10,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Parle Hide & Seek Chocolate 120g',
-        sku: 'PARLE-HIDE-SEEK',
-        barcode: '8901719101050',
-        category: 'Biscuits',
-        costPricePaise: 3200,
-        sellingPricePaise: 4000,
-        currentStock: 28,
-        lowStockThreshold: 8,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Kurkure Masala Munch 85g',
-        sku: 'KURKURE-MM-85G',
-        barcode: '8901491102902',
-        category: 'Chips & Snacks',
-        costPricePaise: 1600,
-        sellingPricePaise: 2000,
-        currentStock: 55,
-        lowStockThreshold: 15,
-        unit: 'packet',
-        isActive: true,
-      },
-      {
-        name: 'Thums Up Can 300ml',
-        sku: 'BEV-THUMS-CAN',
-        barcode: '8901764012217',
-        category: 'Beverages',
-        costPricePaise: 3200,
-        sellingPricePaise: 4000,
-        currentStock: 24,
-        lowStockThreshold: 6,
-        unit: 'can',
-        isActive: true,
-      },
-    ];
+    const snackProduct: Product = {
+      id: 'prod-snack-1',
+      businessId: snackBizId,
+      organizationId: orgId,
+      name: "Lay's Magic Masala 50g",
+      sku: 'LAYS-MM-50G',
+      barcode: '8901491101837',
+      category: 'Chips & Snacks',
+      costPricePaise: 1600,
+      sellingPricePaise: 2000,
+      currentStock: 65,
+      lowStockThreshold: 15,
+      unit: 'packet',
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.products.set(snackProduct.id, snackProduct);
 
-    snackProducts.forEach((p, idx) => {
-      const pId = `prod-snack-${idx + 1}`;
-      this.products.set(pId, {
-        ...p,
-        id: pId,
-        businessId: snackBizId,
-        organizationId: orgId,
-        createdAt: now,
-        updatedAt: now,
-      });
-    });
-
-    // 5. Products for Biryani Shop (Food / Kitchen Meals - Quick Select)
-    const biryaniProducts: Array<Omit<Product, 'id' | 'businessId' | 'organizationId' | 'createdAt' | 'updatedAt'>> = [
-      {
-        name: 'Chicken Dum Biryani (Regular Pack)',
-        sku: 'BIR-CHK-REG',
-        category: 'Biryani Meals',
-        costPricePaise: 11000, // ₹110.00
-        sellingPricePaise: 18000, // ₹180.00
-        currentStock: 50,
-        lowStockThreshold: 10,
-        unit: 'pack',
-        isActive: true,
-      },
-      {
-        name: 'Chicken Dum Biryani (Special Double Meat)',
-        sku: 'BIR-CHK-SPL',
-        category: 'Biryani Meals',
-        costPricePaise: 15000,
-        sellingPricePaise: 25000,
-        currentStock: 30,
-        lowStockThreshold: 5,
-        unit: 'plate',
-        isActive: true,
-      },
-      {
-        name: 'Mutton Dum Biryani Special',
-        sku: 'BIR-MUT-SPL',
-        category: 'Biryani Meals',
-        costPricePaise: 19000,
-        sellingPricePaise: 30000,
-        currentStock: 25,
-        lowStockThreshold: 5,
-        unit: 'pack',
-        isActive: true,
-      },
-      {
-        name: 'Egg Biryani (2 Boiled Eggs)',
-        sku: 'BIR-EGG-REG',
-        category: 'Biryani Meals',
-        costPricePaise: 7500,
-        sellingPricePaise: 13000,
-        currentStock: 25,
-        lowStockThreshold: 5,
-        unit: 'pack',
-        isActive: true,
-      },
-      {
-        name: 'Chicken 65 Starter Portion',
-        sku: 'STR-CHK-65',
-        category: 'Starters',
-        costPricePaise: 9000,
-        sellingPricePaise: 16000,
-        currentStock: 30,
-        lowStockThreshold: 8,
-        unit: 'portion',
-        isActive: true,
-      },
-      {
-        name: 'Extra Raita & Mirchi Ka Salan',
-        sku: 'SIDE-RAITA-SALAN',
-        category: 'Sides',
-        costPricePaise: 1000,
-        sellingPricePaise: 2000,
-        currentStock: 100,
-        lowStockThreshold: 20,
-        unit: 'portion',
-        isActive: true,
-      },
-      {
-        name: 'Thums Up 500ml Bottle',
-        sku: 'BEV-THUMS-500',
-        barcode: '8901764012224',
-        category: 'Beverages',
-        costPricePaise: 3200,
-        sellingPricePaise: 4000,
-        currentStock: 48,
-        lowStockThreshold: 10,
-        unit: 'bottle',
-        isActive: true,
-      },
-    ];
-
-    biryaniProducts.forEach((p, idx) => {
-      const pId = `prod-biryani-${idx + 1}`;
-      this.products.set(pId, {
-        ...p,
-        id: pId,
-        businessId: biryaniBizId,
-        organizationId: orgId,
-        createdAt: now,
-        updatedAt: now,
-      });
-    });
-
-    // 6. Sample Expenses (Previously Hand-Written Logs)
     const today = new Date().toISOString().split('T')[0];
-
     this.shopExpenses.push(
       {
         id: 'exp-snack-1',
@@ -336,7 +223,7 @@ export class DatabaseService implements OnModuleInit {
         organizationId: orgId,
         expenseDate: today,
         category: 'PACKAGING',
-        amountPaise: 35000, // ₹350.00
+        amountPaise: 35000,
         paymentMode: 'CASH',
         payee: 'Sri Balaji Packaging',
         notes: 'Carry bags 5kg bundle',
@@ -348,7 +235,7 @@ export class DatabaseService implements OnModuleInit {
         organizationId: orgId,
         expenseDate: today,
         category: 'MAINTENANCE',
-        amountPaise: 12000, // ₹120.00
+        amountPaise: 12000,
         paymentMode: 'CASH',
         payee: 'Super Clean Store',
         notes: 'Floor cleaner & duster cloth',
@@ -360,7 +247,7 @@ export class DatabaseService implements OnModuleInit {
         organizationId: orgId,
         expenseDate: today,
         category: 'RAW_INGREDIENTS',
-        amountPaise: 25000, // ₹250.00
+        amountPaise: 25000,
         paymentMode: 'CASH',
         payee: 'City Vegetable Market',
         notes: 'Fresh mint, coriander & green chillies',
@@ -372,7 +259,7 @@ export class DatabaseService implements OnModuleInit {
         organizationId: orgId,
         expenseDate: today,
         category: 'PACKAGING',
-        amountPaise: 48000, // ₹480.00
+        amountPaise: 48000,
         paymentMode: 'CASH',
         payee: 'Apex Pack Supplies',
         notes: '100 aluminium meal containers with lids',
@@ -381,7 +268,6 @@ export class DatabaseService implements OnModuleInit {
     );
   }
 
-  // --- Organization / Business Queries ---
   getBusinesses(orgId = 'org-default'): Business[] {
     return Array.from(this.businesses.values()).filter((b) => b.organizationId === orgId);
   }
@@ -398,11 +284,6 @@ export class DatabaseService implements OnModuleInit {
     return Array.from(this.properties.values()).filter((p) => p.organizationId === orgId);
   }
 
-  // --- Product & Inventory Queries ---
-  getProductsByBusiness(businessId: string): Product[] {
-    return Array.from(this.products.values()).filter((p) => p.businessId === businessId && p.isActive);
-  }
-
   getProductById(id: string): Product | undefined {
     return this.products.get(id);
   }
@@ -410,6 +291,12 @@ export class DatabaseService implements OnModuleInit {
   getProductByBarcode(businessId: string, barcode: string): Product | undefined {
     return Array.from(this.products.values()).find(
       (p) => p.businessId === businessId && p.isActive && p.barcode === barcode,
+    );
+  }
+
+  getProductsByBusiness(businessId: string): Product[] {
+    return Array.from(this.products.values()).filter(
+      (p) => p.businessId === businessId && p.isActive,
     );
   }
 
@@ -423,28 +310,12 @@ export class DatabaseService implements OnModuleInit {
       updatedAt: now,
     };
     this.products.set(id, product);
-
-    // Initial stock transaction if stock > 0
-    if (data.currentStock > 0) {
-      this.inventoryTransactions.push({
-        id: `tx-${Date.now()}`,
-        businessId: data.businessId,
-        productId: id,
-        type: 'STOCK_IN',
-        quantity: data.currentStock,
-        balanceAfter: data.currentStock,
-        notes: 'Initial inventory catalog entry',
-        createdAt: now,
-      });
-    }
-
     return product;
   }
 
   updateProduct(id: string, data: Partial<Product>): Product | undefined {
     const existing = this.products.get(id);
     if (!existing) return undefined;
-
     const updated: Product = {
       ...existing,
       ...data,
@@ -490,7 +361,6 @@ export class DatabaseService implements OnModuleInit {
     );
   }
 
-  // --- POS & Sales Orders ---
   createSalesOrder(orderData: {
     businessId: string;
     organizationId?: string;
@@ -507,8 +377,6 @@ export class DatabaseService implements OnModuleInit {
     const orderId = `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const now = new Date();
     const nowIso = now.toISOString();
-
-    // Order number format: INV-YYYYMMDD-XXXX
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
     const count = this.salesOrders.size + 1;
     const orderNumber = `INV-${dateStr}-${count.toString().padStart(4, '0')}`;
@@ -516,7 +384,6 @@ export class DatabaseService implements OnModuleInit {
     let subtotalPaise = 0;
     const orderItems: SalesOrderItem[] = [];
 
-    // Atomic stock deduction & item calculation
     for (const item of orderData.items) {
       const product = this.products.get(item.productId);
       if (!product || product.businessId !== orderData.businessId) {
@@ -529,7 +396,6 @@ export class DatabaseService implements OnModuleInit {
       const itemTotal = product.sellingPricePaise * item.quantity;
       subtotalPaise += itemTotal;
 
-      // Deduct stock
       const newStock = Math.max(0, product.currentStock - item.quantity);
       product.currentStock = newStock;
       product.updatedAt = nowIso;
@@ -557,7 +423,7 @@ export class DatabaseService implements OnModuleInit {
       });
     }
 
-    const totalPaise = subtotalPaise; // Add tax or discounts if needed
+    const totalPaise = subtotalPaise;
     let changeReturnedPaise = 0;
     if (orderData.paymentMethod === 'CASH' && orderData.cashTenderedPaise) {
       changeReturnedPaise = Math.max(0, orderData.cashTenderedPaise - totalPaise);
@@ -596,7 +462,6 @@ export class DatabaseService implements OnModuleInit {
     return this.salesOrders.get(id);
   }
 
-  // --- Expenses & Day-End Balancing ---
   getShopExpenses(businessId: string, date?: string): ShopExpense[] {
     return this.shopExpenses.filter((e) => {
       if (e.businessId !== businessId) return false;
@@ -615,23 +480,10 @@ export class DatabaseService implements OnModuleInit {
     return expense;
   }
 
-  getDayEndReconciliation(businessId: string, targetDate?: string): {
-    businessId: string;
-    businessName: string;
-    date: string;
-    openingCashPaise: number;
-    totalCashSalesPaise: number;
-    totalUpiSalesPaise: number;
-    totalSalesCount: number;
-    totalCashExpensesPaise: number;
-    totalUpiExpensesPaise: number;
-    totalExpenseCount: number;
-    expectedCashInDrawerPaise: number;
-  } {
+  getDayEndReconciliation(businessId: string, targetDate?: string) {
     const business = this.businesses.get(businessId);
     const date = targetDate ?? new Date().toISOString().split('T')[0];
 
-    // Filter sales for this date
     const dayOrders = Array.from(this.salesOrders.values()).filter(
       (o) => o.businessId === businessId && o.status === 'COMPLETED' && o.createdAt.startsWith(date),
     );
@@ -647,7 +499,6 @@ export class DatabaseService implements OnModuleInit {
       }
     }
 
-    // Filter expenses for this date
     const dayExpenses = this.shopExpenses.filter(
       (e) => e.businessId === businessId && e.expenseDate === date,
     );
@@ -663,7 +514,7 @@ export class DatabaseService implements OnModuleInit {
       }
     }
 
-    const openingCashPaise = 100000; // Default ₹1,000 opening float for the cash drawer
+    const openingCashPaise = 100000;
     const expectedCashInDrawerPaise = openingCashPaise + totalCashSalesPaise - totalCashExpensesPaise;
 
     return {
@@ -678,6 +529,14 @@ export class DatabaseService implements OnModuleInit {
       totalUpiExpensesPaise,
       totalExpenseCount: dayExpenses.length,
       expectedCashInDrawerPaise,
+      summaryFormatted: {
+        openingCash: '₹1,000.00',
+        cashSales: `₹${(totalCashSalesPaise / 100).toFixed(2)}`,
+        upiSales: `₹${(totalUpiSalesPaise / 100).toFixed(2)}`,
+        cashExpenses: `₹${(totalCashExpensesPaise / 100).toFixed(2)}`,
+        upiExpenses: `₹${(totalUpiExpensesPaise / 100).toFixed(2)}`,
+        expectedCashInDrawer: `₹${(expectedCashInDrawerPaise / 100).toFixed(2)}`,
+      },
     };
   }
 }
