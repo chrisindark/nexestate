@@ -34,7 +34,7 @@ describe('AppController (e2e)', () => {
       .expect(200)
       .expect((res) => {
         expect(res.body.status).toBe('ok');
-        expect(res.body.service).toBe('nexestate-api');
+        expect(res.body.details.database.status).toBe('up');
       });
   });
 

@@ -1,12 +1,15 @@
 import { Test } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import http from 'node:http';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Reflector } from '@nestjs/core';
+import { AppConfigModule } from '../config/config.module.js';
+import { AppConfigService } from '../config/configuration.js';
+import { OrganizationsService } from '../organizations/organizations.service.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
 import { SupabaseAuthGuard } from './supabase-auth.guard.js';
-import { DatabaseService } from '../database/database.service.js';
 
 describe('SupabaseAuthService & SupabaseAuthGuard', () => {
   let jwksServer: http.Server;
@@ -22,7 +25,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     publicJwk.use = 'sig';
 
     jwksServer = http.createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ keys: [publicJwk] }));
     });
 
@@ -38,23 +41,31 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
   });
 
   afterAll(async () => {
-    delete process.env.SUPABASE_JWKS_URL;
-    delete process.env.SUPABASE_AUTH_ENABLED;
-    delete process.env.SUPABASE_JWT_AUDIENCE;
     await new Promise<void>((resolve) => jwksServer.close(() => resolve()));
   });
 
-  it('verifies a valid Supabase JWT and extracts normalized claims', async () => {
-    process.env.SUPABASE_JWKS_URL = jwksUrl;
-    process.env.SUPABASE_AUTH_ENABLED = 'true';
-    process.env.SUPABASE_JWT_AUDIENCE = 'authenticated';
+  async function configureAuth() {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppConfigModule],
+      providers: [SupabaseAuthService],
+    }).compile();
+    const config = moduleRef.get(ConfigService) as AppConfigService;
+    config.set('auth.jwksUrl', jwksUrl);
+    config.set('auth.enabled', true);
+    config.set('auth.audience', 'authenticated');
+    config.set('auth.algorithms', ['ES256']);
+    return { moduleRef, config };
+  }
 
-    const service = new SupabaseAuthService();
+  it('verifies a valid Supabase JWT and ignores user-controlled org metadata', async () => {
+    const { moduleRef } = await configureAuth();
+    const service = moduleRef.get(SupabaseAuthService);
     const sub = '11111111-2222-3333-4444-555555555555';
     const token = await new SignJWT({
       email: 'owner@nexestate.in',
       role: 'authenticated',
-      user_metadata: { full_name: 'Owner User' },
+      user_metadata: { full_name: 'Owner User', organization_id: 'attacker-org' },
+      app_metadata: { organization_id: 'real-org' },
     })
       .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
       .setSubject(sub)
@@ -65,32 +76,34 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
 
     const claims = await service.verifyToken(token);
     expect(claims.userId).toBe(sub);
-    expect(claims.organizationId).toBe(sub);
+    expect(claims.organizationId).toBe('real-org');
     expect(claims.email).toBe('owner@nexestate.in');
     expect(claims.fullName).toBe('Owner User');
     expect(claims.role).toBe('authenticated');
   });
 
   it('enforces Bearer token via SupabaseAuthGuard when enabled and allows @Public routes', async () => {
-    process.env.SUPABASE_JWKS_URL = jwksUrl;
-    process.env.SUPABASE_AUTH_ENABLED = 'true';
-    process.env.SUPABASE_JWT_AUDIENCE = 'authenticated';
+    const { config } = await configureAuth();
 
-    const mockDb = {
-      ensureOrganizationAndOwnerMember: vi.fn().mockResolvedValue(undefined),
-    } as unknown as DatabaseService;
+    const mockOrganizations = {
+      ensureOwnerMember: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OrganizationsService;
 
-    const moduleRef = await Test.createTestingModule({
+    const guardModule = await Test.createTestingModule({
+      imports: [AppConfigModule],
       providers: [
         Reflector,
         SupabaseAuthService,
-        { provide: DatabaseService, useValue: mockDb },
+        { provide: OrganizationsService, useValue: mockOrganizations },
         SupabaseAuthGuard,
       ],
-    }).compile();
+    })
+      .overrideProvider(AppConfigService)
+      .useValue(config)
+      .compile();
 
-    const guard = moduleRef.get(SupabaseAuthGuard);
-    const reflector = moduleRef.get(Reflector);
+    const guard = guardModule.get(SupabaseAuthGuard);
+    const reflector = guardModule.get(Reflector);
 
     const makeContext = (headers: Record<string, string>, isPublic = false) => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {

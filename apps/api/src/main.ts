@@ -1,10 +1,16 @@
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createConfiguredApp } from './app.factory.js';
+import type { AppConfigService } from './config/configuration.js';
 
-async function bootstrap() {
+const logger = new Logger('Bootstrap');
+
+async function bootstrap(): Promise<void> {
   const app = await createConfiguredApp();
-  const port = process.env.PORT ?? 4000;
+  const config = app.get(ConfigService) as AppConfigService;
+  const port = config.get('app.port', { infer: true });
   await app.listen(port, '0.0.0.0');
-  console.log(`Nexestate API is running on: http://0.0.0.0:${port}/api/v1`);
+  logger.log(`Nexestate API listening on http://0.0.0.0:${port}/api/v1`);
 }
 
 await bootstrap();

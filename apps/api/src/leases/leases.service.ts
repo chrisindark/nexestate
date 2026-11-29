@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type pg from 'pg';
+import { runSequentially } from '../common/async.util.js';
 import { addDaysYmd, getTodayKolkata, toYmdString } from '../common/date.util.js';
 import type {
   DepositTransaction,
@@ -336,9 +337,9 @@ export class LeasesService {
 
     const lease = this.mapLeaseRow(res.rows[0]);
 
-    const [historyRes, depositRes] = await Promise.all([
-      this.db.tenantQuery(
-        orgId,
+    const [historyRes, depositRes] = await this.db.tenantTransaction(orgId, async (client) =>
+      runSequentially([
+      () => client.query(
         `SELECT
           id,
           lease_id AS "leaseId",
@@ -356,8 +357,7 @@ export class LeasesService {
         ORDER BY effective_from ASC, created_at ASC;`,
         [orgId, id],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           id,
           organization_id AS "organizationId",
@@ -376,7 +376,10 @@ export class LeasesService {
         ORDER BY transaction_date DESC, created_at DESC;`,
         [orgId, id],
       ),
-    ]);
+      ]),
+    );
+
+
 
     lease.termHistory = historyRes.rows.map((h): LeaseTermHistory => ({
       id: String(h.id),

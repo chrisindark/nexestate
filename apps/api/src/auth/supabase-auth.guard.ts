@@ -2,10 +2,13 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { DatabaseService } from '../database/database.service.js';
+import { AppConfigService } from '../config/configuration.js';
+import { OrganizationsService } from '../organizations/organizations.service.js';
 import { IS_PUBLIC_KEY, REQUIRE_AUTH_KEY } from './auth.decorators.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
@@ -17,12 +20,14 @@ interface RequestWithAuth {
 
 @Injectable()
 export class SupabaseAuthGuard implements CanActivate {
+  private readonly logger = new Logger(SupabaseAuthGuard.name);
   private readonly provisionedOrgs = new Set<string>();
 
   constructor(
     private readonly reflector: Reflector,
     private readonly authService: SupabaseAuthService,
-    private readonly db: DatabaseService,
+    private readonly organizations: OrganizationsService,
+    private readonly config: AppConfigService,
   ) {}
 
   private extractBearerToken(request: RequestWithAuth): string | null {
@@ -42,16 +47,16 @@ export class SupabaseAuthGuard implements CanActivate {
 
   private async ensureOrgExists(user: AuthenticatedUser): Promise<void> {
     const cacheKey = `${user.organizationId}:${user.userId}`;
-    if (this.provisionedOrgs.has(cacheKey)) {
-      return;
-    }
+    if (this.provisionedOrgs.has(cacheKey)) return;
+
+    const label = user.fullName
+      ? `${user.fullName}'s Portfolio`
+      : user.email
+        ? `${user.email.split('@')[0]}'s Portfolio`
+        : 'My Property Portfolio';
+
     try {
-      const label = user.fullName
-        ? `${user.fullName}'s Portfolio`
-        : user.email
-          ? `${user.email.split('@')[0]}'s Portfolio`
-          : 'My Property Portfolio';
-      await this.db.ensureOrganizationAndOwnerMember({
+      await this.organizations.ensureOwnerMember({
         organizationId: user.organizationId,
         organizationName: label,
         userId: user.userId,
@@ -59,8 +64,12 @@ export class SupabaseAuthGuard implements CanActivate {
         fullName: user.fullName,
       });
       this.provisionedOrgs.add(cacheKey);
-    } catch {
-      // Allow request to proceed even if DB pool is temporarily offline (e.g. unit/legacy tests)
+    } catch (error) {
+      // Fail closed: a request that cannot establish its tenant boundary must
+      // not fall through to queries that silently return no data.
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Organization provisioning failed for ${user.userId}: ${message}`);
+      throw new ServiceUnavailableException('Unable to provision organization.');
     }
   }
 
@@ -69,9 +78,7 @@ export class SupabaseAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) {
-      return true;
-    }
+    if (isPublic) return true;
 
     const requireAuth = this.reflector.getAllAndOverride<boolean>(REQUIRE_AUTH_KEY, [
       context.getHandler(),
@@ -83,9 +90,9 @@ export class SupabaseAuthGuard implements CanActivate {
     const authEnabled = this.authService.isEnabled();
 
     if (!authEnabled && !requireAuth) {
-      const isProd = process.env.NODE_ENV === 'production';
-      const explicitlyDisabled = process.env.SUPABASE_AUTH_ENABLED?.trim().toLowerCase() === 'false';
-      if (isProd && !explicitlyDisabled) {
+      const isProduction = this.config.get('app.isProduction', { infer: true });
+      const explicitlyDisabled = this.config.get('auth.explicitlyDisabled', { infer: true });
+      if (isProduction && !explicitlyDisabled) {
         throw new UnauthorizedException(
           'Authentication is required in production (configure SUPABASE_URL or SUPABASE_JWKS_URL).',
         );
@@ -96,8 +103,10 @@ export class SupabaseAuthGuard implements CanActivate {
           const user = await this.authService.verifyToken(token);
           request.user = user;
           await this.ensureOrgExists(user);
-        } catch {
-          // Ignore invalid optional token in non-enforced dev mode
+        } catch (error) {
+          this.logger.debug(
+            `Ignoring invalid optional token: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
       }
       return true;

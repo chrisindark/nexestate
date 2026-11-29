@@ -19,7 +19,8 @@
     "format": "pnpm --filter api run format",
     "db:migrate": "pnpm --filter api run db:migrate",
     "db:status": "pnpm --filter api run db:status",
-    "db:create": "pnpm --filter api run db:create"
+    "db:create": "pnpm --filter api run db:create",
+    "db:set-role-password": "pnpm --filter api run db:set-role-password"
   },
   "workspaces": [
     "apps/*"

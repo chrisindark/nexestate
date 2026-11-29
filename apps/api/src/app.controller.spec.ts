@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
+import { AppConfigModule } from './config/config.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -8,32 +8,17 @@ describe('AppController', () => {
 
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
+      imports: [AppConfigModule],
       controllers: [AppController],
-      providers: [
-        AppService,
-        {
-          provide: ConfigService,
-          useValue: {
-            get: (key: string) => (key === 'PROJECT_NAME' ? 'nexestate' : undefined),
-          },
-        },
-      ],
+      providers: [AppService],
     }).compile();
 
     appController = app.get<AppController>(AppController);
   });
 
   describe('root', () => {
-    it('should return project name', () => {
+    it('should return the configured project name with a default', () => {
       expect(appController.getProjectName()).toBe('nexestate');
-    });
-  });
-
-  describe('health', () => {
-    it('should return operational status', () => {
-      const health = appController.getHealth();
-      expect(health.status).toBe('ok');
-      expect(health.service).toBe('nexestate-api');
     });
   });
 });

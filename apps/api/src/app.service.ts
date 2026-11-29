@@ -1,22 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable } from '@nestjs/common';
+import { AppConfigService } from './config/configuration.js';
 
 @Injectable()
 export class AppService {
-  private readonly logger = new Logger(AppService.name);
-
-  constructor(private readonly configService: ConfigService) {}
+  constructor(private readonly config: AppConfigService) {}
 
   getProjectName(): string {
-    return this.configService.get<string>('PROJECT_NAME')?.trim() || 'nexestate';
-  }
-
-  getHealth() {
-    return {
-      status: 'ok',
-      service: 'nexestate-api',
-      version: '0.0.1',
-      timestamp: new Date().toISOString(),
-    };
+    return this.config.get('app.projectName', { infer: true });
   }
 }

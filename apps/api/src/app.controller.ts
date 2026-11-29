@@ -11,9 +11,4 @@ export class AppController {
   getProjectName(): string {
     return this.appService.getProjectName();
   }
-
-  @Get('health')
-  getHealth() {
-    return this.appService.getHealth();
-  }
 }

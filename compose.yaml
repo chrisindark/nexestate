@@ -65,14 +65,12 @@ services:
     environment:
       NODE_ENV: development
       PORT: 4000
-      API_PREFIX: api/v1
       CORS_ORIGINS: ${CORS_ORIGINS:-http://web.nexestate.orb.local:3000,http://localhost:3000,http://web:3000}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
       DATABASE_URL: postgresql://${APP_DB_USER:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
-      DATABASE_URL_READ: postgresql://${APP_DB_USER:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
+      DATABASE_SSL: "false"
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
-      REDIS_URL: redis://redis:6379
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules
