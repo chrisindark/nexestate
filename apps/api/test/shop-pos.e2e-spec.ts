@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
@@ -13,7 +13,11 @@ describe('Shop Inventory, POS & Expenses E2E Test', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1');
+    app.setGlobalPrefix('api');
+    app.enableVersioning({
+      type: VersioningType.URI,
+      defaultVersion: '1',
+    });
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -120,11 +124,12 @@ describe('Shop Inventory, POS & Expenses E2E Test', () => {
     const today = new Date().toISOString().split('T')[0];
 
     const res = await request(app.getHttpServer())
-      .get(`/api/v1/expenses/biz-snack/reconciliation?date=${today}`)
+      .get(`/api/v1/expenses/biz-snack/reconciliation?date=${today}&openingCash=1000`)
       .expect(200);
 
     expect(res.body.businessId).toBe('biz-snack');
     expect(res.body.openingCashPaise).toBe(100000); // ₹1,000 float
+    expect(res.body.netCashTodayPaise).toBeDefined();
     expect(res.body.totalCashSalesPaise).toBeGreaterThanOrEqual(4000);
     expect(res.body.summaryFormatted.expectedCashInDrawer).toBeDefined();
   });

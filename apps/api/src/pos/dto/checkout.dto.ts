@@ -2,20 +2,43 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
 import type { PaymentMethod } from '../../common/types.js';
 
 export class OrderItemDto {
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  productId!: string;
+  productId?: string;
+
+  @IsOptional()
+  @IsIn(['inventory', 'custom_otc'])
+  itemType?: 'inventory' | 'custom_otc';
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  customName?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  unitPricePaise?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  barcode?: string;
 
   @IsInt()
   @Min(1)
@@ -31,9 +54,28 @@ export class CheckoutDto {
   @IsOptional()
   cashTenderedPaise?: number;
 
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  discountPaise?: number;
+
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  taxPaise?: number;
+
   @IsString()
   @IsOptional()
+  @MaxLength(1000)
   customerNotes?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  postToLedger?: boolean;
+
+  @IsString()
+  @IsOptional()
+  financeAccountId?: string;
 
   @IsArray()
   @ArrayMinSize(1)

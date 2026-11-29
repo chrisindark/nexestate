@@ -1,18 +1,62 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { Business, ShopExpense, DayEndReconciliation, ExpenseCategory } from '../types';
-import { fetchExpenses, createExpense, fetchDayEndReconciliation, formatPaise } from '../lib/api';
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleHelp,
+  Plus,
+  Receipt,
+} from 'lucide-react';
+import type {
+  Business,
+  DayEndReconciliation,
+  ExpenseCategory,
+  ShopExpense,
+} from '@/types';
+import {
+  createExpense,
+  fetchDayEndReconciliation,
+  fetchExpenses,
+  formatPaise,
+} from '@/lib/api';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  InfoHint,
+  DateInput,
+  Input,
+  Select,
+  Skeleton,
+  useToast,
+} from '@/components/ui';
 
 interface ExpensesViewProps {
   business: Business;
 }
 
+const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  PACKAGING: 'Packaging',
+  RAW_INGREDIENTS: 'Raw ingredients',
+  SUPPLIES: 'Supplies',
+  TRANSPORT: 'Transport',
+  UTILITIES: 'Utilities',
+  MAINTENANCE: 'Maintenance',
+  OTHER: 'Other',
+};
+
 export function ExpensesView({ business }: ExpensesViewProps) {
-  const today = new Date().toISOString().split('T')[0];
-  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const toast = useToast();
+  const [selectedDate, setSelectedDate] = useState<string>(
+    () => new Date().toISOString().split('T')[0],
+  );
   const [expenses, setExpenses] = useState<ShopExpense[]>([]);
-  const [reconciliation, setReconciliation] = useState<DayEndReconciliation | null>(null);
+  const [reconciliation, setReconciliation] =
+    useState<DayEndReconciliation | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Form State
@@ -23,34 +67,36 @@ export function ExpensesView({ business }: ExpensesViewProps) {
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Actual Cash Count State
+  const [openingFloatRupees, setOpeningFloatRupees] = useState<string>('0');
   const [actualCashRupees, setActualCashRupees] = useState<string>('');
 
   const loadData = useCallback(async () => {
     try {
-      const [expList, recon] = await Promise.all([
+      const floatVal = parseFloat(openingFloatRupees) || 0;
+      const [expData, reconData] = await Promise.all([
         fetchExpenses(business.id, selectedDate),
-        fetchDayEndReconciliation(business.id, selectedDate),
+        fetchDayEndReconciliation(business.id, selectedDate, floatVal),
       ]);
-      setExpenses(expList);
-      setReconciliation(recon);
+      setExpenses(expData);
+      setReconciliation(reconData);
     } catch (err: unknown) {
       console.error('Error loading expenses:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [business.id, selectedDate]);
+  }, [business.id, selectedDate, openingFloatRupees]);
 
   useEffect(() => {
     let active = true;
+    const floatVal = parseFloat(openingFloatRupees) || 0;
     Promise.all([
       fetchExpenses(business.id, selectedDate),
-      fetchDayEndReconciliation(business.id, selectedDate),
+      fetchDayEndReconciliation(business.id, selectedDate, floatVal),
     ])
-      .then(([expList, recon]) => {
+      .then(([expData, reconData]) => {
         if (!active) return;
-        setExpenses(expList);
-        setReconciliation(recon);
+        setExpenses(expData);
+        setReconciliation(reconData);
         setIsLoading(false);
       })
       .catch((err) => {
@@ -61,13 +107,13 @@ export function ExpensesView({ business }: ExpensesViewProps) {
     return () => {
       active = false;
     };
-  }, [business.id, selectedDate]);
+  }, [business.id, selectedDate, openingFloatRupees]);
 
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedAmt = parseFloat(amountRupees);
-    if (isNaN(parsedAmt) || parsedAmt <= 0) {
-      alert('Please enter a valid amount');
+    if (Number.isNaN(parsedAmt) || parsedAmt <= 0) {
+      toast.error('Enter a valid amount greater than ₹0');
       return;
     }
 
@@ -78,22 +124,24 @@ export function ExpensesView({ business }: ExpensesViewProps) {
         category,
         amountPaise: Math.round(parsedAmt * 100),
         paymentMode,
-        payee,
+        payee: payee.trim(),
         notes: notes.trim() || undefined,
       });
 
       setAmountRupees('');
       setPayee('');
       setNotes('');
+      toast.success('Expense recorded');
       await loadData();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save expense';
-      alert(`Error: ${msg}`);
+      toast.error('Could not save expense', msg);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const hasActualCashInput = actualCashRupees.trim() !== '';
   const actualCashPaise = Math.round((parseFloat(actualCashRupees) || 0) * 100);
   const cashDifferencePaise = reconciliation
     ? actualCashPaise - reconciliation.expectedCashInDrawerPaise
@@ -101,207 +149,286 @@ export function ExpensesView({ business }: ExpensesViewProps) {
 
   return (
     <div className="space-y-6">
-      {/* Date Filter & Overview Banner */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-xl border border-zinc-800 bg-zinc-900/40">
+      {/* Date Filter Banner */}
+      <Card
+        padding="sm"
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
         <div>
-          <h3 className="font-bold text-sm text-white">Daily Digital Expense Ledger &amp; Day-End Cash</h3>
+          <h2 className="text-base font-semibold text-zinc-100">
+            Daily expenses &amp; cash reconciliation
+          </h2>
           <p className="text-xs text-zinc-400">
-            Replaces the hand-written paper diary for {business.name} ({business.spaceName})
+            Log daily payouts and verify closing drawer cash for {business.name}.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-zinc-400">Date:</span>
-          <input
-            type="date"
+        <div className="flex items-center gap-2 shrink-0">
+          <label htmlFor="expense-date" className="text-xs font-medium text-zinc-400">
+            Date: <span className="text-[11px] text-zinc-500">(IST)</span>
+          </label>
+          <DateInput
+            id="expense-date"
+
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono"
+            className="w-auto min-h-10 py-1.5 text-xs font-mono"
           />
         </div>
-      </div>
+      </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Quick Expense Entry Form */}
-        <div className="lg:col-span-5 space-y-4">
-          <form
-            onSubmit={handleAddExpense}
-            className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/50 backdrop-blur space-y-3.5 shadow-lg"
-          >
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">
-                Log New Expense
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Entry Form + Day-End Cash */}
+        <div className="lg:col-span-5 space-y-6">
+          <Card padding="md" className="space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+              <h3 className="text-sm font-semibold text-zinc-100">Record expense</h3>
+              <span className="text-xs font-mono text-zinc-400 tabular-nums">
+                {selectedDate}
               </span>
-              <span className="text-[10px] text-zinc-500 font-mono">Date: {selectedDate}</span>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-zinc-300">Expense Category *</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white"
+            <form onSubmit={handleAddExpense} className="space-y-4">
+              <Field label="Category" required>
+                <Select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                >
+                  <option value="PACKAGING">Packaging (pouches, boxes, carry bags)</option>
+                  <option value="RAW_INGREDIENTS">Raw ingredients (produce, dairy, spices)</option>
+                  <option value="SUPPLIES">Supplies (ice, cleaning, consumables)</option>
+                  <option value="TRANSPORT">Transport &amp; cartage</option>
+                  <option value="UTILITIES">Utilities (gas, electricity)</option>
+                  <option value="MAINTENANCE">Maintenance &amp; repairs</option>
+                  <option value="OTHER">Other</option>
+                </Select>
+              </Field>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Field label="Amount (₹)" required>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-sm">
+                      ₹
+                    </span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      placeholder="150.00"
+                      value={amountRupees}
+                      onChange={(e) => setAmountRupees(e.target.value)}
+                      className="pl-8 font-mono tabular-nums font-semibold"
+                    />
+                  </div>
+                </Field>
+
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-zinc-300">
+                    Paid via <span className="text-rose-400" aria-hidden="true">*</span>
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['CASH', 'UPI'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={paymentMode === mode}
+                        onClick={() => setPaymentMode(mode)}
+                        className={`min-h-11 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          paymentMode === mode
+                            ? 'bg-emerald-600 text-white border-emerald-500/40'
+                            : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:bg-zinc-900'
+                        }`}
+                      >
+                        {mode === 'CASH' ? 'Cash' : 'UPI'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <Field label="Paid to (vendor or payee)" required>
+                <Input
+                  type="text"
+                  required
+                  placeholder="e.g. Balaji Packaging"
+                  value={payee}
+                  onChange={(e) => setPayee(e.target.value)}
+                />
+              </Field>
+
+              <Field label="Notes (optional)">
+                <Input
+                  type="text"
+                  placeholder="e.g. 10 bundles carry bags"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </Field>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={isSubmitting}
+                className="w-full"
               >
-                <option value="PACKAGING">Packaging (Pouches, boxes, carry bags)</option>
-                <option value="RAW_INGREDIENTS">Raw Ingredients (Veggies, meat, spices, milk)</option>
-                <option value="SUPPLIES">Supplies (Ice, cleaning materials, soap)</option>
-                <option value="TRANSPORT">Transport &amp; Cartage (Auto, porter, freight)</option>
-                <option value="UTILITIES">Utilities (Gas cylinder, electricity bill)</option>
-                <option value="MAINTENANCE">Maintenance &amp; Repairs</option>
-                <option value="OTHER">Other Miscellaneous</option>
-              </select>
-            </div>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>{isSubmitting ? 'Saving...' : 'Record expense'}</span>
+              </Button>
+            </form>
+          </Card>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-zinc-300">Amount (₹) *</label>
-                <div className="relative">
-                  <span className="absolute left-3 top-2 text-zinc-400 font-bold text-xs">₹</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    placeholder="150.00"
-                    value={amountRupees}
-                    onChange={(e) => setAmountRupees(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-6 pr-3 py-1.5 text-xs text-white font-mono font-bold"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-zinc-300">Paid Via *</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMode('CASH')}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      paymentMode === 'CASH'
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'bg-zinc-950 text-zinc-400 border border-zinc-800'
-                    }`}
-                  >
-                    Cash
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMode('UPI')}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      paymentMode === 'UPI'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'bg-zinc-950 text-zinc-400 border border-zinc-800'
-                    }`}
-                  >
-                    UPI
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-zinc-300">Paid To (Vendor / Payee) *</label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Balaji Packaging / Vegetable Vendor"
-                value={payee}
-                onChange={(e) => setPayee(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-zinc-300">Notes / Details (Optional)</label>
-              <input
-                type="text"
-                placeholder="e.g. 10 bundles carry bags"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
-            >
-              {isSubmitting ? 'Recording...' : '+ Record Expense'}
-            </button>
-          </form>
-
-          {/* Day-End Cash Balancing Box */}
+          {/* Day-End Cash Reconciliation */}
           {reconciliation && (
-            <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/60 backdrop-blur space-y-3 shadow-lg">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  Day-End Cash Balancing (Z-Report)
-                </span>
-                <span className="text-[10px] font-mono text-zinc-500">{reconciliation.date}</span>
+            <Card padding="md" className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      Day-end cash reconciliation
+                    </h3>
+                    <InfoHint
+                      label="What is reconciliation?"
+                      text="Reconciliation compares the cash you expect from bills and expenses with the cash you actually counted in the drawer at the end of the day."
+                    />
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Compare expected drawer balance against counted cash ·{' '}
+                    <Link
+                      href="/help"
+                      className="inline-flex items-center gap-1 font-medium text-emerald-400 hover:text-emerald-300 hover:underline"
+                    >
+                      <CircleHelp className="w-3 h-3" aria-hidden="true" />
+                      What is reconciliation?
+                    </Link>
+                  </p>
+                </div>
+                <Badge variant="neutral" className="font-mono tabular-nums">
+                  {reconciliation.date}
+                </Badge>
               </div>
 
-              <div className="space-y-2 text-xs divide-y divide-zinc-800/60">
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-2.5">
+                <Field
+                  label="Starting drawer float (₹)"
+                  hint="Cash you started with before the first sale of the day."
+                >
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-sm">
+                      ₹
+                    </span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      value={openingFloatRupees}
+                      onChange={(e) => setOpeningFloatRupees(e.target.value)}
+                      className="pl-8 font-mono tabular-nums min-h-10"
+                    />
+                  </div>
+                </Field>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[0, 500, 1000, 2000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setOpeningFloatRupees(preset.toString())}
+                      className="min-h-8 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 font-mono tabular-nums transition-colors cursor-pointer"
+                    >
+                      {preset === 0 ? '₹0' : `₹${preset}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 text-xs divide-y divide-zinc-800/70 tabular-nums">
                 <div className="flex justify-between items-center pt-1 text-zinc-400">
-                  <span>Opening Cash Float:</span>
-                  <span className="font-mono text-white">
-                    {reconciliation.summaryFormatted.openingCash}
+                  <span>Cash sales ({reconciliation.totalSalesCount} bills)</span>
+                  <span className="font-mono font-semibold text-emerald-400">
+                    +{reconciliation.summaryFormatted.cashSales}
                   </span>
                 </div>
                 <div className="flex justify-between items-center pt-2 text-zinc-400">
-                  <span>(+) Total Cash Sales ({reconciliation.totalSalesCount} bills):</span>
-                  <span className="font-mono text-emerald-400 font-bold">
-                    {reconciliation.summaryFormatted.cashSales}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center pt-2 text-zinc-400">
-                  <span>(-) Total Cash Expenses ({reconciliation.totalExpenseCount} paid):</span>
-                  <span className="font-mono text-rose-400 font-bold">
+                  <span>Cash expenses ({reconciliation.totalExpenseCount} items)</span>
+                  <span className="font-mono font-semibold text-rose-400">
                     -{reconciliation.summaryFormatted.cashExpenses}
                   </span>
                 </div>
-                <div className="flex justify-between items-center pt-2 font-bold text-white text-sm bg-zinc-950/80 p-2.5 rounded-lg border border-zinc-800">
-                  <span>= Expected Cash in Drawer:</span>
-                  <span className="font-mono text-emerald-400">
-                    {reconciliation.summaryFormatted.expectedCashInDrawer}
-                  </span>
+                <div className="flex justify-between items-center pt-2">
+                  <span className="font-medium text-zinc-200">Net cash today</span>
+                  <Badge
+                    variant={
+                      reconciliation.netCashTodayPaise >= 0 ? 'success' : 'danger'
+                    }
+                    className="font-mono"
+                  >
+                    {reconciliation.summaryFormatted.netCashToday}
+                  </Badge>
                 </div>
               </div>
 
-              {/* Physical Cash Verification */}
-              <div className="pt-2 border-t border-zinc-800 space-y-2">
-                <label className="text-[11px] font-medium text-zinc-300">
-                  Physical Cash Counted in Drawer (₹):
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-2 text-zinc-400 font-bold text-xs">₹</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Enter counted cash..."
-                    value={actualCashRupees}
-                    onChange={(e) => setActualCashRupees(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-6 pr-3 py-1.5 text-xs text-white font-mono"
-                  />
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="block text-xs font-medium text-zinc-300">
+                    Expected in drawer
+                  </span>
+                  <span className="block text-xs text-zinc-400 tabular-nums">
+                    Float {reconciliation.summaryFormatted.openingCash} + Net{' '}
+                    {reconciliation.summaryFormatted.netCashToday}
+                  </span>
                 </div>
+                <span className="text-lg font-bold font-mono text-emerald-400 tabular-nums">
+                  {reconciliation.summaryFormatted.expectedCashInDrawer}
+                </span>
+              </div>
 
-                {actualCashRupees && (
+              <div className="space-y-3 pt-2 border-t border-zinc-800">
+                <Field label="Actual cash counted in drawer (₹)">
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 text-sm">
+                      ₹
+                    </span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="Enter physical cash count..."
+                      value={actualCashRupees}
+                      onChange={(e) => setActualCashRupees(e.target.value)}
+                      className="pl-8 font-mono tabular-nums"
+                    />
+                  </div>
+                </Field>
+
+                {hasActualCashInput && (
                   <div
-                    className={`p-2 rounded-lg text-xs font-semibold flex justify-between items-center ${
+                    role="status"
+                    aria-live="polite"
+                    className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
                       cashDifferencePaise === 0
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                         : cashDifferencePaise > 0
-                        ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                          ? 'bg-amber-500/10 text-amber-200 border-amber-500/30'
+                          : 'bg-rose-500/10 text-rose-200 border-rose-500/30'
                     }`}
                   >
-                    <span>
-                      {cashDifferencePaise === 0
-                        ? '✓ Exact Balance! Zero discrepancy.'
-                        : cashDifferencePaise > 0
-                        ? 'Cash Surplus:'
-                        : 'Cash Shortage:'}
+                    <span className="inline-flex items-center gap-2">
+                      {cashDifferencePaise === 0 ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>
+                        {cashDifferencePaise === 0
+                          ? 'Exact balance — zero discrepancy'
+                          : cashDifferencePaise > 0
+                            ? 'Cash surplus'
+                            : 'Cash shortage'}
+                      </span>
                     </span>
-                    <span className="font-mono">
+                    <span className="font-mono font-bold tabular-nums">
                       {cashDifferencePaise === 0
                         ? '₹0.00'
                         : formatPaise(Math.abs(cashDifferencePaise))}
@@ -309,76 +436,117 @@ export function ExpensesView({ business }: ExpensesViewProps) {
                   </div>
                 )}
               </div>
-            </div>
+            </Card>
           )}
         </div>
 
-        {/* Right Column: Expense History Ledger Table */}
-        <div className="lg:col-span-7 rounded-xl border border-zinc-800 bg-zinc-900/40 p-5 space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
+        {/* Right Column: Expense Ledger */}
+        <Card padding="md" className="lg:col-span-7 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800">
             <div>
-              <h4 className="font-bold text-sm text-white">Expenses Recorded for {selectedDate}</h4>
-              <p className="text-xs text-zinc-500">
-                Total Expenses Today: {expenses.length} entry/entries
+              <h3 className="text-sm font-semibold text-zinc-100">
+                Expenses for {selectedDate}
+              </h3>
+              <p className="text-xs text-zinc-400 tabular-nums">
+                {expenses.length} {expenses.length === 1 ? 'entry' : 'entries'}
               </p>
             </div>
-            <div className="text-right">
-              <span className="text-xs text-zinc-400">Total Spent: </span>
-              <span className="font-mono font-bold text-rose-400">
+            <div className="text-right text-xs">
+              <span className="text-zinc-400">Total spent: </span>
+              <span className="font-mono font-bold text-rose-400 tabular-nums">
                 {formatPaise(expenses.reduce((sum, e) => sum + e.amountPaise, 0))}
               </span>
             </div>
           </div>
 
           {isLoading ? (
-            <div className="py-12 text-center text-xs text-zinc-500">Loading ledger...</div>
+            <Skeleton className="h-48 rounded-xl" />
           ) : expenses.length === 0 ? (
-            <div className="py-16 text-center text-zinc-500 text-xs">
-              No expenses recorded for this date yet. Use the form on the left to add one.
-            </div>
+            <EmptyState
+              icon={Receipt}
+              title="No expenses recorded for this date"
+              description="Use the form to log cash or UPI expenses for this business."
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-zinc-900/80 text-zinc-400 border-b border-zinc-800 font-semibold uppercase tracking-wider text-[10px]">
-                  <tr>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3">Payee / Vendor</th>
-                    <th className="py-2.5 px-3">Notes</th>
-                    <th className="py-2.5 px-3">Mode</th>
-                    <th className="py-2.5 px-3 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
-                  {expenses.map((exp) => (
-                    <tr key={exp.id} className="hover:bg-zinc-800/20">
-                      <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 font-mono text-[10px]">
-                          {exp.category}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-white">{exp.payee}</td>
-                      <td className="py-2.5 px-3 text-zinc-400">{exp.notes || '—'}</td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            exp.paymentMode === 'CASH'
-                              ? 'bg-amber-500/10 text-amber-400'
-                              : 'bg-indigo-500/10 text-indigo-400'
-                          }`}
-                        >
-                          {exp.paymentMode}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-400">
-                        -{formatPaise(exp.amountPaise)}
-                      </td>
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-900/80 text-zinc-400 border-b border-zinc-800 font-medium">
+                    <tr>
+                      <th scope="col" className="py-2.5 px-3">Category</th>
+                      <th scope="col" className="py-2.5 px-3">Payee</th>
+                      <th scope="col" className="py-2.5 px-3">Notes</th>
+                      <th scope="col" className="py-2.5 px-3">Mode</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Amount</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70 text-zinc-200">
+                    {expenses.map((exp) => (
+                      <tr key={exp.id} className="hover:bg-zinc-900/40">
+                        <td className="py-2.5 px-3">
+                          <Badge variant="neutral">
+                            {CATEGORY_LABELS[exp.category] || exp.category}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-zinc-100">
+                          {exp.payee}
+                        </td>
+                        <td className="py-2.5 px-3 text-zinc-400">
+                          {exp.notes || '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <Badge
+                            variant={exp.paymentMode === 'CASH' ? 'warning' : 'accent'}
+                          >
+                            {exp.paymentMode === 'CASH' ? 'Cash' : 'UPI'}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-rose-400 tabular-nums">
+                          -{formatPaise(exp.amountPaise)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className="grid grid-cols-1 gap-2.5 md:hidden">
+                {expenses.map((exp) => (
+                  <div
+                    key={exp.id}
+                    className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-zinc-100 truncate">
+                          {exp.payee}
+                        </p>
+                        {exp.notes && (
+                          <p className="text-zinc-400 mt-0.5">{exp.notes}</p>
+                        )}
+                      </div>
+                      <span className="font-mono font-semibold text-rose-400 tabular-nums shrink-0">
+                        -{formatPaise(exp.amountPaise)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="neutral">
+                        {CATEGORY_LABELS[exp.category] || exp.category}
+                      </Badge>
+                      <Badge
+                        variant={exp.paymentMode === 'CASH' ? 'warning' : 'accent'}
+                      >
+                        {exp.paymentMode === 'CASH' ? 'Cash' : 'UPI'}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );

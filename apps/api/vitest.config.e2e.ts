@@ -6,5 +6,8 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    env: {
+      SUPABASE_AUTH_ENABLED: 'false',
+    },
   },
 });

@@ -286,6 +286,21 @@ export class SpacesService {
       );
     }
 
+    const activeLeaseCheck = await this.db.tenantQuery(
+      orgId,
+      `SELECT l.lease_number
+       FROM lease_spaces ls
+       JOIN leases l ON l.id = ls.lease_id
+       WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
+       LIMIT 1;`,
+      [orgId, id],
+    );
+    if (activeLeaseCheck.rows.length > 0) {
+      throw new ConflictException(
+        `Cannot delete space '${space.identifier}' because it is allocated to active lease '${activeLeaseCheck.rows[0].lease_number}'`,
+      );
+    }
+
     await this.db.tenantQuery(
       orgId,
       `UPDATE spaces

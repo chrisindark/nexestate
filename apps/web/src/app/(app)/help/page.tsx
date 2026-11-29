@@ -1,0 +1,163 @@
+import React from 'react';
+import Link from 'next/link';
+import {
+  ArrowRight,
+  BookOpen,
+  Briefcase,
+  Building2,
+  CircleDollarSign,
+  FileText,
+  IndianRupee,
+  Landmark,
+  ShoppingBag,
+  Users,
+} from 'lucide-react';
+import { Badge, Card, GuideSteps, PageHeader } from '@/components/ui';
+
+const GLOSSARY = [
+  {
+    icon: Building2,
+    term: 'Property',
+    plain: 'A physical place you own or manage, like a complex or estate.',
+    example: 'Example: “Sunrise Complex” on MG Road.',
+    href: '/properties',
+  },
+  {
+    icon: Building2,
+    term: 'Building / Floor / Space',
+    plain: 'A property contains buildings, buildings contain floors, and floors contain spaces.',
+    example: 'Example: Block A → Ground Floor → Shop G-01.',
+    href: '/properties',
+  },
+  {
+    icon: Briefcase,
+    term: 'Business',
+    plain: 'A shop or operation that uses a space, whether you run it or someone else does.',
+    example: 'Example: a snack shop, cafe, or lodge.',
+    href: '/businesses',
+  },
+  {
+    icon: Users,
+    term: 'Tenant',
+    plain: 'A person or company that rents a space from you and pays rent.',
+    example: 'Example: a resident in Flat 201 or a shop owner.',
+    href: '/tenants',
+  },
+  {
+    icon: FileText,
+    term: 'Lease',
+    plain: 'The agreement that says who rents which space, for how long, and for how much.',
+    example: 'Example: 12-month lease at ₹25,000 per month.',
+    href: '/leases',
+  },
+  {
+    icon: IndianRupee,
+    term: 'Rent bill',
+    plain: 'A monthly charge created from an active lease.',
+    example: 'Example: November rent for Shop G-01.',
+    href: '/rent',
+  },
+  {
+    icon: ShoppingBag,
+    term: 'Bill',
+    plain: 'A sale recorded at the shop counter. It is also called a receipt when printed.',
+    example: 'Example: 2 packets of chips sold for ₹50.',
+    href: '/pos',
+  },
+  {
+    icon: Landmark,
+    term: 'Transaction',
+    plain: 'Any money movement recorded in the finance ledger: income, expense, transfer, or refund.',
+    example: 'Example: ₹500 cash deposit from a sale.',
+    href: '/finance',
+  },
+  {
+    icon: CircleDollarSign,
+    term: 'Reconciliation',
+    plain: 'Matching money you expected with money actually counted or recorded.',
+    example: 'Example: comparing drawer cash with bills and expenses.',
+    href: '/finance',
+  },
+];
+
+export default function HelpPage() {
+  return (
+    <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
+      <PageHeader
+        title="Help & glossary"
+        description="Plain-language explanations for every part of Nexestate. No prior property or shop software experience needed."
+        breadcrumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Help' }]}
+      />
+
+      <Card padding="lg" className="space-y-5">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-zinc-100">The typical journey</h2>
+          <p className="text-sm text-zinc-400">
+            Most customers follow these steps in order. You can jump in anywhere.
+          </p>
+        </div>
+        <GuideSteps
+          title="Property to daily money"
+          description="Start at the top and work down."
+          steps={[
+            { label: 'Add a property', href: '/properties' },
+            { label: 'Add buildings, floors, spaces', href: '/properties' },
+            { label: 'Add businesses or tenants', href: '/businesses' },
+            { label: 'Create leases or bills', href: '/pos' },
+            { label: 'Track money in Finance', href: '/finance' },
+          ]}
+        />
+      </Card>
+
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <BookOpen className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+          <h2 className="text-lg font-semibold text-zinc-100">Glossary</h2>
+          <Badge variant="accent">{GLOSSARY.length} terms</Badge>
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {GLOSSARY.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Card key={item.term} padding="md" className="space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-zinc-100">{item.term}</h3>
+                  </div>
+                </div>
+                <p className="text-sm leading-relaxed text-zinc-300">{item.plain}</p>
+                <p className="text-xs leading-relaxed text-zinc-500">{item.example}</p>
+                <Link
+                  href={item.href}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
+                >
+                  Open {item.term.toLowerCase()}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </Card>
+            );
+          })}
+        </div>
+      </div>
+
+      <Card padding="md" className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-zinc-100">Still stuck?</p>
+          <p className="text-xs text-zinc-400">
+            Start on the dashboard and follow the suggested next steps.
+          </p>
+        </div>
+        <Link
+          href="/dashboard"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+        >
+          Go to dashboard
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </Card>
+    </main>
+  );
+}

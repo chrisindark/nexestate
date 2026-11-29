@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class AppService {
-  getHello(): string {
-    return 'Hello World!';
+  private readonly logger = new Logger(AppService.name);
+
+  constructor(private readonly configService: ConfigService) {}
+
+  getProjectName(): string {
+    return this.configService.get<string>('PROJECT_NAME')?.trim() || 'nexestate';
   }
 
   getHealth() {

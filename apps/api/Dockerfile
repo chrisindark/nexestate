@@ -19,7 +19,6 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4000
-ENV API_PREFIX=api/v1
 
 COPY --from=builder --chown=node:node /prod/api/node_modules ./node_modules
 COPY --from=builder --chown=node:node /prod/api/package.json ./package.json
@@ -31,6 +30,6 @@ USER node
 EXPOSE 4000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/' + (process.env.API_PREFIX || 'api/v1') + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["node", "dist/main.js"]

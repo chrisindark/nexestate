@@ -22,7 +22,8 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "db:migrate": "node scripts/migrate.mjs",
     "db:status": "node scripts/migrate.mjs --status",
-    "db:create": "node scripts/create-migration.mjs"
+    "db:create": "node scripts/create-migration.mjs",
+    "db:import-barcodes": "node scripts/import-barcode-reference.mjs"
   },
   "dependencies": {
     "@nestjs/common": "12.6.0",
@@ -31,6 +32,7 @@
     "@nestjs/platform-express": "12.6.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
+    "jose": "6.2.18",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"

@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
+import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
 import { ExpensesService } from './expenses.service.js';
 import { CreateExpenseDto } from './dto/create-expense.dto.js';
 
@@ -8,25 +9,35 @@ export class ExpensesController {
 
   @Get(':businessId')
   getExpenses(
+    @CurrentOrg() orgId: string,
     @Param('businessId') businessId: string,
     @Query('date') date?: string,
   ) {
-    return this.expensesService.getExpenses(businessId, date);
+    return this.expensesService.getExpenses(orgId, businessId, date);
   }
 
   @Post(':businessId')
   createExpense(
+    @CurrentOrg() orgId: string,
     @Param('businessId') businessId: string,
     @Body() dto: CreateExpenseDto,
   ) {
-    return this.expensesService.createExpense(businessId, dto);
+    return this.expensesService.createExpense(orgId, businessId, dto);
   }
 
   @Get(':businessId/reconciliation')
   getDayEndReconciliation(
+    @CurrentOrg() orgId: string,
     @Param('businessId') businessId: string,
     @Query('date') date?: string,
+    @Query('openingCash') openingCash?: string,
   ) {
-    return this.expensesService.getDayEndReconciliation(businessId, date);
+    const openingCashPaise = openingCash ? Math.round(parseFloat(openingCash) * 100) : 0;
+    return this.expensesService.getDayEndReconciliation(
+      orgId,
+      businessId,
+      date,
+      openingCashPaise,
+    );
   }
 }

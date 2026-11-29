@@ -1,0 +1,247 @@
+import crypto from 'node:crypto';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DatabaseService } from '../database/database.service.js';
+import type { Tenant, TenantStatus } from '../common/types.js';
+import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { UpdateTenantDto } from './dto/update-tenant.dto.js';
+
+@Injectable()
+export class TenantsService {
+  constructor(private readonly db: DatabaseService) {}
+
+  private mapTenantRow(row: Record<string, unknown>): Tenant {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      tenantType: row.tenantType as Tenant['tenantType'],
+      name: String(row.name),
+      contactPerson: (row.contactPerson as string | null) ?? null,
+      phone: (row.phone as string | null) ?? null,
+      alternatePhone: (row.alternatePhone as string | null) ?? null,
+      email: (row.email as string | null) ?? null,
+      idProofType: (row.idProofType as string | null) ?? null,
+      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      permanentAddress: (row.permanentAddress as string | null) ?? null,
+      emergencyContactName: (row.emergencyContactName as string | null) ?? null,
+      emergencyContactPhone: (row.emergencyContactPhone as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      status: row.status as TenantStatus,
+      activeLeaseCount: Number(row.activeLeaseCount ?? 0),
+      outstandingPaise: Number(row.outstandingPaise ?? 0),
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  async getAllTenants(
+    orgId: string,
+    filters?: { status?: TenantStatus; search?: string },
+  ): Promise<Tenant[]> {
+    const where: string[] = ['t.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.status) {
+      where.push(`t.status = $${idx++}`);
+      params.push(filters.status);
+    } else {
+      where.push(`t.status != 'inactive'`);
+    }
+
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim()}%`;
+      where.push(
+        `(t.name ILIKE $${idx} OR COALESCE(t.phone, '') ILIKE $${idx} OR COALESCE(t.email, '') ILIKE $${idx} OR COALESCE(t.contact_person, '') ILIKE $${idx})`,
+      );
+      params.push(q);
+      idx += 1;
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        t.id,
+        t.organization_id AS "organizationId",
+        t.tenant_type AS "tenantType",
+        t.name,
+        t.contact_person AS "contactPerson",
+        t.phone,
+        t.alternate_phone AS "alternatePhone",
+        t.email,
+        t.id_proof_type AS "idProofType",
+        t.id_proof_number AS "idProofNumber",
+        t.permanent_address AS "permanentAddress",
+        t.emergency_contact_name AS "emergencyContactName",
+        t.emergency_contact_phone AS "emergencyContactPhone",
+        t.notes,
+        t.status,
+        t.created_at AS "createdAt",
+        t.updated_at AS "updatedAt",
+        COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'active')::int AS "activeLeaseCount",
+        COALESCE((
+          SELECT SUM(GREATEST(0, rc.net_amount_paise - rc.paid_amount_paise))
+          FROM rent_charges rc
+          WHERE rc.organization_id = t.organization_id
+            AND rc.tenant_id = t.id
+            AND rc.status IN ('pending', 'partially_paid')
+        ), 0)::bigint AS "outstandingPaise"
+      FROM tenants t
+      LEFT JOIN leases l
+        ON l.tenant_id = t.id AND l.organization_id = t.organization_id
+      WHERE ${where.join(' AND ')}
+      GROUP BY t.id
+      ORDER BY t.created_at DESC;`,
+      params,
+    );
+
+    return res.rows.map((r) => this.mapTenantRow(r));
+  }
+
+  async getTenantById(orgId: string, id: string): Promise<Tenant> {
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        t.id,
+        t.organization_id AS "organizationId",
+        t.tenant_type AS "tenantType",
+        t.name,
+        t.contact_person AS "contactPerson",
+        t.phone,
+        t.alternate_phone AS "alternatePhone",
+        t.email,
+        t.id_proof_type AS "idProofType",
+        t.id_proof_number AS "idProofNumber",
+        t.permanent_address AS "permanentAddress",
+        t.emergency_contact_name AS "emergencyContactName",
+        t.emergency_contact_phone AS "emergencyContactPhone",
+        t.notes,
+        t.status,
+        t.created_at AS "createdAt",
+        t.updated_at AS "updatedAt",
+        COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'active')::int AS "activeLeaseCount",
+        COALESCE((
+          SELECT SUM(GREATEST(0, rc.net_amount_paise - rc.paid_amount_paise))
+          FROM rent_charges rc
+          WHERE rc.organization_id = t.organization_id
+            AND rc.tenant_id = t.id
+            AND rc.status IN ('pending', 'partially_paid')
+        ), 0)::bigint AS "outstandingPaise"
+      FROM tenants t
+      LEFT JOIN leases l
+        ON l.tenant_id = t.id AND l.organization_id = t.organization_id
+      WHERE t.organization_id = $1 AND t.id = $2
+      GROUP BY t.id;`,
+      [orgId, id],
+    );
+
+    if (res.rows.length === 0) {
+      throw new NotFoundException(`Tenant with ID '${id}' not found`);
+    }
+    return this.mapTenantRow(res.rows[0]);
+  }
+
+  async createTenant(orgId: string, dto: CreateTenantDto): Promise<Tenant> {
+    const id = `ten-${crypto.randomUUID().slice(0, 12)}`;
+    const status = dto.status ?? 'active';
+
+    await this.db.tenantQuery(
+      orgId,
+      `INSERT INTO tenants (
+         id, organization_id, tenant_type, name, contact_person, phone, alternate_phone,
+         email, id_proof_type, id_proof_number, permanent_address,
+         emergency_contact_name, emergency_contact_phone, notes, status
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`,
+      [
+        id,
+        orgId,
+        dto.tenantType,
+        dto.name.trim(),
+        dto.contactPerson?.trim() || null,
+        dto.phone?.trim() || null,
+        dto.alternatePhone?.trim() || null,
+        dto.email?.trim() || null,
+        dto.idProofType?.trim() || null,
+        dto.idProofNumber?.trim() || null,
+        dto.permanentAddress?.trim() || null,
+        dto.emergencyContactName?.trim() || null,
+        dto.emergencyContactPhone?.trim() || null,
+        dto.notes?.trim() || null,
+        status,
+      ],
+    );
+
+    return this.getTenantById(orgId, id);
+  }
+
+  async updateTenant(orgId: string, id: string, dto: UpdateTenantDto): Promise<Tenant> {
+    const existing = await this.getTenantById(orgId, id);
+
+    if (dto.status === 'inactive' && (existing.activeLeaseCount ?? 0) > 0) {
+      throw new ConflictException(
+        'Cannot deactivate a tenant who still has active leases. Terminate or expire leases first.',
+      );
+    }
+
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let idx = 1;
+
+    const pushField = (col: string, val: unknown) => {
+      fields.push(`${col} = $${idx++}`);
+      values.push(val);
+    };
+
+    if (dto.tenantType !== undefined) pushField('tenant_type', dto.tenantType);
+    if (dto.name !== undefined) pushField('name', dto.name.trim());
+    if (dto.contactPerson !== undefined) pushField('contact_person', dto.contactPerson?.trim() || null);
+    if (dto.phone !== undefined) pushField('phone', dto.phone?.trim() || null);
+    if (dto.alternatePhone !== undefined) pushField('alternate_phone', dto.alternatePhone?.trim() || null);
+    if (dto.email !== undefined) pushField('email', dto.email?.trim() || null);
+    if (dto.idProofType !== undefined) pushField('id_proof_type', dto.idProofType?.trim() || null);
+    if (dto.idProofNumber !== undefined) pushField('id_proof_number', dto.idProofNumber?.trim() || null);
+    if (dto.permanentAddress !== undefined) pushField('permanent_address', dto.permanentAddress?.trim() || null);
+    if (dto.emergencyContactName !== undefined) pushField('emergency_contact_name', dto.emergencyContactName?.trim() || null);
+    if (dto.emergencyContactPhone !== undefined) pushField('emergency_contact_phone', dto.emergencyContactPhone?.trim() || null);
+    if (dto.notes !== undefined) pushField('notes', dto.notes?.trim() || null);
+    if (dto.status !== undefined) pushField('status', dto.status);
+
+    if (fields.length === 0) {
+      return existing;
+    }
+
+    fields.push('updated_at = CURRENT_TIMESTAMP');
+    values.push(orgId, id);
+
+    await this.db.tenantQuery(
+      orgId,
+      `UPDATE tenants
+       SET ${fields.join(', ')}
+       WHERE organization_id = $${idx++} AND id = $${idx++};`,
+      values,
+    );
+
+    return this.getTenantById(orgId, id);
+  }
+
+  async deleteTenant(orgId: string, id: string): Promise<void> {
+    const existing = await this.getTenantById(orgId, id);
+    if ((existing.activeLeaseCount ?? 0) > 0) {
+      throw new ConflictException(
+        'Cannot deactivate a tenant with active leases. Terminate active leases first.',
+      );
+    }
+
+    await this.db.tenantQuery(
+      orgId,
+      `UPDATE tenants
+       SET status = 'inactive', updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $1 AND id = $2;`,
+      [orgId, id],
+    );
+  }
+}

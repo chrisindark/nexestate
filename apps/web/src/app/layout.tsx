@@ -1,8 +1,9 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
-import { AppNavigation } from '../components/AppNavigation';
-import { Suspense } from 'react';
+import { AuthProvider } from '../context/auth-context';
+import { ConfirmProvider, ToastProvider } from '../components/ui';
+import { THEME_BOOTSTRAP_SCRIPT } from '../lib/theme';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -15,8 +16,32 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Nexestate - Property & Multi-Business Management System',
-  description: "Owner's private property and multi-business management system",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'),
+  title: {
+    default: 'Nexestate — Property & Business Operations',
+    template: '%s | Nexestate',
+  },
+  description:
+    'Organize properties, buildings, floors, and spaces alongside daily shop billing, inventory, and cash registers.',
+  applicationName: 'Nexestate',
+  openGraph: {
+    type: 'website',
+    siteName: 'Nexestate',
+    title: 'Nexestate — Property & Business Operations',
+    description:
+      'Private workspace for managing commercial and residential portfolios, business occupancy, and daily point-of-sale operations.',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Nexestate — Property & Business Operations',
+    description:
+      'Manage your properties, spaces, business occupancy, and daily shop billing from one calm workspace.',
+  },
+};
+
+export const viewport: Viewport = {
+  colorScheme: 'dark',
+  themeColor: '#09090b',
 };
 
 export default function RootLayout({
@@ -27,16 +52,18 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100 selection:bg-indigo-500 selection:text-white">
-        <Suspense fallback={<div className="h-16 bg-zinc-950 border-b border-zinc-800" />}>
-          <AppNavigation />
-        </Suspense>
-        <div className="flex-1 flex flex-col">{children}</div>
-        <footer className="border-t border-zinc-900 bg-zinc-950/60 px-6 py-4 text-center text-xs text-zinc-600 print:hidden">
-          Nexestate • Property Foundation & System of Record • India (INR ₹, Asia/Kolkata)
-        </footer>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP_SCRIPT }} />
+      </head>
+      <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100 font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-100">
+        <AuthProvider>
+          <ToastProvider>
+            <ConfirmProvider>{children}</ConfirmProvider>
+          </ToastProvider>
+        </AuthProvider>
       </body>
     </html>
   );

@@ -1,0 +1,1338 @@
+'use client';
+
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  AlertCircle,
+  Calendar,
+  DoorOpen,
+  FileText,
+  History,
+  IndianRupee,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
+import type {
+  Lease,
+  LeaseBillingFrequency,
+  LeaseStatus,
+  LeaseType,
+  Space,
+  Tenant,
+} from '@/types';
+import {
+  activateLease,
+  createLease,
+  expireLease,
+  fetchLease,
+  fetchLeases,
+  fetchSpaces,
+  fetchTenants,
+  formatPaise,
+  recordLeaseDeposit,
+  renewLease,
+  rupeesToPaiseExact,
+  terminateLease,
+  updateLease,
+} from '@/lib/api';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  InfoHint,
+  DateInput,
+  Input,
+  LinkButton,
+  Modal,
+  PageHeader,
+  Select,
+  Skeleton,
+  Textarea,
+  useConfirm,
+  useToast,
+  type BadgeVariant,
+} from '@/components/ui';
+
+const LEASE_STATUS_META: Record<LeaseStatus, { label: string; variant: BadgeVariant }> = {
+  draft: { label: 'Draft', variant: 'neutral' },
+  active: { label: 'Active', variant: 'success' },
+  expired: { label: 'Expired', variant: 'warning' },
+  terminated: { label: 'Terminated', variant: 'danger' },
+  renewed: { label: 'Renewed', variant: 'accent' },
+};
+
+function todayKolkataInput(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function LeasesPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const toast = useToast();
+  const confirm = useConfirm();
+
+  const [leases, setLeases] = useState<Lease[]>([]);
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [availableSpaces, setAvailableSpaces] = useState<Space[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | LeaseStatus>('all');
+  const [expiringOnly, setExpiringOnly] = useState(false);
+
+  // Create Lease Modal
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [tenantId, setTenantId] = useState('');
+  const [leaseType, setLeaseType] = useState<LeaseType>('residential');
+  const [leaseInitialStatus, setLeaseInitialStatus] = useState<'active' | 'draft'>('active');
+  const [selectedSpaceIds, setSelectedSpaceIds] = useState<string[]>([]);
+  const [startDate, setStartDate] = useState(todayKolkataInput);
+  const [endDate, setEndDate] = useState('');
+  const [monthlyRentRupees, setMonthlyRentRupees] = useState('');
+  const [securityDepositRupees, setSecurityDepositRupees] = useState('0');
+  const [depositPaidRupees, setDepositPaidRupees] = useState('0');
+  const [billingFrequency, setBillingFrequency] =
+    useState<LeaseBillingFrequency>('monthly');
+  const [dueDay, setDueDay] = useState('5');
+  const [gracePeriodDays, setGracePeriodDays] = useState('0');
+  const [leaseNotes, setLeaseNotes] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+
+  // Detail / History / Actions Modal
+  const [detailLease, setDetailLease] = useState<Lease | null>(null);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
+
+  // Update Terms Modal
+  const [editTermsLease, setEditTermsLease] = useState<Lease | null>(null);
+  const [editRentRupees, setEditRentRupees] = useState('');
+  const [editDepositRupees, setEditDepositRupees] = useState('');
+  const [editDueDay, setEditDueDay] = useState('5');
+  const [editFrequency, setEditFrequency] = useState<LeaseBillingFrequency>('monthly');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [isUpdatingTerms, setIsUpdatingTerms] = useState(false);
+
+  // Renew Modal
+  const [renewTarget, setRenewTarget] = useState<Lease | null>(null);
+  const [renewStartDate, setRenewStartDate] = useState(todayKolkataInput);
+  const [renewEndDate, setRenewEndDate] = useState('');
+  const [renewRentRupees, setRenewRentRupees] = useState('');
+  const [renewNotes, setRenewNotes] = useState('');
+  const [isRenewing, setIsRenewing] = useState(false);
+
+  // Terminate Modal
+  const [terminateTarget, setTerminateTarget] = useState<Lease | null>(null);
+  const [terminationDate, setTerminationDate] = useState(todayKolkataInput);
+  const [terminationReason, setTerminationReason] = useState('');
+  const [isTerminating, setIsTerminating] = useState(false);
+
+  // Deposit Modal
+  const [depositTarget, setDepositTarget] = useState<Lease | null>(null);
+  const [depositTxType, setDepositTxType] = useState<'received' | 'refunded' | 'deducted'>(
+    'received',
+  );
+  const [depositAmountRupees, setDepositAmountRupees] = useState('');
+  const [depositMethod, setDepositMethod] = useState<'UPI' | 'CASH' | 'BANK_TRANSFER'>('UPI');
+  const [depositRef, setDepositRef] = useState('');
+  const [isSavingDeposit, setIsSavingDeposit] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [leaseRows, tenantRows, spaceRows] = await Promise.all([
+        fetchLeases({
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          expiringWithinDays: expiringOnly ? 30 : undefined,
+        }),
+        fetchTenants({ status: 'active' }),
+        fetchSpaces({ status: 'available' }),
+      ]);
+      setLeases(leaseRows);
+      setTenants(tenantRows);
+      setAvailableSpaces(spaceRows);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to load leases right now.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [statusFilter, expiringOnly]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const openCreateModal = useCallback(() => {
+    setTenantId(tenants[0]?.id || '');
+    setLeaseType('residential');
+    setLeaseInitialStatus('active');
+    setSelectedSpaceIds([]);
+    setStartDate(todayKolkataInput());
+    setEndDate('');
+    setMonthlyRentRupees('');
+    setSecurityDepositRupees('0');
+    setDepositPaidRupees('0');
+    setBillingFrequency('monthly');
+    setDueDay('5');
+    setGracePeriodDays('0');
+    setLeaseNotes('');
+    setCreateError(null);
+    setIsCreateOpen(true);
+  }, [tenants]);
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1' && !isLoading) {
+      openCreateModal();
+      router.replace('/leases');
+    }
+    if (searchParams.get('expiring') === '1') {
+      setExpiringOnly(true);
+    }
+  }, [searchParams, isLoading, openCreateModal, router]);
+
+  const openDetailModal = async (leaseId: string) => {
+    setIsDetailLoading(true);
+    try {
+      const full = await fetchLease(leaseId);
+      setDetailLease(full);
+    } catch (err: unknown) {
+      toast.error(
+        'Failed to load lease',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+    } finally {
+      setIsDetailLoading(false);
+    }
+  };
+
+  const toggleSpace = (spaceId: string) => {
+    setSelectedSpaceIds((prev) =>
+      prev.includes(spaceId) ? prev.filter((id) => id !== spaceId) : [...prev, spaceId],
+    );
+  };
+
+  const handleCreateLease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenantId) {
+      setCreateError('Please select a tenant.');
+      return;
+    }
+    if (selectedSpaceIds.length === 0) {
+      setCreateError('Select at least one available space for this lease.');
+      return;
+    }
+    const rentPaise = rupeesToPaiseExact(monthlyRentRupees);
+    const depositPaise = rupeesToPaiseExact(securityDepositRupees || '0');
+    const paidPaise = rupeesToPaiseExact(depositPaidRupees || '0');
+    if (Number.isNaN(rentPaise) || rentPaise < 0) {
+      setCreateError('Enter a valid monthly rent in ₹.');
+      return;
+    }
+    if (Number.isNaN(depositPaise) || Number.isNaN(paidPaise)) {
+      setCreateError('Enter valid deposit amounts in ₹.');
+      return;
+    }
+
+    setIsCreating(true);
+    setCreateError(null);
+    try {
+      await createLease({
+        tenantId,
+        leaseType,
+        status: leaseInitialStatus,
+        spaceIds: selectedSpaceIds,
+        startDate,
+        endDate: endDate || undefined,
+        monthlyRentPaise: rentPaise,
+        securityDepositPaise: depositPaise,
+        depositPaidPaise: paidPaise,
+        billingFrequency,
+        dueDay: Number.parseInt(dueDay, 10) || 5,
+        gracePeriodDays: Number.parseInt(gracePeriodDays, 10) || 0,
+        notes: leaseNotes.trim() || undefined,
+      });
+      toast.success(
+        leaseInitialStatus === 'draft' ? 'Draft lease saved' : 'Lease created',
+        leaseInitialStatus === 'draft'
+          ? 'Spaces remain available until you activate the lease.'
+          : 'Allocated spaces marked as occupied.',
+      );
+      setIsCreateOpen(false);
+      await loadData();
+    } catch (err: unknown) {
+      setCreateError(err instanceof Error ? err.message : 'Unable to create lease.');
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const openEditTerms = (lease: Lease) => {
+    setEditTermsLease(lease);
+    setEditRentRupees((lease.monthlyRentPaise / 100).toFixed(2));
+    setEditDepositRupees((lease.securityDepositPaise / 100).toFixed(2));
+    setEditDueDay(String(lease.dueDay));
+    setEditFrequency(lease.billingFrequency);
+    setEditEndDate(lease.endDate || '');
+    setEditReason('');
+  };
+
+  const handleUpdateTerms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTermsLease) return;
+    const rentPaise = rupeesToPaiseExact(editRentRupees);
+    const depositPaise = rupeesToPaiseExact(editDepositRupees || '0');
+    if (Number.isNaN(rentPaise) || Number.isNaN(depositPaise)) {
+      toast.error('Invalid amount', 'Please enter valid INR amounts.');
+      return;
+    }
+    setIsUpdatingTerms(true);
+    try {
+      const updated = await updateLease(editTermsLease.id, {
+        monthlyRentPaise: rentPaise,
+        securityDepositPaise: depositPaise,
+        dueDay: Number.parseInt(editDueDay, 10) || editTermsLease.dueDay,
+        billingFrequency: editFrequency,
+        endDate: editEndDate || null,
+        changeReason: editReason.trim() || 'Lease terms updated',
+      });
+      toast.success('Lease terms updated', 'Previous terms preserved in lease history.');
+      setEditTermsLease(null);
+      if (detailLease?.id === updated.id) setDetailLease(updated);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Update failed',
+        err instanceof Error ? err.message : 'Unable to update lease.',
+      );
+    } finally {
+      setIsUpdatingTerms(false);
+    }
+  };
+
+  const handleRenew = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renewTarget) return;
+    const rentPaise = rupeesToPaiseExact(renewRentRupees);
+    if (Number.isNaN(rentPaise) || rentPaise < 0) {
+      toast.error('Invalid rent', 'Enter a valid monthly rent in ₹.');
+      return;
+    }
+    setIsRenewing(true);
+    try {
+      await renewLease(renewTarget.id, {
+        startDate: renewStartDate,
+        endDate: renewEndDate || undefined,
+        monthlyRentPaise: rentPaise,
+        notes: renewNotes.trim() || undefined,
+      });
+      toast.success('Lease renewed', 'New active lease linked to previous agreement.');
+      setRenewTarget(null);
+      setDetailLease(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Renewal failed',
+        err instanceof Error ? err.message : 'Unable to renew lease.',
+      );
+    } finally {
+      setIsRenewing(false);
+    }
+  };
+
+  const handleActivateLease = async (lease: Lease) => {
+    try {
+      const updated = await activateLease(lease.id);
+      toast.success('Lease activated', `${updated.leaseNumber} is now active.`);
+      if (detailLease?.id === updated.id) setDetailLease(updated);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Activation failed',
+        err instanceof Error ? err.message : 'Unable to activate lease.',
+      );
+    }
+  };
+
+  const handleExpireLease = async (lease: Lease) => {
+    const ok = await confirm({
+      title: `Mark ${lease.leaseNumber} as expired?`,
+      description:
+        'Marking a lease expired releases its spaces back to available while preserving all historical charges and receipts. You can renew it afterward.',
+      confirmLabel: 'Mark expired',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    try {
+      const updated = await expireLease(lease.id);
+      toast.success('Lease marked expired', 'Allocated spaces released.');
+      if (detailLease?.id === updated.id) setDetailLease(updated);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Failed to expire lease',
+        err instanceof Error ? err.message : 'Unable to mark lease expired.',
+      );
+    }
+  };
+
+  const handleTerminate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!terminateTarget || !terminationReason.trim()) return;
+    setIsTerminating(true);
+    try {
+      await terminateLease(terminateTarget.id, {
+        terminationDate,
+        terminationReason: terminationReason.trim(),
+      });
+      toast.success('Lease terminated', 'Allocated spaces returned to available.');
+      setTerminateTarget(null);
+      setDetailLease(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Termination failed',
+        err instanceof Error ? err.message : 'Unable to terminate lease.',
+      );
+    } finally {
+      setIsTerminating(false);
+    }
+  };
+
+  const handleRecordDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!depositTarget) return;
+    const amountPaise = rupeesToPaiseExact(depositAmountRupees);
+    if (Number.isNaN(amountPaise) || amountPaise <= 0) {
+      toast.error('Invalid amount', 'Enter a positive deposit amount.');
+      return;
+    }
+    setIsSavingDeposit(true);
+    try {
+      const updated = await recordLeaseDeposit(depositTarget.id, {
+        transactionType: depositTxType,
+        amountPaise,
+        paymentMethod: depositMethod,
+        referenceNumber: depositRef.trim() || undefined,
+      });
+      toast.success('Deposit updated', `${depositTxType} ${formatPaise(amountPaise)}`);
+      setDepositTarget(null);
+      if (detailLease?.id === updated.id) setDetailLease(updated);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Deposit failed',
+        err instanceof Error ? err.message : 'Unable to update deposit.',
+      );
+    } finally {
+      setIsSavingDeposit(false);
+    }
+  };
+
+  const activeTotalMonthlyRent = useMemo(
+    () =>
+      leases
+        .filter((l) => l.status === 'active')
+        .reduce((sum, l) => sum + l.monthlyRentPaise, 0),
+    [leases],
+  );
+
+  return (
+    <main
+      id="main-content"
+      className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6"
+    >
+      <PageHeader
+        title="Leases"
+        description="Residential and commercial tenancy agreements, space allocations, deposits, and renewals."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <LinkButton href="/rent" variant="secondary" size="sm">
+              <IndianRupee className="w-4 h-4" aria-hidden="true" />
+              <span>Rent &amp; Arrears</span>
+            </LinkButton>
+            <Button variant="primary" size="sm" onClick={openCreateModal}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>New lease</span>
+            </Button>
+          </div>
+        }
+      />
+
+      {error && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 text-sm flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={loadData}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Filter Bar + Active Monthly Rent Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | LeaseStatus)}
+            aria-label="Filter leases by status"
+            className="w-44"
+          >
+            <option value="all">All statuses</option>
+            <option value="active">Active</option>
+            <option value="draft">Draft</option>
+            <option value="expired">Expired</option>
+            <option value="renewed">Renewed</option>
+            <option value="terminated">Terminated</option>
+          </Select>
+          <Button
+            variant={expiringOnly ? 'primary' : 'secondary'}
+            size="sm"
+            onClick={() => setExpiringOnly((v) => !v)}
+          >
+            <Calendar className="w-4 h-4" aria-hidden="true" />
+            <span>Expiring soon (30 days)</span>
+          </Button>
+        </div>
+
+        <div className="text-xs text-zinc-400">
+          <span className="inline-flex items-center gap-1">
+            Active contracted rent
+            <InfoHint
+              label="About active contracted rent"
+              text="The total monthly rent agreed across all active leases — what you expect to collect each month, before payments or adjustments."
+            />
+          </span>
+          :{' '}
+          <span className="text-sm font-semibold text-emerald-400 tabular-nums">
+            {formatPaise(activeTotalMonthlyRent)}/mo
+          </span>
+        </div>
+      </div>
+
+      {/* LE4: status legend */}
+      <p className="text-xs leading-relaxed text-zinc-400">
+        <span className="font-medium text-zinc-300">Draft</span> = saved, spaces still available ·{' '}
+        <span className="font-medium text-zinc-300">Active</span> = currently renting ·{' '}
+        <span className="font-medium text-zinc-300">Expired</span> = term ended, spaces released ·{' '}
+        <span className="font-medium text-zinc-300">Renewed</span> = new agreement started ·{' '}
+        <span className="font-medium text-zinc-300">Terminated</span> = ended early.
+      </p>
+
+      {isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-32 rounded-2xl" />
+          ))}
+        </div>
+      ) : leases.length === 0 ? (
+        <EmptyState
+          icon={FileText}
+          title="No leases found"
+          description={
+            tenants.length === 0 && availableSpaces.length === 0
+              ? 'Add a tenant and a space first, then link them together with a lease to derive rent schedules.'
+              : tenants.length === 0
+                ? 'Add a tenant first, then link them to one or more available spaces with a lease.'
+                : availableSpaces.length === 0
+                  ? 'Add a space first under Properties, then link it to a tenant with a lease.'
+                  : 'Create a lease to link a tenant to one or more spaces and derive rent schedules.'
+          }
+          primaryAction={
+            tenants.length === 0 ? (
+              <LinkButton href="/tenants?new=1" variant="primary" size="lg">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add a tenant first</span>
+              </LinkButton>
+            ) : (
+              <Button variant="primary" size="lg" onClick={openCreateModal}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Create first lease</span>
+              </Button>
+            )
+          }
+          secondaryAction={
+            availableSpaces.length === 0 ? (
+              <LinkButton href="/properties" variant="secondary" size="lg">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add a space first</span>
+              </LinkButton>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          {leases.map((lease) => {
+            const meta = LEASE_STATUS_META[lease.status];
+            return (
+              <Card
+                key={lease.id}
+                padding="md"
+                className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:border-zinc-700 transition-colors"
+              >
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-zinc-400">
+                      {lease.leaseNumber}
+                    </span>
+                    <Badge variant={meta.variant}>{meta.label}</Badge>
+                    <Badge variant="neutral">{lease.leaseType}</Badge>
+                    <Badge variant="neutral">{lease.billingFrequency}</Badge>
+                  </div>
+
+                  <div>
+                    <h2 className="text-base font-semibold text-zinc-100">
+                      {lease.tenantName || 'Tenant'}
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Term: <span className="font-mono">{lease.startDate}</span> →{' '}
+                      <span className="font-mono">{lease.endDate || 'Open-ended'}</span> · Due
+                      day {lease.dueDay}
+                      {lease.gracePeriodDays > 0 ? ` (+${lease.gracePeriodDays}d grace)` : ''}
+                    </p>
+                  </div>
+
+                  {lease.spaces && lease.spaces.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {lease.spaces.map((sp) => (
+                        <span
+                          key={sp.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-300"
+                        >
+                          <DoorOpen className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                          <span>
+                            {sp.identifier}
+                            {sp.propertyName ? ` · ${sp.propertyName}` : ''}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap lg:flex-col items-start lg:items-end justify-between gap-3 shrink-0">
+                  <div className="lg:text-right">
+                    <div className="text-lg font-bold text-zinc-100 tabular-nums">
+                      {formatPaise(lease.monthlyRentPaise)}
+                      <span className="text-xs font-normal text-zinc-400"> /mo</span>
+                    </div>
+                    <div className="text-xs text-zinc-400 tabular-nums">
+                      Deposit held: {formatPaise(lease.depositPaidPaise)} /{' '}
+                      {formatPaise(lease.securityDepositPaise)}
+                    </div>
+                    {(lease.outstandingPaise ?? 0) > 0 && (
+                      <Link
+                        href={`/rent?leaseId=${lease.id}`}
+                        className="inline-block mt-1 text-xs font-semibold text-amber-300 hover:text-amber-200 tabular-nums"
+                      >
+                        Outstanding: {formatPaise(lease.outstandingPaise ?? 0)}
+                      </Link>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openDetailModal(lease.id)}
+                    >
+                      <History className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Details &amp; history</span>
+                    </Button>
+                    {lease.status === 'draft' && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => handleActivateLease(lease)}
+                      >
+                        Activate
+                      </Button>
+                    )}
+                    {lease.status === 'active' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openEditTerms(lease)}
+                      >
+                        Edit terms
+                      </Button>
+                    )}
+                    {(lease.status === 'active' || lease.status === 'expired') && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setRenewTarget(lease);
+                          setRenewStartDate(todayKolkataInput());
+                          setRenewEndDate('');
+                          setRenewRentRupees((lease.monthlyRentPaise / 100).toFixed(2));
+                          setRenewNotes('');
+                        }}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Renew</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create Lease Modal */}
+      <Modal
+        open={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        title="Create lease"
+        description="Link a tenant to one or more available spaces and configure rent terms."
+        size="xl"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIsCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="create-lease-form" variant="primary" loading={isCreating}>
+              Create lease
+            </Button>
+          </>
+        }
+      >
+        <form id="create-lease-form" onSubmit={handleCreateLease} className="space-y-4">
+          {createError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 text-xs"
+            >
+              {createError}
+            </div>
+          )}
+
+          {/* Who & where */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Who &amp; where
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Tenant" required>
+                <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)} required>
+                  <option value="">Select tenant...</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.tenantType})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Lease category" required>
+                <Select
+                  value={leaseType}
+                  onChange={(e) => setLeaseType(e.target.value as LeaseType)}
+                >
+                  <option value="residential">Residential</option>
+                  <option value="commercial">Commercial</option>
+                </Select>
+              </Field>
+              <Field label="Initial status">
+                <Select
+                  value={leaseInitialStatus}
+                  onChange={(e) => setLeaseInitialStatus(e.target.value as 'active' | 'draft')}
+                >
+                  <option value="active">Active (occupies spaces)</option>
+                  <option value="draft">Draft (save without occupying)</option>
+                </Select>
+              </Field>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-zinc-300">
+                Allocate available spaces <span className="text-rose-400">*</span>
+              </label>
+              {availableSpaces.length === 0 ? (
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200">
+                  No available spaces right now. Add spaces under Properties or release an occupied space.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto p-1">
+                  {availableSpaces.map((sp) => {
+                    const checked = selectedSpaceIds.includes(sp.id);
+                    return (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => toggleSpace(sp.id)}
+                        className={`text-left p-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
+                          checked
+                            ? 'border-emerald-500 bg-emerald-500/10 text-emerald-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          {sp.identifier} — {sp.displayName}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {sp.propertyName} · {sp.buildingName} · {sp.floorName}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Rent & deposit */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Rent &amp; deposit
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Monthly rent (₹)" required>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={monthlyRentRupees}
+                  onChange={(e) => setMonthlyRentRupees(e.target.value)}
+                  placeholder="25000.00"
+                  required
+                />
+              </Field>
+              <Field label="Security deposit (₹)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={securityDepositRupees}
+                  onChange={(e) => setSecurityDepositRupees(e.target.value)}
+                />
+              </Field>
+              <Field label="Deposit paid now (₹)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={depositPaidRupees}
+                  onChange={(e) => setDepositPaidRupees(e.target.value)}
+                />
+              </Field>
+            </div>
+          </section>
+
+          {/* Billing dates */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Billing dates
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field
+                label="Start date"
+                required
+                hint="Stored as YYYY-MM-DD in India time (IST)."
+              >
+                <DateInput
+
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="End date (optional)">
+                <DateInput
+
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Billing frequency">
+                <Select
+                  value={billingFrequency}
+                  onChange={(e) => setBillingFrequency(e.target.value as LeaseBillingFrequency)}
+                >
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="annual">Annual</option>
+                </Select>
+              </Field>
+              <Field
+                label="Due day of month (1-31)"
+                hint="Due day 5 = rent is due on the 5th. Clamps to month-end (e.g. Feb 28/29)."
+              >
+                <Input
+                  type="number"
+                  min="1"
+                  max="31"
+                  value={dueDay}
+                  onChange={(e) => setDueDay(e.target.value)}
+                />
+              </Field>
+              <Field
+                label="Grace period (days)"
+                hint="Grace period 3 = no penalty until the 8th."
+              >
+                <Input
+                  type="number"
+                  min="0"
+                  max="90"
+                  value={gracePeriodDays}
+                  onChange={(e) => setGracePeriodDays(e.target.value)}
+                />
+              </Field>
+            </div>
+          </section>
+
+          {/* Notes */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Notes
+            </h3>
+            <Field label="Notes">
+              <Textarea
+                value={leaseNotes}
+                onChange={(e) => setLeaseNotes(e.target.value)}
+                placeholder="Notice period, electricity meter notes, maintenance clauses..."
+              />
+            </Field>
+          </section>
+        </form>
+      </Modal>
+
+      {/* Detail & History Modal */}
+      <Modal
+        open={Boolean(detailLease) || isDetailLoading}
+        onClose={() => setDetailLease(null)}
+        title={detailLease ? `Lease ${detailLease.leaseNumber}` : 'Loading lease...'}
+        description={detailLease ? `${detailLease.tenantName || ''} · ${detailLease.leaseType}` : undefined}
+        size="xl"
+        footer={
+          detailLease ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setDepositTarget(detailLease);
+                  setDepositAmountRupees('');
+                  setDepositRef('');
+                }}
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>Deposit txn</span>
+              </Button>
+              {detailLease.status === 'draft' && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleActivateLease(detailLease)}
+                >
+                  Activate lease
+                </Button>
+              )}
+              {detailLease.status === 'active' && (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleExpireLease(detailLease)}
+                  >
+                    Mark expired
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setTerminateTarget(detailLease);
+                      setTerminationDate(todayKolkataInput());
+                      setTerminationReason('');
+                    }}
+                  >
+                    <XCircle className="w-4 h-4" aria-hidden="true" />
+                    <span>Terminate lease</span>
+                  </Button>
+                </>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => setDetailLease(null)}>
+                Close
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {isDetailLoading || !detailLease ? (
+          <Skeleton className="h-48 rounded-xl" />
+        ) : (
+          <div className="space-y-5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-400">Monthly rent</div>
+                <div className="text-sm font-bold text-zinc-100 mt-1 tabular-nums">
+                  {formatPaise(detailLease.monthlyRentPaise)}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-400">Deposit held</div>
+                <div className="text-sm font-bold text-zinc-100 mt-1 tabular-nums">
+                  {formatPaise(detailLease.depositPaidPaise)}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-400">Billing</div>
+                <div className="text-sm font-semibold text-zinc-100 mt-1 capitalize">
+                  {detailLease.billingFrequency} · Day {detailLease.dueDay}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
+                <div className="text-zinc-400">Outstanding</div>
+                <div className="text-sm font-bold text-amber-300 mt-1 tabular-nums">
+                  {formatPaise(detailLease.outstandingPaise ?? 0)}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Term history
+              </h3>
+              <div className="space-y-2">
+                {(detailLease.termHistory ?? []).map((h) => (
+                  <div
+                    key={h.id}
+                    className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-zinc-100 tabular-nums">
+                        {formatPaise(h.monthlyRentPaise)}/mo
+                      </span>{' '}
+                      <span className="text-zinc-400">
+                        ({h.billingFrequency}, due day {h.dueDay})
+                      </span>
+                      {h.changeReason && (
+                        <p className="text-zinc-400 mt-0.5">{h.changeReason}</p>
+                      )}
+                    </div>
+                    <div className="font-mono text-zinc-400">
+                      {h.effectiveFrom} → {h.effectiveTo || 'Present'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {(detailLease.depositTransactions ?? []).length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Security deposit ledger
+                </h3>
+                <div className="space-y-1.5">
+                  {detailLease.depositTransactions!.map((d) => (
+                    <div
+                      key={d.id}
+                      className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <span className="capitalize font-medium text-zinc-200">
+                          {d.transactionType}
+                        </span>{' '}
+                        <span className="text-zinc-400">
+                          via {d.paymentMethod}
+                          {d.referenceNumber ? ` · ${d.referenceNumber}` : ''}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-semibold text-zinc-100 tabular-nums">
+                          {formatPaise(d.amountPaise)}
+                        </span>
+                        <span className="ml-2 font-mono text-zinc-400">
+                          {d.transactionDate}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Edit Terms Modal */}
+      <Modal
+        open={Boolean(editTermsLease)}
+        onClose={() => setEditTermsLease(null)}
+        title="Edit lease terms"
+        description="Previous terms are preserved in lease term history."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditTermsLease(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-terms-form"
+              variant="primary"
+              loading={isUpdatingTerms}
+            >
+              Save terms
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-terms-form" onSubmit={handleUpdateTerms} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Monthly rent (₹)" required>
+              <Input
+                type="number"
+                step="0.01"
+                value={editRentRupees}
+                onChange={(e) => setEditRentRupees(e.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Security deposit (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                value={editDepositRupees}
+                onChange={(e) => setEditDepositRupees(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Frequency">
+              <Select
+                value={editFrequency}
+                onChange={(e) => setEditFrequency(e.target.value as LeaseBillingFrequency)}
+              >
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="annual">Annual</option>
+              </Select>
+            </Field>
+            <Field label="Due day">
+              <Input
+                type="number"
+                min="1"
+                max="31"
+                value={editDueDay}
+                onChange={(e) => setEditDueDay(e.target.value)}
+              />
+            </Field>
+            <Field label="End date">
+              <DateInput
+
+                value={editEndDate}
+                onChange={(e) => setEditEndDate(e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field label="Reason for change">
+            <Input
+              value={editReason}
+              onChange={(e) => setEditReason(e.target.value)}
+              placeholder="Annual escalation / revised terms"
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Renew Lease Modal */}
+      <Modal
+        open={Boolean(renewTarget)}
+        onClose={() => setRenewTarget(null)}
+        title={`Renew ${renewTarget?.leaseNumber || ''}`}
+        description="Creates a new active lease linked to the previous agreement while preserving historical records."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRenewTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="renew-lease-form" variant="primary" loading={isRenewing}>
+              Confirm renewal
+            </Button>
+          </>
+        }
+      >
+        <form id="renew-lease-form" onSubmit={handleRenew} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Renewal start date" required>
+              <DateInput
+
+                value={renewStartDate}
+                onChange={(e) => setRenewStartDate(e.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Renewal end date">
+              <DateInput
+
+                value={renewEndDate}
+                onChange={(e) => setRenewEndDate(e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field label="New monthly rent (₹)" required>
+            <Input
+              type="number"
+              step="0.01"
+              value={renewRentRupees}
+              onChange={(e) => setRenewRentRupees(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Notes">
+            <Textarea
+              value={renewNotes}
+              onChange={(e) => setRenewNotes(e.target.value)}
+              placeholder="Renewal notes"
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Terminate Lease Modal */}
+      <Modal
+        open={Boolean(terminateTarget)}
+        onClose={() => setTerminateTarget(null)}
+        title={`Terminate ${terminateTarget?.leaseNumber || ''}`}
+        description="Marks this lease terminated and returns allocated spaces to available."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setTerminateTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="terminate-lease-form"
+              variant="danger"
+              loading={isTerminating}
+            >
+              Terminate lease
+            </Button>
+          </>
+        }
+      >
+        <form id="terminate-lease-form" onSubmit={handleTerminate} className="space-y-4">
+          <Field label="Termination date" required>
+            <DateInput
+
+              value={terminationDate}
+              onChange={(e) => setTerminationDate(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Reason" required>
+            <Textarea
+              value={terminationReason}
+              onChange={(e) => setTerminationReason(e.target.value)}
+              placeholder="Notice served / mutual exit / relocation"
+              required
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Deposit Transaction Modal */}
+      <Modal
+        open={Boolean(depositTarget)}
+        onClose={() => setDepositTarget(null)}
+        title="Record deposit transaction"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDepositTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="deposit-form"
+              variant="primary"
+              loading={isSavingDeposit}
+            >
+              Save transaction
+            </Button>
+          </>
+        }
+      >
+        <form id="deposit-form" onSubmit={handleRecordDeposit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Transaction type">
+              <Select
+                value={depositTxType}
+                onChange={(e) =>
+                  setDepositTxType(e.target.value as 'received' | 'refunded' | 'deducted')
+                }
+              >
+                <option value="received">Received from tenant</option>
+                <option value="refunded">Refunded to tenant</option>
+                <option value="deducted">Deducted for damages/dues</option>
+              </Select>
+            </Field>
+            <Field label="Amount (₹)" required>
+              <Input
+                type="number"
+                step="0.01"
+                min="0.01"
+                value={depositAmountRupees}
+                onChange={(e) => setDepositAmountRupees(e.target.value)}
+                required
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Payment mode">
+              <Select
+                value={depositMethod}
+                onChange={(e) =>
+                  setDepositMethod(e.target.value as 'UPI' | 'CASH' | 'BANK_TRANSFER')
+                }
+              >
+                <option value="UPI">UPI</option>
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+                <option value="CASH">Cash</option>
+              </Select>
+            </Field>
+            <Field label="Reference number">
+              <Input
+                value={depositRef}
+                onChange={(e) => setDepositRef(e.target.value)}
+                placeholder="UTR / Receipt ref"
+              />
+            </Field>
+          </div>
+        </form>
+      </Modal>
+    </main>
+  );
+}
+
+export default function LeasesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-4">
+          <Skeleton className="h-10 w-48" />
+          <Skeleton className="h-48 rounded-2xl" />
+        </div>
+      }
+    >
+      <LeasesPageContent />
+    </Suspense>
+  );
+}

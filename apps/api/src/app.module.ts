@@ -1,8 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { AuthModule } from './auth/auth.module.js';
+import { SupabaseAuthGuard } from './auth/supabase-auth.guard.js';
 import { DatabaseModule } from './database/database.module.js';
+import { UserModule } from './user/user.module.js';
 import { PropertiesModule } from './properties/properties.module.js';
 import { BuildingsModule } from './buildings/buildings.module.js';
 import { FloorsModule } from './floors/floors.module.js';
@@ -12,6 +16,10 @@ import { DashboardModule } from './dashboard/dashboard.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { PosModule } from './pos/pos.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
+import { TenantsModule } from './tenants/tenants.module.js';
+import { LeasesModule } from './leases/leases.module.js';
+import { RentModule } from './rent/rent.module.js';
+import { FinanceModule } from './finance/finance.module.js';
 
 @Module({
   imports: [
@@ -20,17 +28,29 @@ import { ExpensesModule } from './expenses/expenses.module.js';
       envFilePath: '.env',
     }),
     DatabaseModule,
+    AuthModule,
+    UserModule,
     PropertiesModule,
     BuildingsModule,
     FloorsModule,
     SpacesModule,
     BusinessesModule,
     DashboardModule,
+    TenantsModule,
+    LeasesModule,
+    RentModule,
+    FinanceModule,
     InventoryModule,
     PosModule,
     ExpensesModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: SupabaseAuthGuard,
+    },
+  ],
 })
 export class AppModule {}

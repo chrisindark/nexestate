@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
+import crypto from 'node:crypto';
 import pg from 'pg';
 import {
   Organization,
@@ -6,13 +7,18 @@ import {
   Space,
   Business,
   Product,
+  BarcodeReference,
   InventoryTransaction,
   SalesOrder,
   SalesOrderItem,
   ShopExpense,
 } from '../common/types.js';
 
-const { Pool } = pg;
+const { Pool, types } = pg;
+
+// Keep PostgreSQL DATE columns (OID 1082) as exact 'YYYY-MM-DD' strings
+// so date-only concepts never shift across local/UTC server timezones.
+types.setTypeParser(types.builtins.DATE, (val: string) => val);
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -25,6 +31,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private spaces: Map<string, Space> = new Map();
   private businesses: Map<string, Business> = new Map();
   private products: Map<string, Product> = new Map();
+  private barcodeReferences: Map<string, BarcodeReference> = new Map();
   private inventoryTransactions: InventoryTransaction[] = [];
   private salesOrders: Map<string, SalesOrder> = new Map();
   private shopExpenses: ShopExpense[] = [];
@@ -33,17 +40,50 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     this.seedInitialInMemoryData();
   }
 
+  private shouldUseSsl(connectionString: string): boolean {
+    const explicit = process.env.DATABASE_SSL?.trim().toLowerCase();
+    if (explicit === 'true' || explicit === '1') return true;
+    if (explicit === 'false' || explicit === '0') return false;
+
+    try {
+      const parsed = new URL(connectionString);
+      const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+      if (sslMode === 'disable') return false;
+      if (sslMode === 'require' || sslMode === 'verify-full' || sslMode === 'verify-ca') {
+        return true;
+      }
+
+      const host = parsed.hostname.toLowerCase();
+      const isLocalOrDockerHost =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === 'postgres' ||
+        host.endsWith('.orb.local') ||
+        host.endsWith('.internal');
+
+      return !isLocalOrDockerHost;
+    } catch {
+      return false;
+    }
+  }
+
   async onModuleInit() {
     const connectionString =
       process.env.DATABASE_URL ||
       process.env.DIRECT_URL ||
       'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate';
 
+    const ssl = this.shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : false;
+    const defaultMax = process.env.VERCEL ? 5 : 20;
+    const parsedMax = Number.parseInt(process.env.DATABASE_POOL_MAX ?? '', 10);
+    const max = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : defaultMax;
+
     this.pool = new Pool({
       connectionString,
-      max: 20,
+      ssl,
+      max,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 8000,
     });
 
     try {
@@ -73,6 +113,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       await client.query("SELECT set_config('app.current_organization_id', $1, false);", [orgId]);
       return await client.query<T>(sql, params);
     } finally {
+      await client.query('RESET app.current_organization_id;').catch(() => {});
       client.release();
     }
   }
@@ -110,8 +151,44 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         [orgId, name],
       );
     } finally {
+      await client.query('RESET app.current_organization_id;').catch(() => {});
       client.release();
     }
+  }
+
+  async ensureOrganizationAndOwnerMember(params: {
+    organizationId: string;
+    organizationName: string;
+    userId: string;
+    email?: string | null;
+    fullName?: string | null;
+  }): Promise<void> {
+    await this.tenantTransaction(params.organizationId, async (client) => {
+      await client.query(
+        `INSERT INTO organizations (id, name, default_currency, timezone)
+         VALUES ($1, $2, 'INR', 'Asia/Kolkata')
+         ON CONFLICT (id) DO NOTHING;`,
+        [params.organizationId, params.organizationName],
+      );
+
+      await client.query(
+        `INSERT INTO organization_members (
+           id, organization_id, user_id, email, full_name, role, status
+         )
+         VALUES ($1, $2, $3, $4, $5, 'owner', 'active')
+         ON CONFLICT (organization_id, user_id) DO UPDATE SET
+           email = COALESCE(EXCLUDED.email, organization_members.email),
+           full_name = COALESCE(EXCLUDED.full_name, organization_members.full_name),
+           updated_at = CURRENT_TIMESTAMP;`,
+        [
+          crypto.randomUUID(),
+          params.organizationId,
+          params.userId,
+          params.email ?? null,
+          params.fullName ?? null,
+        ],
+      );
+    });
   }
 
   // --- In-memory fallback methods for existing shop & pos unit tests ---
@@ -205,7 +282,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       barcode: '8901491101837',
       category: 'Chips & Snacks',
       costPricePaise: 1600,
+      mrpPaise: 2000,
       sellingPricePaise: 2000,
+      gstRateBps: 1200,
+      taxInclusive: true,
+      hsnSacCode: '21069099',
+      brand: "Lay's",
+      packSize: '50g',
       currentStock: 65,
       lowStockThreshold: 15,
       unit: 'packet',
@@ -305,12 +388,33 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const now = new Date().toISOString();
     const product: Product = {
       ...data,
+      gstRateBps: data.gstRateBps ?? 0,
+      taxInclusive: data.taxInclusive ?? true,
       id,
       createdAt: now,
       updatedAt: now,
     };
     this.products.set(id, product);
     return product;
+  }
+
+  getBarcodeReference(barcode: string): BarcodeReference | undefined {
+    return this.barcodeReferences.get(barcode);
+  }
+
+  getBarcodeReferenceCount(): number {
+    return this.barcodeReferences.size;
+  }
+
+  upsertBarcodeReferences(items: BarcodeReference[]): number {
+    const now = new Date().toISOString();
+    for (const item of items) {
+      this.barcodeReferences.set(item.barcode, {
+        ...item,
+        updatedAt: now,
+      });
+    }
+    return items.length;
   }
 
   updateProduct(id: string, data: Partial<Product>): Product | undefined {
@@ -366,8 +470,17 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     organizationId?: string;
     paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
     cashTenderedPaise?: number;
+    discountPaise?: number;
+    taxPaise?: number;
     customerNotes?: string;
-    items: Array<{ productId: string; quantity: number }>;
+    items: Array<{
+      productId?: string;
+      itemType?: 'inventory' | 'custom_otc';
+      customName?: string;
+      unitPricePaise?: number;
+      barcode?: string;
+      quantity: number;
+    }>;
   }): SalesOrder {
     const business = this.businesses.get(orderData.businessId);
     if (!business) {
@@ -382,18 +495,64 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const orderNumber = `INV-${dateStr}-${count.toString().padStart(4, '0')}`;
 
     let subtotalPaise = 0;
+    let exclusiveItemTaxPaise = 0;
     const orderItems: SalesOrderItem[] = [];
 
     for (const item of orderData.items) {
-      const product = this.products.get(item.productId);
-      if (!product || product.businessId !== orderData.businessId) {
-        throw new Error(`Product ${item.productId} invalid for business ${orderData.businessId}`);
-      }
       if (item.quantity <= 0) {
         throw new Error(`Invalid item quantity ${item.quantity}`);
       }
 
+      const isCustomOtc =
+        item.itemType === 'custom_otc' || (!item.productId && Boolean(item.customName));
+
+      if (isCustomOtc) {
+        const customName = item.customName?.trim();
+        if (!customName || item.unitPricePaise === undefined || item.unitPricePaise < 0) {
+          throw new Error('Custom OTC item requires customName and non-negative unitPricePaise');
+        }
+        const itemTotal = item.unitPricePaise * item.quantity;
+        subtotalPaise += itemTotal;
+        orderItems.push({
+          id: `item-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          salesOrderId: orderId,
+          productId: null,
+          itemType: 'custom_otc',
+          barcode: item.barcode ?? null,
+          productName: customName,
+          mrpPaise: null,
+          hsnSacCode: null,
+          gstRateBps: 0,
+          taxInclusive: true,
+          taxPaise: 0,
+          unitPricePaise: item.unitPricePaise,
+          quantity: item.quantity,
+          totalPaise: itemTotal,
+        });
+        continue;
+      }
+
+      if (!item.productId) {
+        throw new Error('Order item requires productId or customName');
+      }
+
+      const product = this.products.get(item.productId);
+      if (!product || product.businessId !== orderData.businessId) {
+        throw new Error(`Product ${item.productId} invalid for business ${orderData.businessId}`);
+      }
+
       const itemTotal = product.sellingPricePaise * item.quantity;
+      const gstRateBps = product.gstRateBps ?? 0;
+      const taxInclusive = product.taxInclusive ?? true;
+      const itemTaxPaise =
+        gstRateBps > 0
+          ? taxInclusive
+            ? Math.round((itemTotal * gstRateBps) / (10000 + gstRateBps))
+            : Math.round((itemTotal * gstRateBps) / 10000)
+          : 0;
+      if (!taxInclusive) {
+        exclusiveItemTaxPaise += itemTaxPaise;
+      }
       subtotalPaise += itemTotal;
 
       const newStock = Math.max(0, product.currentStock - item.quantity);
@@ -416,14 +575,23 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         id: `item-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         salesOrderId: orderId,
         productId: product.id,
+        itemType: 'inventory',
+        barcode: product.barcode ?? null,
         productName: product.name,
+        mrpPaise: product.mrpPaise ?? null,
+        hsnSacCode: product.hsnSacCode ?? null,
+        gstRateBps,
+        taxInclusive,
+        taxPaise: itemTaxPaise,
         unitPricePaise: product.sellingPricePaise,
         quantity: item.quantity,
         totalPaise: itemTotal,
       });
     }
 
-    const totalPaise = subtotalPaise;
+    const discountPaise = Math.min(subtotalPaise, orderData.discountPaise ?? 0);
+    const taxPaise = (orderData.taxPaise ?? 0) + exclusiveItemTaxPaise;
+    const totalPaise = Math.max(0, subtotalPaise - discountPaise) + taxPaise;
     let changeReturnedPaise = 0;
     if (orderData.paymentMethod === 'CASH' && orderData.cashTenderedPaise) {
       changeReturnedPaise = Math.max(0, orderData.cashTenderedPaise - totalPaise);
@@ -435,8 +603,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       organizationId: business.organizationId,
       orderNumber,
       subtotalPaise,
-      taxPaise: 0,
-      discountPaise: 0,
+      taxPaise,
+      discountPaise,
       totalPaise,
       paymentMethod: orderData.paymentMethod,
       cashTenderedPaise: orderData.cashTenderedPaise,
@@ -480,7 +648,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return expense;
   }
 
-  getDayEndReconciliation(businessId: string, targetDate?: string) {
+  getDayEndReconciliation(businessId: string, targetDate?: string, openingCashPaise = 0) {
     const business = this.businesses.get(businessId);
     const date = targetDate ?? new Date().toISOString().split('T')[0];
 
@@ -514,8 +682,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const openingCashPaise = 100000;
-    const expectedCashInDrawerPaise = openingCashPaise + totalCashSalesPaise - totalCashExpensesPaise;
+    const netCashTodayPaise = totalCashSalesPaise - totalCashExpensesPaise;
+    const expectedCashInDrawerPaise = openingCashPaise + netCashTodayPaise;
 
     return {
       businessId,
@@ -528,13 +696,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       totalCashExpensesPaise,
       totalUpiExpensesPaise,
       totalExpenseCount: dayExpenses.length,
+      netCashTodayPaise,
       expectedCashInDrawerPaise,
       summaryFormatted: {
-        openingCash: '₹1,000.00',
+        openingCash: `₹${(openingCashPaise / 100).toFixed(2)}`,
         cashSales: `₹${(totalCashSalesPaise / 100).toFixed(2)}`,
         upiSales: `₹${(totalUpiSalesPaise / 100).toFixed(2)}`,
         cashExpenses: `₹${(totalCashExpensesPaise / 100).toFixed(2)}`,
         upiExpenses: `₹${(totalUpiExpensesPaise / 100).toFixed(2)}`,
+        netCashToday: `₹${(netCashTodayPaise / 100).toFixed(2)}`,
         expectedCashInDrawer: `₹${(expectedCashInDrawerPaise / 100).toFixed(2)}`,
       },
     };

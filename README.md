@@ -111,8 +111,8 @@ For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-trans
 
 ## Production Deployment
 
-- **NestJS API (`apps/api/Dockerfile`)** → Deploy to **Render** or **Railway** with build context `.` and Dockerfile path `apps/api/Dockerfile`. Run `node scripts/migrate.mjs` as a pre-deploy / release command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
-- **Next.js Web (`apps/web/Dockerfile`)** → Deploy to **Render** or **Railway** with build context `.`, Dockerfile path `apps/web/Dockerfile`, and `NEXT_PUBLIC_*` build arguments. For **Vercel** or **Netlify**, deploy directly from Git using `pnpm --filter web run build`.
+- **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
+- **Containers (Render / Railway)** → Deploy `apps/api/Dockerfile` and `apps/web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
 - **PostgreSQL** → Managed on **Supabase**.
 
 ---
@@ -140,10 +140,10 @@ pnpm test:e2e
 ## Roadmap Summary
 
 1. **Phase 0 (Completed):** Repository and technical baseline, NestJS v12 + Next.js boilerplate, pinned dependencies, ADR.
-2. **Phase 1 (Next):** Property foundation (organization boundary, property → building → floor → space hierarchy, business assignments, database migrations, real-data dashboard).
-3. **Phase 2:** Tenants and rent (leases, schedules, receipts, arrears).
-4. **Phase 3:** Finance (income/expenses, categories, reconciliation).
-5. **Phase 4:** Lodge / guesthouse operations.
+2. **Phase 1 (Completed):** Property foundation (organization boundary & Supabase auth, property → building → floor → space hierarchy, business assignments, database migrations, real-data dashboard).
+3. **Phase 2 (Completed):** Tenants and rent (tenant directory, multi-space leases, term history, deposits, prorated/scheduled rent charges, immutable payment receipts, partial/overpayment allocations, auditable reversals & adjustments, arrears).
+4. **Phase 3 (Completed):** Finance (accounts, income/expense categories, immutable ledger, corrections/reversals/refunds, property & business cash-flow summaries, anti-double-counting rent/POS reconciliation, CSV export).
+5. **Phase 4 (Next):** Lodge / guesthouse operations.
 6. **Phase 5:** Dormitory operations.
 7. **Phase 6:** Cafe operations.
 8. **Phase 7:** Automations.

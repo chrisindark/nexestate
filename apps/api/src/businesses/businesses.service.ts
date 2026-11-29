@@ -30,7 +30,9 @@ export class BusinessesService {
               'identifier', s.identifier,
               'displayName', s.display_name,
               'spaceType', s.space_type,
-              'startDate', bsa.start_date
+              'startDate', bsa.start_date,
+              'endDate', bsa.end_date,
+              'status', bsa.status
             )
           ) FILTER (WHERE s.id IS NOT NULL),
           '[]'::json
@@ -78,7 +80,9 @@ export class BusinessesService {
               'identifier', s.identifier,
               'displayName', s.display_name,
               'spaceType', s.space_type,
-              'startDate', bsa.start_date
+              'startDate', bsa.start_date,
+              'endDate', bsa.end_date,
+              'status', bsa.status
             )
           ) FILTER (WHERE s.id IS NOT NULL),
           '[]'::json
@@ -220,7 +224,7 @@ export class BusinessesService {
       throw new NotFoundException(`Space with ID '${dto.spaceId}' not found`);
     }
 
-    // Check no active assignment exists for this space
+    // Check no active assignment or active lease exists for this space
     const overlapCheck = await this.db.tenantQuery(
       orgId,
       `SELECT id FROM business_space_assignments
@@ -229,6 +233,19 @@ export class BusinessesService {
     );
     if (overlapCheck.rows.length > 0) {
       throw new ConflictException(`Space is already actively assigned to another business`);
+    }
+
+    const activeLeaseOverlap = await this.db.tenantQuery(
+      orgId,
+      `SELECT ls.id
+       FROM lease_spaces ls
+       JOIN leases l ON l.id = ls.lease_id
+       WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
+       LIMIT 1;`,
+      [orgId, dto.spaceId],
+    );
+    if (activeLeaseOverlap.rows.length > 0) {
+      throw new ConflictException(`Space is currently occupied by an active lease`);
     }
 
     const assignmentId = `bsa-${Date.now()}-${Math.floor(Math.random() * 1000)}`;

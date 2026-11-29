@@ -9,21 +9,116 @@ import {
   BusinessType,
   DashboardSummary,
   Product,
+  BarcodeReference,
+  BarcodeScanResult,
+  BulkImportProductsResult,
+  CopyProductsResult,
+  ImportBarcodeReferenceResult,
   SalesOrder,
+  OtcItem,
   PrintableReceipt,
   ShopExpense,
   DayEndReconciliation,
   PaymentMethod,
   ExpenseCategory,
+  Tenant,
+  TenantType,
+  TenantStatus,
+  Lease,
+  LeaseType,
+  LeaseBillingFrequency,
+  LeaseStatus,
+  RentCharge,
+  RentChargeType,
+  RentChargeStatus,
+  RentPayment,
+  RentPaymentMethod,
+  RentSummary,
+  FinanceAccount,
+  FinanceAccountType,
+  FinanceCategory,
+  FinanceCategoryKind,
+  FinanceReconciliationReport,
+  FinanceSummary,
+  FinanceTransaction,
+  FinanceTransactionType,
 } from '../types';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+import { getSupabaseClient } from './supabase';
+
+function normalizeApiBase(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl || 'http://localhost:4000').trim().replace(/\/+$/, '');
+  return trimmed;
+}
+
+export const API_BASE = normalizeApiBase(process.env.NEXT_PUBLIC_API_URL);
+
+let tokenGetter: () => string | null = () => null;
+
+export function setAuthTokenProvider(getter: () => string | null) {
+  tokenGetter = getter;
+}
+
+async function resolveAccessToken(): Promise<string | null> {
+  const current = tokenGetter();
+  if (current) return current;
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiFetch(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Authorization')) {
+    const token = await resolveAccessToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
+  return fetch(input, { ...init, headers });
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function dispatchUnauthorized(status = 401): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('auth:unauthorized', { detail: { status } }),
+    );
+  }
+}
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const errorBody = await res.json().catch(() => ({}));
-    const message = errorBody.message || `Request failed with status ${res.status}`;
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+    const rawMessage = errorBody.message || `Request failed with status ${res.status}`;
+    const message = Array.isArray(rawMessage) ? rawMessage.join(', ') : rawMessage;
+
+    if (res.status === 401) {
+      dispatchUnauthorized(res.status);
+    }
+
+    throw new ApiError(message, res.status);
   }
   if (res.status === 204) {
     return {} as T;
@@ -33,18 +128,18 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 // --- Dashboard API ---
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {
-  const res = await fetch(`${API_BASE}/dashboard/summary`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/dashboard/summary`, { cache: 'no-store' });
   return handleResponse<DashboardSummary>(res);
 }
 
 // --- Properties API ---
 export async function fetchProperties(): Promise<Property[]> {
-  const res = await fetch(`${API_BASE}/properties`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/properties`, { cache: 'no-store' });
   return handleResponse<Property[]>(res);
 }
 
 export async function fetchProperty(id: string): Promise<Property> {
-  const res = await fetch(`${API_BASE}/properties/${id}`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/${id}`, { cache: 'no-store' });
   return handleResponse<Property>(res);
 }
 
@@ -56,7 +151,7 @@ export async function createProperty(data: {
   pincode: string;
   status?: 'active' | 'inactive';
 }): Promise<Property> {
-  const res = await fetch(`${API_BASE}/properties`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/properties`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -75,7 +170,7 @@ export async function updateProperty(
     status: 'active' | 'inactive';
   }>,
 ): Promise<Property> {
-  const res = await fetch(`${API_BASE}/properties/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -84,13 +179,13 @@ export async function updateProperty(
 }
 
 export async function deleteProperty(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/properties/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/${id}`, { method: 'DELETE' });
   return handleResponse<void>(res);
 }
 
 // --- Buildings API ---
 export async function fetchBuildings(propertyId: string): Promise<Building[]> {
-  const res = await fetch(`${API_BASE}/properties/${propertyId}/buildings`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/${propertyId}/buildings`, { cache: 'no-store' });
   return handleResponse<Building[]>(res);
 }
 
@@ -98,7 +193,7 @@ export async function createBuilding(
   propertyId: string,
   data: { name: string; status?: 'active' | 'maintenance' | 'inactive' },
 ): Promise<Building> {
-  const res = await fetch(`${API_BASE}/properties/${propertyId}/buildings`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/${propertyId}/buildings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -110,7 +205,7 @@ export async function updateBuilding(
   id: string,
   data: Partial<{ name: string; status: 'active' | 'maintenance' | 'inactive' }>,
 ): Promise<Building> {
-  const res = await fetch(`${API_BASE}/buildings/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/buildings/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -119,13 +214,13 @@ export async function updateBuilding(
 }
 
 export async function deleteBuilding(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/buildings/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${API_BASE}/api/v1/buildings/${id}`, { method: 'DELETE' });
   return handleResponse<void>(res);
 }
 
 // --- Floors API ---
 export async function fetchFloors(buildingId: string): Promise<Floor[]> {
-  const res = await fetch(`${API_BASE}/buildings/${buildingId}/floors`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/buildings/${buildingId}/floors`, { cache: 'no-store' });
   return handleResponse<Floor[]>(res);
 }
 
@@ -133,7 +228,7 @@ export async function createFloor(
   buildingId: string,
   data: { floorNumber: number; name: string; sortOrder?: number },
 ): Promise<Floor> {
-  const res = await fetch(`${API_BASE}/buildings/${buildingId}/floors`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/buildings/${buildingId}/floors`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -145,7 +240,7 @@ export async function updateFloor(
   id: string,
   data: Partial<{ floorNumber: number; name: string; sortOrder: number }>,
 ): Promise<Floor> {
-  const res = await fetch(`${API_BASE}/floors/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/floors/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -154,7 +249,7 @@ export async function updateFloor(
 }
 
 export async function deleteFloor(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/floors/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${API_BASE}/api/v1/floors/${id}`, { method: 'DELETE' });
   return handleResponse<void>(res);
 }
 
@@ -173,13 +268,13 @@ export async function fetchSpaces(query?: {
   if (query?.spaceType) params.append('spaceType', query.spaceType);
   if (query?.status) params.append('status', query.status);
 
-  const url = `${API_BASE}/spaces?${params.toString()}`;
-  const res = await fetch(url, { cache: 'no-store' });
+  const url = `${API_BASE}/api/v1/spaces?${params.toString()}`;
+  const res = await apiFetch(url, { cache: 'no-store' });
   return handleResponse<Space[]>(res);
 }
 
 export async function fetchSpacesByFloor(floorId: string): Promise<Space[]> {
-  const res = await fetch(`${API_BASE}/floors/${floorId}/spaces`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/floors/${floorId}/spaces`, { cache: 'no-store' });
   return handleResponse<Space[]>(res);
 }
 
@@ -194,7 +289,7 @@ export async function createSpace(
     notes?: string;
   },
 ): Promise<Space> {
-  const res = await fetch(`${API_BASE}/floors/${floorId}/spaces`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/floors/${floorId}/spaces`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -213,7 +308,7 @@ export async function updateSpace(
     notes: string;
   }>,
 ): Promise<Space> {
-  const res = await fetch(`${API_BASE}/spaces/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/spaces/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -222,18 +317,18 @@ export async function updateSpace(
 }
 
 export async function deleteSpace(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/spaces/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${API_BASE}/api/v1/spaces/${id}`, { method: 'DELETE' });
   return handleResponse<void>(res);
 }
 
 // --- Businesses & Space Assignments API ---
 export async function fetchBusinesses(): Promise<Business[]> {
-  const res = await fetch(`${API_BASE}/businesses`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses`, { cache: 'no-store' });
   return handleResponse<Business[]>(res);
 }
 
 export async function fetchBusiness(id: string): Promise<Business> {
-  const res = await fetch(`${API_BASE}/businesses/${id}`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/${id}`, { cache: 'no-store' });
   return handleResponse<Business>(res);
 }
 
@@ -244,7 +339,7 @@ export async function createBusiness(data: {
   contactPhone?: string;
   status?: 'active' | 'inactive';
 }): Promise<Business> {
-  const res = await fetch(`${API_BASE}/businesses`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -262,7 +357,7 @@ export async function updateBusiness(
     status: 'active' | 'inactive';
   }>,
 ): Promise<Business> {
-  const res = await fetch(`${API_BASE}/businesses/${id}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -271,7 +366,7 @@ export async function updateBusiness(
 }
 
 export async function deleteBusiness(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/businesses/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/${id}`, { method: 'DELETE' });
   return handleResponse<void>(res);
 }
 
@@ -284,7 +379,7 @@ export async function assignSpaceToBusiness(
     assignmentType?: 'lease' | 'internal_operation';
   },
 ): Promise<Business> {
-  const res = await fetch(`${API_BASE}/businesses/${businessId}/assignments`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/${businessId}/assignments`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -296,7 +391,7 @@ export async function terminateSpaceAssignment(
   businessId: string,
   assignmentId: string,
 ): Promise<Business> {
-  const res = await fetch(`${API_BASE}/businesses/${businessId}/assignments/${assignmentId}/terminate`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/${businessId}/assignments/${assignmentId}/terminate`, {
     method: 'POST',
   });
   return handleResponse<Business>(res);
@@ -312,20 +407,68 @@ export async function fetchProducts(
   if (query?.category) params.append('category', query.category);
   if (query?.barcode) params.append('barcode', query.barcode);
 
-  const url = `${API_BASE}/inventory/${businessId}/products?${params.toString()}`;
-  const res = await fetch(url, { cache: 'no-store' });
+  const url = `${API_BASE}/api/v1/inventory/${businessId}/products?${params.toString()}`;
+  const res = await apiFetch(url, { cache: 'no-store' });
   return handleResponse<Product[]>(res);
 }
 
 export async function fetchProductByBarcode(businessId: string, barcode: string): Promise<Product> {
-  const res = await fetch(`${API_BASE}/inventory/${businessId}/barcode/${encodeURIComponent(barcode)}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/barcode/${encodeURIComponent(barcode)}`, {
     cache: 'no-store',
   });
   return handleResponse<Product>(res);
 }
 
+export async function scanBarcode(
+  businessId: string,
+  barcode: string,
+): Promise<BarcodeScanResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${businessId}/scan/${encodeURIComponent(barcode)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<BarcodeScanResult>(res);
+}
+
+export async function fetchBarcodeReference(barcode: string): Promise<BarcodeReference> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/barcode-reference/${encodeURIComponent(barcode)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<BarcodeReference>(res);
+}
+
+export async function fetchBarcodeReferenceStats(): Promise<{ count: number }> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/barcode-reference/stats`, {
+    cache: 'no-store',
+  });
+  return handleResponse<{ count: number }>(res);
+}
+
+export async function importBarcodeReference(data: {
+  csvText?: string;
+  source?: string;
+}): Promise<ImportBarcodeReferenceResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/barcode-reference/bulk-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<ImportBarcodeReferenceResult>(res);
+}
+
+export async function syncInventoryToBarcodeReference(
+  businessId: string,
+): Promise<{ syncedCount: number; totalReferenceCount: number }> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${businessId}/barcode-reference/sync`,
+    { method: 'POST' },
+  );
+  return handleResponse<{ syncedCount: number; totalReferenceCount: number }>(res);
+}
+
 export async function fetchLowStockProducts(businessId: string): Promise<Product[]> {
-  const res = await fetch(`${API_BASE}/inventory/${businessId}/low-stock`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/low-stock`, { cache: 'no-store' });
   return handleResponse<Product[]>(res);
 }
 
@@ -337,18 +480,85 @@ export async function createProduct(
     barcode?: string;
     category: string;
     costPricePaise: number;
+    mrpPaise?: number;
     sellingPricePaise: number;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
+    hsnSacCode?: string;
+    brand?: string;
+    packSize?: string;
     currentStock: number;
     lowStockThreshold?: number;
     unit: string;
   },
 ): Promise<Product> {
-  const res = await fetch(`${API_BASE}/inventory/${businessId}/products`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/products`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
   return handleResponse<Product>(res);
+}
+
+export async function updateProduct(
+  productId: string,
+  data: Partial<{
+    name: string;
+    sku: string;
+    barcode: string;
+    category: string;
+    costPricePaise: number;
+    mrpPaise: number;
+    sellingPricePaise: number;
+    gstRateBps: number;
+    taxInclusive: boolean;
+    hsnSacCode: string;
+    brand: string;
+    packSize: string;
+    lowStockThreshold: number;
+    unit: string;
+    isActive: boolean;
+  }>,
+): Promise<Product> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/product/${productId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Product>(res);
+}
+
+export async function bulkImportProducts(
+  businessId: string,
+  data: {
+    csvText: string;
+    mode?: 'upsert' | 'skip_existing';
+    stockMode?: 'set' | 'add';
+  },
+): Promise<BulkImportProductsResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/products/bulk-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<BulkImportProductsResult>(res);
+}
+
+export async function copyProductsToBusiness(
+  businessId: string,
+  data: {
+    targetBusinessId: string;
+    productIds: string[];
+    onConflict?: 'skip' | 'update';
+    copyStock?: boolean;
+  },
+): Promise<CopyProductsResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/products/copy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<CopyProductsResult>(res);
 }
 
 export async function adjustStock(
@@ -360,7 +570,7 @@ export async function adjustStock(
     notes?: string;
   },
 ): Promise<{ product: Product }> {
-  const res = await fetch(`${API_BASE}/inventory/${businessId}/adjust-stock`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/adjust-stock`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -373,11 +583,22 @@ export async function checkoutOrder(
   data: {
     paymentMethod: PaymentMethod;
     cashTenderedPaise?: number;
+    discountPaise?: number;
+    taxPaise?: number;
     customerNotes?: string;
-    items: Array<{ productId: string; quantity: number }>;
+    postToLedger?: boolean;
+    financeAccountId?: string;
+    items: Array<{
+      productId?: string;
+      itemType?: 'inventory' | 'custom_otc';
+      customName?: string;
+      unitPricePaise?: number;
+      barcode?: string;
+      quantity: number;
+    }>;
   },
 ): Promise<SalesOrder> {
-  const res = await fetch(`${API_BASE}/pos/${businessId}/checkout`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/checkout`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -385,16 +606,89 @@ export async function checkoutOrder(
   return handleResponse<SalesOrder>(res);
 }
 
+export async function fetchPosOrders(
+  businessId: string,
+  limit = 50,
+): Promise<SalesOrder[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/orders?limit=${limit}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<SalesOrder[]>(res);
+}
+
+export async function voidPosOrder(orderId: string, reason: string): Promise<SalesOrder> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/void`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<SalesOrder>(res);
+}
+
 export async function fetchReceipt(orderId: string): Promise<PrintableReceipt> {
-  const res = await fetch(`${API_BASE}/pos/order/${orderId}/receipt`, { cache: 'no-store' });
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/receipt`, { cache: 'no-store' });
   return handleResponse<PrintableReceipt>(res);
+}
+
+export async function fetchOtcItems(businessId: string): Promise<OtcItem[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OtcItem[]>(res);
+}
+
+export async function createOtcItem(
+  businessId: string,
+  data: {
+    name: string;
+    category?: string;
+    defaultPricePaise: number;
+    sortOrder?: number;
+  },
+): Promise<OtcItem> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OtcItem>(res);
+}
+
+export async function updateOtcItem(
+  businessId: string,
+  itemId: string,
+  data: Partial<{
+    name: string;
+    category: string;
+    defaultPricePaise: number;
+    sortOrder: number;
+    isActive: boolean;
+  }>,
+): Promise<OtcItem> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items/${itemId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OtcItem>(res);
+}
+
+export async function deleteOtcItem(
+  businessId: string,
+  itemId: string,
+): Promise<{ deleted: true; id: string }> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items/${itemId}`, {
+    method: 'DELETE',
+  });
+  return handleResponse<{ deleted: true; id: string }>(res);
 }
 
 export async function fetchExpenses(businessId: string, date?: string): Promise<ShopExpense[]> {
   const url = date
-    ? `${API_BASE}/expenses/${businessId}?date=${encodeURIComponent(date)}`
-    : `${API_BASE}/expenses/${businessId}`;
-  const res = await fetch(url, { cache: 'no-store' });
+    ? `${API_BASE}/api/v1/expenses/${businessId}?date=${encodeURIComponent(date)}`
+    : `${API_BASE}/api/v1/expenses/${businessId}`;
+  const res = await apiFetch(url, { cache: 'no-store' });
   return handleResponse<ShopExpense[]>(res);
 }
 
@@ -409,7 +703,7 @@ export async function createExpense(
     notes?: string;
   },
 ): Promise<ShopExpense> {
-  const res = await fetch(`${API_BASE}/expenses/${businessId}`, {
+  const res = await apiFetch(`${API_BASE}/api/v1/expenses/${businessId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -420,11 +714,17 @@ export async function createExpense(
 export async function fetchDayEndReconciliation(
   businessId: string,
   date?: string,
+  openingCashRupees?: number,
 ): Promise<DayEndReconciliation> {
-  const url = date
-    ? `${API_BASE}/expenses/${businessId}/reconciliation?date=${encodeURIComponent(date)}`
-    : `${API_BASE}/expenses/${businessId}/reconciliation`;
-  const res = await fetch(url, { cache: 'no-store' });
+  const params = new URLSearchParams();
+  if (date) params.append('date', date);
+  if (openingCashRupees !== undefined && !isNaN(openingCashRupees)) {
+    params.append('openingCash', openingCashRupees.toString());
+  }
+
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const url = `${API_BASE}/api/v1/expenses/${businessId}/reconciliation${query}`;
+  const res = await apiFetch(url, { cache: 'no-store' });
   return handleResponse<DayEndReconciliation>(res);
 }
 
@@ -446,4 +746,608 @@ export function formatPaise(paise: number): string {
 
   const formatted = `₹${result}.${remainder.toString().padStart(2, '0')}`;
   return isNegative ? `-${formatted}` : formatted;
+}
+
+/**
+ * Parses a decimal Rupee string (e.g. "25000.50") into exact integer paise without floating-point drift.
+ */
+export function rupeesToPaiseExact(raw: string): number {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return 0;
+  const match = /^(-?)(\d+)(?:\.(\d{1,2})\d*)?$/.exec(cleaned);
+  if (!match) return Number.NaN;
+  const sign = match[1] === '-' ? -1 : 1;
+  const whole = Number.parseInt(match[2], 10);
+  const frac = (match[3] ?? '').padEnd(2, '0');
+  const paise = whole * 100 + Number.parseInt(frac || '0', 10);
+  return sign * paise;
+}
+
+// --- Phase 2: Tenants API ---
+export async function fetchTenants(query?: {
+  status?: TenantStatus;
+  search?: string;
+}): Promise<Tenant[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.search) params.set('search', query.search);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants${qs}`, { cache: 'no-store' });
+  return handleResponse<Tenant[]>(res);
+}
+
+export async function fetchTenant(id: string): Promise<Tenant> {
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants/${id}`, { cache: 'no-store' });
+  return handleResponse<Tenant>(res);
+}
+
+export async function createTenant(data: {
+  tenantType: TenantType;
+  name: string;
+  contactPerson?: string;
+  phone?: string;
+  alternatePhone?: string;
+  email?: string;
+  idProofType?: string;
+  idProofNumber?: string;
+  permanentAddress?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  notes?: string;
+}): Promise<Tenant> {
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Tenant>(res);
+}
+
+export async function updateTenant(
+  id: string,
+  data: Partial<{
+    tenantType: TenantType;
+    name: string;
+    contactPerson: string | null;
+    phone: string | null;
+    alternatePhone: string | null;
+    email: string | null;
+    idProofType: string | null;
+    idProofNumber: string | null;
+    permanentAddress: string | null;
+    emergencyContactName: string | null;
+    emergencyContactPhone: string | null;
+    notes: string | null;
+    status: TenantStatus;
+  }>,
+): Promise<Tenant> {
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Tenant>(res);
+}
+
+export async function deleteTenant(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants/${id}`, { method: 'DELETE' });
+  return handleResponse<void>(res);
+}
+
+// --- Phase 2: Leases API ---
+export async function fetchLeases(query?: {
+  status?: LeaseStatus;
+  tenantId?: string;
+  spaceId?: string;
+  expiringWithinDays?: number;
+}): Promise<Lease[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.tenantId) params.set('tenantId', query.tenantId);
+  if (query?.spaceId) params.set('spaceId', query.spaceId);
+  if (query?.expiringWithinDays !== undefined) {
+    params.set('expiringWithinDays', String(query.expiringWithinDays));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/leases${qs}`, { cache: 'no-store' });
+  return handleResponse<Lease[]>(res);
+}
+
+export async function fetchLease(id: string): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}`, { cache: 'no-store' });
+  return handleResponse<Lease>(res);
+}
+
+export async function createLease(data: {
+  tenantId: string;
+  leaseType?: LeaseType;
+  status?: 'draft' | 'active';
+  spaceIds: string[];
+  startDate: string;
+  endDate?: string;
+  monthlyRentPaise: number;
+  securityDepositPaise?: number;
+  depositPaidPaise?: number;
+  billingFrequency?: LeaseBillingFrequency;
+  dueDay?: number;
+  gracePeriodDays?: number;
+  notes?: string;
+}): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function updateLease(
+  id: string,
+  data: Partial<{
+    leaseType: LeaseType;
+    endDate: string | null;
+    monthlyRentPaise: number;
+    securityDepositPaise: number;
+    billingFrequency: LeaseBillingFrequency;
+    dueDay: number;
+    gracePeriodDays: number;
+    effectiveFrom: string;
+    changeReason: string;
+    notes: string | null;
+  }>,
+): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function renewLease(
+  id: string,
+  data: {
+    startDate: string;
+    endDate?: string;
+    monthlyRentPaise: number;
+    securityDepositPaise?: number;
+    billingFrequency?: LeaseBillingFrequency;
+    dueDay?: number;
+    gracePeriodDays?: number;
+    notes?: string;
+  },
+): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/renew`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function activateLease(id: string): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/activate`, {
+    method: 'POST',
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function expireLease(id: string): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/expire`, {
+    method: 'POST',
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function terminateLease(
+  id: string,
+  data: { terminationDate?: string; terminationReason: string },
+): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/terminate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function recordLeaseDeposit(
+  leaseId: string,
+  data: {
+    transactionType: 'received' | 'refunded' | 'deducted';
+    amountPaise: number;
+    transactionDate?: string;
+    paymentMethod?: RentPaymentMethod;
+    referenceNumber?: string;
+    notes?: string;
+  },
+): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${leaseId}/deposits`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+// --- Phase 2: Rent, Receipts & Arrears API ---
+export async function fetchRentSummary(upcomingDays = 7): Promise<RentSummary> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/rent/summary?upcomingDays=${upcomingDays}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<RentSummary>(res);
+}
+
+export async function fetchRentCharges(query?: {
+  leaseId?: string;
+  tenantId?: string;
+  status?: RentChargeStatus;
+  overdueOnly?: boolean;
+}): Promise<RentCharge[]> {
+  const params = new URLSearchParams();
+  if (query?.leaseId) params.set('leaseId', query.leaseId);
+  if (query?.tenantId) params.set('tenantId', query.tenantId);
+  if (query?.status) params.set('status', query.status);
+  if (query?.overdueOnly) params.set('overdueOnly', 'true');
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges${qs}`, { cache: 'no-store' });
+  return handleResponse<RentCharge[]>(res);
+}
+
+export async function fetchRentCharge(id: string): Promise<RentCharge> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges/${id}`, { cache: 'no-store' });
+  return handleResponse<RentCharge>(res);
+}
+
+export async function generateRentCharges(data: {
+  leaseId?: string;
+  upToDate?: string;
+}): Promise<{ createdCount: number; charges: RentCharge[] }> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<{ createdCount: number; charges: RentCharge[] }>(res);
+}
+
+export async function createManualCharge(data: {
+  leaseId: string;
+  chargeType: RentChargeType;
+  periodStart: string;
+  periodEnd: string;
+  dueDate: string;
+  baseAmountPaise: number;
+  notes?: string;
+}): Promise<RentCharge> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<RentCharge>(res);
+}
+
+export async function addChargeAdjustment(
+  chargeId: string,
+  data: {
+    adjustmentType: 'waiver' | 'discount' | 'late_fee' | 'correction';
+    amountPaise: number;
+    reason: string;
+  },
+): Promise<RentCharge> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges/${chargeId}/adjustments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<RentCharge>(res);
+}
+
+export async function fetchRentPayments(query?: {
+  leaseId?: string;
+  tenantId?: string;
+  status?: 'posted' | 'reversed';
+}): Promise<RentPayment[]> {
+  const params = new URLSearchParams();
+  if (query?.leaseId) params.set('leaseId', query.leaseId);
+  if (query?.tenantId) params.set('tenantId', query.tenantId);
+  if (query?.status) params.set('status', query.status);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/payments${qs}`, { cache: 'no-store' });
+  return handleResponse<RentPayment[]>(res);
+}
+
+export async function recordRentPayment(data: {
+  tenantId: string;
+  leaseId?: string;
+  paymentDate?: string;
+  amountPaise: number;
+  paymentMethod: RentPaymentMethod;
+  referenceNumber?: string;
+  notes?: string;
+  autoAllocate?: boolean;
+  allocations?: Array<{ chargeId: string; amountPaise: number }>;
+}): Promise<RentPayment> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/payments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<RentPayment>(res);
+}
+
+export async function allocateRentPayment(
+  paymentId: string,
+  data: {
+    autoAllocate?: boolean;
+    allocations?: Array<{ chargeId: string; amountPaise: number }>;
+  },
+): Promise<RentPayment> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/payments/${paymentId}/allocate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<RentPayment>(res);
+}
+
+export async function reverseRentPayment(
+  paymentId: string,
+  reason: string,
+): Promise<RentPayment> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/payments/${paymentId}/reverse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<RentPayment>(res);
+}
+
+// --- Phase 3: Finance API ---
+export async function fetchFinanceAccounts(): Promise<FinanceAccount[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/accounts`, { cache: 'no-store' });
+  return handleResponse<FinanceAccount[]>(res);
+}
+
+export async function createFinanceAccount(data: {
+  name: string;
+  accountType: FinanceAccountType;
+  openingBalancePaise?: number;
+  notes?: string;
+}): Promise<FinanceAccount> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/accounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceAccount>(res);
+}
+
+export async function fetchFinanceCategories(
+  kind?: FinanceCategoryKind,
+): Promise<FinanceCategory[]> {
+  const qs = kind ? `?kind=${kind}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/categories${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<FinanceCategory[]>(res);
+}
+
+export async function createFinanceCategory(data: {
+  name: string;
+  kind: FinanceCategoryKind;
+}): Promise<FinanceCategory> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/categories`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceCategory>(res);
+}
+
+export async function fetchFinanceSummary(query?: {
+  fromDate?: string;
+  toDate?: string;
+}): Promise<FinanceSummary> {
+  const params = new URLSearchParams();
+  if (query?.fromDate) params.set('fromDate', query.fromDate);
+  if (query?.toDate) params.set('toDate', query.toDate);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/summary${qs}`, { cache: 'no-store' });
+  return handleResponse<FinanceSummary>(res);
+}
+
+export async function fetchFinanceReconciliation(query?: {
+  fromDate?: string;
+  toDate?: string;
+}): Promise<FinanceReconciliationReport> {
+  const params = new URLSearchParams();
+  if (query?.fromDate) params.set('fromDate', query.fromDate);
+  if (query?.toDate) params.set('toDate', query.toDate);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/reconciliation${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<FinanceReconciliationReport>(res);
+}
+
+export async function fetchFinanceTransactions(query?: {
+  fromDate?: string;
+  toDate?: string;
+  transactionType?: FinanceTransactionType;
+  status?: 'posted' | 'reversed';
+  accountId?: string;
+  categoryId?: string;
+  propertyId?: string;
+  businessId?: string;
+  leaseId?: string;
+}): Promise<FinanceTransaction[]> {
+  const params = new URLSearchParams();
+  if (query?.fromDate) params.set('fromDate', query.fromDate);
+  if (query?.toDate) params.set('toDate', query.toDate);
+  if (query?.transactionType) params.set('transactionType', query.transactionType);
+  if (query?.status) params.set('status', query.status);
+  if (query?.accountId) params.set('accountId', query.accountId);
+  if (query?.categoryId) params.set('categoryId', query.categoryId);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.leaseId) params.set('leaseId', query.leaseId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<FinanceTransaction[]>(res);
+}
+
+export async function createFinanceTransaction(data: {
+  transactionDate?: string;
+  transactionType: Exclude<FinanceTransactionType, 'refund'>;
+  accountId: string;
+  transferAccountId?: string;
+  categoryId?: string;
+  amountPaise: number;
+  paymentMethod?: RentPaymentMethod;
+  counterparty?: string;
+  referenceNumber?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  propertyId?: string;
+  businessId?: string;
+  leaseId?: string;
+  notes?: string;
+}): Promise<FinanceTransaction> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reverseFinanceTransaction(
+  id: string,
+  reason: string,
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions/${id}/reverse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function correctFinanceTransaction(
+  id: string,
+  data: Partial<{
+    reason: string;
+    transactionDate: string;
+    accountId: string;
+    transferAccountId: string;
+    categoryId: string;
+    amountPaise: number;
+    paymentMethod: RentPaymentMethod;
+    counterparty: string | null;
+    referenceNumber: string | null;
+    attachmentUrl: string | null;
+    attachmentName: string | null;
+    propertyId: string | null;
+    businessId: string | null;
+    leaseId: string | null;
+    notes: string | null;
+  }> & { reason: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions/${id}/correct`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function refundFinanceTransaction(
+  id: string,
+  data: {
+    amountPaise: number;
+    reason: string;
+    transactionDate?: string;
+    accountId?: string;
+    paymentMethod?: RentPaymentMethod;
+    referenceNumber?: string;
+  },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions/${id}/refund`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reconcileRentPaymentToFinance(
+  paymentId: string,
+  data: { accountId: string; categoryId?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/finance/reconcile/rent-payment/${paymentId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reconcilePosOrderToFinance(
+  orderId: string,
+  data: { accountId: string; categoryId?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/reconcile/pos-order/${orderId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reconcileShopExpenseToFinance(
+  expenseId: string,
+  data: { accountId: string; categoryId?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/finance/reconcile/shop-expense/${expenseId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function downloadFinanceCsv(query?: {
+  fromDate?: string;
+  toDate?: string;
+  transactionType?: FinanceTransactionType;
+  status?: 'posted' | 'reversed';
+  propertyId?: string;
+  businessId?: string;
+}): Promise<string> {
+  const params = new URLSearchParams();
+  if (query?.fromDate) params.set('fromDate', query.fromDate);
+  if (query?.toDate) params.set('toDate', query.toDate);
+  if (query?.transactionType) params.set('transactionType', query.transactionType);
+  if (query?.status) params.set('status', query.status);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.businessId) params.set('businessId', query.businessId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/finance/export.csv${qs}`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new ApiError(`CSV export failed (${res.status})`, res.status);
+  }
+  return res.text();
 }

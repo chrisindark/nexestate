@@ -1,0 +1,1077 @@
+import crypto from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type pg from 'pg';
+import {
+  addDaysYmd,
+  daysInMonth,
+  formatYmd,
+  getTodayKolkata,
+  parseYmd,
+  toYmdString,
+} from '../common/date.util.js';
+import {
+  computeNetChargePaise,
+  daysOverdue,
+  deriveChargeStatus,
+  deriveLeaseRentPeriods,
+  isChargeOverdue,
+  type BillingFrequency,
+} from '../common/rent-calculator.util.js';
+import type {
+  RentAdjustment,
+  RentCharge,
+  RentChargeStatus,
+  RentChargeType,
+  RentPayment,
+  RentPaymentAllocation,
+  RentPaymentMethod,
+  RentSummary,
+} from '../common/types.js';
+import { DatabaseService } from '../database/database.service.js';
+import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
+import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
+import { CreateChargeDto } from './dto/create-charge.dto.js';
+import { GenerateChargesDto } from './dto/generate-charges.dto.js';
+import { PaymentAllocationItemDto, RecordPaymentDto } from './dto/record-payment.dto.js';
+import { ReversePaymentDto } from './dto/reverse-payment.dto.js';
+
+@Injectable()
+export class RentService {
+  constructor(private readonly db: DatabaseService) {}
+
+  private asOptionalString(value: unknown): string | undefined {
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+
+  private asOptionalTimestamp(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    if (value instanceof Date) return value.toISOString();
+    return typeof value === 'string' ? value : null;
+  }
+
+  private mapChargeRow(row: Record<string, unknown>, todayKolkata: string): RentCharge {
+    const netAmountPaise = Number(row.netAmountPaise ?? 0);
+    const paidAmountPaise = Number(row.paidAmountPaise ?? 0);
+    const dueDate = toYmdString(row.dueDate as string | Date) ?? '';
+    const gracePeriodDays = Number(row.gracePeriodDays ?? 0);
+    const status = row.status as RentChargeStatus;
+    const balancePaise = Math.max(0, netAmountPaise - paidAmountPaise);
+    const overdue = isChargeOverdue(dueDate, gracePeriodDays, status, todayKolkata);
+    const overdueDays = daysOverdue(dueDate, gracePeriodDays, status, todayKolkata);
+
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      leaseId: String(row.leaseId),
+      leaseNumber: this.asOptionalString(row.leaseNumber),
+      tenantId: String(row.tenantId),
+      tenantName: this.asOptionalString(row.tenantName),
+      chargeNumber: String(row.chargeNumber),
+      chargeType: row.chargeType as RentChargeType,
+      periodStart: toYmdString(row.periodStart as string | Date) ?? '',
+      periodEnd: toYmdString(row.periodEnd as string | Date) ?? '',
+      dueDate,
+      baseAmountPaise: Number(row.baseAmountPaise ?? 0),
+      adjustmentPaise: Number(row.adjustmentPaise ?? 0),
+      netAmountPaise,
+      paidAmountPaise,
+      balancePaise,
+      status,
+      isOverdue: overdue,
+      daysOverdue: overdueDays,
+      notes: (row.notes as string | null) ?? null,
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  private mapPaymentRow(row: Record<string, unknown>): RentPayment {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      tenantId: String(row.tenantId),
+      tenantName: this.asOptionalString(row.tenantName),
+      leaseId: (row.leaseId as string | null) ?? null,
+      leaseNumber: (row.leaseNumber as string | null) ?? null,
+      receiptNumber: String(row.receiptNumber),
+      paymentDate: toYmdString(row.paymentDate as string | Date) ?? '',
+      amountPaise: Number(row.amountPaise ?? 0),
+      allocatedPaise: Number(row.allocatedPaise ?? 0),
+      unallocatedPaise: Number(row.unallocatedPaise ?? 0),
+      paymentMethod: row.paymentMethod as RentPaymentMethod,
+      referenceNumber: (row.referenceNumber as string | null) ?? null,
+      status: row.status as RentPayment['status'],
+      reversedAt: this.asOptionalTimestamp(row.reversedAt),
+      reversalReason: (row.reversalReason as string | null) ?? null,
+      reversedBy: (row.reversedBy as string | null) ?? null,
+      recordedBy: (row.recordedBy as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      allocations: Array.isArray(row.allocations)
+        ? (row.allocations as Record<string, unknown>[]).map(
+            (a): RentPaymentAllocation => ({
+              id: String(a.id),
+              paymentId: String(row.id),
+              chargeId: String(a.chargeId),
+              chargeNumber: this.asOptionalString(a.chargeNumber),
+              periodStart: toYmdString(a.periodStart as string | Date | null) ?? undefined,
+              periodEnd: toYmdString(a.periodEnd as string | Date | null) ?? undefined,
+              amountPaise: Number(a.amountPaise),
+              status: a.status as 'active' | 'reversed',
+              createdAt: String(a.createdAt),
+            }),
+          )
+        : [],
+      createdAt: String(row.createdAt),
+    };
+  }
+
+  private makeChargeNumber(periodStart: string, seq: number): string {
+    const ym = periodStart.slice(0, 7).replace('-', '');
+    const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+    return `CHG-${ym}-${String(seq).padStart(4, '0')}-${suffix}`;
+  }
+
+  private makeReceiptNumber(paymentDate: string, seq: number): string {
+    const ym = paymentDate.slice(0, 7).replace('-', '');
+    const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+    return `RCPT-${ym}-${String(seq).padStart(4, '0')}-${suffix}`;
+  }
+
+  async getCharges(
+    orgId: string,
+    filters?: {
+      leaseId?: string;
+      tenantId?: string;
+      status?: RentChargeStatus;
+      overdueOnly?: boolean;
+    },
+  ): Promise<RentCharge[]> {
+    const today = getTodayKolkata();
+    const where: string[] = ['rc.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.leaseId) {
+      where.push(`rc.lease_id = $${idx++}`);
+      params.push(filters.leaseId);
+    }
+    if (filters?.tenantId) {
+      where.push(`rc.tenant_id = $${idx++}`);
+      params.push(filters.tenantId);
+    }
+    if (filters?.status) {
+      where.push(`rc.status = $${idx++}`);
+      params.push(filters.status);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        rc.id,
+        rc.organization_id AS "organizationId",
+        rc.lease_id AS "leaseId",
+        l.lease_number AS "leaseNumber",
+        l.grace_period_days AS "gracePeriodDays",
+        rc.tenant_id AS "tenantId",
+        t.name AS "tenantName",
+        rc.charge_number AS "chargeNumber",
+        rc.charge_type AS "chargeType",
+        rc.period_start AS "periodStart",
+        rc.period_end AS "periodEnd",
+        rc.due_date AS "dueDate",
+        rc.base_amount_paise AS "baseAmountPaise",
+        rc.adjustment_paise AS "adjustmentPaise",
+        rc.net_amount_paise AS "netAmountPaise",
+        rc.paid_amount_paise AS "paidAmountPaise",
+        rc.status,
+        rc.notes,
+        rc.created_at AS "createdAt",
+        rc.updated_at AS "updatedAt"
+      FROM rent_charges rc
+      JOIN leases l ON l.id = rc.lease_id
+      JOIN tenants t ON t.id = rc.tenant_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC;`,
+      params,
+    );
+
+    const mapped = res.rows.map((r) => this.mapChargeRow(r, today));
+    if (filters?.overdueOnly) {
+      return mapped.filter((c) => c.isOverdue);
+    }
+    return mapped;
+  }
+
+  async getChargeById(orgId: string, id: string): Promise<RentCharge> {
+    const today = getTodayKolkata();
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        rc.id,
+        rc.organization_id AS "organizationId",
+        rc.lease_id AS "leaseId",
+        l.lease_number AS "leaseNumber",
+        l.grace_period_days AS "gracePeriodDays",
+        rc.tenant_id AS "tenantId",
+        t.name AS "tenantName",
+        rc.charge_number AS "chargeNumber",
+        rc.charge_type AS "chargeType",
+        rc.period_start AS "periodStart",
+        rc.period_end AS "periodEnd",
+        rc.due_date AS "dueDate",
+        rc.base_amount_paise AS "baseAmountPaise",
+        rc.adjustment_paise AS "adjustmentPaise",
+        rc.net_amount_paise AS "netAmountPaise",
+        rc.paid_amount_paise AS "paidAmountPaise",
+        rc.status,
+        rc.notes,
+        rc.created_at AS "createdAt",
+        rc.updated_at AS "updatedAt"
+      FROM rent_charges rc
+      JOIN leases l ON l.id = rc.lease_id
+      JOIN tenants t ON t.id = rc.tenant_id
+      WHERE rc.organization_id = $1 AND rc.id = $2;`,
+      [orgId, id],
+    );
+
+    if (res.rows.length === 0) {
+      throw new NotFoundException(`Rent charge with ID '${id}' not found`);
+    }
+
+    const charge = this.mapChargeRow(res.rows[0], today);
+    const adjRes = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        id,
+        charge_id AS "chargeId",
+        adjustment_type AS "adjustmentType",
+        amount_paise AS "amountPaise",
+        reason,
+        created_by AS "createdBy",
+        created_at AS "createdAt"
+      FROM rent_adjustments
+      WHERE organization_id = $1 AND charge_id = $2
+      ORDER BY created_at ASC;`,
+      [orgId, id],
+    );
+
+    charge.adjustments = adjRes.rows.map((a): RentAdjustment => ({
+      id: String(a.id),
+      chargeId: String(a.chargeId),
+      adjustmentType: a.adjustmentType as RentAdjustment['adjustmentType'],
+      amountPaise: Number(a.amountPaise),
+      reason: String(a.reason),
+      createdBy: (a.createdBy as string | null) ?? null,
+      createdAt: String(a.createdAt),
+    }));
+
+    return charge;
+  }
+
+  async generateRentCharges(
+    orgId: string,
+    dto: GenerateChargesDto,
+  ): Promise<{ createdCount: number; charges: RentCharge[] }> {
+    const today = getTodayKolkata();
+    const todayParts = parseYmd(today);
+    const defaultUpToDate = formatYmd(
+      todayParts.year,
+      todayParts.month,
+      daysInMonth(todayParts.year, todayParts.month),
+    );
+    const upToDate = dto.upToDate ?? defaultUpToDate;
+    const createdIds: string[] = [];
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const leaseQuery = dto.leaseId
+        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+           FROM leases
+           WHERE organization_id = $1 AND id = $2 AND status = 'active';`
+        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+           FROM leases
+           WHERE organization_id = $1 AND status = 'active';`;
+
+      const leaseRes = await client.query(
+        leaseQuery,
+        dto.leaseId ? [orgId, dto.leaseId] : [orgId],
+      );
+
+      if (dto.leaseId && leaseRes.rows.length === 0) {
+        throw new NotFoundException(`Active lease with ID '${dto.leaseId}' not found`);
+      }
+
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM rent_charges WHERE organization_id = $1;`,
+        [orgId],
+      );
+      let seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+
+      for (const lease of leaseRes.rows) {
+        const startDate = toYmdString(lease.start_date as string | Date) ?? '';
+        const endDate = toYmdString(lease.end_date as string | Date | null);
+        const monthlyRentPaise = Number(lease.monthly_rent_paise);
+        const billingFrequency = lease.billing_frequency as BillingFrequency;
+        const dueDay = Number(lease.due_day);
+
+        const termHistoryRes = await client.query<{
+          effective_from: string | Date;
+          effective_to: string | Date | null;
+          monthly_rent_paise: string | number;
+          billing_frequency: BillingFrequency;
+          due_day: number;
+        }>(
+          `SELECT effective_from, effective_to, monthly_rent_paise, billing_frequency, due_day
+           FROM lease_term_history
+           WHERE organization_id = $1 AND lease_id = $2
+           ORDER BY effective_from ASC, created_at ASC;`,
+          [orgId, lease.id],
+        );
+
+        const termHistory = termHistoryRes.rows.map((h) => ({
+          effectiveFrom: toYmdString(h.effective_from) ?? startDate,
+          effectiveTo: toYmdString(h.effective_to),
+          monthlyRentPaise: Number(h.monthly_rent_paise),
+          billingFrequency: h.billing_frequency,
+          dueDay: Number(h.due_day),
+        }));
+
+        const periods = deriveLeaseRentPeriods({
+          startDate,
+          endDate,
+          monthlyRentPaise,
+          billingFrequency,
+          dueDay,
+          upToDate,
+          termHistory,
+        });
+
+        for (const p of periods) {
+          const existingRes = await client.query(
+            `SELECT id FROM rent_charges
+             WHERE organization_id = $1
+               AND lease_id = $2
+               AND period_start = $3
+               AND period_end = $4
+               AND charge_type IN ('rent', 'prorated_rent')
+               AND status != 'void'
+             LIMIT 1;`,
+            [orgId, lease.id, p.periodStart, p.periodEnd],
+          );
+
+          if (existingRes.rows.length > 0) {
+            continue;
+          }
+
+          const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
+          const chargeNumber = this.makeChargeNumber(p.periodStart, seq++);
+          const initialStatus: RentChargeStatus = p.baseAmountPaise === 0 ? 'paid' : 'pending';
+
+          await client.query(
+            `INSERT INTO rent_charges (
+              id, organization_id, lease_id, tenant_id, charge_number, charge_type,
+              period_start, period_end, due_date,
+              base_amount_paise, adjustment_paise, net_amount_paise, paid_amount_paise, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $10, 0, $11);`,
+            [
+              chargeId,
+              orgId,
+              lease.id,
+              lease.tenant_id,
+              chargeNumber,
+              p.chargeType,
+              p.periodStart,
+              p.periodEnd,
+              p.dueDate,
+              p.baseAmountPaise,
+              initialStatus,
+            ],
+          );
+          createdIds.push(chargeId);
+        }
+      }
+    });
+
+    if (createdIds.length === 0) {
+      return { createdCount: 0, charges: [] };
+    }
+
+    const allCharges = await this.getCharges(orgId, dto.leaseId ? { leaseId: dto.leaseId } : undefined);
+    const createdSet = new Set(createdIds);
+    return {
+      createdCount: createdIds.length,
+      charges: allCharges.filter((c) => createdSet.has(c.id)),
+    };
+  }
+
+  async createManualCharge(orgId: string, dto: CreateChargeDto): Promise<RentCharge> {
+    if (dto.periodEnd < dto.periodStart) {
+      throw new BadRequestException('periodEnd cannot be earlier than periodStart.');
+    }
+
+    const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const leaseRes = await client.query<{ id: string; tenant_id: string }>(
+        `SELECT id, tenant_id FROM leases WHERE organization_id = $1 AND id = $2;`,
+        [orgId, dto.leaseId],
+      );
+      if (leaseRes.rows.length === 0) {
+        throw new NotFoundException(`Lease with ID '${dto.leaseId}' not found`);
+      }
+
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM rent_charges WHERE organization_id = $1;`,
+        [orgId],
+      );
+      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+
+      await client.query(
+        `INSERT INTO rent_charges (
+          id, organization_id, lease_id, tenant_id, charge_number, charge_type,
+          period_start, period_end, due_date,
+          base_amount_paise, adjustment_paise, net_amount_paise, paid_amount_paise, status, notes
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $10, 0, 'pending', $11);`,
+        [
+          chargeId,
+          orgId,
+          dto.leaseId,
+          leaseRes.rows[0].tenant_id,
+          this.makeChargeNumber(dto.periodStart, seq),
+          dto.chargeType,
+          dto.periodStart,
+          dto.periodEnd,
+          dto.dueDate,
+          dto.baseAmountPaise,
+          dto.notes?.trim() || null,
+        ],
+      );
+    });
+
+    return this.getChargeById(orgId, chargeId);
+  }
+
+  async addAdjustment(
+    orgId: string,
+    chargeId: string,
+    dto: CreateAdjustmentDto,
+    actorId?: string,
+  ): Promise<RentCharge> {
+    if (dto.amountPaise === 0) {
+      throw new BadRequestException('Adjustment amountPaise cannot be 0.');
+    }
+    if ((dto.adjustmentType === 'waiver' || dto.adjustmentType === 'discount') && dto.amountPaise > 0) {
+      throw new BadRequestException(`${dto.adjustmentType} amountPaise must be negative.`);
+    }
+    if (dto.adjustmentType === 'late_fee' && dto.amountPaise < 0) {
+      throw new BadRequestException('late_fee adjustment amountPaise must be positive.');
+    }
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const chargeRes = await client.query(
+        `SELECT id, base_amount_paise, adjustment_paise, paid_amount_paise, status
+         FROM rent_charges
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, chargeId],
+      );
+
+      if (chargeRes.rows.length === 0) {
+        throw new NotFoundException(`Rent charge with ID '${chargeId}' not found`);
+      }
+
+      const row = chargeRes.rows[0];
+      const currentStatus = row.status as RentChargeStatus;
+      if (currentStatus === 'void') {
+        throw new ConflictException('Cannot adjust a void rent charge.');
+      }
+
+      const baseAmount = Number(row.base_amount_paise);
+      const currentAdjustment = Number(row.adjustment_paise);
+      const paidAmount = Number(row.paid_amount_paise);
+
+      const nextAdjustment = currentAdjustment + dto.amountPaise;
+      if (baseAmount + nextAdjustment < 0) {
+        throw new BadRequestException(
+          'Adjustment would reduce net charge amount below ₹0.00.',
+        );
+      }
+
+      const nextNet = computeNetChargePaise(baseAmount, nextAdjustment);
+      if (nextNet < paidAmount) {
+        throw new ConflictException(
+          `Adjustment would make net amount (${nextNet} paise) lower than already paid amount (${paidAmount} paise). Reverse excess payment first.`,
+        );
+      }
+
+      const nextStatus: RentChargeStatus =
+        nextNet === 0 && paidAmount === 0
+          ? 'waived'
+          : deriveChargeStatus(nextNet, paidAmount, currentStatus);
+
+      await client.query(
+        `INSERT INTO rent_adjustments (
+          id, organization_id, charge_id, adjustment_type, amount_paise, reason, created_by
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+        [
+          `adj-${crypto.randomUUID().slice(0, 12)}`,
+          orgId,
+          chargeId,
+          dto.adjustmentType,
+          dto.amountPaise,
+          dto.reason.trim(),
+          actorId ?? null,
+        ],
+      );
+
+      await client.query(
+        `UPDATE rent_charges
+         SET
+           adjustment_paise = $1,
+           net_amount_paise = $2,
+           status = $3,
+           updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $4 AND id = $5;`,
+        [nextAdjustment, nextNet, nextStatus, orgId, chargeId],
+      );
+    });
+
+    return this.getChargeById(orgId, chargeId);
+  }
+
+  private async applyAllocationsInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    paymentId: string,
+    tenantId: string,
+    leaseId: string | null,
+    availableAmountPaise: number,
+    explicitAllocations?: PaymentAllocationItemDto[],
+    autoAllocate?: boolean,
+  ): Promise<{ newlyAllocatedPaise: number }> {
+    let newlyAllocatedPaise = 0;
+
+    if (explicitAllocations && explicitAllocations.length > 0) {
+      let requestedTotal = 0;
+      for (const item of explicitAllocations) {
+        requestedTotal += item.amountPaise;
+      }
+      if (requestedTotal > availableAmountPaise) {
+        throw new BadRequestException(
+          `Total allocation (${requestedTotal} paise) exceeds available payment amount (${availableAmountPaise} paise).`,
+        );
+      }
+
+      for (const item of explicitAllocations) {
+        const chRes = await client.query(
+          `SELECT id, tenant_id, net_amount_paise, paid_amount_paise, status
+           FROM rent_charges
+           WHERE organization_id = $1 AND id = $2
+           FOR UPDATE;`,
+          [orgId, item.chargeId],
+        );
+        if (chRes.rows.length === 0) {
+          throw new NotFoundException(`Rent charge '${item.chargeId}' not found.`);
+        }
+        const ch = chRes.rows[0];
+        if (ch.tenant_id !== tenantId) {
+          throw new BadRequestException(
+            `Charge '${item.chargeId}' does not belong to tenant '${tenantId}'.`,
+          );
+        }
+        if (ch.status === 'void' || ch.status === 'waived' || ch.status === 'paid') {
+          throw new ConflictException(`Charge '${item.chargeId}' is already ${ch.status}.`);
+        }
+
+        const net = Number(ch.net_amount_paise);
+        const paid = Number(ch.paid_amount_paise);
+        const remaining = net - paid;
+        if (item.amountPaise > remaining) {
+          throw new BadRequestException(
+            `Allocation (${item.amountPaise} paise) exceeds remaining balance (${remaining} paise) on charge '${item.chargeId}'.`,
+          );
+        }
+
+        const nextPaid = paid + item.amountPaise;
+        const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+
+        await client.query(
+          `INSERT INTO rent_payment_allocations (
+            id, organization_id, payment_id, charge_id, amount_paise, status
+          )
+          VALUES ($1, $2, $3, $4, $5, 'active');`,
+          [`pal-${crypto.randomUUID().slice(0, 12)}`, orgId, paymentId, item.chargeId, item.amountPaise],
+        );
+
+        await client.query(
+          `UPDATE rent_charges
+           SET paid_amount_paise = $1, status = $2, updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $3 AND id = $4;`,
+          [nextPaid, nextStatus, orgId, item.chargeId],
+        );
+
+        newlyAllocatedPaise += item.amountPaise;
+      }
+
+      return { newlyAllocatedPaise };
+    }
+
+    if (autoAllocate) {
+      const openWhere = leaseId
+        ? `organization_id = $1 AND tenant_id = $2 AND lease_id = $3 AND status IN ('pending', 'partially_paid')`
+        : `organization_id = $1 AND tenant_id = $2 AND status IN ('pending', 'partially_paid')`;
+      const openParams = leaseId ? [orgId, tenantId, leaseId] : [orgId, tenantId];
+
+      const openCharges = await client.query(
+        `SELECT id, net_amount_paise, paid_amount_paise, status
+         FROM rent_charges
+         WHERE ${openWhere}
+         ORDER BY due_date ASC, period_start ASC, created_at ASC
+         FOR UPDATE;`,
+        openParams,
+      );
+
+      let remainingPayment = availableAmountPaise;
+      for (const ch of openCharges.rows) {
+        if (remainingPayment <= 0) break;
+        const net = Number(ch.net_amount_paise);
+        const paid = Number(ch.paid_amount_paise);
+        const balance = net - paid;
+        if (balance <= 0) continue;
+
+        const allocAmount = Math.min(remainingPayment, balance);
+        const nextPaid = paid + allocAmount;
+        const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+
+        await client.query(
+          `INSERT INTO rent_payment_allocations (
+            id, organization_id, payment_id, charge_id, amount_paise, status
+          )
+          VALUES ($1, $2, $3, $4, $5, 'active');`,
+          [`pal-${crypto.randomUUID().slice(0, 12)}`, orgId, paymentId, ch.id, allocAmount],
+        );
+
+        await client.query(
+          `UPDATE rent_charges
+           SET paid_amount_paise = $1, status = $2, updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $3 AND id = $4;`,
+          [nextPaid, nextStatus, orgId, ch.id],
+        );
+
+        newlyAllocatedPaise += allocAmount;
+        remainingPayment -= allocAmount;
+      }
+    }
+
+    return { newlyAllocatedPaise };
+  }
+
+  async getPayments(
+    orgId: string,
+    filters?: { leaseId?: string; tenantId?: string; status?: 'posted' | 'reversed' },
+  ): Promise<RentPayment[]> {
+    const where: string[] = ['rp.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.leaseId) {
+      where.push(`rp.lease_id = $${idx++}`);
+      params.push(filters.leaseId);
+    }
+    if (filters?.tenantId) {
+      where.push(`rp.tenant_id = $${idx++}`);
+      params.push(filters.tenantId);
+    }
+    if (filters?.status) {
+      where.push(`rp.status = $${idx++}`);
+      params.push(filters.status);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        rp.id,
+        rp.organization_id AS "organizationId",
+        rp.tenant_id AS "tenantId",
+        t.name AS "tenantName",
+        rp.lease_id AS "leaseId",
+        l.lease_number AS "leaseNumber",
+        rp.receipt_number AS "receiptNumber",
+        rp.payment_date AS "paymentDate",
+        rp.amount_paise AS "amountPaise",
+        rp.allocated_paise AS "allocatedPaise",
+        rp.unallocated_paise AS "unallocatedPaise",
+        rp.payment_method AS "paymentMethod",
+        rp.reference_number AS "referenceNumber",
+        rp.status,
+        rp.reversed_at AS "reversedAt",
+        rp.reversal_reason AS "reversalReason",
+        rp.reversed_by AS "reversedBy",
+        rp.recorded_by AS "recordedBy",
+        rp.notes,
+        rp.created_at AS "createdAt",
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', rpa.id,
+              'chargeId', rpa.charge_id,
+              'chargeNumber', rc.charge_number,
+              'periodStart', rc.period_start,
+              'periodEnd', rc.period_end,
+              'amountPaise', rpa.amount_paise,
+              'status', rpa.status,
+              'createdAt', rpa.created_at
+            )
+          ) FILTER (WHERE rpa.id IS NOT NULL),
+          '[]'::json
+        ) AS allocations
+      FROM rent_payments rp
+      JOIN tenants t ON t.id = rp.tenant_id
+      LEFT JOIN leases l ON l.id = rp.lease_id
+      LEFT JOIN rent_payment_allocations rpa ON rpa.payment_id = rp.id
+      LEFT JOIN rent_charges rc ON rc.id = rpa.charge_id
+      WHERE ${where.join(' AND ')}
+      GROUP BY rp.id, t.id, l.id
+      ORDER BY rp.payment_date DESC, rp.created_at DESC;`,
+      params,
+    );
+
+    return res.rows.map((r) => this.mapPaymentRow(r));
+  }
+
+  async getPaymentById(orgId: string, id: string): Promise<RentPayment> {
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        rp.id,
+        rp.organization_id AS "organizationId",
+        rp.tenant_id AS "tenantId",
+        t.name AS "tenantName",
+        rp.lease_id AS "leaseId",
+        l.lease_number AS "leaseNumber",
+        rp.receipt_number AS "receiptNumber",
+        rp.payment_date AS "paymentDate",
+        rp.amount_paise AS "amountPaise",
+        rp.allocated_paise AS "allocatedPaise",
+        rp.unallocated_paise AS "unallocatedPaise",
+        rp.payment_method AS "paymentMethod",
+        rp.reference_number AS "referenceNumber",
+        rp.status,
+        rp.reversed_at AS "reversedAt",
+        rp.reversal_reason AS "reversalReason",
+        rp.reversed_by AS "reversedBy",
+        rp.recorded_by AS "recordedBy",
+        rp.notes,
+        rp.created_at AS "createdAt",
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', rpa.id,
+              'chargeId', rpa.charge_id,
+              'chargeNumber', rc.charge_number,
+              'periodStart', rc.period_start,
+              'periodEnd', rc.period_end,
+              'amountPaise', rpa.amount_paise,
+              'status', rpa.status,
+              'createdAt', rpa.created_at
+            )
+          ) FILTER (WHERE rpa.id IS NOT NULL),
+          '[]'::json
+        ) AS allocations
+      FROM rent_payments rp
+      JOIN tenants t ON t.id = rp.tenant_id
+      LEFT JOIN leases l ON l.id = rp.lease_id
+      LEFT JOIN rent_payment_allocations rpa ON rpa.payment_id = rp.id
+      LEFT JOIN rent_charges rc ON rc.id = rpa.charge_id
+      WHERE rp.organization_id = $1 AND rp.id = $2
+      GROUP BY rp.id, t.id, l.id;`,
+      [orgId, id],
+    );
+
+    if (res.rows.length === 0) {
+      throw new NotFoundException(`Rent payment with ID '${id}' not found`);
+    }
+    return this.mapPaymentRow(res.rows[0]);
+  }
+
+  async recordPayment(
+    orgId: string,
+    dto: RecordPaymentDto,
+    actorId?: string,
+  ): Promise<RentPayment> {
+    const paymentId = `pay-${crypto.randomUUID().slice(0, 12)}`;
+    const paymentDate = dto.paymentDate ?? getTodayKolkata();
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const tenantCheck = await client.query(
+        `SELECT id FROM tenants WHERE organization_id = $1 AND id = $2;`,
+        [orgId, dto.tenantId],
+      );
+      if (tenantCheck.rows.length === 0) {
+        throw new NotFoundException(`Tenant with ID '${dto.tenantId}' not found`);
+      }
+
+      if (dto.leaseId) {
+        const leaseCheck = await client.query(
+          `SELECT id, tenant_id FROM leases WHERE organization_id = $1 AND id = $2;`,
+          [orgId, dto.leaseId],
+        );
+        if (leaseCheck.rows.length === 0) {
+          throw new NotFoundException(`Lease with ID '${dto.leaseId}' not found`);
+        }
+        if (leaseCheck.rows[0].tenant_id !== dto.tenantId) {
+          throw new BadRequestException('Selected lease does not belong to the specified tenant.');
+        }
+      }
+
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM rent_payments WHERE organization_id = $1;`,
+        [orgId],
+      );
+      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+      const receiptNumber = this.makeReceiptNumber(paymentDate, seq);
+
+      // Insert receipt row first with unallocated_paise = amount_paise so FK for allocations exists
+      await client.query(
+        `INSERT INTO rent_payments (
+          id, organization_id, tenant_id, lease_id, receipt_number, payment_date,
+          amount_paise, allocated_paise, unallocated_paise,
+          payment_method, reference_number, status, recorded_by, notes
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $7, $8, $9, 'posted', $10, $11);`,
+        [
+          paymentId,
+          orgId,
+          dto.tenantId,
+          dto.leaseId ?? null,
+          receiptNumber,
+          paymentDate,
+          dto.amountPaise,
+          dto.paymentMethod,
+          dto.referenceNumber?.trim() || null,
+          actorId ?? null,
+          dto.notes?.trim() || null,
+        ],
+      );
+
+      const { newlyAllocatedPaise } = await this.applyAllocationsInTx(
+        client,
+        orgId,
+        paymentId,
+        dto.tenantId,
+        dto.leaseId ?? null,
+        dto.amountPaise,
+        dto.allocations,
+        dto.autoAllocate,
+      );
+
+      if (newlyAllocatedPaise > 0) {
+        const unallocated = dto.amountPaise - newlyAllocatedPaise;
+        await client.query(
+          `UPDATE rent_payments
+           SET allocated_paise = $1, unallocated_paise = $2
+           WHERE organization_id = $3 AND id = $4;`,
+          [newlyAllocatedPaise, unallocated, orgId, paymentId],
+        );
+      }
+    });
+
+    return this.getPaymentById(orgId, paymentId);
+  }
+
+  async allocatePayment(
+    orgId: string,
+    paymentId: string,
+    dto: AllocatePaymentDto,
+  ): Promise<RentPayment> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const pRes = await client.query(
+        `SELECT id, tenant_id, lease_id, amount_paise, allocated_paise, unallocated_paise, status
+         FROM rent_payments
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, paymentId],
+      );
+      if (pRes.rows.length === 0) {
+        throw new NotFoundException(`Rent payment with ID '${paymentId}' not found`);
+      }
+
+      const p = pRes.rows[0];
+      if (p.status !== 'posted') {
+        throw new ConflictException('Cannot allocate a reversed payment.');
+      }
+
+      const unallocated = Number(p.unallocated_paise);
+      if (unallocated <= 0) {
+        throw new ConflictException('Payment has no unallocated balance remaining.');
+      }
+
+      const { newlyAllocatedPaise } = await this.applyAllocationsInTx(
+        client,
+        orgId,
+        paymentId,
+        String(p.tenant_id),
+        (p.lease_id as string | null) ?? null,
+        unallocated,
+        dto.allocations,
+        dto.autoAllocate,
+      );
+
+      const nextAllocated = Number(p.allocated_paise) + newlyAllocatedPaise;
+      const nextUnallocated = unallocated - newlyAllocatedPaise;
+
+      await client.query(
+        `UPDATE rent_payments
+         SET allocated_paise = $1, unallocated_paise = $2
+         WHERE organization_id = $3 AND id = $4;`,
+        [nextAllocated, nextUnallocated, orgId, paymentId],
+      );
+    });
+
+    return this.getPaymentById(orgId, paymentId);
+  }
+
+  async reversePayment(
+    orgId: string,
+    paymentId: string,
+    dto: ReversePaymentDto,
+    actorId?: string,
+  ): Promise<RentPayment> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const pRes = await client.query(
+        `SELECT id, status
+         FROM rent_payments
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, paymentId],
+      );
+
+      if (pRes.rows.length === 0) {
+        throw new NotFoundException(`Rent payment with ID '${paymentId}' not found`);
+      }
+      if (pRes.rows[0].status === 'reversed') {
+        throw new ConflictException('Payment receipt has already been reversed.');
+      }
+
+      const allocsRes = await client.query<{ id: string; charge_id: string; amount_paise: string }>(
+        `SELECT id, charge_id, amount_paise
+         FROM rent_payment_allocations
+         WHERE organization_id = $1 AND payment_id = $2 AND status = 'active'
+         FOR UPDATE;`,
+        [orgId, paymentId],
+      );
+
+      for (const alloc of allocsRes.rows) {
+        const allocAmount = Number(alloc.amount_paise);
+        const chRes = await client.query(
+          `SELECT id, net_amount_paise, paid_amount_paise, status
+           FROM rent_charges
+           WHERE organization_id = $1 AND id = $2
+           FOR UPDATE;`,
+          [orgId, alloc.charge_id],
+        );
+
+        if (chRes.rows.length > 0) {
+          const ch = chRes.rows[0];
+          const nextPaid = Math.max(0, Number(ch.paid_amount_paise) - allocAmount);
+          const net = Number(ch.net_amount_paise);
+          const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+
+          await client.query(
+            `UPDATE rent_charges
+             SET paid_amount_paise = $1, status = $2, updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $3 AND id = $4;`,
+            [nextPaid, nextStatus, orgId, alloc.charge_id],
+          );
+        }
+
+        await client.query(
+          `UPDATE rent_payment_allocations
+           SET status = 'reversed'
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, alloc.id],
+        );
+      }
+
+      await client.query(
+        `UPDATE rent_payments
+         SET
+           status = 'reversed',
+           reversed_at = CURRENT_TIMESTAMP,
+           reversal_reason = $1,
+           reversed_by = $2
+         WHERE organization_id = $3 AND id = $4;`,
+        [dto.reason.trim(), actorId ?? null, orgId, paymentId],
+      );
+    });
+
+    return this.getPaymentById(orgId, paymentId);
+  }
+
+  async getSummary(orgId: string, upcomingDays = 7): Promise<RentSummary> {
+    const today = getTodayKolkata();
+    const upcomingHorizon = addDaysYmd(today, Math.max(1, upcomingDays));
+    const expiryHorizon = addDaysYmd(today, 30);
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const parts = parseYmd(today);
+    const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+
+    const [charges, countsRes] = await Promise.all([
+      this.getCharges(orgId),
+      this.db.tenantQuery(
+        orgId,
+        `SELECT
+          (SELECT COUNT(*)::int FROM leases WHERE organization_id = $1 AND status = 'active') AS "activeLeasesCount",
+          (SELECT COUNT(*)::int FROM tenants WHERE organization_id = $1 AND status = 'active') AS "totalTenantsCount",
+          (SELECT COALESCE(SUM(amount_paise), 0)::bigint FROM rent_payments
+           WHERE organization_id = $1 AND status = 'posted' AND payment_date BETWEEN $2 AND $3) AS "collectedThisMonthPaise",
+          (SELECT COALESCE(SUM(unallocated_paise), 0)::bigint FROM rent_payments
+           WHERE organization_id = $1 AND status = 'posted') AS "unallocatedCreditPaise",
+          (SELECT COUNT(*)::int FROM leases
+           WHERE organization_id = $1 AND status = 'active' AND end_date IS NOT NULL AND end_date BETWEEN $4 AND $5) AS "expiringLeasesCount";`,
+        [orgId, monthStart, monthEnd, today, expiryHorizon],
+      ),
+    ]);
+
+    let totalOutstandingPaise = 0;
+    let totalOverduePaise = 0;
+    let overdueChargesCount = 0;
+    let upcomingDuePaise = 0;
+    let upcomingDueCount = 0;
+
+    for (const c of charges) {
+      if (c.status !== 'pending' && c.status !== 'partially_paid') continue;
+      totalOutstandingPaise += c.balancePaise;
+      if (c.isOverdue) {
+        totalOverduePaise += c.balancePaise;
+        overdueChargesCount += 1;
+      } else if (c.dueDate >= today && c.dueDate <= upcomingHorizon) {
+        upcomingDuePaise += c.balancePaise;
+        upcomingDueCount += 1;
+      }
+    }
+
+    const row = countsRes.rows[0] ?? {};
+    return {
+      asOfDate: today,
+      timezone: 'Asia/Kolkata',
+      activeLeasesCount: Number(row.activeLeasesCount ?? 0),
+      totalTenantsCount: Number(row.totalTenantsCount ?? 0),
+      totalOutstandingPaise,
+      totalOverduePaise,
+      overdueChargesCount,
+      upcomingDuePaise,
+      upcomingDueCount,
+      collectedThisMonthPaise: Number(row.collectedThisMonthPaise ?? 0),
+      unallocatedCreditPaise: Number(row.unallocatedCreditPaise ?? 0),
+      expiringLeasesCount: Number(row.expiringLeasesCount ?? 0),
+    };
+  }
+}
