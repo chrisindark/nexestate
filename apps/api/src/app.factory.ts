@@ -1,21 +1,18 @@
 import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
+import type { AppConfigService } from './config/configuration.js';
 
-function buildCorsOriginOption(rawOrigins: string) {
-  const entries = rawOrigins
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
+function buildCorsOriginOption(entries: string[]) {
   if (entries.length <= 1 && !entries[0]?.includes('*')) {
     return entries[0] ?? 'http://localhost:3000';
   }
 
   return (
     origin: string | undefined,
-    callback: (err: Error | null, allow?: boolean) => void,
+    callback: (error: Error | null, allow?: boolean) => void,
   ) => {
     if (!origin) {
       callback(null, true);
@@ -36,20 +33,17 @@ function buildCorsOriginOption(rawOrigins: string) {
 
 export async function createConfiguredApp(): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.useBodyParser('json', { limit: '10mb' });
+  // Cast is safe: AppConfigModule registers a ConfigService with normalized config.
+  const config = app.get(ConfigService) as AppConfigService;
 
-  app.setGlobalPrefix('api');
-  app.enableVersioning({
-    type: VersioningType.URI,
-    defaultVersion: '1',
-  });
+  app.useBodyParser('json', { limit: config.get('app.bodyLimit', { infer: true }) });
 
-  const rawCorsOrigin =
-    process.env.CORS_ORIGINS ?? process.env.CORS_ORIGIN ?? 'http://localhost:3000';
+  app.setGlobalPrefix(config.get('app.apiPrefix', { infer: true }));
+  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
 
   app.enableCors({
-    origin: buildCorsOriginOption(rawCorsOrigin),
-    credentials: process.env.CORS_ALLOW_CREDENTIALS !== 'false',
+    origin: buildCorsOriginOption(config.get('cors.origins', { infer: true })),
+    credentials: config.get('cors.credentials', { infer: true }),
   });
 
   app.useGlobalPipes(

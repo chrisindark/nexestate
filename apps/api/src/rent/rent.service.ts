@@ -1040,6 +1040,7 @@ export class RentService {
       ),
     ]);
 
+
     let totalOutstandingPaise = 0;
     let totalOverduePaise = 0;
     let overdueChargesCount = 0;

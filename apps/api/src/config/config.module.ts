@@ -1,0 +1,23 @@
+import { Global, Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import configuration, { AppConfigService } from './configuration.js';
+
+/**
+ * Single source of truth for configuration. `load` normalizes every variable
+ * with a default, so consumers only ever call ConfigService and never
+ * process.env. `isGlobal` makes ConfigService injectable everywhere.
+ */
+@Global()
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env.local', '.env'],
+      load: [configuration],
+      cache: true,
+    }),
+  ],
+  providers: [{ provide: AppConfigService, useExisting: ConfigService }],
+  exports: [AppConfigService],
+})
+export class AppConfigModule {}

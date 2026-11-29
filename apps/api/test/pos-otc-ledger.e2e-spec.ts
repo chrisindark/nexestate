@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
+import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', () => {
   let app: INestApplication<App>;
@@ -42,9 +43,8 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     );
     await app.init();
 
-    const db = app.get(DatabaseService);
-    await db.ensureDefaultOrganization(orgA, 'POS Org A');
-    await db.ensureDefaultOrganization(orgB, 'POS Org B');
+    await app.get(OrganizationsService).ensureOrganization(orgA, 'POS Org A');
+    await app.get(OrganizationsService).ensureOrganization(orgB, 'POS Org B');
 
     const biz = await request(app.getHttpServer())
       .post('/api/v1/businesses')

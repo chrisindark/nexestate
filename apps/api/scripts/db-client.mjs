@@ -43,6 +43,22 @@ export function loadApiEnv() {
 }
 
 /**
+ * Resolves the application role whose password is rotated after migrations.
+ * Role names cannot be bound as query parameters, so restrict this to a simple
+ * PostgreSQL identifier before interpolating it as a quoted identifier.
+ */
+export function resolveAppDbRole() {
+  loadApiEnv();
+  const role = process.env.APP_DB_ROLE?.trim() || 'nexestate_app';
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(role) || role.length > 63) {
+    throw new Error(
+      'APP_DB_ROLE must be a simple PostgreSQL identifier of at most 63 characters.',
+    );
+  }
+  return role;
+}
+
+/**
  * Resolves the Postgres connection URL, preferring direct/session URLs for
  * migrations (required for session advisory locks on Supabase).
  */

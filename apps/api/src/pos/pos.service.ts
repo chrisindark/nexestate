@@ -144,7 +144,8 @@ function mapOrder(row: SalesOrderRow, items: SalesOrderItem[] = []): SalesOrder 
 }
 
 function orderNumberFor(date: Date): string {
-  const datePart = date.toISOString().slice(0, 10).replace(/-/g, '');
+  // Invoice dates follow business time (IST), matching day-end reconciliation.
+  const datePart = getTodayKolkata(date).replace(/-/g, '');
   const sequence = `${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000)
     .toString()
     .padStart(3, '0')}`;
@@ -153,31 +154,14 @@ function orderNumberFor(date: Date): string {
 
 @Injectable()
 export class PosService {
-  private readonly legacyOtcItems = new Map<string, OtcItem>();
+    constructor(private readonly db: DatabaseService) {}
 
-  constructor(private readonly db: DatabaseService) {}
-
-  private useLegacyStoreFor(orgId: string): boolean {
-    return process.env.NODE_ENV === 'test' && orgId === 'org-default';
-  }
-
-  async listOtcItems(
+    async listOtcItems(
     orgId: string,
     businessId: string,
     includeInactive = false,
   ): Promise<OtcItem[]> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return Array.from(this.legacyOtcItems.values())
-        .filter(
-          (item) =>
-            item.organizationId === orgId &&
-            item.businessId === businessId &&
-            (includeInactive || item.isActive),
-        )
-        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
-    }
-
-    const activeFilter = includeInactive ? '' : 'AND is_active = TRUE';
+        const activeFilter = includeInactive ? '' : 'AND is_active = TRUE';
     const result = await this.db.tenantQuery(
       orgId,
       `SELECT id, business_id, organization_id, name, category,
@@ -202,37 +186,7 @@ export class PosService {
     const category = dto.category?.trim() || 'General';
     const nowIso = new Date().toISOString();
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(businessId);
-      if (!business) {
-        throw new NotFoundException(`Business ${businessId} not found`);
-      }
-      const duplicate = Array.from(this.legacyOtcItems.values()).find(
-        (item) =>
-          item.businessId === businessId &&
-          item.isActive &&
-          item.name.toLowerCase() === trimmedName.toLowerCase(),
-      );
-      if (duplicate) {
-        throw new ConflictException(`OTC item "${trimmedName}" already exists for this business.`);
-      }
-      const created: OtcItem = {
-        id: shortId('otc-', 32),
-        businessId,
-        organizationId: orgId,
-        name: trimmedName,
-        category,
-        defaultPricePaise: dto.defaultPricePaise,
-        sortOrder: dto.sortOrder ?? 0,
-        isActive: true,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      this.legacyOtcItems.set(created.id, created);
-      return created;
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const bizRes = await client.query<{ id: string }>(
         'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
         [orgId, businessId],
@@ -280,42 +234,7 @@ export class PosService {
   ): Promise<OtcItem> {
     const nowIso = new Date().toISOString();
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const existing = this.legacyOtcItems.get(itemId);
-      if (!existing || existing.organizationId !== orgId || existing.businessId !== businessId) {
-        throw new NotFoundException(`OTC item ${itemId} not found`);
-      }
-      const nextName = dto.name !== undefined ? dto.name.trim() : existing.name;
-      if (!nextName) {
-        throw new BadRequestException('OTC item name cannot be empty.');
-      }
-      const nextActive = dto.isActive ?? existing.isActive;
-      if (nextActive) {
-        const dup = Array.from(this.legacyOtcItems.values()).find(
-          (i) =>
-            i.id !== itemId &&
-            i.businessId === businessId &&
-            i.isActive &&
-            i.name.toLowerCase() === nextName.toLowerCase(),
-        );
-        if (dup) {
-          throw new ConflictException(`OTC item "${nextName}" already exists for this business.`);
-        }
-      }
-      const updated: OtcItem = {
-        ...existing,
-        name: nextName,
-        category: dto.category !== undefined ? dto.category.trim() || 'General' : existing.category,
-        defaultPricePaise: dto.defaultPricePaise ?? existing.defaultPricePaise,
-        sortOrder: dto.sortOrder ?? existing.sortOrder,
-        isActive: nextActive,
-        updatedAt: nowIso,
-      };
-      this.legacyOtcItems.set(itemId, updated);
-      return updated;
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query(
         `SELECT id, business_id, organization_id, name, category,
                 default_price_paise, sort_order, is_active, created_at, updated_at
@@ -379,16 +298,7 @@ export class PosService {
     businessId: string,
     itemId: string,
   ): Promise<{ deleted: true; id: string }> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const existing = this.legacyOtcItems.get(itemId);
-      if (!existing || existing.organizationId !== orgId || existing.businessId !== businessId) {
-        throw new NotFoundException(`OTC item ${itemId} not found`);
-      }
-      this.legacyOtcItems.delete(itemId);
-      return { deleted: true, id: itemId };
-    }
-
-    const res = await this.db.tenantQuery(
+        const res = await this.db.tenantQuery(
       orgId,
       `DELETE FROM otc_items
        WHERE organization_id = $1 AND business_id = $2 AND id = $3
@@ -533,24 +443,7 @@ export class PosService {
     dto: CheckoutDto,
     actorId?: string,
   ): Promise<SalesOrder> {
-    if (this.useLegacyStoreFor(orgId)) {
-      try {
-        return this.db.createSalesOrder({
-          businessId,
-          paymentMethod: dto.paymentMethod,
-          cashTenderedPaise: dto.cashTenderedPaise,
-          discountPaise: dto.discountPaise,
-          taxPaise: dto.taxPaise,
-          customerNotes: dto.customerNotes,
-          items: dto.items,
-        });
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Checkout failed';
-        throw new BadRequestException(message);
-      }
-    }
-
-    try {
+        try {
       return await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query<{ id: string; name: string }>(
           'SELECT id, name FROM businesses WHERE organization_id = $1 AND id = $2',
@@ -817,11 +710,7 @@ export class PosService {
     dto: VoidOrderDto,
     actorId?: string,
   ): Promise<SalesOrder> {
-    if (this.useLegacyStoreFor(orgId)) {
-      throw new BadRequestException('Voiding is only supported on PostgreSQL orders.');
-    }
-
-    await this.db.tenantTransaction(orgId, async (client) => {
+        await this.db.tenantTransaction(orgId, async (client) => {
       const orderRes = await client.query<SalesOrderRow>(
         `SELECT id, business_id, organization_id, order_number, subtotal_paise,
                 tax_paise, discount_paise, total_paise, payment_method,
@@ -915,11 +804,7 @@ export class PosService {
   }
 
   async getOrders(orgId: string, businessId: string, limit = 50): Promise<SalesOrder[]> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return this.db.getSalesOrders(businessId, limit);
-    }
-
-    const ordersResult = await this.db.tenantQuery(
+        const ordersResult = await this.db.tenantQuery(
       orgId,
       `SELECT id, business_id, organization_id, order_number, subtotal_paise,
               tax_paise, discount_paise, total_paise, payment_method,
@@ -956,15 +841,7 @@ export class PosService {
   }
 
   async getOrderById(orgId: string, id: string): Promise<SalesOrder> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const order = this.db.getSalesOrderById(id);
-      if (!order) {
-        throw new NotFoundException(`Order with ID '${id}' not found`);
-      }
-      return order;
-    }
-
-    const orderResult = await this.db.tenantQuery(
+        const orderResult = await this.db.tenantQuery(
       orgId,
       `SELECT id, business_id, organization_id, order_number, subtotal_paise,
               tax_paise, discount_paise, total_paise, payment_method,
@@ -997,16 +874,7 @@ export class PosService {
   async getPrintableReceipt(orgId: string, orderId: string): Promise<PrintableReceipt> {
     const order = await this.getOrderById(orgId, orderId);
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(order.businessId);
-      return this.buildReceipt(order, {
-        name: business?.name ?? 'Nexestate Shop',
-        business_type: business?.businessType ?? 'Retail Store',
-        space_identifier: business?.spaceName ?? 'Shop',
-      });
-    }
-
-    const businessResult = await this.db.tenantQuery(
+        const businessResult = await this.db.tenantQuery(
       orgId,
       `SELECT b.name, b.business_type,
               (

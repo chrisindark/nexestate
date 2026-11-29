@@ -3,6 +3,7 @@ import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
+import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
   let app: INestApplication<App>;
@@ -29,9 +30,7 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
     await app.init();
 
     // Ensure test organization exists in organizations table
-    const { DatabaseService } = await import('../src/database/database.service.js');
-    const db = app.get(DatabaseService);
-    await db.ensureDefaultOrganization(testOrgId, 'Test Portfolio');
+    await app.get(OrganizationsService).ensureOrganization(testOrgId, 'Test Portfolio');
   });
 
   afterAll(async () => {

@@ -48,11 +48,6 @@ export class BusinessesService {
       [orgId],
     );
 
-    // Fallback for test harness when DB is empty in test runner
-    if (res.rows.length === 0 && process.env.NODE_ENV === 'test') {
-      return this.db.getBusinesses(orgId);
-    }
-
     return res.rows.map((r) => ({
       ...r,
       assignedSpaces: r.assignedSpaces || [],
@@ -98,10 +93,6 @@ export class BusinessesService {
     );
 
     if (res.rows.length === 0) {
-      if (process.env.NODE_ENV === 'test') {
-        const fallback = this.db.getBusinessById(id);
-        if (fallback) return fallback;
-      }
       throw new NotFoundException(`Business with ID '${id}' not found`);
     }
 

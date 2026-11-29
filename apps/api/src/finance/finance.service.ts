@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type pg from 'pg';
+import { runSequentially } from '../common/async.util.js';
 import {
   daysInMonth,
   formatYmd,
@@ -1197,9 +1198,9 @@ export class FinanceService {
       businessDirectRes,
       businessPosRes,
       businessShopExpRes,
-    ] = await Promise.all([
-      this.db.tenantQuery(
-        orgId,
+    ] = await this.db.tenantTransaction(orgId, async (client) =>
+      runSequentially([
+      () => client.query(
         `SELECT
           COALESCE(SUM(amount_paise) FILTER (
             WHERE transaction_type = 'income' AND source_type IN ('manual', 'correction')
@@ -1219,8 +1220,7 @@ export class FinanceService {
           AND transaction_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM rent_payments
          WHERE organization_id = $1
@@ -1228,8 +1228,7 @@ export class FinanceService {
            AND payment_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT COALESCE(SUM(total_paise), 0)::bigint AS total
          FROM sales_orders
          WHERE organization_id = $1
@@ -1237,16 +1236,14 @@ export class FinanceService {
            AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM shop_expenses
          WHERE organization_id = $1
            AND expense_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT COALESCE(SUM(
            CASE
              WHEN transaction_type = 'received' THEN amount_paise
@@ -1258,8 +1255,7 @@ export class FinanceService {
            AND transaction_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           fc.id AS "categoryId",
           fc.name AS "categoryName",
@@ -1279,8 +1275,7 @@ export class FinanceService {
         ORDER BY fc.kind ASC, "totalPaise" DESC;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           p.id AS "entityId",
           p.name AS "entityName",
@@ -1303,8 +1298,7 @@ export class FinanceService {
         GROUP BY p.id, p.name;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           lp.property_id AS "entityId",
           lp.property_name AS "entityName",
@@ -1327,8 +1321,7 @@ export class FinanceService {
         GROUP BY lp.property_id, lp.property_name;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
@@ -1351,8 +1344,7 @@ export class FinanceService {
         GROUP BY b.id, b.name;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
@@ -1365,8 +1357,7 @@ export class FinanceService {
         GROUP BY b.id, b.name;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
@@ -1378,7 +1369,10 @@ export class FinanceService {
         GROUP BY b.id, b.name;`,
         [orgId, fromDate, toDate],
       ),
-    ]);
+      ]),
+    );
+
+
 
     const dt = directTotalsRes.rows[0] ?? {};
     const directIncomePaise = Number(dt.directIncomePaise ?? 0);
@@ -1541,9 +1535,9 @@ export class FinanceService {
     await this.ensureDefaults(orgId);
     const { fromDate, toDate, asOfDate } = this.resolveDateRange(fromDateInput, toDateInput);
 
-    const [rentRes, posRes, shopExpRes, depositsRes] = await Promise.all([
-      this.db.tenantQuery(
-        orgId,
+    const [rentRes, posRes, shopExpRes, depositsRes] = await this.db.tenantTransaction(orgId, async (client) =>
+      runSequentially([
+      () => client.query(
         `SELECT
           rp.id,
           rp.receipt_number AS "receiptNumber",
@@ -1567,8 +1561,7 @@ export class FinanceService {
         ORDER BY rp.payment_date DESC, rp.created_at DESC;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           so.id,
           so.order_number AS "orderNumber",
@@ -1590,8 +1583,7 @@ export class FinanceService {
         ORDER BY so.created_at DESC;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           se.id,
           se.expense_date AS "expenseDate",
@@ -1613,8 +1605,7 @@ export class FinanceService {
         ORDER BY se.expense_date DESC, se.created_at DESC;`,
         [orgId, fromDate, toDate],
       ),
-      this.db.tenantQuery(
-        orgId,
+      () => client.query(
         `SELECT
           COALESCE(SUM(amount_paise) FILTER (WHERE transaction_type = 'received'), 0)::bigint AS "receivedPaise",
           COALESCE(SUM(amount_paise) FILTER (WHERE transaction_type = 'refunded'), 0)::bigint AS "refundedPaise",
@@ -1624,7 +1615,9 @@ export class FinanceService {
           AND transaction_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
-    ]);
+      ]),
+    );
+
 
     const rentSummary = {
       totalCount: 0,

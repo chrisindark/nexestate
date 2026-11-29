@@ -227,56 +227,16 @@ function parseNonNegativeInt(raw: string | number | undefined, fallback: number)
 export class InventoryService {
   constructor(private readonly db: DatabaseService) {}
 
-  private useLegacyStoreFor(orgId: string): boolean {
-    return process.env.NODE_ENV === 'test' && orgId === 'org-default';
-  }
-
-  getImportTemplateCsv(): string {
+    getImportTemplateCsv(): string {
     return CSV_TEMPLATE_HEADER;
   }
 
-  private filterProducts(
-    products: Product[],
-    query?: { search?: string; category?: string; barcode?: string },
-  ): Product[] {
-    let filtered = products;
-
-    if (query?.category) {
-      filtered = filtered.filter(
-        (p) => p.category.toLowerCase() === query.category?.toLowerCase(),
-      );
-    }
-
-    if (query?.barcode) {
-      filtered = filtered.filter((p) => p.barcode === query.barcode);
-    }
-
-    if (query?.search) {
-      const q = query.search.toLowerCase();
-      filtered = filtered.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.sku.toLowerCase().includes(q) ||
-          (p.barcode && p.barcode.includes(q)) ||
-          (p.brand && p.brand.toLowerCase().includes(q)) ||
-          (p.hsnSacCode && p.hsnSacCode.toLowerCase().includes(q)) ||
-          p.category.toLowerCase().includes(q),
-      );
-    }
-
-    return filtered;
-  }
-
-  async getProducts(
+    async getProducts(
     orgId: string,
     businessId: string,
     query?: { search?: string; category?: string; barcode?: string },
   ): Promise<Product[]> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return this.filterProducts(this.db.getProductsByBusiness(businessId), query);
-    }
-
-    const params: unknown[] = [orgId, businessId];
+        const params: unknown[] = [orgId, businessId];
     let sql = `
       SELECT ${PRODUCT_SELECT_COLS}
       FROM products
@@ -314,15 +274,7 @@ export class InventoryService {
   }
 
   async getProductById(orgId: string, id: string): Promise<Product> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const product = this.db.getProductById(id);
-      if (!product) {
-        throw new NotFoundException(`Product with ID '${id}' not found`);
-      }
-      return product;
-    }
-
-    const result = await this.db.tenantQuery(
+        const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -342,17 +294,7 @@ export class InventoryService {
     businessId: string,
     barcode: string,
   ): Promise<Product> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const product = this.db.getProductByBarcode(businessId, barcode);
-      if (!product) {
-        throw new NotFoundException(
-          `Product with barcode '${barcode}' not found for business '${businessId}'`,
-        );
-      }
-      return product;
-    }
-
-    const result = await this.db.tenantQuery(
+        const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -369,29 +311,7 @@ export class InventoryService {
     return mapProduct(row);
   }
 
-  private syncBarcodedProductsLegacy(products: Product[]): number {
-    const items: BarcodeReference[] = [];
-    for (const p of products) {
-      const code = p.barcode?.trim();
-      if (!code || !p.name.trim()) continue;
-      const existing = this.db.getBarcodeReference(code);
-      items.push({
-        barcode: code,
-        name: p.name.trim().slice(0, 255),
-        brand: p.brand?.trim().slice(0, 128) || existing?.brand || null,
-        packSize: p.packSize?.trim().slice(0, 64) || existing?.packSize || null,
-        category:
-          p.category && p.category !== 'General'
-            ? p.category.slice(0, 128)
-            : (existing?.category ?? p.category ?? null),
-        source: existing?.source === 'openfoodfacts' ? existing.source : 'merchant_catalog',
-      });
-    }
-    if (items.length === 0) return 0;
-    return this.db.upsertBarcodeReferences(items);
-  }
-
-  private async syncBarcodedProductsTx(
+    private async syncBarcodedProductsTx(
     client: pg.PoolClient,
     products: Array<{
       barcode?: string | null;
@@ -474,22 +394,7 @@ export class InventoryService {
     orgId: string,
     businessId: string,
   ): Promise<{ syncedCount: number; totalReferenceCount: number }> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(businessId);
-      if (!business) {
-        throw new NotFoundException(`Business '${businessId}' not found`);
-      }
-      const products = this.db
-        .getProductsByBusiness(businessId)
-        .filter((p) => p.isActive && Boolean(p.barcode?.trim()));
-      const syncedCount = this.syncBarcodedProductsLegacy(products);
-      return {
-        syncedCount,
-        totalReferenceCount: this.db.getBarcodeReferenceCount(),
-      };
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const bizRes = await client.query(
         'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
         [orgId, businessId],
@@ -538,11 +443,7 @@ export class InventoryService {
   }
 
   async getBarcodeReferenceStats(orgId: string): Promise<{ count: number }> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return { count: this.db.getBarcodeReferenceCount() };
-    }
-
-    const result = await this.db.tenantQuery<{ cnt: string | number }>(
+        const result = await this.db.tenantQuery<{ cnt: string | number }>(
       orgId,
       'SELECT COUNT(*)::int AS cnt FROM barcode_reference',
     );
@@ -551,15 +452,7 @@ export class InventoryService {
 
   async getBarcodeReference(orgId: string, barcode: string): Promise<BarcodeReference> {
     const code = barcode.trim();
-    if (this.useLegacyStoreFor(orgId)) {
-      const ref = this.db.getBarcodeReference(code);
-      if (!ref) {
-        throw new NotFoundException(`Barcode '${code}' not found in reference catalog`);
-      }
-      return ref;
-    }
-
-    const result = await this.db.tenantQuery<BarcodeReferenceRow>(
+        const result = await this.db.tenantQuery<BarcodeReferenceRow>(
       orgId,
       `SELECT barcode, name, brand, pack_size, category, source, updated_at
        FROM barcode_reference
@@ -583,17 +476,7 @@ export class InventoryService {
       throw new BadRequestException('Barcode is required.');
     }
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const product = this.db.getProductByBarcode(businessId, code);
-      if (product) return { status: 'found_in_inventory', product };
-
-      const reference = this.db.getBarcodeReference(code);
-      if (reference) return { status: 'found_in_reference', reference };
-
-      return { status: 'not_found', barcode: code };
-    }
-
-    const productResult = await this.db.tenantQuery<ProductRow>(
+        const productResult = await this.db.tenantQuery<ProductRow>(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -719,17 +602,7 @@ export class InventoryService {
       };
     }
 
-    if (this.useLegacyStoreFor(orgId)) {
-      this.db.upsertBarcodeReferences(items);
-      return {
-        totalRows,
-        importedCount: items.length,
-        skippedCount: totalRows - items.length,
-        errors,
-      };
-    }
-
-    const batchSize = 1000;
+        const batchSize = 1000;
     await this.db.tenantTransaction(orgId, async (client) => {
       for (let i = 0; i < items.length; i += batchSize) {
         const chunk = items.slice(i, i + batchSize);
@@ -790,46 +663,7 @@ export class InventoryService {
     const packSize = dto.packSize?.trim() || null;
     const mrpPaise = dto.mrpPaise ?? null;
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(businessId);
-      if (!business) {
-        throw new NotFoundException(`Business '${businessId}' not found`);
-      }
-
-      if (cleanBarcode) {
-        const existing = this.db.getProductByBarcode(businessId, cleanBarcode);
-        if (existing) {
-          throw new BadRequestException(
-            `Product with barcode '${cleanBarcode}' already exists: ${existing.name}`,
-          );
-        }
-      }
-
-      const createdProduct = this.db.createProduct({
-        name: dto.name.trim(),
-        sku: normalizedSku,
-        barcode: cleanBarcode,
-        category: dto.category.trim(),
-        costPricePaise: dto.costPricePaise,
-        mrpPaise,
-        sellingPricePaise: dto.sellingPricePaise,
-        gstRateBps,
-        taxInclusive,
-        hsnSacCode,
-        brand,
-        packSize,
-        currentStock: dto.currentStock,
-        businessId,
-        organizationId: business.organizationId,
-        unit: dto.unit.trim(),
-        lowStockThreshold: dto.lowStockThreshold ?? 10,
-        isActive: dto.isActive ?? true,
-      });
-      this.syncBarcodedProductsLegacy([createdProduct]);
-      return createdProduct;
-    }
-
-    const now = new Date().toISOString();
+        const now = new Date().toISOString();
     try {
       return await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query(
@@ -1169,136 +1003,7 @@ export class InventoryService {
       };
     }
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(businessId);
-      if (!business) {
-        throw new NotFoundException(`Business '${businessId}' not found`);
-      }
-
-      const existingBySku = new Map(
-        this.db.getProductsByBusiness(businessId).map((p) => [p.sku, p]),
-      );
-      const existingByBarcode = new Map(
-        this.db
-          .getProductsByBusiness(businessId)
-          .filter((p) => Boolean(p.barcode))
-          .map((p) => [p.barcode!, p]),
-      );
-
-      let createdCount = 0;
-      let updatedCount = 0;
-      let skippedCount = 0;
-
-      for (const c of candidates) {
-        const ref = c.barcode ? this.db.getBarcodeReference(c.barcode) : undefined;
-        const resolvedName = c.name || ref?.name;
-        const resolvedCategory = c.category || ref?.category || 'General';
-        const resolvedBrand = c.brand ?? ref?.brand ?? null;
-        const resolvedPackSize = c.packSize ?? ref?.packSize ?? null;
-
-        if (!resolvedName) {
-          errors.push({
-            rowNumber: c.rowNumber,
-            sku: c.sku,
-            barcode: c.barcode,
-            message: 'Product name is required (not found in barcode reference).',
-          });
-          continue;
-        }
-
-        const existing = existingBySku.get(c.sku!);
-        if (existing) {
-          if (mode === 'skip_existing') {
-            skippedCount += 1;
-            continue;
-          }
-          const barcodeConflict = c.barcode ? existingByBarcode.get(c.barcode) : undefined;
-          if (barcodeConflict && barcodeConflict.id !== existing.id) {
-            errors.push({
-              rowNumber: c.rowNumber,
-              sku: c.sku,
-              barcode: c.barcode,
-              message: `Barcode '${c.barcode}' belongs to another SKU (${barcodeConflict.sku}).`,
-            });
-            continue;
-          }
-          const nextStock =
-            stockMode === 'add'
-              ? existing.currentStock + c.currentStock
-              : c.currentStock;
-          const updated = this.db.updateProduct(existing.id, {
-            name: resolvedName,
-            barcode: c.barcode,
-            category: resolvedCategory,
-            unit: c.unit,
-            brand: resolvedBrand,
-            packSize: resolvedPackSize,
-            costPricePaise: c.costPricePaise,
-            mrpPaise: c.mrpPaise,
-            sellingPricePaise: c.sellingPricePaise!,
-            gstRateBps: c.gstRateBps,
-            taxInclusive: c.taxInclusive,
-            hsnSacCode: c.hsnSacCode,
-            currentStock: nextStock,
-            lowStockThreshold: c.lowStockThreshold,
-          });
-          if (updated) {
-            existingBySku.set(updated.sku, updated);
-            if (updated.barcode) existingByBarcode.set(updated.barcode, updated);
-          }
-          updatedCount += 1;
-        } else {
-          const barcodeConflict = c.barcode ? existingByBarcode.get(c.barcode) : undefined;
-          if (barcodeConflict) {
-            errors.push({
-              rowNumber: c.rowNumber,
-              sku: c.sku,
-              barcode: c.barcode,
-              message: `Barcode '${c.barcode}' already exists on SKU ${barcodeConflict.sku}.`,
-            });
-            continue;
-          }
-          const created = this.db.createProduct({
-            businessId,
-            organizationId: business.organizationId,
-            name: resolvedName,
-            sku: c.sku!,
-            barcode: c.barcode,
-            category: resolvedCategory,
-            unit: c.unit,
-            brand: resolvedBrand,
-            packSize: resolvedPackSize,
-            costPricePaise: c.costPricePaise,
-            mrpPaise: c.mrpPaise,
-            sellingPricePaise: c.sellingPricePaise!,
-            gstRateBps: c.gstRateBps,
-            taxInclusive: c.taxInclusive,
-            hsnSacCode: c.hsnSacCode,
-            currentStock: c.currentStock,
-            lowStockThreshold: c.lowStockThreshold,
-            isActive: true,
-          });
-          existingBySku.set(created.sku, created);
-          if (created.barcode) existingByBarcode.set(created.barcode, created);
-          createdCount += 1;
-        }
-      }
-
-      this.syncBarcodedProductsLegacy(
-        Array.from(existingBySku.values()).filter((p) => Boolean(p.barcode)),
-      );
-
-      return {
-        totalRows,
-        createdCount,
-        updatedCount,
-        skippedCount,
-        failedCount: errors.length,
-        errors,
-      };
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const businessRes = await client.query(
         'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
         [orgId, businessId],
@@ -1588,34 +1293,7 @@ export class InventoryService {
       throw new BadRequestException('SKU code cannot be empty.');
     }
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const patch: Partial<Product> = {};
-      if (dto.name !== undefined) patch.name = dto.name;
-      if (normalizedSku !== undefined) patch.sku = normalizedSku;
-      if (dto.barcode !== undefined) patch.barcode = dto.barcode;
-      if (dto.category !== undefined) patch.category = dto.category;
-      if (dto.costPricePaise !== undefined) patch.costPricePaise = dto.costPricePaise;
-      if (dto.mrpPaise !== undefined) patch.mrpPaise = dto.mrpPaise;
-      if (dto.sellingPricePaise !== undefined) patch.sellingPricePaise = dto.sellingPricePaise;
-      if (dto.gstRateBps !== undefined) patch.gstRateBps = dto.gstRateBps;
-      if (dto.taxInclusive !== undefined) patch.taxInclusive = dto.taxInclusive;
-      if (dto.hsnSacCode !== undefined) patch.hsnSacCode = dto.hsnSacCode;
-      if (dto.brand !== undefined) patch.brand = dto.brand;
-      if (dto.packSize !== undefined) patch.packSize = dto.packSize;
-      if (dto.lowStockThreshold !== undefined) patch.lowStockThreshold = dto.lowStockThreshold;
-      if (dto.unit !== undefined) patch.unit = dto.unit;
-      if (dto.isActive !== undefined) patch.isActive = dto.isActive;
-      const updated = this.db.updateProduct(id, patch);
-      if (!updated) {
-        throw new NotFoundException(`Product with ID '${id}' not found`);
-      }
-      if (updated.isActive && updated.barcode) {
-        this.syncBarcodedProductsLegacy([updated]);
-      }
-      return updated;
-    }
-
-    const current = await this.getProductById(orgId, id);
+        const current = await this.getProductById(orgId, id);
     const nextSku = normalizedSku ?? current.sku;
     const nextBarcode =
       dto.barcode !== undefined ? dto.barcode.trim() || null : (current.barcode ?? null);
@@ -1707,128 +1385,7 @@ export class InventoryService {
 
     const errors: Array<{ productId: string; sku?: string; message: string }> = [];
 
-    if (this.useLegacyStoreFor(orgId)) {
-      const sourceBiz = this.db.getBusinessById(sourceBusinessId);
-      if (!sourceBiz) {
-        throw new NotFoundException(`Source business '${sourceBusinessId}' not found`);
-      }
-      const targetBiz = this.db.getBusinessById(targetBusinessId);
-      if (!targetBiz) {
-        throw new NotFoundException(`Target business '${targetBusinessId}' not found`);
-      }
-
-      const sourceProducts = this.db
-        .getProductsByBusiness(sourceBusinessId)
-        .filter((p) => uniqueIds.includes(p.id));
-      const sourceById = new Map(sourceProducts.map((p) => [p.id, p]));
-
-      const targetProducts = this.db.getProductsByBusiness(targetBusinessId);
-      const targetBySku = new Map(targetProducts.map((p) => [p.sku, p]));
-      const targetByBarcode = new Map(
-        targetProducts.filter((p) => Boolean(p.barcode)).map((p) => [p.barcode!, p]),
-      );
-
-      let copiedCount = 0;
-      let updatedCount = 0;
-      let skippedCount = 0;
-
-      for (const id of uniqueIds) {
-        const src = sourceById.get(id);
-        if (!src) {
-          errors.push({ productId: id, message: 'Product not found in source business.' });
-          continue;
-        }
-        const sku = normalizeSku(src.sku);
-        const existingSku = targetBySku.get(sku);
-        const existingBarcode = src.barcode ? targetByBarcode.get(src.barcode) : undefined;
-
-        if (existingSku) {
-          if (onConflict === 'skip') {
-            skippedCount += 1;
-            continue;
-          }
-          if (existingBarcode && existingBarcode.id !== existingSku.id) {
-            errors.push({
-              productId: src.id,
-              sku,
-              message: `Barcode '${src.barcode}' belongs to another SKU (${existingBarcode.sku}) in ${targetBiz.name}.`,
-            });
-            continue;
-          }
-          const updated = this.db.updateProduct(existingSku.id, {
-            name: src.name,
-            barcode: src.barcode,
-            category: src.category,
-            unit: src.unit,
-            brand: src.brand ?? null,
-            packSize: src.packSize ?? null,
-            costPricePaise: src.costPricePaise,
-            mrpPaise: src.mrpPaise ?? null,
-            sellingPricePaise: src.sellingPricePaise,
-            gstRateBps: src.gstRateBps,
-            taxInclusive: src.taxInclusive,
-            hsnSacCode: src.hsnSacCode ?? null,
-            lowStockThreshold: src.lowStockThreshold,
-          });
-          if (updated) {
-            targetBySku.set(updated.sku, updated);
-            if (updated.barcode) targetByBarcode.set(updated.barcode, updated);
-          }
-          updatedCount += 1;
-          continue;
-        }
-
-        if (existingBarcode) {
-          if (onConflict === 'skip') {
-            skippedCount += 1;
-            continue;
-          }
-          errors.push({
-            productId: src.id,
-            sku,
-            message: `Barcode '${src.barcode}' already exists on SKU '${existingBarcode.sku}' in ${targetBiz.name}.`,
-          });
-          continue;
-        }
-
-        const created = this.db.createProduct({
-          businessId: targetBusinessId,
-          organizationId: targetBiz.organizationId,
-          name: src.name,
-          sku,
-          barcode: src.barcode,
-          category: src.category,
-          costPricePaise: src.costPricePaise,
-          mrpPaise: src.mrpPaise ?? null,
-          sellingPricePaise: src.sellingPricePaise,
-          gstRateBps: src.gstRateBps,
-          taxInclusive: src.taxInclusive,
-          hsnSacCode: src.hsnSacCode ?? null,
-          brand: src.brand ?? null,
-          packSize: src.packSize ?? null,
-          currentStock: copyStock ? src.currentStock : 0,
-          lowStockThreshold: src.lowStockThreshold,
-          unit: src.unit,
-          isActive: true,
-        });
-        targetBySku.set(created.sku, created);
-        if (created.barcode) targetByBarcode.set(created.barcode, created);
-        copiedCount += 1;
-      }
-
-      return {
-        targetBusinessId,
-        targetBusinessName: targetBiz.name,
-        totalRequested: uniqueIds.length,
-        copiedCount,
-        updatedCount,
-        skippedCount,
-        failedCount: errors.length,
-        errors,
-      };
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const bizRes = await client.query<{ id: string; name: string }>(
         `SELECT id, name FROM businesses
          WHERE organization_id = $1 AND id = ANY($2::text[])`,
@@ -2044,23 +1601,7 @@ export class InventoryService {
     businessId: string,
     dto: AdjustStockDto,
   ): Promise<{ product: Product; transaction: InventoryTransaction }> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const result = this.db.adjustStock(
-        businessId,
-        dto.productId,
-        dto.quantityDelta,
-        dto.type,
-        dto.notes,
-      );
-      if (!result) {
-        throw new NotFoundException(
-          `Product '${dto.productId}' not found for stock adjustment`,
-        );
-      }
-      return result;
-    }
-
-    return this.db.tenantTransaction(orgId, async (client) => {
+        return this.db.tenantTransaction(orgId, async (client) => {
       const productResult = await client.query(
         `SELECT ${PRODUCT_SELECT_COLS}
          FROM products
@@ -2112,11 +1653,7 @@ export class InventoryService {
   }
 
   async getLowStockProducts(orgId: string, businessId: string): Promise<Product[]> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return this.db.getLowStockProducts(businessId);
-    }
-
-    const result = await this.db.tenantQuery(
+        const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products

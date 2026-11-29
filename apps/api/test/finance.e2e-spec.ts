@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
+import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () => {
   let app: INestApplication<App>;
@@ -50,9 +51,8 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
     );
     await app.init();
 
-    const db = app.get(DatabaseService);
-    await db.ensureDefaultOrganization(orgA, 'Phase 3 Org A');
-    await db.ensureDefaultOrganization(orgB, 'Phase 3 Org B');
+    await app.get(OrganizationsService).ensureOrganization(orgA, 'Phase 3 Org A');
+    await app.get(OrganizationsService).ensureOrganization(orgB, 'Phase 3 Org B');
 
     // Seed property -> building -> floor -> space, business, tenant, lease, rent payment
     const prop = await request(app.getHttpServer())

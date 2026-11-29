@@ -1,83 +1,113 @@
-# Deploying Nexestate to Vercel + Supabase
+# Deploying Nexestate to Vercel + Supabase (Free tier)
 
-This guide covers deploying **Nexestate** (`apps/api` + `apps/web`) as **two separate Vercel projects** backed by **Supabase** (PostgreSQL + Auth).
+Two Vercel projects (`apps/api`, `apps/web`) backed by one Supabase project.
 
----
+## 1. Supabase Free tier settings
 
-## 1. Supabase Setup & Migrations
+1. Create a Supabase project. Pick the region closest to your users; the API
+   function region in `apps/api/vercel.json` must match it (`hnd1` for Tokyo,
+   `bom1` for Mumbai, `iad1` for US East, etc.).
+2. From **Connect**, copy two strings:
+   - **Transaction pooler** (port `6543`) — runtime `DATABASE_URL`. This is the
+     only pooler mode suitable for Vercel serverless functions.
+   - **Session pooler** (port `5432`) or **Direct** connection — `MIGRATION_DATABASE_URL`.
+     Migrations use advisory locks and DDL, which need a real session.
+3. On the Free plan the shared pooler has a small backend pool (commonly 15).
+   Keep `DATABASE_POOL_MAX=1` on Vercel: each warm function instance then holds
+   one connection, and Supabase multiplexes it across requests.
+4. Every tenant query runs in a transaction with
+   `set_config('app.current_organization_id', ..., true)`. This is required for
+   transaction pooling — session-level `SET` would be lost between statements.
+5. The API connects as a non-superuser role so RLS is enforced. The role name
+   is `APP_DB_ROLE` (default `nexestate_app`), matching migration 002; the
+   shared pooler username for a custom role is `<APP_DB_ROLE>.<PROJECT-REF>`.
+   Set its password with `APP_DB_PASSWORD` **before** serving traffic; the
+   value committed in `.env.example` is public and must be changed.
 
-1. Create a Supabase project (choose **South Asia / Mumbai `ap-south-1`** for lowest latency in India).
-2. From **Connect** (top bar in Supabase Dashboard):
-   - Copy the **Direct connection** (or **Session pooler**, port `5432`) URI for running migrations (`MIGRATION_DATABASE_URL`).
-   - Copy the **Transaction pooler** (or **Session pooler**) URI for the runtime API (`DATABASE_URL`).
-3. From **Project Settings → API Keys**:
-   - Copy **Project URL** (`https://<REF>.supabase.co`).
-   - Copy **Publishable key** (or legacy `anon` public key).
-4. Apply all SQL migrations (`001` through `010`) from your local repository root:
+## 2. Apply migrations
+
+From the repository root:
 
 ```bash
-MIGRATION_DATABASE_URL="postgresql://postgres:<PASSWORD>@db.<REF>.supabase.co:5432/postgres?sslmode=require" pnpm db:migrate
+MIGRATION_DATABASE_URL="postgresql://postgres.<REF>:<DB_PASSWORD>@<POOLER_HOST>:5432/postgres?sslmode=require" \
+APP_DB_ROLE="nexestate_app" \
+APP_DB_PASSWORD="<STRONG_APP_ROLE_PASSWORD>" \
+pnpm db:migrate && \
+pnpm db:set-role-password && \
 pnpm db:status
 ```
 
-> **Tip:** If your local machine is IPv4-only and `db.<REF>.supabase.co:5432` times out, use Supabase's **Session pooler** URI (`aws-0-<region>.pooler.supabase.com:5432`, user `postgres.<REF>`) for `MIGRATION_DATABASE_URL` as well.
+`db:migrate` applies `001`–`010`; `db:set-role-password` rotates `APP_DB_ROLE`
+using `APP_DB_PASSWORD`. `APP_DB_ROLE` must match the role created by migration
+002 — changing it does not rename an existing role. Re-run
+`db:set-role-password` whenever the password changes. Do **not** use a
+transaction-pooler URL for migrations.
 
----
+## 3. Backend environment variables
 
-## 2. Deploy Backend (`apps/api`) to Vercel
+All values have in-code defaults; the app starts without them, but production
+must set the database and auth values.
 
-1. In Vercel, click **Add New → Project** and import your `nexestate` Git repository.
-2. Configure **Project Settings**:
-   - **Project Name:** `nexestate-api` (or similar)
-   - **Root Directory:** click **Edit** and select `apps/api`
-   - **Framework Preset:** change from `Vitest` / `Vite` to **`Other`** (Vercel auto-detects `vitest` from `devDependencies`; `apps/api/vercel.json` also sets `"framework": null`)
-   - **Build and Output Settings:** leave as **Override off** (reads `apps/api/vercel.json`: `buildCommand: "pnpm run build"`, `outputDirectory: "public"`, `api/index.mjs` serverless handler)
-   - Under **Settings → Build and Deployment**, ensure **"Include source files outside of the Root Directory in the Build Step"** is **ON** (needed for pnpm monorepo root `pnpm-lock.yaml`).
-3. Add **Environment Variables** before clicking **Deploy**:
-   - `NODE_ENV` = `production`
-   - `PROJECT_NAME` = `nexestate`
-   - `DATABASE_URL` = `<your-supabase-pooler-uri-with-sslmode=require>`
-   - `DATABASE_SSL` = `true`
-   - `SUPABASE_URL` = `https://<REF>.supabase.co`
-   - `SUPABASE_AUTH_ENABLED` = `true`
-   - `SUPABASE_JWT_AUDIENCE` = `authenticated`
-   - `CORS_ORIGINS` = `http://localhost:3000` (we will add your Vercel web URL right after Step 3)
-4. Click **Deploy**, wait for it to finish, and verify:
-   - Open `https://<your-api-domain>.vercel.app/api/v1/health` → should return `{"status":"ok","service":"nexestate-api",...}`.
+| Variable | Default | Production value |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | `production` |
+| `VERCEL` | unset | `1` |
+| `PORT` | `4000` | Vercel injects its own port |
+| `PROJECT_NAME` | `nexestate` | optional |
+| `API_PREFIX` | `api` | keep |
+| `BODY_LIMIT` | `10mb` | keep for CSV imports |
+| `CORS_ORIGINS` | `http://localhost:3000` | exact web origin(s), comma-separated |
+| `CORS_ALLOW_CREDENTIALS` | `true` | `true` (auth uses Bearer tokens) |
+| `DATABASE_URL` | local OrbStack URL | transaction pooler URL, `sslmode=require`, user `nexestate_app.<REF>` |
+| `DIRECT_URL` | local OrbStack URL | session/direct URL (migration fallback) |
+| `MIGRATION_DATABASE_URL` | `DIRECT_URL` | session/direct URL |
+| `MIGRATION_LOCK_TIMEOUT` | `5s` | keep |
+| `APP_DB_ROLE` | `nexestate_app` | role rotated by `db:set-role-password`; must match migration 002 |
+| `APP_DB_PASSWORD` | `nexestate_app` | strong, secret; used by `db:set-role-password` |
+| `DATABASE_SSL` | inferred | `true` |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | `false` | `true` only together with `DATABASE_SSL_ROOT_CERT` |
+| `DATABASE_SSL_ROOT_CERT` | unset | path to the CA downloaded from Database settings |
+| `DATABASE_POOL_MAX` | `1` on Vercel, `10` otherwise | `1` |
+| `DATABASE_CONNECTION_TIMEOUT_MS` | `8000` | keep |
+| `DATABASE_IDLE_TIMEOUT_MS` | `10000` on Vercel | keep |
+| `SUPABASE_URL` | empty | `https://<REF>.supabase.co` |
+| `SUPABASE_AUTH_ENABLED` | derived from URL | `true` |
+| `SUPABASE_JWT_AUDIENCE` | `authenticated` | `authenticated` |
+| `SUPABASE_JWT_ALGORITHMS` | `ES256,RS256` | keep |
+| `SUPABASE_JWKS_URL` | derived | leave unset |
 
----
+Tenant identity is derived from `app_metadata` or the verified JWT subject —
+never from user-editable `user_metadata`.
 
-## 3. Deploy Frontend (`apps/web`) to Vercel
+## 4. Deploy backend
 
-1. In Vercel, click **Add New → Project** again and import the **same** `nexestate` Git repository.
-2. Configure **Project Settings**:
-   - **Project Name:** `nexestate-web` (or similar)
-   - **Root Directory:** click **Edit** and select `apps/web`
-   - **Framework Preset:** **`Next.js`** (auto-detected)
-   - Leave Build/Output/Install commands at Vercel defaults.
-   - Ensure **"Include source files outside of the Root Directory in the Build Step"** is **ON**.
-3. Add **Environment Variables**:
-   - `NEXT_PUBLIC_API_URL` = `https://<your-api-domain>.vercel.app` *(no trailing slash)*
-   - `NEXT_PUBLIC_APP_URL` = `https://<your-web-domain>.vercel.app` *(you can set/update this after the first deploy if you don't know the exact `.vercel.app` domain yet)*
-   - `NEXT_PUBLIC_SUPABASE_URL` = `https://<REF>.supabase.co`
-   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = `<your-supabase-publishable-or-anon-key>`
-4. Click **Deploy**.
+1. Vercel project root: `apps/api`. Framework preset: **Other** (`vercel.json` sets `framework: null`).
+2. Enable **Include source files outside of the Root Directory in the Build Step**
+   for the pnpm workspace.
+3. Add the environment variables above, then deploy.
+4. Verify `https://<api-domain>/api/v1/health` returns
+   `{"status":"ok","details":{"database":{"status":"up"}}}`. A dead database
+   returns HTTP 503.
 
----
+## 5. Deploy frontend
 
-## 4. Connect Backend CORS & Supabase Auth Redirects
+Vercel project root: `apps/web`, framework **Next.js**, same "include outside
+root" setting.
 
-Once `nexestate-web` has its production URL (e.g. `https://nexestate-web.vercel.app`):
+| Variable | Value |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | `https://<api-domain>` (no trailing slash) |
+| `NEXT_PUBLIC_APP_URL` | `https://<web-domain>` |
+| `NEXT_PUBLIC_SUPABASE_URL` | `https://<REF>.supabase.co` |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable/anon key (never `service_role`) |
 
-1. **Update `nexestate-api` CORS on Vercel:**
-   - Go to `nexestate-api` → **Settings → Environment Variables**.
-   - Update `CORS_ORIGINS` to:
-     `https://nexestate-web.vercel.app,https://*.vercel.app`
-   - Go to **Deployments** → **Redeploy** the latest `nexestate-api` deployment so the new `CORS_ORIGINS` takes effect.
-2. **Update `nexestate-web` `NEXT_PUBLIC_APP_URL` (if needed):**
-   - Set `NEXT_PUBLIC_APP_URL=https://nexestate-web.vercel.app` and redeploy `nexestate-web` (`NEXT_PUBLIC_*` variables are baked in at build time).
-3. **Update Supabase Auth URL Configuration:**
-   - In Supabase Dashboard → **Authentication → URL Configuration**:
-     - **Site URL:** `https://nexestate-web.vercel.app`
-     - **Redirect URLs:** add `https://nexestate-web.vercel.app/auth/callback` and `https://*.vercel.app/auth/callback`.
-4. Open `https://nexestate-web.vercel.app`, sign up / sign in, and verify your dashboard loads live data from Supabase!
+`NEXT_PUBLIC_*` values are baked into the browser bundle at build time.
+
+## 6. Post-deploy
+
+1. Set the API's `CORS_ORIGINS` to the exact web URL and redeploy the API.
+2. Supabase **Authentication → URL Configuration**: Site URL and redirect URLs
+   pointing at the web domain.
+3. Sign in and confirm the dashboard shows live data.
+4. Run `pnpm test:e2e` against a dedicated test database only — the suites create
+   and delete organizations and run serially with a one-connection pool.

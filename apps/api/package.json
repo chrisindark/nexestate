@@ -21,6 +21,7 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:set-role-password": "node scripts/set-role-password.mjs",
     "db:status": "node scripts/migrate.mjs --status",
     "db:create": "node scripts/create-migration.mjs",
     "db:import-barcodes": "node scripts/import-barcode-reference.mjs"
@@ -30,6 +31,7 @@
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.0",
     "@nestjs/platform-express": "12.6.0",
+    "@nestjs/terminus": "12.2.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "jose": "6.2.18",

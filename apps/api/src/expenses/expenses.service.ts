@@ -63,16 +63,8 @@ function formatReconciliation(
 export class ExpensesService {
   constructor(private readonly db: DatabaseService) {}
 
-  private useLegacyStoreFor(orgId: string): boolean {
-    return process.env.NODE_ENV === 'test' && orgId === 'org-default';
-  }
-
-  async getExpenses(orgId: string, businessId: string, date?: string): Promise<ShopExpense[]> {
-    if (this.useLegacyStoreFor(orgId)) {
-      return this.db.getShopExpenses(businessId, date);
-    }
-
-    const params: any[] = [orgId, businessId];
+    async getExpenses(orgId: string, businessId: string, date?: string): Promise<ShopExpense[]> {
+        const params: any[] = [orgId, businessId];
     let sql = `
       SELECT id, business_id, organization_id, expense_date, category,
              amount_paise, payment_mode, payee, notes, created_at
@@ -94,25 +86,7 @@ export class ExpensesService {
     businessId: string,
     dto: CreateExpenseDto,
   ): Promise<ShopExpense> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const business = this.db.getBusinessById(businessId);
-      if (!business) {
-        throw new NotFoundException(`Business with ID '${businessId}' not found`);
-      }
-
-      return this.db.createShopExpense({
-        expenseDate: dto.expenseDate,
-        category: dto.category,
-        amountPaise: dto.amountPaise,
-        paymentMode: dto.paymentMode,
-        payee: dto.payee,
-        notes: dto.notes,
-        businessId,
-        organizationId: business.organizationId,
-      });
-    }
-
-    const businessResult = await this.db.tenantQuery(
+        const businessResult = await this.db.tenantQuery(
       orgId,
       'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
       [orgId, businessId],
@@ -151,12 +125,7 @@ export class ExpensesService {
     date?: string,
     openingCashPaise = 0,
   ): Promise<DayEndReconciliation> {
-    if (this.useLegacyStoreFor(orgId)) {
-      const raw = this.db.getDayEndReconciliation(businessId, date, openingCashPaise);
-      return formatReconciliation(raw);
-    }
-
-    const targetDate = date ?? getTodayKolkata();
+        const targetDate = date ?? getTodayKolkata();
 
     const businessResult = await this.db.tenantQuery(
       orgId,
