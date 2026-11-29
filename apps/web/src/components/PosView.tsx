@@ -1,0 +1,2531 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Banknote,
+  Barcode,
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  CreditCard,
+  Lock,
+  Minus,
+  Package,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Settings2,
+  ShoppingBag,
+  Smartphone,
+  Sparkles,
+  Tag,
+  Trash2,
+  Unlock,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type {
+  BarcodeReference,
+  Business,
+  CartItem,
+  FinanceAccount,
+  OtcItem,
+  PaymentMethod,
+  PrintableReceipt,
+  Product,
+} from '@/types';
+import {
+  checkoutOrder,
+  createOtcItem,
+  createProduct,
+  deleteOtcItem,
+  fetchOtcItems,
+  fetchReceipt,
+  formatPaise,
+  rupeesToPaiseExact,
+  scanBarcode,
+  updateOtcItem,
+} from '@/lib/api';
+import { suggestSku } from '@/lib/csv';
+import { playScanFeedback } from '@/lib/scan-feedback';
+import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
+import { CameraBarcodeModal } from '@/components/CameraBarcodeModal';
+import { PrintableReceiptModal } from '@/components/PrintableReceiptModal';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  GuideSteps,
+  IconButton,
+  Input,
+  Modal,
+  Select,
+  useToast,
+} from '@/components/ui';
+
+interface PosViewProps {
+  business: Business;
+  products: Product[];
+  otcItems?: OtcItem[];
+  financeAccounts?: FinanceAccount[];
+  propertyName?: string | null;
+  standaloneCheckout?: boolean;
+  onProductUpdated?: () => void;
+  onOtcItemsUpdated?: () => void;
+  onOpenInventory?: () => void;
+}
+
+function defaultAccountForMethod(
+  accounts: FinanceAccount[],
+  method: PaymentMethod,
+): string {
+  const active = accounts.filter((a) => a.status === 'active');
+  if (active.length === 0) return '';
+  const targetType =
+    method === 'CASH' ? 'cash' : method === 'UPI' ? 'upi' : 'bank';
+  return (active.find((a) => a.accountType === targetType) ?? active[0]).id;
+}
+
+export function PosView({
+  business,
+  products,
+  otcItems: otcItemsProp,
+  financeAccounts = [],
+  propertyName,
+  standaloneCheckout = false,
+  onProductUpdated,
+  onOtcItemsUpdated,
+  onOpenInventory,
+}: PosViewProps) {
+  const toast = useToast();
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [localOtcItems, setLocalOtcItems] = useState<OtcItem[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [manualBarcodeInput, setManualBarcodeInput] = useState<string>('');
+  const [scanQty, setScanQty] = useState<string>('1');
+  const [unmatchedBarcode, setUnmatchedBarcode] = useState<string | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [keepScannerFocused, setKeepScannerFocused] = useState<boolean>(true);
+  const [isScannerSettingsOpen, setIsScannerSettingsOpen] = useState<boolean>(false);
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState<boolean>(false);
+  const [isQuickAdvancedOpen, setIsQuickAdvancedOpen] = useState<boolean>(false);
+  const [lastCameraItemLabel, setLastCameraItemLabel] = useState<string | null>(null);
+  const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const otcContainerRef = useRef<HTMLDivElement | null>(null);
+  const otcPriceInputRef = useRef<HTMLInputElement | null>(null);
+  const lastBarcodeInputAtRef = useRef<number>(0);
+  const burstCharCountRef = useRef<number>(0);
+  const autoScanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const otcItems = otcItemsProp ?? localOtcItems;
+
+  useEffect(() => {
+    if (otcItemsProp !== undefined) return;
+    let active = true;
+    fetchOtcItems(business.id)
+      .then((items) => {
+        if (active) setLocalOtcItems(items);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [business.id, otcItemsProp]);
+
+  const refreshOtcItems = async () => {
+    if (onOtcItemsUpdated) {
+      onOtcItemsUpdated();
+    } else {
+      try {
+        const fresh = await fetchOtcItems(business.id);
+        setLocalOtcItems(fresh);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  // Quick-register unknown scanned barcode modal
+  const [quickRegisterOpen, setQuickRegisterOpen] = useState<boolean>(false);
+  const [quickRefMatch, setQuickRefMatch] = useState<BarcodeReference | null>(null);
+  const [quickBarcode, setQuickBarcode] = useState<string>('');
+  const [quickName, setQuickName] = useState<string>('');
+  const [quickSku, setQuickSku] = useState<string>('');
+  const [quickBrand, setQuickBrand] = useState<string>('');
+  const [quickPackSize, setQuickPackSize] = useState<string>('');
+  const [quickCategory, setQuickCategory] = useState<string>('General');
+  const [quickUnit, setQuickUnit] = useState<string>('packet');
+  const [quickCostRupees, setQuickCostRupees] = useState<string>('');
+  const [quickMrpRupees, setQuickMrpRupees] = useState<string>('');
+  const [quickSellingRupees, setQuickSellingRupees] = useState<string>('');
+  const [quickGstPercent, setQuickGstPercent] = useState<string>('0');
+  const [quickTaxInclusive, setQuickTaxInclusive] = useState<boolean>(true);
+  const [quickHsnSac, setQuickHsnSac] = useState<string>('');
+  const [quickStock, setQuickStock] = useState<string>('10');
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [isQuickSaving, setIsQuickSaving] = useState<boolean>(false);
+
+  // Quick Over-the-Counter (OTC) Custom Item State & Saved Dropdown
+  const [otcName, setOtcName] = useState<string>('');
+  const [otcPriceRupees, setOtcPriceRupees] = useState<string>('');
+  const [otcQty, setOtcQty] = useState<string>('1');
+  const [saveOtcForFuture, setSaveOtcForFuture] = useState<boolean>(false);
+  const [isOtcDropdownOpen, setIsOtcDropdownOpen] = useState<boolean>(false);
+  const [highlightedOtcIndex, setHighlightedOtcIndex] = useState<number>(-1);
+  const [isManageOtcOpen, setIsManageOtcOpen] = useState<boolean>(false);
+  const [newSavedOtcName, setNewSavedOtcName] = useState<string>('');
+  const [newSavedOtcCategory, setNewSavedOtcCategory] = useState<string>('General');
+  const [newSavedOtcPriceRupees, setNewSavedOtcPriceRupees] = useState<string>('');
+  const [editingOtcId, setEditingOtcId] = useState<string | null>(null);
+  const [editOtcName, setEditOtcName] = useState<string>('');
+  const [editOtcCategory, setEditOtcCategory] = useState<string>('General');
+  const [editOtcPriceRupees, setEditOtcPriceRupees] = useState<string>('');
+  const [otcManageBusy, setOtcManageBusy] = useState<boolean>(false);
+  const [otcManageError, setOtcManageError] = useState<string | null>(null);
+
+  // Optional Bill Discount / Tax / Notes
+  const [discountRupees, setDiscountRupees] = useState<string>('');
+  const [taxRupees, setTaxRupees] = useState<string>('');
+  const [customerNotes, setCustomerNotes] = useState<string>('');
+
+  // Payment Modal State
+  const [isPaymentOpen, setIsPaymentOpen] = useState<boolean>(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [cashTenderedRupees, setCashTenderedRupees] = useState<string>('');
+  const [postToLedger, setPostToLedger] = useState<boolean>(true);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  // Receipt Modal State & On-Demand Reprint
+  const [receipt, setReceipt] = useState<PrintableReceipt | null>(null);
+  const [lastCompletedOrder, setLastCompletedOrder] = useState<{
+    id: string;
+    orderNumber: string;
+    totalPaise: number;
+    savedToLedger: boolean;
+  } | null>(null);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return ['All', ...Array.from(set)];
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return products.filter((p) => {
+      const matchesCategory = selectedCategory === 'All' || p.category === selectedCategory;
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode && p.barcode.includes(q));
+      return matchesCategory && matchesSearch;
+    });
+  }, [products, selectedCategory, searchQuery]);
+
+  const cartQtyById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) {
+      if (item.itemType === 'inventory' && item.product) {
+        map.set(item.product.id, item.quantity);
+      }
+    }
+    return map;
+  }, [cart]);
+
+  const addInventoryToCart = (product: Product, quantity = 1) => {
+    if (product.currentStock <= 0) {
+      toast.error(`${product.name} is out of stock`);
+      return;
+    }
+
+    const currentQty = cartQtyById.get(product.id) ?? 0;
+    if (currentQty + quantity > product.currentStock) {
+      toast.error(
+        'Stock limit reached',
+        `Only ${product.currentStock} ${product.unit}(s) available for ${product.name}.`,
+      );
+      return;
+    }
+
+    setCart((prev) => {
+      const key = `inv:${product.id}`;
+      const existing = prev.find((item) => item.key === key);
+      if (existing) {
+        return prev.map((item) =>
+          item.key === key
+            ? { ...item, quantity: Math.min(product.currentStock, item.quantity + quantity) }
+            : item,
+        );
+      }
+      return [
+        ...prev,
+        {
+          key,
+          itemType: 'inventory',
+          name: product.name,
+          unitPricePaise: product.sellingPricePaise,
+          quantity,
+          barcode: product.barcode ?? null,
+          product,
+        },
+      ];
+    });
+
+    setUnmatchedBarcode(null);
+    toast.success(`Added ${product.name}`);
+  };
+
+  const focusBarcodeInput = (selectAll = false) => {
+    requestAnimationFrame(() => {
+      barcodeInputRef.current?.focus();
+      if (selectAll) barcodeInputRef.current?.select();
+    });
+  };
+
+  useEffect(() => {
+    focusBarcodeInput();
+  }, [business.id]);
+
+  useEffect(() => {
+    if (
+      keepScannerFocused &&
+      !isPaymentOpen &&
+      !receipt &&
+      !quickRegisterOpen &&
+      !isCameraOpen &&
+      !isManageOtcOpen
+    ) {
+      focusBarcodeInput();
+    }
+  }, [
+    keepScannerFocused,
+    isPaymentOpen,
+    receipt,
+    quickRegisterOpen,
+    isCameraOpen,
+    isManageOtcOpen,
+  ]);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (otcContainerRef.current && !otcContainerRef.current.contains(e.target as Node)) {
+        setIsOtcDropdownOpen(false);
+        setHighlightedOtcIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  const filteredOtcItems = useMemo(() => {
+    const q = otcName.trim().toLowerCase();
+    if (!q) return otcItems;
+    return otcItems.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q),
+    );
+  }, [otcItems, otcName]);
+
+  const addOtcLineToCart = (
+    name: string,
+    pricePaise: number,
+    qty: number,
+    barcodeValue?: string | null,
+  ) => {
+    setCart((prev) => {
+      const existing = prev.find(
+        (item) =>
+          item.itemType === 'custom_otc' &&
+          item.name.toLowerCase() === name.toLowerCase() &&
+          item.unitPricePaise === pricePaise,
+      );
+      if (existing) {
+        return prev.map((item) =>
+          item.key === existing.key ? { ...item, quantity: item.quantity + qty } : item,
+        );
+      }
+      const key = `otc:${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      return [
+        ...prev,
+        {
+          key,
+          itemType: 'custom_otc',
+          name,
+          unitPricePaise: pricePaise,
+          quantity: qty,
+          barcode: barcodeValue ?? null,
+        },
+      ];
+    });
+  };
+
+  const handleSelectSavedOtc = (item: OtcItem) => {
+    setIsOtcDropdownOpen(false);
+    setHighlightedOtcIndex(-1);
+    const qty = Math.max(1, Number.parseInt(otcQty, 10) || 1);
+
+    if (item.defaultPricePaise <= 0) {
+      setOtcName(item.name);
+      setOtcPriceRupees('');
+      requestAnimationFrame(() => otcPriceInputRef.current?.focus());
+      return;
+    }
+
+    addOtcLineToCart(item.name, item.defaultPricePaise, qty, unmatchedBarcode);
+    toast.success(`Added ${item.name}`, `${formatPaise(item.defaultPricePaise)} × ${qty}`);
+    setOtcName('');
+    setOtcPriceRupees('');
+    setOtcQty('1');
+    setUnmatchedBarcode(null);
+    if (keepScannerFocused) focusBarcodeInput();
+  };
+
+  const handleAddOtcItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = otcName.trim();
+    if (!trimmedName) {
+      toast.error('Item name required', 'Enter a description for the over-the-counter item.');
+      return;
+    }
+    const pricePaise = rupeesToPaiseExact(otcPriceRupees);
+    if (Number.isNaN(pricePaise) || pricePaise < 0 || !otcPriceRupees.trim()) {
+      toast.error('Invalid price', 'Enter a valid item price in ₹.');
+      return;
+    }
+    const qty = Math.max(1, Number.parseInt(otcQty, 10) || 1);
+
+    addOtcLineToCart(trimmedName, pricePaise, qty, unmatchedBarcode);
+
+    let savedNote = formatPaise(pricePaise);
+    if (saveOtcForFuture) {
+      const alreadyExists = otcItems.some(
+        (existing) => existing.name.toLowerCase() === trimmedName.toLowerCase(),
+      );
+      if (!alreadyExists) {
+        try {
+          await createOtcItem(business.id, {
+            name: trimmedName,
+            defaultPricePaise: pricePaise,
+          });
+          savedNote = `${formatPaise(pricePaise)} · Saved to quick list`;
+          void refreshOtcItems();
+        } catch {
+          // Still added to bill even if duplicate/save skipped
+        }
+      }
+    }
+
+    toast.success(`Added OTC item: ${trimmedName}`, savedNote);
+    setOtcName('');
+    setOtcPriceRupees('');
+    setOtcQty('1');
+    setSaveOtcForFuture(false);
+    setIsOtcDropdownOpen(false);
+    setHighlightedOtcIndex(-1);
+    setUnmatchedBarcode(null);
+    if (keepScannerFocused) focusBarcodeInput();
+  };
+
+  const handleCreateSavedOtc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtcManageError(null);
+    const trimmedName = newSavedOtcName.trim();
+    if (!trimmedName) {
+      setOtcManageError('Item name is required.');
+      return;
+    }
+    const pricePaise = rupeesToPaiseExact(newSavedOtcPriceRupees || '0');
+    if (Number.isNaN(pricePaise) || pricePaise < 0) {
+      setOtcManageError('Enter a valid non-negative price in ₹.');
+      return;
+    }
+    setOtcManageBusy(true);
+    try {
+      await createOtcItem(business.id, {
+        name: trimmedName,
+        category: newSavedOtcCategory.trim() || 'General',
+        defaultPricePaise: pricePaise,
+      });
+      setNewSavedOtcName('');
+      setNewSavedOtcPriceRupees('');
+      toast.success(`Saved "${trimmedName}" to quick list`);
+      await refreshOtcItems();
+    } catch (err: unknown) {
+      setOtcManageError(err instanceof Error ? err.message : 'Unable to save OTC item.');
+    } finally {
+      setOtcManageBusy(false);
+    }
+  };
+
+  const startEditingOtc = (item: OtcItem) => {
+    setOtcManageError(null);
+    setEditingOtcId(item.id);
+    setEditOtcName(item.name);
+    setEditOtcCategory(item.category || 'General');
+    setEditOtcPriceRupees((item.defaultPricePaise / 100).toFixed(2));
+  };
+
+  const handleSaveEditedOtc = async (itemId: string) => {
+    setOtcManageError(null);
+    const trimmedName = editOtcName.trim();
+    if (!trimmedName) {
+      setOtcManageError('Item name cannot be empty.');
+      return;
+    }
+    const pricePaise = rupeesToPaiseExact(editOtcPriceRupees || '0');
+    if (Number.isNaN(pricePaise) || pricePaise < 0) {
+      setOtcManageError('Enter a valid non-negative price in ₹.');
+      return;
+    }
+    setOtcManageBusy(true);
+    try {
+      await updateOtcItem(business.id, itemId, {
+        name: trimmedName,
+        category: editOtcCategory.trim() || 'General',
+        defaultPricePaise: pricePaise,
+      });
+      setEditingOtcId(null);
+      toast.success('Updated OTC quick item');
+      await refreshOtcItems();
+    } catch (err: unknown) {
+      setOtcManageError(err instanceof Error ? err.message : 'Unable to update OTC item.');
+    } finally {
+      setOtcManageBusy(false);
+    }
+  };
+
+  const handleDeleteSavedOtc = async (item: OtcItem) => {
+    setOtcManageError(null);
+    setOtcManageBusy(true);
+    try {
+      await deleteOtcItem(business.id, item.id);
+      if (editingOtcId === item.id) setEditingOtcId(null);
+      toast.success(`Removed "${item.name}" from quick list`);
+      await refreshOtcItems();
+    } catch (err: unknown) {
+      setOtcManageError(err instanceof Error ? err.message : 'Unable to remove OTC item.');
+    } finally {
+      setOtcManageBusy(false);
+    }
+  };
+
+  const updateQuantity = (key: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (item.key !== key) return item;
+          const nextQty = item.quantity + delta;
+          if (nextQty <= 0) return null;
+          if (
+            item.itemType === 'inventory' &&
+            item.product &&
+            nextQty > item.product.currentStock
+          ) {
+            toast.error(
+              'Stock limit reached',
+              `Only ${item.product.currentStock} available for ${item.name}.`,
+            );
+            return item;
+          }
+          return { ...item, quantity: nextQty };
+        })
+        .filter((item): item is CartItem => item !== null),
+    );
+  };
+
+  const setExactQuantity = (key: string, rawQty: number) => {
+    if (!Number.isFinite(rawQty)) return;
+    const clamped = Math.max(1, Math.floor(rawQty));
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        if (
+          item.itemType === 'inventory' &&
+          item.product &&
+          clamped > item.product.currentStock
+        ) {
+          toast.error(
+            'Stock limit reached',
+            `Only ${item.product.currentStock} ${item.product.unit}(s) available for ${item.name}.`,
+          );
+          return { ...item, quantity: Math.max(1, item.product.currentStock) };
+        }
+        return { ...item, quantity: clamped };
+      }),
+    );
+  };
+
+  const removeFromCart = (key: string) => {
+    setCart((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const clearCart = () => {
+    setCart([]);
+    setDiscountRupees('');
+    setTaxRupees('');
+    setCustomerNotes('');
+  };
+
+  const openQuickRegisterModal = (code: string, ref: BarcodeReference | null) => {
+    setQuickRefMatch(ref);
+    setQuickBarcode(code);
+    setQuickName(ref?.name ?? '');
+    setQuickBrand(ref?.brand ?? '');
+    setQuickPackSize(ref?.packSize ?? '');
+    setQuickCategory(ref?.category || 'General');
+    setQuickSku(suggestSku(ref?.name, code));
+    setQuickUnit('packet');
+    setQuickCostRupees('');
+    setQuickMrpRupees('');
+    setQuickSellingRupees('');
+    setQuickGstPercent('0');
+    setQuickTaxInclusive(true);
+    setQuickHsnSac('');
+    setQuickStock('10');
+    setQuickError(null);
+    setQuickRegisterOpen(true);
+  };
+
+  const handleQuickRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQuickError(null);
+
+    const name = quickName.trim();
+    if (!name) {
+      setQuickError('Product name is required.');
+      return;
+    }
+
+    const costPaise = quickCostRupees.trim()
+      ? rupeesToPaiseExact(quickCostRupees)
+      : 0;
+    const mrpPaise = quickMrpRupees.trim()
+      ? rupeesToPaiseExact(quickMrpRupees)
+      : undefined;
+    const sellingPaise = quickSellingRupees.trim()
+      ? rupeesToPaiseExact(quickSellingRupees)
+      : (mrpPaise ?? NaN);
+
+    if (Number.isNaN(costPaise) || costPaise < 0) {
+      setQuickError('Enter a valid purchase price in ₹.');
+      return;
+    }
+    if (mrpPaise !== undefined && (Number.isNaN(mrpPaise) || mrpPaise < 0)) {
+      setQuickError('Enter a valid MRP in ₹.');
+      return;
+    }
+    if (Number.isNaN(sellingPaise) || sellingPaise <= 0) {
+      setQuickError('Enter a valid selling price or MRP greater than ₹0.');
+      return;
+    }
+
+    const gstPct = Number.parseFloat(quickGstPercent || '0');
+    const stock = Math.max(0, Number.parseInt(quickStock, 10) || 0);
+    const rawSku = quickSku.trim() || suggestSku(name, quickBarcode);
+    const sku = rawSku.replace(/\s+/g, '-').toUpperCase();
+
+    setIsQuickSaving(true);
+    try {
+      const created = await createProduct(business.id, {
+        name,
+        sku,
+        barcode: quickBarcode.trim() || undefined,
+        category: quickCategory.trim() || 'General',
+        brand: quickBrand.trim() || undefined,
+        packSize: quickPackSize.trim() || undefined,
+        hsnSacCode: quickHsnSac.trim() || undefined,
+        costPricePaise: costPaise,
+        mrpPaise,
+        sellingPricePaise: sellingPaise,
+        gstRateBps: Number.isFinite(gstPct) ? Math.round(gstPct * 100) : 0,
+        taxInclusive: quickTaxInclusive,
+        currentStock: stock,
+        unit: quickUnit,
+      });
+      setQuickRegisterOpen(false);
+      setUnmatchedBarcode(null);
+      if (created.currentStock > 0) {
+        const requestedQty = Math.max(1, Number.parseInt(scanQty, 10) || 1);
+        const addQty = Math.min(created.currentStock, requestedQty);
+        addInventoryToCart(created, addQty);
+        if (scanQty !== '1') setScanQty('1');
+      } else {
+        toast.success(`Saved "${created.name}" to inventory`);
+      }
+      onProductUpdated?.();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to save product';
+      setQuickError(msg);
+      toast.error('Could not save product', msg);
+    } finally {
+      setIsQuickSaving(false);
+    }
+  };
+
+  const handleBarcodeScanned = async (barcode: string, qtyOverride?: number) => {
+    const code = barcode.trim();
+    if (!code) return;
+
+    const qtyToAdd = qtyOverride ?? Math.max(1, Number.parseInt(scanQty, 10) || 1);
+
+    const localMatch = products.find((p) => p.barcode === code);
+    if (localMatch) {
+      if (soundEnabled) playScanFeedback('success');
+      setLastCameraItemLabel(
+        `${localMatch.name} × ${qtyToAdd} · ${formatPaise(localMatch.sellingPricePaise)}`,
+      );
+      addInventoryToCart(localMatch, qtyToAdd);
+      if (scanQty !== '1') setScanQty('1');
+      return;
+    }
+
+    try {
+      const result = await scanBarcode(business.id, code);
+      if (result.status === 'found_in_inventory') {
+        if (soundEnabled) playScanFeedback('success');
+        setLastCameraItemLabel(
+          `${result.product.name} × ${qtyToAdd} · ${formatPaise(result.product.sellingPricePaise)}`,
+        );
+        addInventoryToCart(result.product, qtyToAdd);
+        if (scanQty !== '1') setScanQty('1');
+        onProductUpdated?.();
+        return;
+      }
+
+      if (soundEnabled) playScanFeedback('error');
+      setLastCameraItemLabel(null);
+      setIsCameraOpen(false);
+      setUnmatchedBarcode(code);
+      if (result.status === 'found_in_reference') {
+        openQuickRegisterModal(code, result.reference);
+        toast.success(
+          `Found "${result.reference.name}" in barcode reference`,
+          'Enter purchase price, MRP/selling price, GST%, and opening stock to save.',
+        );
+      } else {
+        openQuickRegisterModal(code, null);
+        toast.error(
+          `Barcode "${code}" not in inventory`,
+          'Enter details once to save to catalog, or bill as OTC.',
+        );
+      }
+    } catch {
+      if (soundEnabled) playScanFeedback('error');
+      setLastCameraItemLabel(null);
+      setIsCameraOpen(false);
+      setUnmatchedBarcode(code);
+      openQuickRegisterModal(code, null);
+    }
+  };
+
+  useBarcodeScanner({
+    onScan: (code) => void handleBarcodeScanned(code),
+    enabled:
+      !isPaymentOpen &&
+      !receipt &&
+      !quickRegisterOpen &&
+      !isCameraOpen &&
+      !isManageOtcOpen,
+  });
+
+  const clearAutoScanTimer = () => {
+    if (autoScanTimerRef.current !== null) {
+      clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+  };
+
+  const handleBarcodeInputChange = (nextValue: string) => {
+    setManualBarcodeInput(nextValue);
+    clearAutoScanTimer();
+
+    const trimmed = nextValue.trim();
+    if (!trimmed) {
+      burstCharCountRef.current = 0;
+      lastBarcodeInputAtRef.current = 0;
+      return;
+    }
+
+    const now = Date.now();
+    const delta = now - lastBarcodeInputAtRef.current;
+    lastBarcodeInputAtRef.current = now;
+
+    if (delta <= 120) {
+      burstCharCountRef.current += 1;
+    } else {
+      burstCharCountRef.current = 1;
+    }
+
+    // 1. Instant auto-select when input matches a catalog product barcode
+    const exactMatch = products.find((p) => p.barcode === trimmed);
+    if (exactMatch) {
+      autoScanTimerRef.current = setTimeout(() => {
+        setManualBarcodeInput('');
+        burstCharCountRef.current = 0;
+        void handleBarcodeScanned(trimmed);
+      }, 100);
+      return;
+    }
+
+    // 2. Fast Bluetooth/USB HID burst without trailing Enter (e.g. >= 6 chars sent rapidly)
+    if (burstCharCountRef.current >= 6 && trimmed.length >= 6) {
+      autoScanTimerRef.current = setTimeout(() => {
+        setManualBarcodeInput('');
+        burstCharCountRef.current = 0;
+        void handleBarcodeScanned(trimmed);
+      }, 180);
+    }
+  };
+
+  const handleManualBarcodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    clearAutoScanTimer();
+    burstCharCountRef.current = 0;
+    const code = manualBarcodeInput.trim();
+    if (!code) return;
+    setManualBarcodeInput('');
+    void handleBarcodeScanned(code);
+  };
+
+  const subtotalPaise = useMemo(
+    () => cart.reduce((acc, item) => acc + item.unitPricePaise * item.quantity, 0),
+    [cart],
+  );
+
+  const discountPaise = useMemo(() => {
+    const parsed = rupeesToPaiseExact(discountRupees || '0');
+    if (Number.isNaN(parsed) || parsed < 0) return 0;
+    return Math.min(subtotalPaise, parsed);
+  }, [discountRupees, subtotalPaise]);
+
+  const exclusiveItemTaxPaise = useMemo(
+    () =>
+      cart.reduce((acc, item) => {
+        if (item.itemType !== 'inventory' || !item.product) return acc;
+        const rateBps = item.product.gstRateBps ?? 0;
+        if (rateBps <= 0 || item.product.taxInclusive !== false) return acc;
+        return acc + Math.round((item.unitPricePaise * item.quantity * rateBps) / 10000);
+      }, 0),
+    [cart],
+  );
+
+  const includedGstPaise = useMemo(
+    () =>
+      cart.reduce((acc, item) => {
+        if (item.itemType !== 'inventory' || !item.product) return acc;
+        const rateBps = item.product.gstRateBps ?? 0;
+        if (rateBps <= 0 || item.product.taxInclusive === false) return acc;
+        const gross = item.unitPricePaise * item.quantity;
+        return acc + Math.round((gross * rateBps) / (10000 + rateBps));
+      }, 0),
+    [cart],
+  );
+
+  const manualTaxPaise = useMemo(() => {
+    const parsed = rupeesToPaiseExact(taxRupees || '0');
+    return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+  }, [taxRupees]);
+
+  const taxPaise = manualTaxPaise + exclusiveItemTaxPaise;
+
+  const totalPaise = useMemo(
+    () => Math.max(0, subtotalPaise - discountPaise) + taxPaise,
+    [subtotalPaise, discountPaise, taxPaise],
+  );
+
+  const totalItemCount = useMemo(
+    () => cart.reduce((sum, item) => sum + item.quantity, 0),
+    [cart],
+  );
+
+  const cashTenderedPaise = useMemo(() => {
+    const val = rupeesToPaiseExact(cashTenderedRupees || '0');
+    return Number.isNaN(val) ? 0 : val;
+  }, [cashTenderedRupees]);
+
+  const changeReturnedPaise = useMemo(() => {
+    if (paymentMethod !== 'CASH' || cashTenderedPaise < totalPaise) return 0;
+    return cashTenderedPaise - totalPaise;
+  }, [paymentMethod, cashTenderedPaise, totalPaise]);
+
+  const openPaymentModal = () => {
+    setPaymentError(null);
+    setCashTenderedRupees((totalPaise / 100).toFixed(2));
+    setPaymentMethod('CASH');
+    setPostToLedger(true);
+    setSelectedAccountId(defaultAccountForMethod(financeAccounts, 'CASH'));
+    setIsPaymentOpen(true);
+  };
+
+  const selectPaymentMode = (mode: PaymentMethod) => {
+    setPaymentMethod(mode);
+    setPaymentError(null);
+    if (mode === 'CREDIT') {
+      setPostToLedger(false);
+    } else {
+      setPostToLedger(true);
+      setSelectedAccountId(defaultAccountForMethod(financeAccounts, mode));
+    }
+  };
+
+  const submitDirectCheckout = async (method: 'CASH' | 'UPI') => {
+    if (cart.length === 0 || isSubmitting) return;
+
+    setPaymentError(null);
+    setIsSubmitting(true);
+    try {
+      const accountId = defaultAccountForMethod(financeAccounts, method);
+      const order = await checkoutOrder(business.id, {
+        paymentMethod: method,
+        cashTenderedPaise: method === 'CASH' ? totalPaise : undefined,
+        discountPaise: discountPaise > 0 ? discountPaise : undefined,
+        taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
+        customerNotes: customerNotes.trim() || undefined,
+        postToLedger: true,
+        financeAccountId: accountId || undefined,
+        items: cart.map((item) =>
+          item.itemType === 'custom_otc'
+            ? {
+                itemType: 'custom_otc',
+                customName: item.name,
+                unitPricePaise: item.unitPricePaise,
+                barcode: item.barcode ?? undefined,
+                quantity: item.quantity,
+              }
+            : {
+                itemType: 'inventory',
+                productId: item.product!.id,
+                quantity: item.quantity,
+              },
+        ),
+      });
+
+      setLastCompletedOrder({
+        id: order.id,
+        orderNumber: order.orderNumber,
+        totalPaise: order.totalPaise,
+        savedToLedger: Boolean(order.financeTransactionId),
+      });
+
+      clearCart();
+      setIsPaymentOpen(false);
+      setCashTenderedRupees('');
+      toast.success(
+        `${method} bill ${order.orderNumber} charged`,
+        order.financeTransactionId
+          ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
+          : `${formatPaise(order.totalPaise)} recorded.`,
+      );
+      onProductUpdated?.();
+      if (keepScannerFocused) focusBarcodeInput();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Checkout failed';
+      toast.error('Checkout failed', msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const quickCheckoutRef = useRef<(method: 'CASH' | 'UPI') => void>(() => {});
+  useEffect(() => {
+    quickCheckoutRef.current = (method) => {
+      void submitDirectCheckout(method);
+    };
+  });
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        focusBarcodeInput(true);
+        return;
+      }
+      if (e.key === 'Escape' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+        setIsOtcDropdownOpen(false);
+        setHighlightedOtcIndex(-1);
+        focusBarcodeInput();
+        return;
+      }
+      if (e.key === 'F9' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+        e.preventDefault();
+        quickCheckoutRef.current('CASH');
+        return;
+      }
+      if (e.key === 'F10' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+        e.preventDefault();
+        quickCheckoutRef.current('UPI');
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => {
+      window.removeEventListener('keydown', onShortcut);
+      if (autoScanTimerRef.current !== null) {
+        clearTimeout(autoScanTimerRef.current);
+      }
+    };
+  }, [isPaymentOpen, receipt, quickRegisterOpen, isCameraOpen, isManageOtcOpen]);
+
+  const submitCheckout = async (shouldPrintReceipt: boolean) => {
+    if (cart.length === 0) return;
+
+    setPaymentError(null);
+    if (paymentMethod === 'CASH' && cashTenderedPaise < totalPaise) {
+      setPaymentError('Cash tendered must be at least the total bill amount.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const order = await checkoutOrder(business.id, {
+        paymentMethod,
+        cashTenderedPaise: paymentMethod === 'CASH' ? cashTenderedPaise : undefined,
+        discountPaise: discountPaise > 0 ? discountPaise : undefined,
+        taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
+        customerNotes: customerNotes.trim() || undefined,
+        postToLedger: paymentMethod === 'CREDIT' ? false : postToLedger,
+        financeAccountId:
+          postToLedger && paymentMethod !== 'CREDIT' && selectedAccountId
+            ? selectedAccountId
+            : undefined,
+        items: cart.map((item) =>
+          item.itemType === 'custom_otc'
+            ? {
+                itemType: 'custom_otc',
+                customName: item.name,
+                unitPricePaise: item.unitPricePaise,
+                barcode: item.barcode ?? undefined,
+                quantity: item.quantity,
+              }
+            : {
+                itemType: 'inventory',
+                productId: item.product!.id,
+                quantity: item.quantity,
+              },
+        ),
+      });
+
+      setLastCompletedOrder({
+        id: order.id,
+        orderNumber: order.orderNumber,
+        totalPaise: order.totalPaise,
+        savedToLedger: Boolean(order.financeTransactionId),
+      });
+
+      if (shouldPrintReceipt) {
+        const receiptData = await fetchReceipt(order.id);
+        setReceipt({ ...receiptData, propertyName });
+      }
+
+      clearCart();
+      setIsPaymentOpen(false);
+      setCashTenderedRupees('');
+      toast.success(
+        `Bill ${order.orderNumber} charged`,
+        order.financeTransactionId
+          ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
+          : `${formatPaise(order.totalPaise)} recorded.`,
+      );
+      onProductUpdated?.();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Checkout failed';
+      setPaymentError(msg);
+      toast.error('Checkout failed', msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenLastReceipt = async () => {
+    if (!lastCompletedOrder) return;
+    try {
+      const receiptData = await fetchReceipt(lastCompletedOrder.id);
+      setReceipt({ ...receiptData, propertyName });
+    } catch (err: unknown) {
+      toast.error(
+        'Unable to load receipt',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+    }
+  };
+
+  const setExactCash = () => {
+    setPaymentError(null);
+    setCashTenderedRupees((totalPaise / 100).toFixed(2));
+  };
+
+  const addCashAmount = (amount: number) => {
+    setPaymentError(null);
+    const currentPaise = rupeesToPaiseExact(cashTenderedRupees || '0');
+    const safeCurrent = Number.isNaN(currentPaise) ? 0 : currentPaise;
+    setCashTenderedRupees(((safeCurrent + amount * 100) / 100).toFixed(2));
+  };
+
+  return (
+    <div className="space-y-6 pb-20 lg:pb-0">
+      <PrintableReceiptModal
+        receipt={receipt}
+        propertyName={propertyName}
+        onClose={() => setReceipt(null)}
+      />
+
+      <CameraBarcodeModal
+        open={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={(code) => void handleBarcodeScanned(code)}
+        mode="continuous"
+        title={`Scan items for ${business.name}`}
+        description="Point your phone or webcam at each barcode to add items straight into the bill."
+        lastScannedLabel={lastCameraItemLabel}
+      />
+
+      <GuideSteps
+        title="How to make a sale"
+        description="Scan or tap items, choose a payment, then print the bill."
+        current={cart.length === 0 ? 0 : 1}
+        steps={[{ label: 'Add items' }, { label: 'Choose payment' }, { label: 'Print bill' }]}
+        className="print:hidden"
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start print:hidden">
+        {/* Left: Barcode, Quick OTC Entry, Filters, Product Grid */}
+        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+          <Card padding="sm" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+                <Barcode className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                <span>Scan items to add them to the bill</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsScannerSettingsOpen((v) => !v)}
+                aria-expanded={isScannerSettingsOpen}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-zinc-800 bg-zinc-950 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer"
+              >
+                <Settings2 className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                <span>Scanner settings</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${isScannerSettingsOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+
+            {isScannerSettingsOpen && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeepScannerFocused((v) => {
+                      const next = !v;
+                      if (next) focusBarcodeInput();
+                      return next;
+                    });
+                  }}
+                  title={
+                    keepScannerFocused
+                      ? 'Barcode input auto-focuses after actions'
+                      : 'Free cursor focus mode'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                    keepScannerFocused
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {keepScannerFocused ? (
+                    <Lock className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Unlock className="w-3 h-3 text-zinc-500" aria-hidden="true" />
+                  )}
+                  <span>{keepScannerFocused ? 'Auto-focus on' : 'Free focus'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((v) => !v)}
+                  title={soundEnabled ? 'Mute scan beep' : 'Enable scan beep'}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-800 bg-zinc-950 text-[11px] text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                  )}
+                  <span>{soundEnabled ? 'Beep on' : 'Muted'}</span>
+                </button>
+                <Badge variant="success">USB / IR Ready (F2)</Badge>
+                <span className="ml-auto text-[11px] text-zinc-500">
+                  Shortcuts: F2 Scan · F9 Instant Cash · F10 Instant UPI
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2.5">
+              <form
+                onSubmit={handleManualBarcodeSubmit}
+                className="xl:col-span-8 flex flex-wrap gap-2 min-w-0"
+              >
+                <Input
+                  ref={barcodeInputRef}
+                  type="text"
+                  aria-label="Scan or enter barcode"
+                  placeholder="Scan or type barcode (auto-selects)..."
+                  value={manualBarcodeInput}
+                  onChange={(e) => handleBarcodeInputChange(e.target.value)}
+                  className="font-mono text-xs min-h-10 flex-1 min-w-[140px]"
+                />
+                <div className="flex items-center gap-1 shrink-0" title="Quantity to add on next scan">
+                  <span className="text-[11px] font-medium text-zinc-400">Qty</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    aria-label="Quantity for next barcode scan"
+                    value={scanQty}
+                    onChange={(e) => setScanQty(e.target.value)}
+                    className="!w-16 text-center font-mono text-xs min-h-10 px-2 tabular-nums"
+                  />
+                </div>
+                <Button type="submit" variant="secondary" size="sm" className="shrink-0">
+                  Add
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setLastCameraItemLabel(null);
+                    setIsCameraOpen(true);
+                  }}
+                  className="shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Camera</span>
+                </Button>
+              </form>
+
+              <div className="relative xl:col-span-4 min-w-0">
+                <Search
+                  className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  aria-label="Search products"
+                  placeholder="Search catalog by name or SKU..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-9 text-xs min-h-10"
+                />
+              </div>
+            </div>
+
+            {unmatchedBarcode && !isAdvancedOpen && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-300">
+                <Badge variant="warning" className="font-mono">
+                  Unmatched scan: {unmatchedBarcode}
+                </Badge>
+                <span>Open More options to bill it as a custom item.</span>
+              </div>
+            )}
+
+            {/* Advanced: quick over-the-counter / custom non-barcoded item entry */}
+            <div className="pt-2.5 border-t border-zinc-800/80">
+              <button
+                type="button"
+                onClick={() => setIsAdvancedOpen((v) => !v)}
+                aria-expanded={isAdvancedOpen}
+                className="inline-flex items-center gap-1.5 min-h-9 text-xs font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer"
+              >
+                <Tag className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>More options — custom item &amp; saved list</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${isAdvancedOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {isAdvancedOpen && (
+                <form
+                  onSubmit={(e) => void handleAddOtcItem(e)}
+                  className="pt-2.5 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                      <Tag className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                      <span>
+                        Over-the-counter item (pick from saved list or type custom)
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {unmatchedBarcode && (
+                        <Badge variant="warning" className="font-mono">
+                          Unmatched scan: {unmatchedBarcode}
+                        </Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtcManageError(null);
+                          setIsManageOtcOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                      >
+                        <Settings2 className="w-3 h-3 text-amber-400" aria-hidden="true" />
+                        <span>Saved OTC ({otcItems.length})</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-12 gap-2">
+                    <div ref={otcContainerRef} className="relative col-span-12 sm:col-span-5">
+                      <div className="relative">
+                        <Input
+                          type="text"
+                          role="combobox"
+                          aria-expanded={isOtcDropdownOpen}
+                          aria-autocomplete="list"
+                          aria-label="Over-the-counter item name"
+                          placeholder={
+                            otcItems.length > 0
+                              ? `Select or type OTC item (${otcItems.length} saved)...`
+                              : 'Item name (e.g. Filter Coffee, Loose Snacks)'
+                          }
+                          value={otcName}
+                          onFocus={() => setIsOtcDropdownOpen(true)}
+                          onChange={(e) => {
+                            setOtcName(e.target.value);
+                            setIsOtcDropdownOpen(true);
+                            setHighlightedOtcIndex(-1);
+                          }}
+                          onKeyDown={(e) => {
+                            if (!isOtcDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                              setIsOtcDropdownOpen(true);
+                              setHighlightedOtcIndex(0);
+                              return;
+                            }
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              if (filteredOtcItems.length === 0) return;
+                              setHighlightedOtcIndex((prev) =>
+                                prev + 1 >= filteredOtcItems.length ? 0 : prev + 1,
+                              );
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              if (filteredOtcItems.length === 0) return;
+                              setHighlightedOtcIndex((prev) =>
+                                prev <= 0 ? filteredOtcItems.length - 1 : prev - 1,
+                              );
+                            } else if (
+                              e.key === 'Enter' &&
+                              isOtcDropdownOpen &&
+                              highlightedOtcIndex >= 0 &&
+                              highlightedOtcIndex < filteredOtcItems.length
+                            ) {
+                              e.preventDefault();
+                              handleSelectSavedOtc(filteredOtcItems[highlightedOtcIndex]);
+                            } else if (e.key === 'Escape' && isOtcDropdownOpen) {
+                              e.stopPropagation();
+                              setIsOtcDropdownOpen(false);
+                              setHighlightedOtcIndex(-1);
+                            }
+                          }}
+                          className="text-xs min-h-9 pr-8"
+                        />
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label="Toggle saved OTC items dropdown"
+                          onClick={() => setIsOtcDropdownOpen((v) => !v)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform ${
+                              isOtcDropdownOpen ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </div>
+
+                      {isOtcDropdownOpen && (
+                        <div
+                          role="listbox"
+                          aria-label="Saved over-the-counter items"
+                          className="absolute left-0 right-0 mt-1 z-30 max-h-60 overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-950 shadow-xl py-1"
+                        >
+                          {filteredOtcItems.length === 0 ? (
+                            <div className="px-3 py-2 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                              <span>
+                                {otcItems.length === 0
+                                  ? 'No saved OTC items yet. Check "Save to quick list" to add one.'
+                                  : `No saved match for "${otcName.trim()}"`}
+                              </span>
+                            </div>
+                          ) : (
+                            filteredOtcItems.map((item, idx) => {
+                              const highlighted = idx === highlightedOtcIndex;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={highlighted}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectSavedOtc(item);
+                                  }}
+                                  onMouseEnter={() => setHighlightedOtcIndex(idx)}
+                                  className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                    highlighted
+                                      ? 'bg-emerald-500/15 text-emerald-200'
+                                      : 'text-zinc-200 hover:bg-zinc-900'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    <span className="font-medium truncate">{item.name}</span>
+                                    {item.category && item.category !== 'General' && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
+                                        {item.category}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono font-semibold text-emerald-400 tabular-nums shrink-0">
+                                    {item.defaultPricePaise > 0
+                                      ? formatPaise(item.defaultPricePaise)
+                                      : 'Custom ₹'}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="col-span-5 sm:col-span-3">
+                      <Input
+                        ref={otcPriceInputRef}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label="Over-the-counter price in rupees"
+                        placeholder="Price ₹"
+                        value={otcPriceRupees}
+                        onChange={(e) => setOtcPriceRupees(e.target.value)}
+                        className="text-xs font-mono min-h-9"
+                      />
+                    </div>
+                    <div className="col-span-3 sm:col-span-2">
+                      <Input
+                        type="number"
+                        min="1"
+                        aria-label="Over-the-counter quantity"
+                        placeholder="Qty"
+                        value={otcQty}
+                        onChange={(e) => setOtcQty(e.target.value)}
+                        className="text-xs font-mono min-h-9"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <Button type="submit" variant="secondary" size="sm" className="w-full min-h-9">
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Add</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none hover:text-zinc-200">
+                      <input
+                        type="checkbox"
+                        checked={saveOtcForFuture}
+                        onChange={(e) => setSaveOtcForFuture(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                      />
+                      <span>Save this item to quick dropdown for future bills</span>
+                    </label>
+                  </div>
+                </form>
+              )}
+            </div>
+          </Card>
+
+          {products.length === 0 ? (
+            <EmptyState
+              icon={Package}
+              title="No barcoded catalog products yet"
+              description={`Use More options to ring up a custom item, or add barcoded products to ${business.name}'s inventory.`}
+              primaryAction={
+                onOpenInventory && (
+                  <Button variant="secondary" size="md" onClick={onOpenInventory}>
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Add catalog product</span>
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <>
+              {/* Category Tabs */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={selectedCategory === cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`min-h-9 px-3 py-1.5 rounded-[10px] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                      selectedCategory === cat
+                        ? 'bg-emerald-600 text-white border-emerald-500/40'
+                        : 'bg-zinc-900/70 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              {/* Products Grid */}
+              {filteredProducts.length === 0 ? (
+                <EmptyState
+                  icon={Search}
+                  title="No matching products"
+                  description="Try a different product name, SKU, or category, or use More options for a custom item."
+                  primaryAction={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSelectedCategory('All');
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {filteredProducts.map((p) => {
+                    const isOutOfStock = p.currentStock <= 0;
+                    const isLow = !isOutOfStock && p.currentStock <= p.lowStockThreshold;
+                    const inCartQty = cartQtyById.get(p.id) ?? 0;
+
+                    return (
+                      <div
+                        key={p.id}
+                        className={`p-4 rounded-xl border transition-colors flex flex-col gap-3 ${
+                          isOutOfStock
+                            ? 'border-zinc-800/60 bg-zinc-950/50 opacity-60'
+                            : isLow
+                              ? 'border-amber-500/40 bg-amber-500/[0.04]'
+                              : 'border-zinc-800 bg-surface-1 hover:border-emerald-500/40'
+                        }`}
+                      >
+                        <div className="space-y-2 w-full">
+                          <div className="flex flex-wrap items-start justify-between gap-1.5">
+                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 truncate max-w-[110px]">
+                              {p.category}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isLow && (
+                                <Badge
+                                  variant="warning"
+                                  title={`Low stock: at or below ${p.lowStockThreshold} ${p.unit}`}
+                                >
+                                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                  <span>Low stock</span>
+                                </Badge>
+                              )}
+                              <Badge
+                                variant={
+                                  isOutOfStock ? 'danger' : isLow ? 'warning' : 'neutral'
+                                }
+                              >
+                                <span className="tabular-nums">
+                                  {isOutOfStock ? 'Out' : `${p.currentStock} left`}
+                                </span>
+                              </Badge>
+                            </div>
+                          </div>
+                          <div className="text-base font-semibold text-zinc-100 leading-snug line-clamp-2">
+                            {p.name}
+                          </div>
+                          {p.barcode && (
+                            <div className="text-xs font-mono text-zinc-400 truncate">
+                              {p.barcode}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="w-full flex items-center justify-between pt-3 border-t border-zinc-800/70">
+                          <span className="text-base font-bold text-zinc-100 tabular-nums">
+                            {formatPaise(p.sellingPricePaise)}
+                          </span>
+                          {inCartQty > 0 && (
+                            <span className="text-xs font-semibold text-emerald-400 tabular-nums">
+                              In bill ({inCartQty})
+                            </span>
+                          )}
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="md"
+                          disabled={isOutOfStock}
+                          onClick={() => addInventoryToCart(p, 1)}
+                          className="w-full min-h-11"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                          <span>{isOutOfStock ? 'Out of stock' : 'Add'}</span>
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Right: Sticky Cart / Bill Summary */}
+        <Card
+          padding="md"
+          className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20 flex flex-col justify-between gap-4"
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-100">Current bill</h2>
+                <p className="text-xs text-zinc-400">{business.name}</p>
+              </div>
+              {cart.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={clearCart}>
+                  Clear
+                </Button>
+              )}
+            </div>
+
+            {lastCompletedOrder && cart.length === 0 && (
+              <div className="p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-xs flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{lastCompletedOrder.orderNumber}</span>
+                  </div>
+                  <div className="text-zinc-300 tabular-nums mt-0.5">
+                    {formatPaise(lastCompletedOrder.totalPaise)}
+                    {lastCompletedOrder.savedToLedger ? ' · Saved to ledger' : ''}
+                  </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleOpenLastReceipt}
+                  className="shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Print</span>
+                </Button>
+              </div>
+            )}
+
+            {cart.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <div className="mx-auto w-10 h-10 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 flex items-center justify-center">
+                  <ShoppingBag className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <p className="text-sm font-medium text-zinc-300">Bill is empty</p>
+                <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                  Scan a barcode, pick catalog items, or enter an over-the-counter item.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-800/70 max-h-[320px] overflow-y-auto pr-1">
+                {cart.map((item) => (
+                  <div
+                    key={item.key}
+                    className="py-3 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-semibold text-zinc-100 truncate">{item.name}</p>
+                        {item.itemType === 'custom_otc' && (
+                          <Badge variant="warning">OTC</Badge>
+                        )}
+                      </div>
+                      <p className="text-zinc-400 font-mono tabular-nums mt-0.5">
+                        {formatPaise(item.unitPricePaise)} each
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <IconButton
+                        aria-label={`Decrease quantity for ${item.name}`}
+                        variant="secondary"
+                        onClick={() => updateQuantity(item.key, -1)}
+                      >
+                        <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                      </IconButton>
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label={`Quantity for ${item.name}`}
+                        value={item.quantity}
+                        onChange={(e) => {
+                          const parsed = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(parsed)) {
+                            setExactQuantity(item.key, parsed);
+                          }
+                        }}
+                        className="w-11 h-8 rounded-lg border border-zinc-800 bg-zinc-950 text-center font-semibold text-zinc-100 tabular-nums text-xs focus:border-emerald-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <IconButton
+                        aria-label={`Increase quantity for ${item.name}`}
+                        variant="secondary"
+                        disabled={
+                          item.itemType === 'inventory' &&
+                          Boolean(item.product) &&
+                          item.quantity >= item.product!.currentStock
+                        }
+                        onClick={() => updateQuantity(item.key, 1)}
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      </IconButton>
+                    </div>
+
+                    <div className="w-16 text-right font-semibold text-zinc-100 tabular-nums shrink-0">
+                      {formatPaise(item.unitPricePaise * item.quantity)}
+                    </div>
+
+                    <IconButton
+                      aria-label={`Remove ${item.name} from bill`}
+                      variant="danger"
+                      onClick={() => removeFromCart(item.key)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-zinc-800 space-y-3">
+            {cart.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Discount (₹)">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={discountRupees}
+                    onChange={(e) => setDiscountRupees(e.target.value)}
+                    className="text-xs font-mono min-h-8"
+                  />
+                </Field>
+                <Field label="Tax / GST (₹)">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={taxRupees}
+                    onChange={(e) => setTaxRupees(e.target.value)}
+                    className="text-xs font-mono min-h-8"
+                  />
+                </Field>
+              </div>
+            )}
+
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between text-zinc-400">
+                <span>Items ({totalItemCount})</span>
+                <span className="text-zinc-200 font-medium tabular-nums">
+                  {formatPaise(subtotalPaise)}
+                </span>
+              </div>
+              {discountPaise > 0 && (
+                <div className="flex justify-between text-zinc-400">
+                  <span>Discount</span>
+                  <span className="text-amber-300 tabular-nums">
+                    -{formatPaise(discountPaise)}
+                  </span>
+                </div>
+              )}
+              {taxPaise > 0 && (
+                <div className="flex justify-between text-zinc-400">
+                  <span>Tax / GST (added)</span>
+                  <span className="text-zinc-200 tabular-nums">
+                    +{formatPaise(taxPaise)}
+                  </span>
+                </div>
+              )}
+              {includedGstPaise > 0 && (
+                <div className="flex justify-between text-zinc-400">
+                  <span>Incl. GST (in MRP/rate)</span>
+                  <span className="text-zinc-300 tabular-nums">
+                    {formatPaise(includedGstPaise)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between items-baseline text-sm font-semibold text-zinc-100 pt-1">
+                <span>Total payable</span>
+                <span className="text-lg font-bold text-emerald-400 tabular-nums">
+                  {formatPaise(totalPaise)}
+                </span>
+              </div>
+            </div>
+
+            {cart.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 px-3 py-4 text-center">
+                <p className="text-xs font-medium text-zinc-300">No payment needed yet</p>
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  Add items to the bill, then choose Cash, UPI, or Card.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-zinc-300">Choose payment</span>
+                  <span className="text-xs font-semibold text-emerald-400 tabular-nums">
+                    {formatPaise(totalPaise)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="lg"
+                    loading={isSubmitting}
+                    onClick={() => void submitDirectCheckout('CASH')}
+                    className="w-full px-2"
+                    title="Instant Cash checkout (F9) — saves to ledger without print dialog"
+                  >
+                    <Banknote className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Cash</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="lg"
+                    loading={isSubmitting}
+                    onClick={() => void submitDirectCheckout('UPI')}
+                    className="w-full bg-sky-600 hover:bg-sky-500 border-sky-500/40 px-2"
+                    title="Instant UPI checkout (F10) — saves to ledger without print dialog"
+                  >
+                    <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>UPI</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="lg"
+                    disabled={isSubmitting}
+                    onClick={openPaymentModal}
+                    className="w-full px-2"
+                    title="Card, credit, change calculation, and receipt printing"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Card</span>
+                  </Button>
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  Card also covers credit and printing. Change is calculated for cash only.
+                </p>
+              </div>
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Mobile Bottom Checkout Bar */}
+      {cart.length > 0 && (
+        <div
+          className={`lg:hidden fixed inset-x-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-md px-3 py-2 flex items-center justify-between gap-2 print:hidden ${
+            standaloneCheckout ? 'bottom-0 pb-[calc(0.5rem+env(safe-area-inset-bottom))]' : 'bottom-14 md:bottom-0'
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] text-zinc-400 tabular-nums">
+              {totalItemCount} {totalItemCount === 1 ? 'item' : 'items'}
+            </p>
+            <p className="text-sm font-bold text-emerald-400 tabular-nums truncate">
+              {formatPaise(totalPaise)}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={isSubmitting}
+              onClick={() => void submitDirectCheckout('CASH')}
+            >
+              <Banknote className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cash</span>
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={isSubmitting}
+              onClick={() => void submitDirectCheckout('UPI')}
+              className="bg-sky-600 hover:bg-sky-500 border-sky-500/40"
+            >
+              <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>UPI</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isSubmitting}
+              onClick={openPaymentModal}
+            >
+              <span>More</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Modal */}
+      <Modal
+        open={isPaymentOpen}
+        onClose={() => setIsPaymentOpen(false)}
+        title="Settle payment"
+        description={business.name}
+        size="md"
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                onClick={() => setIsPaymentOpen(false)}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                loading={isSubmitting}
+                onClick={() => void submitCheckout(true)}
+                className="text-zinc-400 hover:text-zinc-100"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Complete sale &amp; print</span>
+              </Button>
+            </div>
+            <Button
+              type="submit"
+              form="pos-payment-form"
+              variant="primary"
+              size="md"
+              loading={isSubmitting}
+            >
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>Complete sale</span>
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="pos-payment-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitCheckout(false);
+          }}
+          className="space-y-4"
+        >
+          {paymentError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{paymentError}</span>
+            </div>
+          )}
+
+          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 text-center space-y-1">
+            <span className="text-xs text-zinc-400">Total due</span>
+            <div className="text-3xl font-bold text-emerald-400 tabular-nums">
+              {formatPaise(totalPaise)}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-zinc-300">Payment method</span>
+            <div className="grid grid-cols-4 gap-2">
+              {(['CASH', 'UPI', 'CARD', 'CREDIT'] as PaymentMethod[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={paymentMethod === mode}
+                  onClick={() => selectPaymentMode(mode)}
+                  className={`min-h-10 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    paymentMethod === mode
+                      ? 'bg-emerald-600 text-white border-emerald-500/40'
+                      : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Change is calculated for cash payments only.
+            </p>
+          </div>
+
+          {paymentMethod === 'CASH' && (
+            <div className="space-y-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-300">
+                  Cash tendered (₹)
+                </span>
+                <button
+                  type="button"
+                  onClick={setExactCash}
+                  className="text-xs font-medium text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Exact amount
+                </button>
+              </div>
+
+              <Field label="Amount received" required>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 font-semibold text-sm">
+                    ₹
+                  </span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    autoFocus
+                    placeholder="0.00"
+                    value={cashTenderedRupees}
+                    onChange={(e) => {
+                      setCashTenderedRupees(e.target.value);
+                      if (paymentError) setPaymentError(null);
+                    }}
+                    className="pl-8 font-mono tabular-nums font-semibold"
+                  />
+                </div>
+              </Field>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {[50, 100, 200, 500].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => addCashAmount(amt)}
+                    className="min-h-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 font-mono tabular-nums transition-colors cursor-pointer"
+                  >
+                    +₹{amt}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex justify-between items-center pt-2 border-t border-zinc-800 text-xs">
+                <span className="text-zinc-400">Change to return</span>
+                <span className="text-base font-bold text-amber-400 font-mono tabular-nums">
+                  {formatPaise(changeReturnedPaise)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Finance Ledger Sync Option */}
+          {paymentMethod !== 'CREDIT' && (
+            <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2.5 text-xs">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-medium text-zinc-200">
+                  Save directly to Finance ledger
+                </span>
+                <input
+                  type="checkbox"
+                  checked={postToLedger}
+                  onChange={(e) => setPostToLedger(e.target.checked)}
+                  className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                />
+              </label>
+
+              {postToLedger && financeAccounts.length > 0 && (
+                <Field label="Deposit into account">
+                  <Select
+                    value={selectedAccountId}
+                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                  >
+                    {financeAccounts
+                      .filter((a) => a.status === 'active')
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({formatPaise(a.currentBalancePaise)})
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+          )}
+
+          <Field label="Customer / Table / Token note (optional)">
+            <Input
+              value={customerNotes}
+              onChange={(e) => setCustomerNotes(e.target.value)}
+              placeholder="Table 4 / Parcel / Customer name"
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Quick Register Unknown Scanned Barcode Modal */}
+      <Modal
+        open={quickRegisterOpen}
+        onClose={() => setQuickRegisterOpen(false)}
+        title="Register scanned product"
+        description={`Barcode ${quickBarcode} is not in ${business.name}'s inventory yet. Save it once to add it to this bill and future scans.`}
+        size="md"
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setQuickRegisterOpen(false);
+                setOtcName(quickName);
+                setIsAdvancedOpen(true);
+              }}
+            >
+              Bill as one-off OTC instead
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => setQuickRegisterOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="quick-register-product-form"
+                variant="primary"
+                size="md"
+                loading={isQuickSaving}
+              >
+                Save &amp; add to bill
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <form
+          id="quick-register-product-form"
+          onSubmit={handleQuickRegisterSubmit}
+          className="space-y-4"
+        >
+          {quickError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{quickError}</span>
+            </div>
+          )}
+
+          {quickRefMatch ? (
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>
+                Auto-filled from barcode reference ({quickRefMatch.source}). Enter purchase price, MRP/selling price, GST%, and opening stock.
+              </span>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-400 text-xs">
+              Not found in barcode reference. Fill in the product details once to save it to your catalog.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Barcode" required>
+              <Input
+                readOnly
+                className="font-mono text-zinc-400"
+                value={quickBarcode}
+              />
+            </Field>
+            <Field label="SKU Code" required>
+              <Input
+                required
+                className="font-mono"
+                value={quickSku}
+                onChange={(e) => setQuickSku(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-6">
+              <Field label="Product Name" required>
+                <Input
+                  required
+                  placeholder="e.g. Parle-G Gold 100g"
+                  value={quickName}
+                  onChange={(e) => setQuickName(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="sm:col-span-3">
+              <Field label="Brand">
+                <Input
+                  placeholder="Brand"
+                  value={quickBrand}
+                  onChange={(e) => setQuickBrand(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="sm:col-span-3">
+              <Field label="Pack Size">
+                <Input
+                  placeholder="100g"
+                  value={quickPackSize}
+                  onChange={(e) => setQuickPackSize(e.target.value)}
+                />
+              </Field>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Category" required>
+              <Input
+                required
+                value={quickCategory}
+                onChange={(e) => setQuickCategory(e.target.value)}
+              />
+            </Field>
+            <Field label="Unit" required>
+              <Select value={quickUnit} onChange={(e) => setQuickUnit(e.target.value)}>
+                <option value="packet">packet</option>
+                <option value="piece">piece</option>
+                <option value="pack">pack</option>
+                <option value="bottle">bottle</option>
+                <option value="can">can</option>
+                <option value="kg">kg</option>
+                <option value="litre">litre</option>
+              </Select>
+            </Field>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setIsQuickAdvancedOpen((v) => !v)}
+              aria-expanded={isQuickAdvancedOpen}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 cursor-pointer"
+            >
+              <span>More options (HSN / SAC)</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${isQuickAdvancedOpen ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+            {isQuickAdvancedOpen && (
+              <Field label="HSN / SAC Code">
+                <Input
+                  placeholder="Optional"
+                  className="font-mono"
+                  value={quickHsnSac}
+                  onChange={(e) => setQuickHsnSac(e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Field label="Purchase Price (₹)" required>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                autoFocus={Boolean(quickRefMatch)}
+                placeholder="0.00"
+                className="font-mono tabular-nums"
+                value={quickCostRupees}
+                onChange={(e) => setQuickCostRupees(e.target.value)}
+              />
+            </Field>
+            <Field label="MRP (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                className="font-mono tabular-nums"
+                value={quickMrpRupees}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQuickMrpRupees(val);
+                  if (!quickSellingRupees || quickSellingRupees === quickMrpRupees) {
+                    setQuickSellingRupees(val);
+                  }
+                }}
+              />
+            </Field>
+            <Field label="Selling Price (₹)" required>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                placeholder="0.00"
+                className="font-mono tabular-nums font-semibold"
+                value={quickSellingRupees}
+                onChange={(e) => setQuickSellingRupees(e.target.value)}
+              />
+            </Field>
+            <Field label="Opening Stock" required>
+              <Input
+                type="number"
+                min="0"
+                required
+                className="font-mono tabular-nums"
+                value={quickStock}
+                onChange={(e) => setQuickStock(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+            <Field label="GST %">
+              <Select
+                value={quickGstPercent}
+                onChange={(e) => setQuickGstPercent(e.target.value)}
+              >
+                <option value="0">0% (Exempt / Nil)</option>
+                <option value="5">5% GST</option>
+                <option value="12">12% GST</option>
+                <option value="18">18% GST</option>
+                <option value="28">28% GST</option>
+              </Select>
+            </Field>
+            <label className="inline-flex items-center gap-2 pt-4 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={quickTaxInclusive}
+                onChange={(e) => setQuickTaxInclusive(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500 rounded"
+              />
+              <span>Price includes GST (standard MRP)</span>
+            </label>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Manage Saved OTC Quick Items Modal */}
+      <Modal
+        open={isManageOtcOpen}
+        onClose={() => {
+          setEditingOtcId(null);
+          setIsManageOtcOpen(false);
+        }}
+        title="Manage saved OTC items"
+        description={`Quick over-the-counter items for ${business.name}. Stored separately from barcoded inventory stock.`}
+        size="md"
+        footer={
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={() => {
+              setEditingOtcId(null);
+              setIsManageOtcOpen(false);
+            }}
+          >
+            Done
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          {otcManageError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{otcManageError}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => void handleCreateSavedOtc(e)}
+            className="p-3 rounded-xl border border-zinc-800 bg-zinc-950/70 space-y-2.5"
+          >
+            <div className="text-xs font-semibold text-zinc-200">Add new saved OTC item</div>
+            <div className="grid grid-cols-12 gap-2">
+              <div className="col-span-12 sm:col-span-5">
+                <Input
+                  type="text"
+                  placeholder="Name (e.g. Filter Coffee)"
+                  value={newSavedOtcName}
+                  onChange={(e) => setNewSavedOtcName(e.target.value)}
+                  className="text-xs min-h-9"
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <Input
+                  type="text"
+                  placeholder="Category"
+                  value={newSavedOtcCategory}
+                  onChange={(e) => setNewSavedOtcCategory(e.target.value)}
+                  className="text-xs min-h-9"
+                />
+              </div>
+              <div className="col-span-6 sm:col-span-2">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="₹ Price"
+                  value={newSavedOtcPriceRupees}
+                  onChange={(e) => setNewSavedOtcPriceRupees(e.target.value)}
+                  className="text-xs font-mono min-h-9"
+                />
+              </div>
+              <div className="col-span-12 sm:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={otcManageBusy}
+                  className="w-full min-h-9"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add</span>
+                </Button>
+              </div>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Tip: set price to 0 for variable-price loose items (Selecting it will jump straight to the price box).
+            </p>
+          </form>
+
+          {otcItems.length === 0 ? (
+            <div className="py-8 text-center text-xs text-zinc-400 border border-dashed border-zinc-800 rounded-xl">
+              No saved OTC items yet. Add one above so cashiers can pick it in 1 click.
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-800/80 max-h-72 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950/40">
+              {otcItems.map((item) => {
+                const isEditing = editingOtcId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
+                  >
+                    {isEditing ? (
+                      <>
+                        <div className="flex-1 grid grid-cols-12 gap-1.5 min-w-0">
+                          <Input
+                            type="text"
+                            value={editOtcName}
+                            onChange={(e) => setEditOtcName(e.target.value)}
+                            className="col-span-5 text-xs min-h-8"
+                          />
+                          <Input
+                            type="text"
+                            value={editOtcCategory}
+                            onChange={(e) => setEditOtcCategory(e.target.value)}
+                            className="col-span-4 text-xs min-h-8"
+                          />
+                          <Input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={editOtcPriceRupees}
+                            onChange={(e) => setEditOtcPriceRupees(e.target.value)}
+                            className="col-span-3 text-xs font-mono min-h-8"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            loading={otcManageBusy}
+                            onClick={() => void handleSaveEditedOtc(item.id)}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setEditingOtcId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-zinc-100 truncate">{item.name}</div>
+                          <div className="text-[11px] text-zinc-400">
+                            {item.category || 'General'}
+                          </div>
+                        </div>
+                        <div className="font-mono font-semibold text-emerald-400 tabular-nums shrink-0 px-2">
+                          {item.defaultPricePaise > 0
+                            ? formatPaise(item.defaultPricePaise)
+                            : 'Variable ₹'}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <IconButton
+                            aria-label={`Edit ${item.name}`}
+                            variant="secondary"
+                            onClick={() => startEditingOtc(item)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          </IconButton>
+                          <IconButton
+                            aria-label={`Delete ${item.name}`}
+                            variant="danger"
+                            onClick={() => void handleDeleteSavedOtc(item)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </IconButton>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}

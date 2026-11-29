@@ -1,0 +1,31 @@
+{
+  "name": "nexestate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nexestate - Owner's private property and multi-business management system",
+  "scripts": {
+    "dev": "concurrently -n \"api,web\" -c \"blue,green\" \"pnpm --filter api run start:dev\" \"pnpm --filter web run dev\"",
+    "dev:api": "pnpm --filter api run start:dev",
+    "dev:web": "pnpm --filter web run dev",
+    "build": "pnpm --filter api run build && pnpm --filter web run build",
+    "build:api": "pnpm --filter api run build",
+    "build:web": "pnpm --filter web run build",
+    "lint": "pnpm --filter api run lint && pnpm --filter web run lint",
+    "lint:api": "pnpm --filter api run lint",
+    "lint:web": "pnpm --filter web run lint",
+    "test": "pnpm --filter api run test",
+    "test:api": "pnpm --filter api run test",
+    "test:e2e": "pnpm --filter api run test:e2e",
+    "format": "pnpm --filter api run format",
+    "db:migrate": "pnpm --filter api run db:migrate",
+    "db:status": "pnpm --filter api run db:status",
+    "db:create": "pnpm --filter api run db:create"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "devDependencies": {
+    "concurrently": "10.0.7"
+  },
+  "packageManager": "pnpm@11.22.0"
+}

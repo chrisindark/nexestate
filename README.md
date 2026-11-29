@@ -1,1 +1,152 @@
-# nexestate
+# Nexestate
+
+> **Owner's private property and multi-business management system**  
+> Primary market: India (INR ₹, `Asia/Kolkata`)  
+> Architecture: Modular-monolith Next.js frontend + NestJS v12 backend, TypeScript, Supabase/PostgreSQL
+
+---
+
+## Architecture Overview
+
+Nexestate is structured as a monorepo containing:
+
+- **`apps/api`**: NestJS v12 backend modular monolith (ESM, Vitest, API scoped to `/api/v1`, running on port `4000`).
+- **`apps/web`**: Next.js frontend application (App Router, React 19, Tailwind CSS 4, running on port `3000`).
+- **`docs/`**: Architecture Decision Records (ADRs) and technical notes.
+- **`roadmap.md`**: Complete product and engineering roadmap from Phase 0 baseline through operational modules.
+
+### Strict Version Pinning Policy
+
+In accordance with project standards, all packages in all `package.json` files are **strictly pinned to exact versions** without any carets (`^`) or tildes (`~`) to ensure deterministic installations and eliminate breaking dependency drift.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Node.js**: `>= 22.0.0`
+- **pnpm**: `>= 11.0.0`
+- **Docker / OrbStack** (for local PostgreSQL 16 Alpine, Redis 7 Alpine, and optional full-container dev)
+
+### 1. Installation
+
+Install all workspace dependencies:
+
+```bash
+pnpm install
+```
+
+### 2. Environment Setup
+
+Copy example environment files:
+
+```bash
+# Backend configuration
+cp apps/api/.env.example apps/api/.env
+
+# Frontend configuration
+cp apps/web/.env.example apps/web/.env
+```
+
+### 3. Running Development Servers
+
+`compose.yaml` uses `expose:` instead of host `ports:` so no ports are allocated on your machine. Access services via their Docker/OrbStack hostnames (e.g. `postgres.nexestate.orb.local`, `redis.nexestate.orb.local`, `api.nexestate.orb.local`, `web.nexestate.orb.local`).
+
+#### Option A: Hybrid Local Development (Recommended Daily Workflow)
+
+Run PostgreSQL (`postgres:16-alpine`) and Redis (`redis:7-alpine`) in containers, and run NestJS + Next.js locally:
+
+```bash
+# Start Postgres 16 Alpine + Redis 7 Alpine
+docker compose up -d
+
+# Apply raw SQL migrations
+pnpm db:migrate
+
+# Run both API (nest start --watch) and Web (next dev) locally
+pnpm dev
+```
+
+Or run them individually:
+
+```bash
+# Backend only (nest start --watch on http://localhost:4000/api/v1)
+pnpm dev:api
+
+# Frontend only (next dev on http://localhost:3000)
+pnpm dev:web
+```
+
+#### Option B: Full Containerized Development (All 4 Services)
+
+Spin up separate `postgres`, `redis`, `migrate`, `api` (`apps/api/Dockerfile.dev`), and `web` (`apps/web/Dockerfile.dev`) containers:
+
+```bash
+docker compose --profile full up --build
+```
+
+Then open `http://web.nexestate.orb.local:3000` (pointing to `http://api.nexestate.orb.local:4000/api/v1`).
+
+---
+
+## Database Migrations (Raw SQL + `pg`)
+
+Versioned SQL migrations live in `apps/api/migrations/` and are tracked in `schema_migrations` by `apps/api/scripts/migrate.mjs`:
+
+```bash
+# Apply pending migrations (uses pg_advisory_lock + bounded lock_timeout)
+pnpm db:migrate
+
+# Check applied vs pending migrations
+pnpm db:status
+
+# Create a new numbered SQL migration file
+pnpm db:create add_leases_table
+```
+
+For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-transaction` on line 1 of the `.sql` file so statements run outside a transaction block. On Supabase in production, set `MIGRATION_DATABASE_URL` (or `DIRECT_URL`) to the direct/session connection string so session advisory locks work reliably.
+
+---
+
+## Production Deployment
+
+- **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
+- **Containers (Render / Railway)** → Deploy `apps/api/Dockerfile` and `apps/web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
+- **PostgreSQL** → Managed on **Supabase**.
+
+---
+
+## Verification & Testing
+
+Run all builds, linting, and tests across the monorepo:
+
+```bash
+# Build both apps
+pnpm build
+
+# Lint both apps
+pnpm lint
+
+# Run unit tests
+pnpm test
+
+# Run e2e tests
+pnpm test:e2e
+```
+
+---
+
+## Roadmap Summary
+
+1. **Phase 0 (Completed):** Repository and technical baseline, NestJS v12 + Next.js boilerplate, pinned dependencies, ADR.
+2. **Phase 1 (Completed):** Property foundation (organization boundary & Supabase auth, property → building → floor → space hierarchy, business assignments, database migrations, real-data dashboard).
+3. **Phase 2 (Completed):** Tenants and rent (tenant directory, multi-space leases, term history, deposits, prorated/scheduled rent charges, immutable payment receipts, partial/overpayment allocations, auditable reversals & adjustments, arrears).
+4. **Phase 3 (Completed):** Finance (accounts, income/expense categories, immutable ledger, corrections/reversals/refunds, property & business cash-flow summaries, anti-double-counting rent/POS reconciliation, CSV export).
+5. **Phase 4 (Next):** Lodge / guesthouse operations.
+6. **Phase 5:** Dormitory operations.
+7. **Phase 6:** Cafe operations.
+8. **Phase 7:** Automations.
+9. **Phase 8:** Commercialization review.
+
+Refer to [`roadmap.md`](./roadmap.md) for full phase gates and acceptance criteria.
