@@ -266,7 +266,7 @@ export function GettingStartedCard({
                   ) : (
                     <Circle
                       className={`w-5 h-5 shrink-0 mt-0.5 ${
-                        isNext ? 'text-emerald-400' : 'text-zinc-600'
+                        isNext ? 'text-emerald-400' : 'text-zinc-500'
                       }`}
                       aria-hidden="true"
                     />

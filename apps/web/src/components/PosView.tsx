@@ -47,6 +47,7 @@ import {
   formatPaise,
   rupeesToPaiseExact,
   scanBarcode,
+  setOtcItemRecipe,
   updateOtcItem,
 } from '@/lib/api';
 import { suggestSku } from '@/lib/csv';
@@ -176,6 +177,7 @@ export function PosView({
   const [otcName, setOtcName] = useState<string>('');
   const [otcPriceRupees, setOtcPriceRupees] = useState<string>('');
   const [otcQty, setOtcQty] = useState<string>('1');
+  const [selectedVariableOtc, setSelectedVariableOtc] = useState<OtcItem | null>(null);
   const [saveOtcForFuture, setSaveOtcForFuture] = useState<boolean>(false);
   const [isOtcDropdownOpen, setIsOtcDropdownOpen] = useState<boolean>(false);
   const [highlightedOtcIndex, setHighlightedOtcIndex] = useState<number>(-1);
@@ -183,10 +185,18 @@ export function PosView({
   const [newSavedOtcName, setNewSavedOtcName] = useState<string>('');
   const [newSavedOtcCategory, setNewSavedOtcCategory] = useState<string>('General');
   const [newSavedOtcPriceRupees, setNewSavedOtcPriceRupees] = useState<string>('');
+  const [newSavedOtcGstRateBps, setNewSavedOtcGstRateBps] = useState<string>('0');
+  const [newSavedOtcTaxInclusive, setNewSavedOtcTaxInclusive] = useState<boolean>(true);
   const [editingOtcId, setEditingOtcId] = useState<string | null>(null);
   const [editOtcName, setEditOtcName] = useState<string>('');
   const [editOtcCategory, setEditOtcCategory] = useState<string>('General');
   const [editOtcPriceRupees, setEditOtcPriceRupees] = useState<string>('');
+  const [editOtcGstRateBps, setEditOtcGstRateBps] = useState<string>('0');
+  const [editOtcTaxInclusive, setEditOtcTaxInclusive] = useState<boolean>(true);
+  const [recipeEditingItemId, setRecipeEditingItemId] = useState<string | null>(null);
+  const [recipeDraftRows, setRecipeDraftRows] = useState<
+    Array<{ ingredientProductId: string; quantityPerUnit: string }>
+  >([]);
   const [otcManageBusy, setOtcManageBusy] = useState<boolean>(false);
   const [otcManageError, setOtcManageError] = useState<string | null>(null);
 
@@ -344,13 +354,19 @@ export function PosView({
     pricePaise: number,
     qty: number,
     barcodeValue?: string | null,
+    otcMeta?: {
+      otcItemId?: string;
+      gstRateBps?: number;
+      taxInclusive?: boolean;
+    },
   ) => {
     setCart((prev) => {
       const existing = prev.find(
         (item) =>
           item.itemType === 'custom_otc' &&
           item.name.toLowerCase() === name.toLowerCase() &&
-          item.unitPricePaise === pricePaise,
+          item.unitPricePaise === pricePaise &&
+          (item.otcItemId ?? null) === (otcMeta?.otcItemId ?? null),
       );
       if (existing) {
         return prev.map((item) =>
@@ -363,8 +379,11 @@ export function PosView({
         {
           key,
           itemType: 'custom_otc',
+          otcItemId: otcMeta?.otcItemId,
           name,
           unitPricePaise: pricePaise,
+          gstRateBps: otcMeta?.gstRateBps,
+          taxInclusive: otcMeta?.taxInclusive,
           quantity: qty,
           barcode: barcodeValue ?? null,
         },
@@ -378,13 +397,19 @@ export function PosView({
     const qty = Math.max(1, Number.parseInt(otcQty, 10) || 1);
 
     if (item.defaultPricePaise <= 0) {
+      setSelectedVariableOtc(item);
       setOtcName(item.name);
       setOtcPriceRupees('');
       requestAnimationFrame(() => otcPriceInputRef.current?.focus());
       return;
     }
 
-    addOtcLineToCart(item.name, item.defaultPricePaise, qty, unmatchedBarcode);
+    setSelectedVariableOtc(null);
+    addOtcLineToCart(item.name, item.defaultPricePaise, qty, unmatchedBarcode, {
+      otcItemId: item.id,
+      gstRateBps: item.gstRateBps,
+      taxInclusive: item.taxInclusive,
+    });
     toast.success(`Added ${item.name}`, `${formatPaise(item.defaultPricePaise)} × ${qty}`);
     setOtcName('');
     setOtcPriceRupees('');
@@ -407,7 +432,27 @@ export function PosView({
     }
     const qty = Math.max(1, Number.parseInt(otcQty, 10) || 1);
 
-    addOtcLineToCart(trimmedName, pricePaise, qty, unmatchedBarcode);
+    const matchedOtc =
+      selectedVariableOtc &&
+      selectedVariableOtc.name.toLowerCase() === trimmedName.toLowerCase()
+        ? selectedVariableOtc
+        : otcItems.find(
+            (existing) => existing.name.toLowerCase() === trimmedName.toLowerCase(),
+          );
+
+    addOtcLineToCart(
+      trimmedName,
+      pricePaise,
+      qty,
+      unmatchedBarcode,
+      matchedOtc
+        ? {
+            otcItemId: matchedOtc.id,
+            gstRateBps: matchedOtc.gstRateBps,
+            taxInclusive: matchedOtc.taxInclusive,
+          }
+        : undefined,
+    );
 
     let savedNote = formatPaise(pricePaise);
     if (saveOtcForFuture) {
@@ -429,6 +474,7 @@ export function PosView({
     }
 
     toast.success(`Added OTC item: ${trimmedName}`, savedNote);
+    setSelectedVariableOtc(null);
     setOtcName('');
     setOtcPriceRupees('');
     setOtcQty('1');
@@ -458,9 +504,13 @@ export function PosView({
         name: trimmedName,
         category: newSavedOtcCategory.trim() || 'General',
         defaultPricePaise: pricePaise,
+        gstRateBps: Number.parseInt(newSavedOtcGstRateBps, 10) || 0,
+        taxInclusive: newSavedOtcTaxInclusive,
       });
       setNewSavedOtcName('');
       setNewSavedOtcPriceRupees('');
+      setNewSavedOtcGstRateBps('0');
+      setNewSavedOtcTaxInclusive(true);
       toast.success(`Saved "${trimmedName}" to quick list`);
       await refreshOtcItems();
     } catch (err: unknown) {
@@ -472,10 +522,13 @@ export function PosView({
 
   const startEditingOtc = (item: OtcItem) => {
     setOtcManageError(null);
+    setRecipeEditingItemId(null);
     setEditingOtcId(item.id);
     setEditOtcName(item.name);
     setEditOtcCategory(item.category || 'General');
     setEditOtcPriceRupees((item.defaultPricePaise / 100).toFixed(2));
+    setEditOtcGstRateBps(String(item.gstRateBps ?? 0));
+    setEditOtcTaxInclusive(item.taxInclusive !== false);
   };
 
   const handleSaveEditedOtc = async (itemId: string) => {
@@ -496,12 +549,72 @@ export function PosView({
         name: trimmedName,
         category: editOtcCategory.trim() || 'General',
         defaultPricePaise: pricePaise,
+        gstRateBps: Number.parseInt(editOtcGstRateBps, 10) || 0,
+        taxInclusive: editOtcTaxInclusive,
       });
       setEditingOtcId(null);
       toast.success('Updated OTC quick item');
       await refreshOtcItems();
     } catch (err: unknown) {
       setOtcManageError(err instanceof Error ? err.message : 'Unable to update OTC item.');
+    } finally {
+      setOtcManageBusy(false);
+    }
+  };
+
+  const startEditingRecipe = (item: OtcItem) => {
+    setOtcManageError(null);
+    setEditingOtcId(null);
+    if (recipeEditingItemId === item.id) {
+      setRecipeEditingItemId(null);
+      return;
+    }
+    setRecipeEditingItemId(item.id);
+    const existing = item.recipeIngredients ?? [];
+    if (existing.length > 0) {
+      setRecipeDraftRows(
+        existing.map((r) => ({
+          ingredientProductId: r.ingredientProductId,
+          quantityPerUnit: String(r.quantityPerUnit),
+        })),
+      );
+    } else if (products.length > 0) {
+      setRecipeDraftRows([{ ingredientProductId: products[0].id, quantityPerUnit: '1' }]);
+    } else {
+      setRecipeDraftRows([]);
+    }
+  };
+
+  const handleSaveRecipe = async (item: OtcItem) => {
+    setOtcManageError(null);
+    const cleaned: Array<{ ingredientProductId: string; quantityPerUnit: number }> = [];
+    const seen = new Set<string>();
+    for (const row of recipeDraftRows) {
+      if (!row.ingredientProductId) continue;
+      const qty = Number.parseInt(row.quantityPerUnit, 10);
+      if (!Number.isFinite(qty) || qty < 1) {
+        setOtcManageError('Each recipe ingredient quantity must be a whole number of at least 1.');
+        return;
+      }
+      if (seen.has(row.ingredientProductId)) {
+        setOtcManageError('Select each ingredient only once per recipe.');
+        return;
+      }
+      seen.add(row.ingredientProductId);
+      cleaned.push({ ingredientProductId: row.ingredientProductId, quantityPerUnit: qty });
+    }
+    setOtcManageBusy(true);
+    try {
+      await setOtcItemRecipe(business.id, item.id, cleaned);
+      setRecipeEditingItemId(null);
+      toast.success(
+        cleaned.length > 0
+          ? `Saved ${cleaned.length} recipe ingredient(s) for ${item.name}`
+          : `Cleared recipe for ${item.name}`,
+      );
+      await refreshOtcItems();
+    } catch (err: unknown) {
+      setOtcManageError(err instanceof Error ? err.message : 'Unable to save recipe.');
     } finally {
       setOtcManageBusy(false);
     }
@@ -811,12 +924,24 @@ export function PosView({
     return Math.min(subtotalPaise, parsed);
   }, [discountRupees, subtotalPaise]);
 
+  const resolveCartTaxConfig = (item: CartItem) => {
+    if (item.itemType === 'inventory' && item.product) {
+      return {
+        rateBps: item.product.gstRateBps ?? 0,
+        taxInclusive: item.product.taxInclusive !== false,
+      };
+    }
+    return {
+      rateBps: item.gstRateBps ?? 0,
+      taxInclusive: item.taxInclusive !== false,
+    };
+  };
+
   const exclusiveItemTaxPaise = useMemo(
     () =>
       cart.reduce((acc, item) => {
-        if (item.itemType !== 'inventory' || !item.product) return acc;
-        const rateBps = item.product.gstRateBps ?? 0;
-        if (rateBps <= 0 || item.product.taxInclusive !== false) return acc;
+        const { rateBps, taxInclusive } = resolveCartTaxConfig(item);
+        if (rateBps <= 0 || taxInclusive) return acc;
         return acc + Math.round((item.unitPricePaise * item.quantity * rateBps) / 10000);
       }, 0),
     [cart],
@@ -825,9 +950,8 @@ export function PosView({
   const includedGstPaise = useMemo(
     () =>
       cart.reduce((acc, item) => {
-        if (item.itemType !== 'inventory' || !item.product) return acc;
-        const rateBps = item.product.gstRateBps ?? 0;
-        if (rateBps <= 0 || item.product.taxInclusive === false) return acc;
+        const { rateBps, taxInclusive } = resolveCartTaxConfig(item);
+        if (rateBps <= 0 || !taxInclusive) return acc;
         const gross = item.unitPricePaise * item.quantity;
         return acc + Math.round((gross * rateBps) / (10000 + rateBps));
       }, 0),
@@ -881,6 +1005,26 @@ export function PosView({
     }
   };
 
+  const buildCheckoutItems = (items: CartItem[]) =>
+    items.map((item) =>
+      item.itemType === 'custom_otc'
+        ? {
+            itemType: 'custom_otc' as const,
+            otcItemId: item.otcItemId,
+            customName: item.name,
+            unitPricePaise: item.unitPricePaise,
+            gstRateBps: item.gstRateBps,
+            taxInclusive: item.taxInclusive,
+            barcode: item.barcode ?? undefined,
+            quantity: item.quantity,
+          }
+        : {
+            itemType: 'inventory' as const,
+            productId: item.product!.id,
+            quantity: item.quantity,
+          },
+    );
+
   const submitDirectCheckout = async (method: 'CASH' | 'UPI') => {
     if (cart.length === 0 || isSubmitting) return;
 
@@ -896,21 +1040,7 @@ export function PosView({
         customerNotes: customerNotes.trim() || undefined,
         postToLedger: true,
         financeAccountId: accountId || undefined,
-        items: cart.map((item) =>
-          item.itemType === 'custom_otc'
-            ? {
-                itemType: 'custom_otc',
-                customName: item.name,
-                unitPricePaise: item.unitPricePaise,
-                barcode: item.barcode ?? undefined,
-                quantity: item.quantity,
-              }
-            : {
-                itemType: 'inventory',
-                productId: item.product!.id,
-                quantity: item.quantity,
-              },
-        ),
+        items: buildCheckoutItems(cart),
       });
 
       setLastCompletedOrder({
@@ -930,6 +1060,7 @@ export function PosView({
           : `${formatPaise(order.totalPaise)} recorded.`,
       );
       onProductUpdated?.();
+      void refreshOtcItems();
       if (keepScannerFocused) focusBarcodeInput();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
@@ -1000,21 +1131,7 @@ export function PosView({
           postToLedger && paymentMethod !== 'CREDIT' && selectedAccountId
             ? selectedAccountId
             : undefined,
-        items: cart.map((item) =>
-          item.itemType === 'custom_otc'
-            ? {
-                itemType: 'custom_otc',
-                customName: item.name,
-                unitPricePaise: item.unitPricePaise,
-                barcode: item.barcode ?? undefined,
-                quantity: item.quantity,
-              }
-            : {
-                itemType: 'inventory',
-                productId: item.product!.id,
-                quantity: item.quantity,
-              },
-        ),
+        items: buildCheckoutItems(cart),
       });
 
       setLastCompletedOrder({
@@ -1039,6 +1156,7 @@ export function PosView({
           : `${formatPaise(order.totalPaise)} recorded.`,
       );
       onProductUpdated?.();
+      void refreshOtcItems();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
       setPaymentError(msg);
@@ -1108,25 +1226,28 @@ export function PosView({
                 <Barcode className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                 <span>Scan items to add them to the bill</span>
               </div>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => setIsScannerSettingsOpen((v) => !v)}
                 aria-expanded={isScannerSettingsOpen}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-zinc-800 bg-zinc-950 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                className="gap-1.5 px-2 text-[11px]"
               >
-                <Settings2 className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                <Settings2 className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
                 <span>Scanner settings</span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${isScannerSettingsOpen ? 'rotate-180' : ''}`}
+                  className={`h-3.5 w-3.5 transition-transform ${isScannerSettingsOpen ? 'rotate-180' : ''}`}
                   aria-hidden="true"
                 />
-              </button>
+              </Button>
             </div>
 
             {isScannerSettingsOpen && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={keepScannerFocused}
                   onClick={() => {
                     setKeepScannerFocused((v) => {
                       const next = !v;
@@ -1139,32 +1260,34 @@ export function PosView({
                       ? 'Barcode input auto-focuses after actions'
                       : 'Free cursor focus mode'
                   }
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                  className={`gap-1 px-2 text-[11px] ${
                     keepScannerFocused
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                      ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : ''
                   }`}
                 >
                   {keepScannerFocused ? (
-                    <Lock className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                    <Lock className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <Unlock className="w-3 h-3 text-zinc-500" aria-hidden="true" />
+                    <Unlock className="h-3 w-3 text-zinc-500" aria-hidden="true" />
                   )}
                   <span>{keepScannerFocused ? 'Auto-focus on' : 'Free focus'}</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={soundEnabled}
                   onClick={() => setSoundEnabled((v) => !v)}
                   title={soundEnabled ? 'Mute scan beep' : 'Enable scan beep'}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-800 bg-zinc-950 text-[11px] text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                  className="gap-1 px-2 text-[11px]"
                 >
                   {soundEnabled ? (
-                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <VolumeX className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                    <VolumeX className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
                   )}
                   <span>{soundEnabled ? 'Beep on' : 'Muted'}</span>
-                </button>
+                </Button>
                 <Badge variant="success">USB / IR Ready (F2)</Badge>
                 <span className="ml-auto text-[11px] text-zinc-500">
                   Shortcuts: F2 Scan · F9 Instant Cash · F10 Instant UPI
@@ -1305,6 +1428,7 @@ export function PosView({
                           onFocus={() => setIsOtcDropdownOpen(true)}
                           onChange={(e) => {
                             setOtcName(e.target.value);
+                            setSelectedVariableOtc(null);
                             setIsOtcDropdownOpen(true);
                             setHighlightedOtcIndex(-1);
                           }}
@@ -1526,7 +1650,7 @@ export function PosView({
                         key={p.id}
                         className={`p-4 rounded-xl border transition-colors flex flex-col gap-3 ${
                           isOutOfStock
-                            ? 'border-zinc-800/60 bg-zinc-950/50 opacity-60'
+                            ? 'border-zinc-800/60 bg-zinc-950/50'
                             : isLow
                               ? 'border-amber-500/40 bg-amber-500/[0.04]'
                               : 'border-zinc-800 bg-surface-1 hover:border-emerald-500/40'
@@ -1733,7 +1857,7 @@ export function PosView({
                     placeholder="0.00"
                     value={discountRupees}
                     onChange={(e) => setDiscountRupees(e.target.value)}
-                    className="text-xs font-mono min-h-8"
+                    className="text-xs font-mono min-h-11 sm:min-h-8"
                   />
                 </Field>
                 <Field label="Tax / GST (₹)">
@@ -1744,7 +1868,7 @@ export function PosView({
                     placeholder="0.00"
                     value={taxRupees}
                     onChange={(e) => setTaxRupees(e.target.value)}
-                    className="text-xs font-mono min-h-8"
+                    className="text-xs font-mono min-h-11 sm:min-h-8"
                   />
                 </Field>
               </div>
@@ -2348,11 +2472,12 @@ export function PosView({
         open={isManageOtcOpen}
         onClose={() => {
           setEditingOtcId(null);
+          setRecipeEditingItemId(null);
           setIsManageOtcOpen(false);
         }}
-        title="Manage saved OTC items"
-        description={`Quick over-the-counter items for ${business.name}. Stored separately from barcoded inventory stock.`}
-        size="md"
+        title="Manage menu & OTC items"
+        description={`Quick counter menu & loose items for ${business.name}. Configure GST and ingredient recipes (auto-deducted from Inventory on sale).`}
+        size="lg"
         footer={
           <Button
             type="button"
@@ -2360,6 +2485,7 @@ export function PosView({
             size="md"
             onClick={() => {
               setEditingOtcId(null);
+              setRecipeEditingItemId(null);
               setIsManageOtcOpen(false);
             }}
           >
@@ -2382,9 +2508,9 @@ export function PosView({
             onSubmit={(e) => void handleCreateSavedOtc(e)}
             className="p-3 rounded-xl border border-zinc-800 bg-zinc-950/70 space-y-2.5"
           >
-            <div className="text-xs font-semibold text-zinc-200">Add new saved OTC item</div>
+            <div className="text-xs font-semibold text-zinc-200">Add new menu / OTC item</div>
             <div className="grid grid-cols-12 gap-2">
-              <div className="col-span-12 sm:col-span-5">
+              <div className="col-span-12 sm:col-span-4">
                 <Input
                   type="text"
                   placeholder="Name (e.g. Filter Coffee)"
@@ -2413,7 +2539,20 @@ export function PosView({
                   className="text-xs font-mono min-h-9"
                 />
               </div>
-              <div className="col-span-12 sm:col-span-2">
+              <div className="col-span-6 sm:col-span-2">
+                <Select
+                  aria-label="New OTC GST rate"
+                  value={newSavedOtcGstRateBps}
+                  onChange={(e) => setNewSavedOtcGstRateBps(e.target.value)}
+                  className="text-xs min-h-9"
+                >
+                  <option value="0">0% GST</option>
+                  <option value="500">5% GST</option>
+                  <option value="1200">12% GST</option>
+                  <option value="1800">18% GST</option>
+                </Select>
+              </div>
+              <div className="col-span-6 sm:col-span-1">
                 <Button
                   type="submit"
                   variant="primary"
@@ -2422,13 +2561,22 @@ export function PosView({
                   className="w-full min-h-9"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Add</span>
+                  <span className="sm:hidden">Add</span>
                 </Button>
               </div>
             </div>
-            <p className="text-[11px] text-zinc-500">
-              Tip: set price to 0 for variable-price loose items (Selecting it will jump straight to the price box).
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newSavedOtcTaxInclusive}
+                  onChange={(e) => setNewSavedOtcTaxInclusive(e.target.checked)}
+                  className="rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                />
+                <span>Price is GST-inclusive (uncheck to add GST on top)</span>
+              </label>
+              <span>Set price to 0 for variable-price loose items.</span>
+            </div>
           </form>
 
           {otcItems.length === 0 ? (
@@ -2436,88 +2584,251 @@ export function PosView({
               No saved OTC items yet. Add one above so cashiers can pick it in 1 click.
             </div>
           ) : (
-            <div className="divide-y divide-zinc-800/80 max-h-72 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950/40">
+            <div className="divide-y divide-zinc-800/80 max-h-96 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950/40">
               {otcItems.map((item) => {
                 const isEditing = editingOtcId === item.id;
+                const isEditingRecipe = recipeEditingItemId === item.id;
+                const recipeCount = item.recipeIngredients?.length ?? 0;
+                const gstPct = (item.gstRateBps ?? 0) / 100;
                 return (
-                  <div
-                    key={item.id}
-                    className="p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
-                  >
-                    {isEditing ? (
-                      <>
-                        <div className="flex-1 grid grid-cols-12 gap-1.5 min-w-0">
-                          <Input
-                            type="text"
-                            value={editOtcName}
-                            onChange={(e) => setEditOtcName(e.target.value)}
-                            className="col-span-5 text-xs min-h-8"
-                          />
-                          <Input
-                            type="text"
-                            value={editOtcCategory}
-                            onChange={(e) => setEditOtcCategory(e.target.value)}
-                            className="col-span-4 text-xs min-h-8"
-                          />
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={editOtcPriceRupees}
-                            onChange={(e) => setEditOtcPriceRupees(e.target.value)}
-                            className="col-span-3 text-xs font-mono min-h-8"
-                          />
+                  <div key={item.id} className="p-2.5 space-y-2 text-xs">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                      {isEditing ? (
+                        <>
+                          <div className="flex-1 grid grid-cols-12 gap-1.5 min-w-0">
+                            <Input
+                              type="text"
+                              value={editOtcName}
+                              onChange={(e) => setEditOtcName(e.target.value)}
+                              className="col-span-12 sm:col-span-4 text-xs min-h-11 sm:min-h-8"
+                            />
+                            <Input
+                              type="text"
+                              value={editOtcCategory}
+                              onChange={(e) => setEditOtcCategory(e.target.value)}
+                              className="col-span-6 sm:col-span-3 text-xs min-h-11 sm:min-h-8"
+                            />
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={editOtcPriceRupees}
+                              onChange={(e) => setEditOtcPriceRupees(e.target.value)}
+                              className="col-span-6 sm:col-span-2 text-xs font-mono min-h-11 sm:min-h-8"
+                            />
+                            <Select
+                              aria-label={`GST rate for ${item.name}`}
+                              value={editOtcGstRateBps}
+                              onChange={(e) => setEditOtcGstRateBps(e.target.value)}
+                              className="col-span-6 sm:col-span-3 text-xs min-h-11 sm:min-h-8"
+                            >
+                              <option value="0">0% GST</option>
+                              <option value="500">5% GST</option>
+                              <option value="1200">12% GST</option>
+                              <option value="1800">18% GST</option>
+                            </Select>
+                            <label className="col-span-12 inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editOtcTaxInclusive}
+                                onChange={(e) => setEditOtcTaxInclusive(e.target.checked)}
+                                className="rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                              />
+                              <span>GST-inclusive pricing</span>
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              loading={otcManageBusy}
+                              onClick={() => void handleSaveEditedOtc(item.id)}
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setEditingOtcId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-zinc-100 truncate">
+                                {item.name}
+                              </span>
+                              {gstPct > 0 && (
+                                <Badge variant="neutral">
+                                  {gstPct}% GST {item.taxInclusive === false ? 'excl.' : 'incl.'}
+                                </Badge>
+                              )}
+                              {recipeCount > 0 && (
+                                <Badge variant="success">
+                                  {recipeCount} ingredient{recipeCount === 1 ? '' : 's'}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-400">
+                              {item.category || 'General'}
+                              {recipeCount > 0 && item.recipeIngredients
+                                ? ` · ${item.recipeIngredients
+                                    .map(
+                                      (r) =>
+                                        `${r.quantityPerUnit} ${r.ingredientUnit} ${r.ingredientName}`,
+                                    )
+                                    .join(', ')}`
+                                : ''}
+                            </div>
+                          </div>
+                          <div className="font-mono font-semibold text-emerald-400 tabular-nums shrink-0 px-2">
+                            {item.defaultPricePaise > 0
+                              ? formatPaise(item.defaultPricePaise)
+                              : 'Variable ₹'}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                              type="button"
+                              variant={isEditingRecipe ? 'primary' : 'secondary'}
+                              size="sm"
+                              onClick={() => startEditingRecipe(item)}
+                            >
+                              <Package className="w-3 h-3" aria-hidden="true" />
+                              <span>Recipe</span>
+                            </Button>
+                            <IconButton
+                              aria-label={`Edit ${item.name}`}
+                              variant="secondary"
+                              onClick={() => startEditingOtc(item)}
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            </IconButton>
+                            <IconButton
+                              aria-label={`Delete ${item.name}`}
+                              variant="danger"
+                              onClick={() => void handleDeleteSavedOtc(item)}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </IconButton>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {isEditingRecipe && (
+                      <div className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/70 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-zinc-200">
+                            Recipe / BOM for 1 × {item.name}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={products.length === 0}
+                            onClick={() =>
+                              setRecipeDraftRows((prev) => [
+                                ...prev,
+                                {
+                                  ingredientProductId: products[0]?.id ?? '',
+                                  quantityPerUnit: '1',
+                                },
+                              ])
+                            }
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                            <span>Add ingredient</span>
+                          </Button>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+
+                        {products.length === 0 ? (
+                          <p className="text-[11px] text-zinc-400">
+                            Add raw ingredients in Inventory first to map recipes.
+                          </p>
+                        ) : recipeDraftRows.length === 0 ? (
+                          <p className="text-[11px] text-zinc-400">
+                            No ingredients mapped. Save to clear recipe deductions, or add an ingredient above.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {recipeDraftRows.map((row, idx) => (
+                              <div key={idx} className="flex items-center gap-1.5">
+                                <Select
+                                  aria-label="Ingredient product"
+                                  value={row.ingredientProductId}
+                                  onChange={(e) =>
+                                    setRecipeDraftRows((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? { ...r, ingredientProductId: e.target.value }
+                                          : r,
+                                      ),
+                                    )
+                                  }
+                                  className="flex-1 text-xs min-h-11 sm:min-h-8"
+                                >
+                                  {products.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({p.currentStock} {p.unit} in stock)
+                                    </option>
+                                  ))}
+                                </Select>
+                                <Input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  aria-label="Quantity per unit"
+                                  placeholder="Qty"
+                                  value={row.quantityPerUnit}
+                                  onChange={(e) =>
+                                    setRecipeDraftRows((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, quantityPerUnit: e.target.value } : r,
+                                      ),
+                                    )
+                                  }
+                                  className="w-20 text-xs font-mono min-h-11 sm:min-h-8"
+                                />
+                                <IconButton
+                                  aria-label="Remove ingredient"
+                                  variant="danger"
+                                  onClick={() =>
+                                    setRecipeDraftRows((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </IconButton>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-1.5 pt-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setRecipeEditingItemId(null)}
+                          >
+                            Cancel
+                          </Button>
                           <Button
                             type="button"
                             variant="primary"
                             size="sm"
                             loading={otcManageBusy}
-                            onClick={() => void handleSaveEditedOtc(item.id)}
+                            onClick={() => void handleSaveRecipe(item)}
                           >
-                            Save
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setEditingOtcId(null)}
-                          >
-                            Cancel
+                            Save Recipe
                           </Button>
                         </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-zinc-100 truncate">{item.name}</div>
-                          <div className="text-[11px] text-zinc-400">
-                            {item.category || 'General'}
-                          </div>
-                        </div>
-                        <div className="font-mono font-semibold text-emerald-400 tabular-nums shrink-0 px-2">
-                          {item.defaultPricePaise > 0
-                            ? formatPaise(item.defaultPricePaise)
-                            : 'Variable ₹'}
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <IconButton
-                            aria-label={`Edit ${item.name}`}
-                            variant="secondary"
-                            onClick={() => startEditingOtc(item)}
-                          >
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                          </IconButton>
-                          <IconButton
-                            aria-label={`Delete ${item.name}`}
-                            variant="danger"
-                            onClick={() => void handleDeleteSavedOtc(item)}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </IconButton>
-                        </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 );

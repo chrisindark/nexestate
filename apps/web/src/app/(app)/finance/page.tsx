@@ -54,6 +54,8 @@ import {
   reconcilePosOrderToFinance,
   reconcileRentPaymentToFinance,
   reconcileShopExpenseToFinance,
+  reconcileLodgePaymentToFinance,
+  reconcileDormPaymentToFinance,
   refundFinanceTransaction,
   reverseFinanceTransaction,
   rupeesToPaiseExact,
@@ -71,6 +73,7 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  TabBar,
   Textarea,
   useToast,
   type BadgeVariant,
@@ -194,7 +197,7 @@ function FinancePageContent() {
 
   // Reconcile Source Modal
   const [reconcileTarget, setReconcileTarget] = useState<{
-    source: 'rent_payment' | 'pos_sale' | 'shop_expense';
+    source: 'rent_payment' | 'pos_sale' | 'shop_expense' | 'lodge_payment' | 'dorm_payment';
     id: string;
     label: string;
     amountPaise: number;
@@ -487,6 +490,14 @@ function FinancePageContent() {
         await reconcilePosOrderToFinance(reconcileTarget.id, {
           accountId: reconcileAccountId,
         });
+      } else if (reconcileTarget.source === 'lodge_payment') {
+        await reconcileLodgePaymentToFinance(reconcileTarget.id, {
+          accountId: reconcileAccountId,
+        });
+      } else if (reconcileTarget.source === 'dorm_payment') {
+        await reconcileDormPaymentToFinance(reconcileTarget.id, {
+          accountId: reconcileAccountId,
+        });
       } else {
         await reconcileShopExpenseToFinance(reconcileTarget.id, {
           accountId: reconcileAccountId,
@@ -542,7 +553,9 @@ function FinancePageContent() {
   const unreconciledCount =
     (reconciliation?.rentPayments.unlinkedCount ?? 0) +
     (reconciliation?.posSales.unlinkedCount ?? 0) +
-    (reconciliation?.shopExpenses.unlinkedCount ?? 0);
+    (reconciliation?.shopExpenses.unlinkedCount ?? 0) +
+    (reconciliation?.lodgePayments?.unlinkedCount ?? 0) +
+    (reconciliation?.dormPayments?.unlinkedCount ?? 0);
   const unreconciledLabel = `${unreconciledCount} bill/payment link${
     unreconciledCount === 1 ? '' : 's'
   } ready to review`;
@@ -622,7 +635,7 @@ function FinancePageContent() {
               <span className="inline-flex items-center gap-1">
                 Operating income
                 <InfoHint
-                  text="Direct income = POS bills; Rent = posted rent receipts"
+                  text="Includes posted rent receipts, completed POS bills, lodge stays, and net manual ledger income."
                   label="About operating income"
                 />
               </span>
@@ -632,7 +645,10 @@ function FinancePageContent() {
               {formatPaise(summary.totalIncomePaise)}
             </div>
             <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-              Rent {formatPaise(summary.rentIncomePaise)} · Direct{' '}
+              Rent {formatPaise(summary.rentIncomePaise)} · POS{' '}
+              {formatPaise(summary.posSalesIncomePaise)} · Lodge{' '}
+              {formatPaise(summary.lodgeIncomePaise ?? 0)} · Dorm{' '}
+              {formatPaise(summary.dormIncomePaise ?? 0)} · Direct{' '}
               {formatPaise(summary.directIncomePaise)}
             </p>
           </Card>
@@ -838,42 +854,20 @@ function FinancePageContent() {
 
       {/* Tabs (full width) */}
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-zinc-800 w-fit">
-          <button
-            type="button"
-            onClick={() => setTab('transactions')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'transactions'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Ledger ({transactions.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('summaries')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'summaries'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Accounts &amp; P&amp;L
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('reconciliation')}
-            title={unreconciledCount > 0 ? unreconciledLabel : undefined}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'reconciliation'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Reconciliation {unreconciledCount > 0 ? `(${unreconciledCount})` : ''}
-          </button>
-        </div>
+        <TabBar
+          label="Finance sections"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'transactions', label: `Ledger (${transactions.length})` },
+            { id: 'summaries', label: 'Accounts & P&L' },
+            {
+              id: 'reconciliation',
+              label: `Reconciliation${unreconciledCount > 0 ? ` (${unreconciledCount})` : ''}`,
+              title: unreconciledCount > 0 ? unreconciledLabel : undefined,
+            },
+          ]}
+        />
         <p className="text-xs text-zinc-400">{tabDescription}</p>
       </div>
 
@@ -1386,6 +1380,140 @@ function FinancePageContent() {
                   ))}
                 </Card>
               </div>
+
+              {/* Lodge Payments Reconciliation */}
+              {reconciliation.lodgePayments && (
+                <Card padding="md" className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-semibold text-zinc-100">
+                        Lodge &amp; guesthouse receipts
+                      </h2>
+                      <p className="text-xs text-zinc-400 tabular-nums">
+                        Posted: {reconciliation.lodgePayments.totalCount} (
+                        {formatPaise(reconciliation.lodgePayments.totalPaise)}) · Linked:{' '}
+                        {reconciliation.lodgePayments.linkedCount} · Unlinked:{' '}
+                        {reconciliation.lodgePayments.unlinkedCount}
+                      </p>
+                    </div>
+                    {reconciliation.lodgePayments.unlinkedCount === 0 && (
+                      <Badge variant="success">
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+                        All lodge receipts reconciled
+                      </Badge>
+                    )}
+                  </div>
+                  {reconciliation.lodgePayments.unlinkedItems.length > 0 && (
+                    <div className="space-y-2">
+                      {reconciliation.lodgePayments.unlinkedItems.map((lp) => (
+                        <div
+                          key={lp.id}
+                          className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <span className="font-mono text-zinc-300 font-semibold">
+                              {lp.receiptNumber}
+                            </span>{' '}
+                            · <span className="text-zinc-100">{lp.guestName}</span> (
+                            {lp.roomIdentifier} · {lp.reservationNumber})
+                            <div className="text-zinc-400 mt-0.5 font-mono">
+                              {lp.paymentDate} · {lp.paymentMethod}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-emerald-400 tabular-nums">
+                              {formatPaise(lp.amountPaise)}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setReconcileTarget({
+                                  source: 'lodge_payment',
+                                  id: lp.id,
+                                  label: lp.receiptNumber,
+                                  amountPaise: lp.amountPaise,
+                                });
+                                setReconcileAccountId(accounts[0]?.id || '');
+                              }}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Post to account</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              )}
+
+              {/* Dormitory Collections Reconciliation */}
+              {reconciliation.dormPayments && (
+                <Card padding="md" className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-semibold text-zinc-100">
+                        Dormitory fee collections
+                      </h2>
+                      <p className="text-xs text-zinc-400 tabular-nums">
+                        Posted: {reconciliation.dormPayments.totalCount} (
+                        {formatPaise(reconciliation.dormPayments.totalPaise)}) · Linked:{' '}
+                        {reconciliation.dormPayments.linkedCount} · Unlinked:{' '}
+                        {reconciliation.dormPayments.unlinkedCount}
+                      </p>
+                    </div>
+                    {reconciliation.dormPayments.unlinkedCount === 0 && (
+                      <Badge variant="success">
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+                        All dormitory receipts reconciled
+                      </Badge>
+                    )}
+                  </div>
+                  {reconciliation.dormPayments.unlinkedItems.length > 0 && (
+                    <div className="space-y-2">
+                      {reconciliation.dormPayments.unlinkedItems.map((dp) => (
+                        <div
+                          key={dp.id}
+                          className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <span className="font-mono text-zinc-300 font-semibold">
+                              {dp.receiptNumber}
+                            </span>{' '}
+                            · <span className="text-zinc-100">{dp.residentName}</span> (
+                            {dp.bedIdentifier} · {dp.allocationNumber})
+                            <div className="text-zinc-400 mt-0.5 font-mono">
+                              {dp.paymentDate} · {dp.paymentMethod}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-bold text-emerald-400 tabular-nums">
+                              {formatPaise(dp.amountPaise)}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setReconcileTarget({
+                                  source: 'dorm_payment',
+                                  id: dp.id,
+                                  label: dp.receiptNumber,
+                                  amountPaise: dp.amountPaise,
+                                });
+                                setReconcileAccountId(accounts[0]?.id || '');
+                              }}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Post to account</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              )}
             </>
           )}
         </div>

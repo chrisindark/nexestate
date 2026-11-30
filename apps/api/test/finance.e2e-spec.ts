@@ -375,4 +375,41 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
     expect(csvRes.text).toContain('Transaction No,Date (IST),Type,Status');
     expect(csvRes.text).toContain('Billboard Ad Partner');
   });
+
+  it('5. automatically reverses linked Finance ledger entry when a reconciled rent payment is reversed', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/rent/payments/${rentPaymentId}/reverse`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Cheque / UPI bounced after reconciliation' })
+      .expect(201);
+
+    const txRes = await request(app.getHttpServer())
+      .get('/api/v1/finance/transactions')
+      .set('x-organization-id', orgA)
+      .expect(200);
+
+    const linkedRentTx = txRes.body.find(
+      (t: { sourceType: string; sourceId?: string | null }) =>
+        t.sourceType === 'rent_payment' && t.sourceId === rentPaymentId,
+    );
+    expect(linkedRentTx).toBeDefined();
+    expect(linkedRentTx.status).toBe('reversed');
+    expect(linkedRentTx.reversalReason).toContain('Cheque / UPI bounced after reconciliation');
+
+    // Bank account balance drops by 2,000,000 (500,000 income - 200,000 transfer - 100,000 refund = 200,000)
+    const accRes = await request(app.getHttpServer())
+      .get('/api/v1/finance/accounts')
+      .set('x-organization-id', orgA)
+      .expect(200);
+    const bankAcc = accRes.body.find((a: { id: string }) => a.id === bankAccountId);
+    expect(bankAcc.currentBalancePaise).toBe(200_000);
+
+    // Summary excludes reversed rent payment
+    const sumRes = await request(app.getHttpServer())
+      .get(`/api/v1/finance/summary?fromDate=${todayIst}&toDate=${todayIst}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(sumRes.body.rentIncomePaise).toBe(0);
+    expect(sumRes.body.totalIncomePaise).toBe(400_000);
+  });
 });

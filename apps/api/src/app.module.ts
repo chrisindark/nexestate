@@ -22,6 +22,8 @@ import { TenantsModule } from './tenants/tenants.module.js';
 import { LeasesModule } from './leases/leases.module.js';
 import { RentModule } from './rent/rent.module.js';
 import { FinanceModule } from './finance/finance.module.js';
+import { LodgeModule } from './lodge/lodge.module.js';
+import { DormitoryModule } from './dormitory/dormitory.module.js';
 
 @Module({
   imports: [
@@ -41,6 +43,8 @@ import { FinanceModule } from './finance/finance.module.js';
     LeasesModule,
     RentModule,
     FinanceModule,
+    LodgeModule,
+    DormitoryModule,
     InventoryModule,
     PosModule,
     ExpensesModule,

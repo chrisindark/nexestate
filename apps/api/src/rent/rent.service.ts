@@ -945,8 +945,8 @@ export class RentService {
     actorId?: string,
   ): Promise<RentPayment> {
     await this.db.tenantTransaction(orgId, async (client) => {
-      const pRes = await client.query(
-        `SELECT id, status
+      const pRes = await client.query<{ id: string; receipt_number: string; status: string }>(
+        `SELECT id, receipt_number, status
          FROM rent_payments
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
@@ -1009,6 +1009,25 @@ export class RentService {
            reversed_by = $2
          WHERE organization_id = $3 AND id = $4;`,
         [dto.reason.trim(), actorId ?? null, orgId, paymentId],
+      );
+
+      await client.query(
+        `UPDATE finance_transactions
+         SET
+           status = 'reversed',
+           reversed_at = CURRENT_TIMESTAMP,
+           reversal_reason = $1,
+           reversed_by = $2
+         WHERE organization_id = $3
+           AND source_type = 'rent_payment'
+           AND source_id = $4
+           AND status = 'posted';`,
+        [
+          `Rent receipt ${pRes.rows[0].receipt_number} reversed: ${dto.reason.trim()}`,
+          actorId ?? null,
+          orgId,
+          paymentId,
+        ],
       );
     });
 

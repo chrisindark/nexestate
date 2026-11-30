@@ -493,4 +493,209 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       syncBarcode,
     ]);
   });
+
+  it('7. configures cafe OTC item GST & recipe BOM, deducts ingredients on checkout, blocks insufficient stock, and restores on void', async () => {
+    const milkRes = await request(app.getHttpServer())
+      .post(`/api/v1/inventory/${businessId}/products`)
+      .set('x-organization-id', orgA)
+      .send({
+        name: 'Toned Milk',
+        sku: `MILK-${Date.now().toString().slice(-5)}`,
+        category: 'Raw Ingredients',
+        costPricePaise: 6,
+        sellingPricePaise: 0,
+        currentStock: 250,
+        lowStockThreshold: 50,
+        unit: 'ml',
+      })
+      .expect(201);
+    const milkId = milkRes.body.id;
+
+    const beansRes = await request(app.getHttpServer())
+      .post(`/api/v1/inventory/${businessId}/products`)
+      .set('x-organization-id', orgA)
+      .send({
+        name: 'Espresso Beans',
+        sku: `BEANS-${Date.now().toString().slice(-5)}`,
+        category: 'Raw Ingredients',
+        costPricePaise: 250,
+        sellingPricePaise: 0,
+        currentStock: 40,
+        lowStockThreshold: 10,
+        unit: 'g',
+      })
+      .expect(201);
+    const beansId = beansRes.body.id;
+
+    const capRes = await request(app.getHttpServer())
+      .post(`/api/v1/pos/${businessId}/otc-items`)
+      .set('x-organization-id', orgA)
+      .send({
+        name: 'Cappuccino',
+        category: 'Hot Beverages',
+        defaultPricePaise: 15000,
+        gstRateBps: 500,
+        taxInclusive: false,
+      })
+      .expect(201);
+    expect(capRes.body.gstRateBps).toBe(500);
+    expect(capRes.body.taxInclusive).toBe(false);
+    const capId = capRes.body.id;
+
+    const recipeRes = await request(app.getHttpServer())
+      .put(`/api/v1/pos/${businessId}/otc-items/${capId}/recipe`)
+      .set('x-organization-id', orgA)
+      .send({
+        ingredients: [
+          { ingredientProductId: milkId, quantityPerUnit: 150 },
+          { ingredientProductId: beansId, quantityPerUnit: 18 },
+        ],
+      })
+      .expect(200);
+    expect(recipeRes.body.recipeIngredients).toHaveLength(2);
+
+    // Org B cannot access or mutate Org A's recipe or summary
+    await request(app.getHttpServer())
+      .put(`/api/v1/pos/${businessId}/otc-items/${capId}/recipe`)
+      .set('x-organization-id', orgB)
+      .send({ ingredients: [] })
+      .expect(404);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/pos/${businessId}/daily-summary`)
+      .set('x-organization-id', orgB)
+      .expect(404);
+
+    // 2 units need 300ml milk (> 250ml in stock) -> must reject & keep stock unchanged
+    await request(app.getHttpServer())
+      .post(`/api/v1/pos/${businessId}/checkout`)
+      .set('x-organization-id', orgA)
+      .send({
+        paymentMethod: 'UPI',
+        items: [{ itemType: 'custom_otc', otcItemId: capId, quantity: 2 }],
+      })
+      .expect(400);
+
+    // 1 unit succeeds -> exclusive 5% GST (₹7.50) + ingredients deducted
+    const orderRes = await request(app.getHttpServer())
+      .post(`/api/v1/pos/${businessId}/checkout`)
+      .set('x-organization-id', orgA)
+      .send({
+        paymentMethod: 'UPI',
+        items: [{ itemType: 'custom_otc', otcItemId: capId, quantity: 1 }],
+      })
+      .expect(201);
+    expect(orderRes.body.subtotalPaise).toBe(15000);
+    expect(orderRes.body.taxPaise).toBe(750);
+    expect(orderRes.body.totalPaise).toBe(15750);
+
+    const invAfterCheckout = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/${businessId}/products`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(invAfterCheckout.body.find((p: { id: string }) => p.id === milkId).currentStock).toBe(
+      100,
+    );
+    expect(invAfterCheckout.body.find((p: { id: string }) => p.id === beansId).currentStock).toBe(
+      22,
+    );
+
+    // Void restores recipe ingredients
+    await request(app.getHttpServer())
+      .post(`/api/v1/pos/order/${orderRes.body.id}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Customer cancelled cappuccino' })
+      .expect(201);
+
+    const invAfterVoid = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/${businessId}/products`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(invAfterVoid.body.find((p: { id: string }) => p.id === milkId).currentStock).toBe(250);
+    expect(invAfterVoid.body.find((p: { id: string }) => p.id === beansId).currentStock).toBe(
+      40,
+    );
+  });
+
+  it('8. tracks supplier purchases, wastage, inventory transactions log, and IST daily sales summary', async () => {
+    const otcList = await request(app.getHttpServer())
+      .get(`/api/v1/pos/${businessId}/otc-items`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    const cap = otcList.body.find((i: { name: string }) => i.name === 'Cappuccino');
+    const milkId = cap.recipeIngredients.find(
+      (r: { ingredientName: string }) => r.ingredientName === 'Toned Milk',
+    ).ingredientProductId;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/inventory/${businessId}/adjust-stock`)
+      .set('x-organization-id', orgA)
+      .send({
+        productId: milkId,
+        quantityDelta: 500,
+        type: 'STOCK_IN',
+        supplierName: 'Nandini Dairy',
+        unitCostPaise: 6,
+        referenceId: 'INV-ND-101',
+        notes: 'Morning crate delivery',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/inventory/${businessId}/adjust-stock`)
+      .set('x-organization-id', orgA)
+      .send({
+        productId: milkId,
+        quantityDelta: -25,
+        type: 'WASTAGE',
+        referenceId: 'SPILL-AM',
+        notes: 'Steamer pitcher spill',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/pos/${businessId}/checkout`)
+      .set('x-organization-id', orgA)
+      .send({
+        paymentMethod: 'CASH',
+        cashTenderedPaise: 20000,
+        items: [{ itemType: 'custom_otc', otcItemId: cap.id, quantity: 1 }],
+      })
+      .expect(201);
+
+    const txRes = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/${businessId}/transactions?productId=${milkId}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(txRes.body.some((t: { type: string; supplierName?: string; referenceId?: string }) =>
+      t.type === 'STOCK_IN' &&
+      t.supplierName === 'Nandini Dairy' &&
+      t.referenceId === 'INV-ND-101',
+    )).toBe(true);
+    expect(txRes.body.some((t: { type: string; quantity: number }) =>
+      t.type === 'WASTAGE' && t.quantity === -25,
+    )).toBe(true);
+
+    const wastageOnly = await request(app.getHttpServer())
+      .get(`/api/v1/inventory/${businessId}/transactions?type=WASTAGE`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(wastageOnly.body.length).toBeGreaterThanOrEqual(1);
+    expect(wastageOnly.body.every((t: { type: string }) => t.type === 'WASTAGE')).toBe(true);
+
+    const summaryRes = await request(app.getHttpServer())
+      .get(`/api/v1/pos/${businessId}/daily-summary?date=${todayIst}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(summaryRes.body.timezone).toBe('Asia/Kolkata');
+    expect(summaryRes.body.completedOrdersCount).toBeGreaterThanOrEqual(1);
+    expect(summaryRes.body.voidedOrdersCount).toBeGreaterThanOrEqual(1);
+    expect(summaryRes.body.byPaymentMethod.CASH.totalPaise).toBeGreaterThanOrEqual(15750);
+    expect(
+      summaryRes.body.byItem.some(
+        (i: { productName: string; quantitySold: number }) =>
+          i.productName === 'Cappuccino' && i.quantitySold >= 1,
+      ),
+    ).toBe(true);
+  });
 });

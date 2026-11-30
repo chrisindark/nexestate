@@ -8,6 +8,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -19,6 +20,11 @@ export class OrderItemDto {
   @IsString()
   @IsNotEmpty()
   productId?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  otcItemId?: string;
 
   @IsOptional()
   @IsIn(['inventory', 'custom_otc'])
@@ -34,6 +40,16 @@ export class OrderItemDto {
   @IsInt()
   @Min(0)
   unitPricePaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
 
   @IsOptional()
   @IsString()

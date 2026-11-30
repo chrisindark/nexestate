@@ -197,6 +197,39 @@ export interface CopyProductsResult {
   errors: Array<{ productId: string; sku?: string; message: string }>;
 }
 
+export type InventoryTransactionType =
+  | 'STOCK_IN'
+  | 'STOCK_OUT'
+  | 'DAMAGE'
+  | 'WASTAGE'
+  | 'ADJUSTMENT';
+
+export interface InventoryTransaction {
+  id: string;
+  businessId: string;
+  productId: string;
+  productName?: string;
+  unit?: string;
+  type: InventoryTransactionType;
+  quantity: number;
+  balanceAfter: number;
+  referenceId?: string;
+  supplierName?: string | null;
+  unitCostPaise?: number | null;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface OtcRecipeIngredient {
+  id: string;
+  otcItemId: string;
+  ingredientProductId: string;
+  ingredientName: string;
+  ingredientUnit: string;
+  quantityPerUnit: number;
+  currentStock: number;
+}
+
 export interface OtcItem {
   id: string;
   businessId: string;
@@ -204,8 +237,11 @@ export interface OtcItem {
   name: string;
   category: string;
   defaultPricePaise: number;
+  gstRateBps: number;
+  taxInclusive: boolean;
   sortOrder: number;
   isActive: boolean;
+  recipeIngredients?: OtcRecipeIngredient[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -213,8 +249,11 @@ export interface OtcItem {
 export interface CartItem {
   key: string;
   itemType: 'inventory' | 'custom_otc';
+  otcItemId?: string;
   name: string;
   unitPricePaise: number;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
   quantity: number;
   barcode?: string | null;
   product?: Product;
@@ -223,6 +262,7 @@ export interface CartItem {
 export interface SalesOrderItem {
   id: string;
   productId?: string | null;
+  otcItemId?: string | null;
   itemType?: 'inventory' | 'custom_otc';
   barcode?: string | null;
   productName: string;
@@ -283,6 +323,28 @@ export interface PrintableReceipt {
   paymentMethod: PaymentMethod;
   cashTenderedRupees?: string;
   changeReturnedRupees?: string;
+}
+
+export interface PosDailySummary {
+  businessId: string;
+  businessName: string;
+  date: string;
+  timezone: 'Asia/Kolkata';
+  completedOrdersCount: number;
+  voidedOrdersCount: number;
+  grossSubtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  netSalesPaise: number;
+  voidedTotalPaise: number;
+  byPaymentMethod: Record<PaymentMethod, { count: number; totalPaise: number }>;
+  byItem: Array<{
+    productName: string;
+    itemType: 'inventory' | 'custom_otc';
+    quantitySold: number;
+    revenuePaise: number;
+    taxPaise: number;
+  }>;
 }
 
 export type ExpenseCategory =
@@ -553,6 +615,8 @@ export type FinanceSourceType =
   | 'rent_payment'
   | 'pos_sale'
   | 'shop_expense'
+  | 'lodge_payment'
+  | 'dorm_payment'
   | 'correction'
   | 'refund';
 
@@ -642,6 +706,8 @@ export interface FinanceSummary {
   refundsPaise: number;
   rentIncomePaise: number;
   posSalesIncomePaise: number;
+  lodgeIncomePaise: number;
+  dormIncomePaise: number;
   totalIncomePaise: number;
   directExpensePaise: number;
   shopExpensePaise: number;
@@ -715,10 +781,377 @@ export interface FinanceReconciliationReport {
       paymentMode: string;
     }>;
   };
+  lodgePayments: {
+    totalCount: number;
+    totalPaise: number;
+    linkedCount: number;
+    linkedPaise: number;
+    unlinkedCount: number;
+    unlinkedPaise: number;
+    unlinkedItems: Array<{
+      id: string;
+      receiptNumber: string;
+      paymentDate: string;
+      guestName: string;
+      reservationNumber: string;
+      roomIdentifier: string;
+      amountPaise: number;
+      paymentMethod: RentPaymentMethod;
+    }>;
+  };
+  dormPayments: {
+    totalCount: number;
+    totalPaise: number;
+    linkedCount: number;
+    linkedPaise: number;
+    unlinkedCount: number;
+    unlinkedPaise: number;
+    unlinkedItems: Array<{
+      id: string;
+      receiptNumber: string;
+      paymentDate: string;
+      residentName: string;
+      allocationNumber: string;
+      bedIdentifier: string;
+      amountPaise: number;
+      paymentMethod: RentPaymentMethod;
+    }>;
+  };
   deposits: {
     receivedPaise: number;
     refundedPaise: number;
     deductedPaise: number;
     netHeldPaise: number;
   };
+}
+
+// --- Phase 4: Lodge / Guesthouse ---
+
+export type LodgeRoomCategory = 'standard' | 'deluxe' | 'suite' | 'family' | 'single' | 'double';
+export type LodgeOperationalStatus = 'available' | 'occupied' | 'maintenance';
+export type LodgeHousekeepingStatus = 'clean' | 'dirty' | 'inspecting' | 'out_of_order';
+export type LodgeReservationStatus =
+  | 'confirmed'
+  | 'checked_in'
+  | 'checked_out'
+  | 'cancelled'
+  | 'no_show';
+export type LodgeChargeType =
+  | 'room_tariff'
+  | 'extra_bed'
+  | 'food_beverage'
+  | 'laundry'
+  | 'damage'
+  | 'discount'
+  | 'other';
+
+export interface LodgeRoom {
+  id: string;
+  organizationId: string;
+  spaceId: string;
+  spaceIdentifier: string;
+  spaceDisplayName: string;
+  propertyId: string;
+  propertyName: string;
+  buildingId: string;
+  buildingName: string;
+  floorId: string;
+  floorName: string;
+  roomCategory: LodgeRoomCategory;
+  bedCount: number;
+  maxOccupancy: number;
+  baseNightlyRatePaise: number;
+  isSellable: boolean;
+  operationalStatus: LodgeOperationalStatus;
+  housekeepingStatus: LodgeHousekeepingStatus;
+  amenities?: string | null;
+  notes?: string | null;
+  activeReservationId?: string | null;
+  activeGuestName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LodgeGuest {
+  id: string;
+  organizationId: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  idProofType?: string | null;
+  idProofNumber?: string | null;
+  address?: string | null;
+  nationality?: string | null;
+  notes?: string | null;
+  status: 'active' | 'inactive';
+  totalStaysCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LodgeCharge {
+  id: string;
+  organizationId: string;
+  reservationId: string;
+  guestId: string;
+  chargeDate: string;
+  chargeType: LodgeChargeType;
+  description: string;
+  quantity: number;
+  unitAmountPaise: number;
+  totalPaise: number;
+  status: 'posted' | 'void';
+  voidReason?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface LodgePayment {
+  id: string;
+  organizationId: string;
+  reservationId: string;
+  guestId: string;
+  receiptNumber: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethod: RentPaymentMethod;
+  referenceNumber?: string | null;
+  status: 'posted' | 'reversed';
+  reversedAt?: string | null;
+  reversalReason?: string | null;
+  reversedBy?: string | null;
+  recordedBy?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface LodgeReservation {
+  id: string;
+  organizationId: string;
+  reservationNumber: string;
+  roomId: string;
+  spaceId?: string;
+  roomIdentifier?: string;
+  roomDisplayName?: string;
+  propertyName?: string;
+  guestId: string;
+  guestName?: string;
+  guestPhone?: string | null;
+  checkInDate: string;
+  checkOutDate: string;
+  nights: number;
+  adultsCount: number;
+  childrenCount: number;
+  nightlyRatePaise: number;
+  status: LodgeReservationStatus;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  notes?: string | null;
+  totalChargesPaise: number;
+  totalPaymentsPaise: number;
+  balanceDuePaise: number;
+  charges?: LodgeCharge[];
+  payments?: LodgePayment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LodgeSummary {
+  asOfDate: string;
+  timezone: 'Asia/Kolkata';
+  totalRooms: number;
+  sellableRooms: number;
+  availableRooms: number;
+  occupiedRooms: number;
+  maintenanceRooms: number;
+  dirtyRooms: number;
+  occupancyPercent: number;
+  arrivalsTodayCount: number;
+  departuresTodayCount: number;
+  inHouseCount: number;
+  confirmedUpcomingCount: number;
+  collectedThisMonthPaise: number;
+  totalOutstandingFolioPaise: number;
+}
+
+// --- Phase 5: Dormitory ---
+
+export type DormBedType = 'single' | 'lower_bunk' | 'upper_bunk';
+export type DormGenderPolicy = 'mixed' | 'male' | 'female';
+export type DormOperationalStatus = 'available' | 'occupied' | 'maintenance';
+export type DormHousekeepingStatus = 'clean' | 'dirty' | 'out_of_order';
+export type DormBillingCycle = 'monthly' | 'weekly' | 'daily';
+export type DormAllocationStatus =
+  | 'reserved'
+  | 'active'
+  | 'checked_out'
+  | 'transferred'
+  | 'cancelled';
+export type DormFeeChargeType =
+  | 'bed_fee'
+  | 'prorated_fee'
+  | 'late_fee'
+  | 'mess_utility'
+  | 'discount'
+  | 'other';
+
+export interface DormBed {
+  id: string;
+  organizationId: string;
+  spaceId: string;
+  spaceIdentifier: string;
+  spaceDisplayName: string;
+  propertyId: string;
+  propertyName: string;
+  buildingId: string;
+  buildingName: string;
+  floorId: string;
+  floorName: string;
+  roomLabel: string;
+  bedType: DormBedType;
+  genderPolicy: DormGenderPolicy;
+  monthlyFeePaise: number;
+  dailyFeePaise: number;
+  securityDepositPaise: number;
+  isSellable: boolean;
+  operationalStatus: DormOperationalStatus;
+  housekeepingStatus: DormHousekeepingStatus;
+  notes?: string | null;
+  activeAllocationId?: string | null;
+  activeResidentName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DormResident {
+  id: string;
+  organizationId: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  idProofType?: string | null;
+  idProofNumber?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  guardianOrOrg?: string | null;
+  permanentAddress?: string | null;
+  notes?: string | null;
+  status: 'active' | 'inactive';
+  activeAllocationId?: string | null;
+  activeBedIdentifier?: string | null;
+  totalAllocationsCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DormFeeCharge {
+  id: string;
+  organizationId: string;
+  allocationId: string;
+  residentId: string;
+  chargeNumber: string;
+  chargeType: DormFeeChargeType;
+  periodStart: string;
+  periodEnd: string;
+  dueDate: string;
+  baseAmountPaise: number;
+  adjustmentPaise: number;
+  netAmountPaise: number;
+  paidAmountPaise: number;
+  balancePaise: number;
+  isOverdue: boolean;
+  status: 'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DormPayment {
+  id: string;
+  organizationId: string;
+  allocationId: string;
+  residentId: string;
+  receiptNumber: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethod: RentPaymentMethod;
+  referenceNumber?: string | null;
+  status: 'posted' | 'reversed';
+  reversedAt?: string | null;
+  reversalReason?: string | null;
+  reversedBy?: string | null;
+  recordedBy?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface DormDepositTransaction {
+  id: string;
+  organizationId: string;
+  allocationId: string;
+  residentId: string;
+  transactionType: 'received' | 'refunded' | 'deducted';
+  amountPaise: number;
+  transactionDate: string;
+  paymentMethod: RentPaymentMethod;
+  referenceNumber?: string | null;
+  notes?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface DormAllocation {
+  id: string;
+  organizationId: string;
+  allocationNumber: string;
+  bedId: string;
+  spaceId?: string;
+  bedIdentifier?: string;
+  roomLabel?: string;
+  propertyName?: string;
+  residentId: string;
+  residentName?: string;
+  residentPhone?: string | null;
+  previousAllocationId?: string | null;
+  startDate: string;
+  endDate?: string | null;
+  billingCycle: DormBillingCycle;
+  feeAmountPaise: number;
+  securityDepositPaise: number;
+  depositPaidPaise: number;
+  dueDay: number;
+  status: DormAllocationStatus;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  transferReason?: string | null;
+  cancellationReason?: string | null;
+  notes?: string | null;
+  totalChargesPaise: number;
+  totalPaymentsPaise: number;
+  balanceDuePaise: number;
+  charges?: DormFeeCharge[];
+  payments?: DormPayment[];
+  depositTransactions?: DormDepositTransaction[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DormitorySummary {
+  asOfDate: string;
+  timezone: 'Asia/Kolkata';
+  totalBeds: number;
+  sellableBeds: number;
+  availableBeds: number;
+  occupiedBeds: number;
+  maintenanceBeds: number;
+  dirtyBeds: number;
+  occupancyPercent: number;
+  activeResidentsCount: number;
+  reservedAllocationsCount: number;
+  totalDueFeesPaise: number;
+  overdueFeesPaise: number;
+  collectedThisMonthPaise: number;
+  depositsHeldPaise: number;
 }

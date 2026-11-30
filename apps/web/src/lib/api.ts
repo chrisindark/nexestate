@@ -9,6 +9,8 @@ import {
   BusinessType,
   DashboardSummary,
   Product,
+  InventoryTransaction,
+  InventoryTransactionType,
   BarcodeReference,
   BarcodeScanResult,
   BulkImportProductsResult,
@@ -17,6 +19,7 @@ import {
   SalesOrder,
   OtcItem,
   PrintableReceipt,
+  PosDailySummary,
   ShopExpense,
   DayEndReconciliation,
   PaymentMethod,
@@ -42,6 +45,26 @@ import {
   FinanceSummary,
   FinanceTransaction,
   FinanceTransactionType,
+  LodgeChargeType,
+  LodgeGuest,
+  LodgeHousekeepingStatus,
+  LodgeOperationalStatus,
+  LodgeReservation,
+  LodgeReservationStatus,
+  LodgeRoom,
+  LodgeRoomCategory,
+  LodgeSummary,
+  DormAllocation,
+  DormAllocationStatus,
+  DormBed,
+  DormBedType,
+  DormBillingCycle,
+  DormFeeChargeType,
+  DormGenderPolicy,
+  DormHousekeepingStatus,
+  DormOperationalStatus,
+  DormResident,
+  DormitorySummary,
 } from '../types';
 
 import { getSupabaseClient } from './supabase';
@@ -566,7 +589,10 @@ export async function adjustStock(
   data: {
     productId: string;
     quantityDelta: number;
-    type: 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'ADJUSTMENT';
+    type: InventoryTransactionType;
+    referenceId?: string;
+    supplierName?: string;
+    unitCostPaise?: number;
     notes?: string;
   },
 ): Promise<{ product: Product }> {
@@ -576,6 +602,26 @@ export async function adjustStock(
     body: JSON.stringify(data),
   });
   return handleResponse<{ product: Product }>(res);
+}
+
+export async function fetchInventoryTransactions(
+  businessId: string,
+  params?: {
+    type?: InventoryTransactionType;
+    productId?: string;
+    limit?: number;
+  },
+): Promise<InventoryTransaction[]> {
+  const qs = new URLSearchParams();
+  if (params?.type) qs.set('type', params.type);
+  if (params?.productId) qs.set('productId', params.productId);
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${businessId}/transactions${query}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<InventoryTransaction[]>(res);
 }
 
 export async function checkoutOrder(
@@ -590,9 +636,12 @@ export async function checkoutOrder(
     financeAccountId?: string;
     items: Array<{
       productId?: string;
+      otcItemId?: string;
       itemType?: 'inventory' | 'custom_otc';
       customName?: string;
       unitPricePaise?: number;
+      gstRateBps?: number;
+      taxInclusive?: boolean;
       barcode?: string;
       quantity: number;
     }>;
@@ -615,6 +664,18 @@ export async function fetchPosOrders(
     { cache: 'no-store' },
   );
   return handleResponse<SalesOrder[]>(res);
+}
+
+export async function fetchPosDailySummary(
+  businessId: string,
+  date?: string,
+): Promise<PosDailySummary> {
+  const query = date ? `?date=${encodeURIComponent(date)}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/daily-summary${query}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosDailySummary>(res);
 }
 
 export async function voidPosOrder(orderId: string, reason: string): Promise<SalesOrder> {
@@ -644,6 +705,8 @@ export async function createOtcItem(
     name: string;
     category?: string;
     defaultPricePaise: number;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
     sortOrder?: number;
   },
 ): Promise<OtcItem> {
@@ -662,6 +725,8 @@ export async function updateOtcItem(
     name: string;
     category: string;
     defaultPricePaise: number;
+    gstRateBps: number;
+    taxInclusive: boolean;
     sortOrder: number;
     isActive: boolean;
   }>,
@@ -670,6 +735,19 @@ export async function updateOtcItem(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+  });
+  return handleResponse<OtcItem>(res);
+}
+
+export async function setOtcItemRecipe(
+  businessId: string,
+  itemId: string,
+  ingredients: Array<{ ingredientProductId: string; quantityPerUnit: number }>,
+): Promise<OtcItem> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items/${itemId}/recipe`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ingredients }),
   });
   return handleResponse<OtcItem>(res);
 }
@@ -1325,6 +1403,572 @@ export async function reconcileShopExpenseToFinance(
     },
   );
   return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reconcileLodgePaymentToFinance(
+  paymentId: string,
+  data: { accountId: string; categoryId?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/finance/reconcile/lodge-payment/${paymentId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<FinanceTransaction>(res);
+}
+
+export async function reconcileDormPaymentToFinance(
+  paymentId: string,
+  data: { accountId: string; categoryId?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/finance/reconcile/dorm-payment/${paymentId}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<FinanceTransaction>(res);
+}
+
+// --- Phase 4: Lodge / Guesthouse API ---
+
+export async function fetchLodgeSummary(): Promise<LodgeSummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/summary`, { cache: 'no-store' });
+  return handleResponse<LodgeSummary>(res);
+}
+
+export async function fetchUnconfiguredLodgeSpaces(): Promise<Space[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms/unconfigured`, {
+    cache: 'no-store',
+  });
+  return handleResponse<Space[]>(res);
+}
+
+export async function fetchLodgeRooms(query?: {
+  propertyId?: string;
+  operationalStatus?: LodgeOperationalStatus;
+  housekeepingStatus?: LodgeHousekeepingStatus;
+}): Promise<LodgeRoom[]> {
+  const params = new URLSearchParams();
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
+  if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms${qs}`, { cache: 'no-store' });
+  return handleResponse<LodgeRoom[]>(res);
+}
+
+export async function fetchAvailableLodgeRooms(
+  checkInDate: string,
+  checkOutDate: string,
+): Promise<LodgeRoom[]> {
+  const params = new URLSearchParams({ checkInDate, checkOutDate });
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms/available?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<LodgeRoom[]>(res);
+}
+
+export async function configureLodgeRoom(data: {
+  spaceId: string;
+  roomCategory?: LodgeRoomCategory;
+  bedCount?: number;
+  maxOccupancy?: number;
+  baseNightlyRatePaise: number;
+  isSellable?: boolean;
+  operationalStatus?: LodgeOperationalStatus;
+  housekeepingStatus?: LodgeHousekeepingStatus;
+  amenities?: string;
+  notes?: string;
+}): Promise<LodgeRoom> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeRoom>(res);
+}
+
+export async function updateLodgeRoom(
+  id: string,
+  data: {
+    roomCategory?: LodgeRoomCategory;
+    bedCount?: number;
+    maxOccupancy?: number;
+    baseNightlyRatePaise?: number;
+    isSellable?: boolean;
+    operationalStatus?: LodgeOperationalStatus;
+    housekeepingStatus?: LodgeHousekeepingStatus;
+    amenities?: string | null;
+    notes?: string | null;
+  },
+): Promise<LodgeRoom> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeRoom>(res);
+}
+
+export async function fetchLodgeGuests(search?: string): Promise<LodgeGuest[]> {
+  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests${qs}`, { cache: 'no-store' });
+  return handleResponse<LodgeGuest[]>(res);
+}
+
+export async function createLodgeGuest(data: {
+  name: string;
+  phone?: string;
+  email?: string;
+  idProofType?: string;
+  idProofNumber?: string;
+  address?: string;
+  nationality?: string;
+  notes?: string;
+}): Promise<LodgeGuest> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeGuest>(res);
+}
+
+export async function fetchLodgeReservations(query?: {
+  status?: LodgeReservationStatus;
+  roomId?: string;
+  guestId?: string;
+  fromDate?: string;
+  toDate?: string;
+  view?: 'arrivals' | 'departures' | 'in_house';
+}): Promise<LodgeReservation[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.roomId) params.set('roomId', query.roomId);
+  if (query?.guestId) params.set('guestId', query.guestId);
+  if (query?.fromDate) params.set('fromDate', query.fromDate);
+  if (query?.toDate) params.set('toDate', query.toDate);
+  if (query?.view) params.set('view', query.view);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<LodgeReservation[]>(res);
+}
+
+export async function fetchLodgeReservation(id: string): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function createLodgeReservation(data: {
+  roomId: string;
+  guestId: string;
+  checkInDate: string;
+  checkOutDate: string;
+  adultsCount?: number;
+  childrenCount?: number;
+  nightlyRatePaise?: number;
+  postRoomCharge?: boolean;
+  notes?: string;
+}): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function checkInLodgeReservation(
+  id: string,
+  data?: { postRoomCharge?: boolean; notes?: string },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/check-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data ?? {}),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function checkOutLodgeReservation(
+  id: string,
+  data?: { markDirty?: boolean; notes?: string },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/check-out`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data ?? {}),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function cancelLodgeReservation(
+  id: string,
+  reason?: string,
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function markNoShowLodgeReservation(
+  id: string,
+  reason?: string,
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/no-show`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function addLodgeFolioCharge(
+  reservationId: string,
+  data: {
+    chargeDate?: string;
+    chargeType: LodgeChargeType;
+    description: string;
+    quantity?: number;
+    unitAmountPaise: number;
+  },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${reservationId}/charges`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function voidLodgeFolioCharge(
+  chargeId: string,
+  reason: string,
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/charges/${chargeId}/void`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function recordLodgePayment(
+  reservationId: string,
+  data: {
+    paymentDate?: string;
+    amountPaise: number;
+    paymentMethod: RentPaymentMethod;
+    referenceNumber?: string;
+    financeAccountId?: string;
+    notes?: string;
+  },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${reservationId}/payments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function reverseLodgePayment(
+  paymentId: string,
+  reason: string,
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/payments/${paymentId}/reverse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+// --- Phase 5: Dormitory API ---
+
+export async function fetchDormitorySummary(): Promise<DormitorySummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/summary`, { cache: 'no-store' });
+  return handleResponse<DormitorySummary>(res);
+}
+
+export async function fetchUnconfiguredDormBeds(): Promise<Space[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/unconfigured`, {
+    cache: 'no-store',
+  });
+  return handleResponse<Space[]>(res);
+}
+
+export async function fetchDormBeds(query?: {
+  propertyId?: string;
+  operationalStatus?: DormOperationalStatus;
+  housekeepingStatus?: DormHousekeepingStatus;
+  genderPolicy?: DormGenderPolicy;
+}): Promise<DormBed[]> {
+  const params = new URLSearchParams();
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
+  if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
+  if (query?.genderPolicy) params.set('genderPolicy', query.genderPolicy);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds${qs}`, { cache: 'no-store' });
+  return handleResponse<DormBed[]>(res);
+}
+
+export async function fetchAvailableDormBeds(
+  startDate: string,
+  endDate?: string,
+): Promise<DormBed[]> {
+  const params = new URLSearchParams({ startDate });
+  if (endDate) params.set('endDate', endDate);
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/available?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DormBed[]>(res);
+}
+
+export async function configureDormBed(data: {
+  spaceId: string;
+  roomLabel?: string;
+  bedType?: DormBedType;
+  genderPolicy?: DormGenderPolicy;
+  monthlyFeePaise: number;
+  dailyFeePaise?: number;
+  securityDepositPaise?: number;
+  isSellable?: boolean;
+  operationalStatus?: DormOperationalStatus;
+  housekeepingStatus?: DormHousekeepingStatus;
+  notes?: string;
+}): Promise<DormBed> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormBed>(res);
+}
+
+export async function updateDormBed(
+  id: string,
+  data: {
+    roomLabel?: string;
+    bedType?: DormBedType;
+    genderPolicy?: DormGenderPolicy;
+    monthlyFeePaise?: number;
+    dailyFeePaise?: number;
+    securityDepositPaise?: number;
+    isSellable?: boolean;
+    operationalStatus?: DormOperationalStatus;
+    housekeepingStatus?: DormHousekeepingStatus;
+    notes?: string | null;
+  },
+): Promise<DormBed> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormBed>(res);
+}
+
+export async function fetchDormResidents(search?: string): Promise<DormResident[]> {
+  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/residents${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DormResident[]>(res);
+}
+
+export async function createDormResident(data: {
+  name: string;
+  phone?: string;
+  email?: string;
+  idProofType?: string;
+  idProofNumber?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  guardianOrOrg?: string;
+  permanentAddress?: string;
+  notes?: string;
+}): Promise<DormResident> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/residents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormResident>(res);
+}
+
+export async function fetchDormAllocations(query?: {
+  status?: DormAllocationStatus;
+  bedId?: string;
+  residentId?: string;
+}): Promise<DormAllocation[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.bedId) params.set('bedId', query.bedId);
+  if (query?.residentId) params.set('residentId', query.residentId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DormAllocation[]>(res);
+}
+
+export async function fetchDormAllocation(id: string): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function createDormAllocation(data: {
+  bedId: string;
+  residentId: string;
+  startDate: string;
+  endDate?: string;
+  billingCycle?: DormBillingCycle;
+  feeAmountPaise?: number;
+  securityDepositPaise?: number;
+  depositPaidPaise?: number;
+  depositPaymentMethod?: RentPaymentMethod;
+  dueDay?: number;
+  status?: 'reserved' | 'active';
+  generateInitialCharge?: boolean;
+  notes?: string;
+}): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function moveInDormAllocation(id: string): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/move-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function moveOutDormAllocation(
+  id: string,
+  data?: { moveOutDate?: string; markDirty?: boolean; notes?: string },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/move-out`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data ?? {}),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function transferDormBed(
+  id: string,
+  data: { targetBedId: string; transferDate?: string; feeAmountPaise?: number; reason: string },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/transfer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function cancelDormAllocation(
+  id: string,
+  reason?: string,
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function addDormFeeCharge(
+  allocationId: string,
+  data: {
+    chargeType: DormFeeChargeType;
+    periodStart: string;
+    periodEnd: string;
+    dueDate: string;
+    baseAmountPaise: number;
+    notes?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${allocationId}/charges`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function recordDormPayment(
+  allocationId: string,
+  data: {
+    paymentDate?: string;
+    amountPaise: number;
+    paymentMethod: RentPaymentMethod;
+    referenceNumber?: string;
+    financeAccountId?: string;
+    notes?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${allocationId}/payments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function reverseDormPayment(
+  paymentId: string,
+  reason: string,
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/payments/${paymentId}/reverse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function recordDormDeposit(
+  allocationId: string,
+  data: {
+    transactionType: 'received' | 'refunded' | 'deducted';
+    amountPaise: number;
+    transactionDate?: string;
+    paymentMethod?: RentPaymentMethod;
+    referenceNumber?: string;
+    notes?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${allocationId}/deposits`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
 }
 
 export async function downloadFinanceCsv(query?: {

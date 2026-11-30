@@ -59,10 +59,14 @@ interface InventoryTransactionRow {
   id: string;
   business_id: string;
   product_id: string;
+  product_name?: string | null;
+  product_unit?: string | null;
   type: InventoryTransaction['type'];
   quantity: number;
   balance_after: number;
   reference_id: string | null;
+  supplier_name?: string | null;
+  unit_cost_paise?: string | number | null;
   notes: string | null;
   created_at: Date | string;
 }
@@ -163,10 +167,17 @@ function mapInventoryTransaction(row: InventoryTransactionRow): InventoryTransac
     id: row.id,
     businessId: row.business_id,
     productId: row.product_id,
+    productName: row.product_name ?? undefined,
+    unit: row.product_unit ?? undefined,
     type: row.type,
-    quantity: row.quantity,
-    balanceAfter: row.balance_after,
+    quantity: Number(row.quantity),
+    balanceAfter: Number(row.balance_after),
     referenceId: row.reference_id ?? undefined,
+    supplierName: row.supplier_name ?? null,
+    unitCostPaise:
+      row.unit_cost_paise !== null && row.unit_cost_paise !== undefined
+        ? Number(row.unit_cost_paise)
+        : null,
     notes: row.notes ?? undefined,
     createdAt: toIsoString(row.created_at),
   };
@@ -1629,10 +1640,11 @@ export class InventoryService {
 
       const transactionResult = await client.query(
         `INSERT INTO inventory_transactions (
-           id, business_id, product_id, type, quantity, balance_after, notes, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           id, business_id, product_id, type, quantity, balance_after,
+           reference_id, supplier_name, unit_cost_paise, notes, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id, business_id, product_id, type, quantity, balance_after,
-                   reference_id, notes, created_at`,
+                   reference_id, supplier_name, unit_cost_paise, notes, created_at`,
         [
           shortId('tx-', 33),
           businessId,
@@ -1640,16 +1652,64 @@ export class InventoryService {
           dto.type,
           dto.quantityDelta,
           newStock,
-          dto.notes ?? null,
+          dto.referenceId?.trim() || null,
+          dto.supplierName?.trim() || null,
+          dto.unitCostPaise ?? null,
+          dto.notes?.trim() || null,
           now,
         ],
       );
 
       return {
         product: mapProduct(updatedResult.rows[0] as ProductRow),
-        transaction: mapInventoryTransaction(transactionResult.rows[0] as InventoryTransactionRow),
+        transaction: mapInventoryTransaction({
+          ...(transactionResult.rows[0] as InventoryTransactionRow),
+          product_name: productRow.name,
+          product_unit: productRow.unit,
+        }),
       };
     });
+  }
+
+  async getTransactions(
+    orgId: string,
+    businessId: string,
+    filters?: {
+      type?: InventoryTransaction['type'];
+      productId?: string;
+      limit?: number;
+    },
+  ): Promise<InventoryTransaction[]> {
+    const where: string[] = ['b.organization_id = $1', 'it.business_id = $2'];
+    const params: unknown[] = [orgId, businessId];
+    let idx = 3;
+
+    if (filters?.type) {
+      where.push(`it.type = $${idx++}`);
+      params.push(filters.type);
+    }
+    if (filters?.productId) {
+      where.push(`it.product_id = $${idx++}`);
+      params.push(filters.productId);
+    }
+    const limit = Math.min(Math.max(filters?.limit ?? 100, 1), 500);
+    params.push(limit);
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT it.id, it.business_id, it.product_id, it.type, it.quantity, it.balance_after,
+              it.reference_id, it.supplier_name, it.unit_cost_paise, it.notes, it.created_at,
+              p.name AS product_name, p.unit AS product_unit
+       FROM inventory_transactions it
+       JOIN businesses b ON b.id = it.business_id
+       JOIN products p ON p.id = it.product_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY it.created_at DESC, it.id DESC
+       LIMIT $${idx};`,
+      params,
+    );
+
+    return (res.rows as InventoryTransactionRow[]).map(mapInventoryTransaction);
   }
 
   async getLowStockProducts(orgId: string, businessId: string): Promise<Product[]> {

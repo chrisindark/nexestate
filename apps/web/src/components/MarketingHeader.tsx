@@ -24,7 +24,7 @@ export function MarketingHeader() {
             <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white font-bold">
               N
             </div>
-            <span className="text-base font-bold tracking-tight text-zinc-100 group-hover:text-emerald-400 transition-colors">
+            <span className="hidden text-base font-bold tracking-tight text-zinc-100 transition-colors group-hover:text-emerald-400 sm:inline">
               Nexestate
             </span>
           </Link>

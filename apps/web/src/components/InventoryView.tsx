@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,6 +29,8 @@ import type {
   Business,
   CopyProductsResult,
   ImportBarcodeReferenceResult,
+  InventoryTransaction,
+  InventoryTransactionType,
   Product,
 } from '@/types';
 import {
@@ -38,6 +40,7 @@ import {
   createProduct,
   fetchBarcodeReference,
   fetchBarcodeReferenceStats,
+  fetchInventoryTransactions,
   formatPaise,
   importBarcodeReference,
   rupeesToPaiseExact,
@@ -62,6 +65,7 @@ import {
   Input,
   Modal,
   Select,
+  Skeleton,
   Textarea,
   useToast,
 } from '@/components/ui';
@@ -96,11 +100,19 @@ export function InventoryView({
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
   const [adjustDelta, setAdjustDelta] = useState<string>('10');
   const [adjustType, setAdjustType] = useState<
-    'SET_EXACT' | 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE'
+    'SET_EXACT' | 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'WASTAGE'
   >('SET_EXACT');
+  const [adjustSupplierName, setAdjustSupplierName] = useState<string>('');
+  const [adjustUnitCostRupees, setAdjustUnitCostRupees] = useState<string>('');
+  const [adjustReferenceId, setAdjustReferenceId] = useState<string>('');
   const [adjustNotes, setAdjustNotes] = useState<string>('');
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [isAdjusting, setIsAdjusting] = useState(false);
+
+  // Stock Movement / Purchase / Wastage History
+  const [transactions, setTransactions] = useState<InventoryTransaction[]>([]);
+  const [txLoading, setTxLoading] = useState<boolean>(true);
+  const [txFilterType, setTxFilterType] = useState<'ALL' | InventoryTransactionType>('ALL');
 
   // Copy to Another Business Modal
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -279,10 +291,32 @@ export function InventoryView({
     setSelectedIds(new Set());
   }, [business.id]);
 
+  const loadTransactions = useCallback(async () => {
+    setTxLoading(true);
+    try {
+      const list = await fetchInventoryTransactions(business.id, {
+        type: txFilterType === 'ALL' ? undefined : txFilterType,
+        limit: 40,
+      });
+      setTransactions(list);
+    } catch {
+      setTransactions([]);
+    } finally {
+      setTxLoading(false);
+    }
+  }, [business.id, txFilterType]);
+
+  useEffect(() => {
+    void loadTransactions();
+  }, [loadTransactions, products]);
+
   const openAdjustModal = (p: Product) => {
     setAdjustingProduct(p);
     setAdjustType('SET_EXACT');
     setAdjustDelta(String(p.currentStock));
+    setAdjustSupplierName('');
+    setAdjustUnitCostRupees('');
+    setAdjustReferenceId('');
     setAdjustNotes('');
     setAdjustError(null);
   };
@@ -646,7 +680,7 @@ export function InventoryView({
     const parsedValue = parseInt(adjustDelta, 10);
 
     let signedDelta: number;
-    let apiType: 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'ADJUSTMENT';
+    let apiType: InventoryTransactionType;
     let defaultNote: string;
 
     if (adjustType === 'SET_EXACT') {
@@ -674,7 +708,24 @@ export function InventoryView({
         return;
       }
       apiType = adjustType;
-      defaultNote = 'Stock adjustment';
+      defaultNote =
+        adjustType === 'WASTAGE'
+          ? 'Wastage / spoilage'
+          : adjustType === 'DAMAGE'
+            ? 'Damaged goods'
+            : adjustType === 'STOCK_IN'
+              ? 'Stock purchase / restock'
+              : 'Stock adjustment';
+    }
+
+    let unitCostPaise: number | undefined;
+    if (adjustType === 'STOCK_IN' && adjustUnitCostRupees.trim()) {
+      const parsedCost = rupeesToPaiseExact(adjustUnitCostRupees);
+      if (Number.isNaN(parsedCost) || parsedCost < 0) {
+        setAdjustError('Enter a valid non-negative purchase unit cost in ₹.');
+        return;
+      }
+      unitCostPaise = parsedCost;
     }
 
     setIsAdjusting(true);
@@ -683,12 +734,22 @@ export function InventoryView({
         productId: adjustingProduct.id,
         quantityDelta: signedDelta,
         type: apiType,
+        referenceId: adjustReferenceId.trim() || undefined,
+        supplierName:
+          adjustType === 'STOCK_IN' && adjustSupplierName.trim()
+            ? adjustSupplierName.trim()
+            : undefined,
+        unitCostPaise,
         notes: adjustNotes.trim() || defaultNote,
       });
       setAdjustingProduct(null);
+      setAdjustSupplierName('');
+      setAdjustUnitCostRupees('');
+      setAdjustReferenceId('');
       setAdjustNotes('');
       toast.success('Stock updated');
       onRefresh();
+      void loadTransactions();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Adjustment failed';
       setAdjustError(msg);
@@ -1478,6 +1539,108 @@ export function InventoryView({
         </>
       )}
 
+      {/* Traceable Stock Movements, Purchases & Wastage Log */}
+      <Card padding="md" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">
+              Stock movements, purchases &amp; wastage log
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Audit trail of purchases, POS/recipe deductions, wastage, damage, and manual stock counts.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Select
+              aria-label="Filter stock movements"
+              value={txFilterType}
+              onChange={(e) =>
+                setTxFilterType(e.target.value as 'ALL' | InventoryTransactionType)
+              }
+              className="text-xs min-h-8"
+            >
+              <option value="ALL">All movements</option>
+              <option value="STOCK_IN">Purchases / Stock in</option>
+              <option value="STOCK_OUT">Sales / Recipe deductions</option>
+              <option value="WASTAGE">Wastage / Spoilage</option>
+              <option value="DAMAGE">Damage</option>
+              <option value="ADJUSTMENT">Manual adjustments</option>
+            </Select>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void loadTransactions()}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Refresh</span>
+            </Button>
+          </div>
+        </div>
+
+        {txLoading ? (
+          <Skeleton className="h-24 rounded-xl" />
+        ) : transactions.length === 0 ? (
+          <div className="py-6 text-center text-xs text-zinc-400 border border-dashed border-zinc-800 rounded-xl">
+            No stock movements recorded for this filter yet.
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/40 max-h-72 overflow-y-auto text-xs">
+            {transactions.map((tx) => {
+              const badgeVariant =
+                tx.type === 'STOCK_IN'
+                  ? 'success'
+                  : tx.type === 'WASTAGE' || tx.type === 'DAMAGE'
+                    ? 'danger'
+                    : 'neutral';
+              const signed = tx.quantity > 0 ? `+${tx.quantity}` : `${tx.quantity}`;
+              return (
+                <div
+                  key={tx.id}
+                  className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-zinc-100 truncate">
+                        {tx.productName || 'Product'}
+                      </span>
+                      <Badge variant={badgeVariant}>{tx.type}</Badge>
+                      {tx.supplierName && (
+                        <span className="text-[11px] text-zinc-400">
+                          Supplier: {tx.supplierName}
+                        </span>
+                      )}
+                      {tx.referenceId && (
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          Ref: {tx.referenceId}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {tx.notes || 'Stock movement'}
+                      {tx.unitCostPaise !== null && tx.unitCostPaise !== undefined
+                        ? ` · Unit cost ${formatPaise(tx.unitCostPaise)}`
+                        : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 shrink-0 font-mono tabular-nums">
+                    <span
+                      className={`font-semibold ${
+                        tx.quantity > 0 ? 'text-emerald-400' : 'text-rose-300'
+                      }`}
+                    >
+                      {signed} {tx.unit ?? ''}
+                    </span>
+                    <span className="text-zinc-400">
+                      Bal: {tx.balanceAfter} {tx.unit ?? ''}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
       {/* Adjust Stock Modal */}
       <Modal
         open={Boolean(adjustingProduct)}
@@ -1529,7 +1692,8 @@ export function InventoryView({
                   | 'SET_EXACT'
                   | 'STOCK_IN'
                   | 'STOCK_OUT'
-                  | 'DAMAGE';
+                  | 'DAMAGE'
+                  | 'WASTAGE';
                 setAdjustType(nextType);
                 if (nextType === 'SET_EXACT' && adjustingProduct) {
                   setAdjustDelta(String(adjustingProduct.currentStock));
@@ -1542,9 +1706,49 @@ export function InventoryView({
               <option value="SET_EXACT">Set exact physical stock (fix typo / audit)</option>
               <option value="STOCK_IN">Stock in (restock / purchase)</option>
               <option value="STOCK_OUT">Stock out (transfer / removal)</option>
+              <option value="WASTAGE">Wastage / spoilage / kitchen shrink</option>
               <option value="DAMAGE">Damaged or expired goods</option>
             </Select>
           </Field>
+
+          {adjustType === 'STOCK_IN' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Supplier Name (optional)">
+                <Input
+                  type="text"
+                  placeholder="e.g. Coorg Roasters"
+                  value={adjustSupplierName}
+                  onChange={(e) => setAdjustSupplierName(e.target.value)}
+                />
+              </Field>
+              <Field label="Purchase Unit Cost (₹, optional)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  className="font-mono tabular-nums"
+                  value={adjustUnitCostRupees}
+                  onChange={(e) => setAdjustUnitCostRupees(e.target.value)}
+                />
+              </Field>
+            </div>
+          )}
+
+          {adjustType !== 'SET_EXACT' && (
+            <Field label="Invoice / Batch Reference (optional)">
+              <Input
+                type="text"
+                placeholder={
+                  adjustType === 'STOCK_IN'
+                    ? 'e.g. INV-2026-041'
+                    : 'e.g. Morning spill / Batch #4'
+                }
+                value={adjustReferenceId}
+                onChange={(e) => setAdjustReferenceId(e.target.value)}
+              />
+            </Field>
+          )}
 
           <Field
             label={adjustType === 'SET_EXACT' ? 'Actual Physical Stock Count' : 'Quantity'}

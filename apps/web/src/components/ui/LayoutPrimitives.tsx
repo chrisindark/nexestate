@@ -29,7 +29,7 @@ export function PageHeader({
           {breadcrumbs.map((crumb, index) => (
             <React.Fragment key={`${crumb.label}-${index}`}>
               {index > 0 && (
-                <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" aria-hidden="true" />
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
               )}
               {crumb.href ? (
                 <Link

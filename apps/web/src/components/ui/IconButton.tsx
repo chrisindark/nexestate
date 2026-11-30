@@ -10,7 +10,7 @@ const VARIANT_CLASSES: Record<IconButtonVariant, string> = {
   secondary:
     'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800',
   danger:
-    'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/20',
+    'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 hover:text-rose-200 border border-rose-500/20',
 };
 
 export interface IconButtonProps
@@ -29,7 +29,7 @@ export function IconButton({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 p-2 rounded-[10px] transition-colors cursor-pointer disabled:opacity-50 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${className}`.trim()}
+      className={`inline-flex items-center justify-center min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 p-2 rounded-[10px] transition-colors cursor-pointer active:translate-y-px disabled:opacity-50 disabled:pointer-events-none disabled:active:translate-y-0 ${VARIANT_CLASSES[variant]} ${className}`.trim()}
       {...props}
     >
       {children}

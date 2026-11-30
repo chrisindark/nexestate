@@ -1,0 +1,1637 @@
+import crypto from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type pg from 'pg';
+import { runSequentially } from '../common/async.util.js';
+import {
+  daysInMonth,
+  formatYmd,
+  getTodayKolkata,
+  parseYmd,
+  toYmdString,
+} from '../common/date.util.js';
+import {
+  computeFolioBalance,
+  computeStayNights,
+  halfOpenStaysOverlap,
+} from '../common/stay.util.js';
+import type {
+  LodgeCharge,
+  LodgeChargeType,
+  LodgeGuest,
+  LodgeHousekeepingStatus,
+  LodgeOperationalStatus,
+  LodgePayment,
+  LodgeReservation,
+  LodgeReservationStatus,
+  LodgeRoom,
+  LodgeRoomCategory,
+  LodgeSummary,
+  RentPaymentMethod,
+  Space,
+} from '../common/types.js';
+import { DatabaseService } from '../database/database.service.js';
+import { CreateLodgeChargeDto, RecordLodgePaymentDto, ReverseLodgePaymentDto, VoidLodgeChargeDto } from './dto/folio.dto.js';
+import { CreateLodgeGuestDto, UpdateLodgeGuestDto } from './dto/guest.dto.js';
+import {
+  CancelReservationDto,
+  CheckInReservationDto,
+  CheckOutReservationDto,
+  CreateLodgeReservationDto,
+} from './dto/reservation.dto.js';
+import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
+
+@Injectable()
+export class LodgeService {
+  constructor(private readonly db: DatabaseService) {}
+
+  private asOptionalTimestamp(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    if (value instanceof Date) return value.toISOString();
+    return typeof value === 'string' ? value : null;
+  }
+
+  private asOptionalString(value: unknown): string | undefined {
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+
+  private makeCode(prefix: string, ymd: string, seq: number): string {
+    const ym = ymd.slice(0, 7).replace('-', '');
+    const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+    return `${prefix}-${ym}-${String(seq).padStart(4, '0')}-${suffix}`;
+  }
+
+  private mapRoomRow(row: Record<string, unknown>): LodgeRoom {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      spaceId: String(row.spaceId),
+      spaceIdentifier: String(row.spaceIdentifier),
+      spaceDisplayName: String(row.spaceDisplayName),
+      propertyId: String(row.propertyId),
+      propertyName: String(row.propertyName),
+      buildingId: String(row.buildingId),
+      buildingName: String(row.buildingName),
+      floorId: String(row.floorId),
+      floorName: String(row.floorName),
+      roomCategory: row.roomCategory as LodgeRoomCategory,
+      bedCount: Number(row.bedCount ?? 1),
+      maxOccupancy: Number(row.maxOccupancy ?? 2),
+      baseNightlyRatePaise: Number(row.baseNightlyRatePaise ?? 0),
+      isSellable: Boolean(row.isSellable),
+      operationalStatus: row.operationalStatus as LodgeOperationalStatus,
+      housekeepingStatus: row.housekeepingStatus as LodgeHousekeepingStatus,
+      amenities: (row.amenities as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      activeReservationId: (row.activeReservationId as string | null) ?? null,
+      activeGuestName: (row.activeGuestName as string | null) ?? null,
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  private mapGuestRow(row: Record<string, unknown>): LodgeGuest {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      name: String(row.name),
+      phone: (row.phone as string | null) ?? null,
+      email: (row.email as string | null) ?? null,
+      idProofType: (row.idProofType as string | null) ?? null,
+      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      address: (row.address as string | null) ?? null,
+      nationality: (row.nationality as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      status: row.status as LodgeGuest['status'],
+      totalStaysCount:
+        row.totalStaysCount !== undefined ? Number(row.totalStaysCount) : undefined,
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  private mapChargeRow(row: Record<string, unknown>): LodgeCharge {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      reservationId: String(row.reservationId),
+      guestId: String(row.guestId),
+      chargeDate: toYmdString(row.chargeDate as string | Date) ?? '',
+      chargeType: row.chargeType as LodgeChargeType,
+      description: String(row.description),
+      quantity: Number(row.quantity ?? 1),
+      unitAmountPaise: Number(row.unitAmountPaise ?? 0),
+      totalPaise: Number(row.totalPaise ?? 0),
+      status: row.status as LodgeCharge['status'],
+      voidReason: (row.voidReason as string | null) ?? null,
+      createdBy: (row.createdBy as string | null) ?? null,
+      createdAt: String(row.createdAt),
+    };
+  }
+
+  private mapPaymentRow(row: Record<string, unknown>): LodgePayment {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      reservationId: String(row.reservationId),
+      guestId: String(row.guestId),
+      receiptNumber: String(row.receiptNumber),
+      paymentDate: toYmdString(row.paymentDate as string | Date) ?? '',
+      amountPaise: Number(row.amountPaise ?? 0),
+      paymentMethod: row.paymentMethod as RentPaymentMethod,
+      referenceNumber: (row.referenceNumber as string | null) ?? null,
+      status: row.status as LodgePayment['status'],
+      reversedAt: this.asOptionalTimestamp(row.reversedAt),
+      reversalReason: (row.reversalReason as string | null) ?? null,
+      reversedBy: (row.reversedBy as string | null) ?? null,
+      recordedBy: (row.recordedBy as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      createdAt: String(row.createdAt),
+    };
+  }
+
+  private mapReservationRow(row: Record<string, unknown>): LodgeReservation {
+    const checkInDate = toYmdString(row.checkInDate as string | Date) ?? '';
+    const checkOutDate = toYmdString(row.checkOutDate as string | Date) ?? '';
+    const nights =
+      checkInDate && checkOutDate ? computeStayNights(checkInDate, checkOutDate) : 1;
+    const totalChargesPaise = Number(row.totalChargesPaise ?? 0);
+    const totalPaymentsPaise = Number(row.totalPaymentsPaise ?? 0);
+
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      reservationNumber: String(row.reservationNumber),
+      roomId: String(row.roomId),
+      spaceId: this.asOptionalString(row.spaceId),
+      roomIdentifier: this.asOptionalString(row.roomIdentifier),
+      roomDisplayName: this.asOptionalString(row.roomDisplayName),
+      propertyName: this.asOptionalString(row.propertyName),
+      guestId: String(row.guestId),
+      guestName: this.asOptionalString(row.guestName),
+      guestPhone: (row.guestPhone as string | null) ?? null,
+      checkInDate,
+      checkOutDate,
+      nights,
+      adultsCount: Number(row.adultsCount ?? 1),
+      childrenCount: Number(row.childrenCount ?? 0),
+      nightlyRatePaise: Number(row.nightlyRatePaise ?? 0),
+      status: row.status as LodgeReservationStatus,
+      checkedInAt: this.asOptionalTimestamp(row.checkedInAt),
+      checkedOutAt: this.asOptionalTimestamp(row.checkedOutAt),
+      cancelledAt: this.asOptionalTimestamp(row.cancelledAt),
+      cancellationReason: (row.cancellationReason as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      totalChargesPaise,
+      totalPaymentsPaise,
+      balanceDuePaise: totalChargesPaise - totalPaymentsPaise,
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  private async ensureRoomSellableForStay(
+    room: {
+      is_sellable: boolean;
+      operational_status: string;
+      housekeeping_status: string;
+      max_occupancy: number;
+    },
+    adultsCount: number,
+    childrenCount: number,
+  ): Promise<void> {
+    if (!room.is_sellable) {
+      throw new ConflictException('Selected lodge room is marked non-sellable.');
+    }
+    if (room.operational_status === 'maintenance' || room.housekeeping_status === 'out_of_order') {
+      throw new ConflictException('Selected lodge room is under maintenance or out of order.');
+    }
+    if (adultsCount + childrenCount > Number(room.max_occupancy)) {
+      throw new BadRequestException(
+        `Guest count (${adultsCount + childrenCount}) exceeds room max occupancy (${room.max_occupancy}).`,
+      );
+    }
+  }
+
+  private async insertRoomTariffChargeInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    params: {
+      reservationId: string;
+      guestId: string;
+      chargeDate: string;
+      nights: number;
+      nightlyRatePaise: number;
+      reservationNumber: string;
+      actorId?: string;
+    },
+  ): Promise<void> {
+    const totalPaise = params.nights * params.nightlyRatePaise;
+    if (totalPaise <= 0) return;
+
+    await client.query(
+      `INSERT INTO lodge_charges (
+        id, organization_id, reservation_id, guest_id, charge_date, charge_type,
+        description, quantity, unit_amount_paise, total_paise, status, created_by
+      ) VALUES ($1, $2, $3, $4, $5, 'room_tariff', $6, $7, $8, $9, 'posted', $10);`,
+      [
+        `lchg-${crypto.randomUUID().slice(0, 12)}`,
+        orgId,
+        params.reservationId,
+        params.guestId,
+        params.chargeDate,
+        `Room tariff (${params.nights} night${params.nights === 1 ? '' : 's'}) — ${params.reservationNumber}`,
+        params.nights,
+        params.nightlyRatePaise,
+        totalPaise,
+        params.actorId ?? null,
+      ],
+    );
+  }
+
+  async getUnconfiguredSpaces(orgId: string): Promise<Space[]> {
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        s.id,
+        s.organization_id AS "organizationId",
+        s.floor_id AS "floorId",
+        s.identifier,
+        s.display_name AS "displayName",
+        s.space_type AS "spaceType",
+        s.status,
+        s.area_sqft AS "areaSqFt",
+        s.notes,
+        f.name AS "floorName",
+        b.id AS "buildingId",
+        b.name AS "buildingName",
+        p.id AS "propertyId",
+        p.name AS "propertyName",
+        s.created_at AS "createdAt",
+        s.updated_at AS "updatedAt"
+      FROM spaces s
+      JOIN floors f ON f.id = s.floor_id
+      JOIN buildings b ON b.id = f.building_id
+      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN lodge_rooms lr ON lr.organization_id = s.organization_id AND lr.space_id = s.id
+      WHERE s.organization_id = $1
+        AND s.space_type = 'lodge_room'
+        AND s.status != 'inactive'
+        AND lr.id IS NULL
+      ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
+      [orgId],
+    );
+    return res.rows as Space[];
+  }
+
+  async getRooms(
+    orgId: string,
+    filters?: {
+      propertyId?: string;
+      operationalStatus?: LodgeOperationalStatus;
+      housekeepingStatus?: LodgeHousekeepingStatus;
+    },
+  ): Promise<LodgeRoom[]> {
+    const where: string[] = ['lr.organization_id = $1', "s.status != 'inactive'"];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.propertyId) {
+      where.push(`p.id = $${idx++}`);
+      params.push(filters.propertyId);
+    }
+    if (filters?.operationalStatus) {
+      where.push(`lr.operational_status = $${idx++}`);
+      params.push(filters.operationalStatus);
+    }
+    if (filters?.housekeepingStatus) {
+      where.push(`lr.housekeeping_status = $${idx++}`);
+      params.push(filters.housekeepingStatus);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        lr.id,
+        lr.organization_id AS "organizationId",
+        lr.space_id AS "spaceId",
+        s.identifier AS "spaceIdentifier",
+        s.display_name AS "spaceDisplayName",
+        p.id AS "propertyId",
+        p.name AS "propertyName",
+        b.id AS "buildingId",
+        b.name AS "buildingName",
+        f.id AS "floorId",
+        f.name AS "floorName",
+        lr.room_category AS "roomCategory",
+        lr.bed_count AS "bedCount",
+        lr.max_occupancy AS "maxOccupancy",
+        lr.base_nightly_rate_paise AS "baseNightlyRatePaise",
+        lr.is_sellable AS "isSellable",
+        lr.operational_status AS "operationalStatus",
+        lr.housekeeping_status AS "housekeepingStatus",
+        lr.amenities,
+        lr.notes,
+        active_res.id AS "activeReservationId",
+        active_guest.name AS "activeGuestName",
+        lr.created_at AS "createdAt",
+        lr.updated_at AS "updatedAt"
+      FROM lodge_rooms lr
+      JOIN spaces s ON s.id = lr.space_id
+      JOIN floors f ON f.id = s.floor_id
+      JOIN buildings b ON b.id = f.building_id
+      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN lodge_reservations active_res
+        ON active_res.room_id = lr.id AND active_res.status = 'checked_in'
+      LEFT JOIN lodge_guests active_guest
+        ON active_guest.id = active_res.guest_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
+      params,
+    );
+
+    return res.rows.map((r) => this.mapRoomRow(r));
+  }
+
+  async getRoomById(orgId: string, id: string): Promise<LodgeRoom> {
+    const rooms = await this.getRooms(orgId);
+    const found = rooms.find((r) => r.id === id);
+    if (!found) {
+      throw new NotFoundException(`Lodge room '${id}' not found.`);
+    }
+    return found;
+  }
+
+  async getAvailableRooms(
+    orgId: string,
+    checkInDate: string,
+    checkOutDate: string,
+  ): Promise<LodgeRoom[]> {
+    computeStayNights(checkInDate, checkOutDate);
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        lr.id,
+        lr.organization_id AS "organizationId",
+        lr.space_id AS "spaceId",
+        s.identifier AS "spaceIdentifier",
+        s.display_name AS "spaceDisplayName",
+        p.id AS "propertyId",
+        p.name AS "propertyName",
+        b.id AS "buildingId",
+        b.name AS "buildingName",
+        f.id AS "floorId",
+        f.name AS "floorName",
+        lr.room_category AS "roomCategory",
+        lr.bed_count AS "bedCount",
+        lr.max_occupancy AS "maxOccupancy",
+        lr.base_nightly_rate_paise AS "baseNightlyRatePaise",
+        lr.is_sellable AS "isSellable",
+        lr.operational_status AS "operationalStatus",
+        lr.housekeeping_status AS "housekeepingStatus",
+        lr.amenities,
+        lr.notes,
+        NULL::text AS "activeReservationId",
+        NULL::text AS "activeGuestName",
+        lr.created_at AS "createdAt",
+        lr.updated_at AS "updatedAt"
+      FROM lodge_rooms lr
+      JOIN spaces s ON s.id = lr.space_id
+      JOIN floors f ON f.id = s.floor_id
+      JOIN buildings b ON b.id = f.building_id
+      JOIN properties p ON p.id = b.property_id
+      WHERE lr.organization_id = $1
+        AND s.status != 'inactive'
+        AND lr.is_sellable = TRUE
+        AND lr.operational_status != 'maintenance'
+        AND lr.housekeeping_status != 'out_of_order'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM lodge_reservations res
+          WHERE res.organization_id = lr.organization_id
+            AND res.room_id = lr.id
+            AND res.status IN ('confirmed', 'checked_in')
+            AND res.check_in_date < $3::date
+            AND res.check_out_date > $2::date
+        )
+      ORDER BY p.name ASC, s.identifier ASC;`,
+      [orgId, checkInDate, checkOutDate],
+    );
+
+    return res.rows.map((r) => this.mapRoomRow(r));
+  }
+
+  async configureRoom(orgId: string, dto: ConfigureLodgeRoomDto): Promise<LodgeRoom> {
+    const roomId = await this.db.tenantTransaction(orgId, async (client) => {
+      const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
+        `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
+        [orgId, dto.spaceId],
+      );
+      if (spaceRes.rows.length === 0) {
+        throw new NotFoundException(`Space '${dto.spaceId}' not found.`);
+      }
+      const sp = spaceRes.rows[0];
+      if (sp.status === 'inactive') {
+        throw new ConflictException('Cannot configure an inactive space as a lodge room.');
+      }
+      if (sp.space_type !== 'lodge_room') {
+        throw new BadRequestException(
+          `Space '${dto.spaceId}' has type '${sp.space_type}'; expected 'lodge_room'.`,
+        );
+      }
+
+      const existingRes = await client.query<{ id: string }>(
+        `SELECT id FROM lodge_rooms WHERE organization_id = $1 AND space_id = $2;`,
+        [orgId, dto.spaceId],
+      );
+      if (existingRes.rows.length > 0) {
+        throw new ConflictException('This space is already configured as a lodge room.');
+      }
+
+      const id = `lrm-${crypto.randomUUID().slice(0, 12)}`;
+      const opStatus = dto.operationalStatus ?? 'available';
+      const hkStatus = dto.housekeepingStatus ?? 'clean';
+
+      await client.query(
+        `INSERT INTO lodge_rooms (
+          id, organization_id, space_id, room_category, bed_count, max_occupancy,
+          base_nightly_rate_paise, is_sellable, operational_status, housekeeping_status,
+          amenities, notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        [
+          id,
+          orgId,
+          dto.spaceId,
+          dto.roomCategory ?? 'standard',
+          dto.bedCount ?? 1,
+          dto.maxOccupancy ?? 2,
+          dto.baseNightlyRatePaise,
+          dto.isSellable ?? true,
+          opStatus,
+          hkStatus,
+          dto.amenities?.trim() || null,
+          dto.notes?.trim() || null,
+        ],
+      );
+
+      if (opStatus === 'maintenance' || hkStatus === 'out_of_order') {
+        await client.query(
+          `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, dto.spaceId],
+        );
+      }
+
+      return id;
+    });
+
+    return this.getRoomById(orgId, roomId);
+  }
+
+  async updateRoom(orgId: string, id: string, dto: UpdateLodgeRoomDto): Promise<LodgeRoom> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        space_id: string;
+        operational_status: LodgeOperationalStatus;
+        housekeeping_status: LodgeHousekeepingStatus;
+      }>(
+        `SELECT id, space_id, operational_status, housekeeping_status
+         FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (existingRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge room '${id}' not found.`);
+      }
+      const existing = existingRes.rows[0];
+
+      if (dto.operationalStatus && dto.operationalStatus !== existing.operational_status) {
+        const activeStay = await client.query(
+          `SELECT id FROM lodge_reservations
+           WHERE organization_id = $1 AND room_id = $2 AND status = 'checked_in'
+           LIMIT 1;`,
+          [orgId, id],
+        );
+        if (activeStay.rows.length > 0 && dto.operationalStatus !== 'occupied') {
+          throw new ConflictException(
+            'Cannot change operational status away from occupied while a guest is checked in.',
+          );
+        }
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      let idx = 1;
+
+      if (dto.roomCategory !== undefined) {
+        fields.push(`room_category = $${idx++}`);
+        values.push(dto.roomCategory);
+      }
+      if (dto.bedCount !== undefined) {
+        fields.push(`bed_count = $${idx++}`);
+        values.push(dto.bedCount);
+      }
+      if (dto.maxOccupancy !== undefined) {
+        fields.push(`max_occupancy = $${idx++}`);
+        values.push(dto.maxOccupancy);
+      }
+      if (dto.baseNightlyRatePaise !== undefined) {
+        fields.push(`base_nightly_rate_paise = $${idx++}`);
+        values.push(dto.baseNightlyRatePaise);
+      }
+      if (dto.isSellable !== undefined) {
+        fields.push(`is_sellable = $${idx++}`);
+        values.push(dto.isSellable);
+      }
+      if (dto.operationalStatus !== undefined) {
+        fields.push(`operational_status = $${idx++}`);
+        values.push(dto.operationalStatus);
+      }
+      if (dto.housekeepingStatus !== undefined) {
+        fields.push(`housekeeping_status = $${idx++}`);
+        values.push(dto.housekeepingStatus);
+      }
+      if (dto.amenities !== undefined) {
+        fields.push(`amenities = $${idx++}`);
+        values.push(dto.amenities?.trim() || null);
+      }
+      if (dto.notes !== undefined) {
+        fields.push(`notes = $${idx++}`);
+        values.push(dto.notes?.trim() || null);
+      }
+
+      if (fields.length > 0) {
+        fields.push('updated_at = CURRENT_TIMESTAMP');
+        values.push(orgId, id);
+        await client.query(
+          `UPDATE lodge_rooms
+           SET ${fields.join(', ')}
+           WHERE organization_id = $${idx++} AND id = $${idx++};`,
+          values,
+        );
+      }
+
+      const nextOp = dto.operationalStatus ?? existing.operational_status;
+      const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
+      if (nextOp !== 'occupied') {
+        const nextSpaceStatus =
+          nextOp === 'maintenance' || nextHk === 'out_of_order' ? 'maintenance' : 'available';
+        await client.query(
+          `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $2 AND id = $3;`,
+          [nextSpaceStatus, orgId, existing.space_id],
+        );
+      }
+    });
+
+    return this.getRoomById(orgId, id);
+  }
+
+  async getGuests(orgId: string, search?: string): Promise<LodgeGuest[]> {
+    const where: string[] = ['g.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    if (search?.trim()) {
+      where.push(`(g.name ILIKE $2 OR g.phone ILIKE $2 OR g.id_proof_number ILIKE $2)`);
+      params.push(`%${search.trim()}%`);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        g.id,
+        g.organization_id AS "organizationId",
+        g.name,
+        g.phone,
+        g.email,
+        g.id_proof_type AS "idProofType",
+        g.id_proof_number AS "idProofNumber",
+        g.address,
+        g.nationality,
+        g.notes,
+        g.status,
+        g.created_at AS "createdAt",
+        g.updated_at AS "updatedAt",
+        COUNT(r.id) FILTER (WHERE r.status IN ('checked_in', 'checked_out'))::int AS "totalStaysCount"
+      FROM lodge_guests g
+      LEFT JOIN lodge_reservations r ON r.guest_id = g.id
+      WHERE ${where.join(' AND ')}
+      GROUP BY g.id
+      ORDER BY g.created_at DESC, g.name ASC;`,
+      params,
+    );
+
+    return res.rows.map((r) => this.mapGuestRow(r));
+  }
+
+  async createGuest(orgId: string, dto: CreateLodgeGuestDto): Promise<LodgeGuest> {
+    const id = `lgst-${crypto.randomUUID().slice(0, 12)}`;
+    const res = await this.db.tenantQuery(
+      orgId,
+      `INSERT INTO lodge_guests (
+        id, organization_id, name, phone, email, id_proof_type, id_proof_number,
+        address, nationality, notes
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      RETURNING id, organization_id AS "organizationId", name, phone, email,
+                id_proof_type AS "idProofType", id_proof_number AS "idProofNumber",
+                address, nationality, notes, status,
+                created_at AS "createdAt", updated_at AS "updatedAt";`,
+      [
+        id,
+        orgId,
+        dto.name.trim(),
+        dto.phone?.trim() || null,
+        dto.email?.trim() || null,
+        dto.idProofType?.trim() || null,
+        dto.idProofNumber?.trim() || null,
+        dto.address?.trim() || null,
+        dto.nationality?.trim() || 'Indian',
+        dto.notes?.trim() || null,
+      ],
+    );
+    return this.mapGuestRow({ ...res.rows[0], totalStaysCount: 0 });
+  }
+
+  async updateGuest(orgId: string, id: string, dto: UpdateLodgeGuestDto): Promise<LodgeGuest> {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let idx = 1;
+
+    if (dto.name !== undefined) {
+      fields.push(`name = $${idx++}`);
+      values.push(dto.name.trim());
+    }
+    if (dto.phone !== undefined) {
+      fields.push(`phone = $${idx++}`);
+      values.push(dto.phone?.trim() || null);
+    }
+    if (dto.email !== undefined) {
+      fields.push(`email = $${idx++}`);
+      values.push(dto.email?.trim() || null);
+    }
+    if (dto.idProofType !== undefined) {
+      fields.push(`id_proof_type = $${idx++}`);
+      values.push(dto.idProofType?.trim() || null);
+    }
+    if (dto.idProofNumber !== undefined) {
+      fields.push(`id_proof_number = $${idx++}`);
+      values.push(dto.idProofNumber?.trim() || null);
+    }
+    if (dto.address !== undefined) {
+      fields.push(`address = $${idx++}`);
+      values.push(dto.address?.trim() || null);
+    }
+    if (dto.nationality !== undefined) {
+      fields.push(`nationality = $${idx++}`);
+      values.push(dto.nationality?.trim() || null);
+    }
+    if (dto.notes !== undefined) {
+      fields.push(`notes = $${idx++}`);
+      values.push(dto.notes?.trim() || null);
+    }
+    if (dto.status !== undefined) {
+      fields.push(`status = $${idx++}`);
+      values.push(dto.status);
+    }
+
+    if (fields.length > 0) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      values.push(orgId, id);
+      const upd = await this.db.tenantQuery(
+        orgId,
+        `UPDATE lodge_guests SET ${fields.join(', ')}
+         WHERE organization_id = $${idx++} AND id = $${idx++}
+         RETURNING id;`,
+        values,
+      );
+      if (upd.rows.length === 0) {
+        throw new NotFoundException(`Lodge guest '${id}' not found.`);
+      }
+    }
+
+    const guests = await this.getGuests(orgId);
+    const found = guests.find((g) => g.id === id);
+    if (!found) {
+      throw new NotFoundException(`Lodge guest '${id}' not found.`);
+    }
+    return found;
+  }
+
+  async getReservations(
+    orgId: string,
+    filters?: {
+      status?: LodgeReservationStatus;
+      roomId?: string;
+      guestId?: string;
+      fromDate?: string;
+      toDate?: string;
+      view?: 'arrivals' | 'departures' | 'in_house';
+    },
+  ): Promise<LodgeReservation[]> {
+    const today = getTodayKolkata();
+    const where: string[] = ['r.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.status) {
+      where.push(`r.status = $${idx++}`);
+      params.push(filters.status);
+    }
+    if (filters?.roomId) {
+      where.push(`r.room_id = $${idx++}`);
+      params.push(filters.roomId);
+    }
+    if (filters?.guestId) {
+      where.push(`r.guest_id = $${idx++}`);
+      params.push(filters.guestId);
+    }
+    if (filters?.fromDate) {
+      parseYmd(filters.fromDate);
+      where.push(`r.check_out_date > $${idx++}::date`);
+      params.push(filters.fromDate);
+    }
+    if (filters?.toDate) {
+      parseYmd(filters.toDate);
+      where.push(`r.check_in_date < $${idx++}::date`);
+      params.push(filters.toDate);
+    }
+    if (filters?.view === 'arrivals') {
+      where.push(`r.status = 'confirmed' AND r.check_in_date = $${idx++}::date`);
+      params.push(today);
+    } else if (filters?.view === 'departures') {
+      where.push(`r.status = 'checked_in' AND r.check_out_date = $${idx++}::date`);
+      params.push(today);
+    } else if (filters?.view === 'in_house') {
+      where.push(`r.status = 'checked_in'`);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        r.id,
+        r.organization_id AS "organizationId",
+        r.reservation_number AS "reservationNumber",
+        r.room_id AS "roomId",
+        rm.space_id AS "spaceId",
+        sp.identifier AS "roomIdentifier",
+        sp.display_name AS "roomDisplayName",
+        p.name AS "propertyName",
+        r.guest_id AS "guestId",
+        g.name AS "guestName",
+        g.phone AS "guestPhone",
+        r.check_in_date AS "checkInDate",
+        r.check_out_date AS "checkOutDate",
+        r.adults_count AS "adultsCount",
+        r.children_count AS "childrenCount",
+        r.nightly_rate_paise AS "nightlyRatePaise",
+        r.status,
+        r.checked_in_at AS "checkedInAt",
+        r.checked_out_at AS "checkedOutAt",
+        r.cancelled_at AS "cancelledAt",
+        r.cancellation_reason AS "cancellationReason",
+        r.notes,
+        r.created_at AS "createdAt",
+        r.updated_at AS "updatedAt",
+        COALESCE((
+          SELECT SUM(lc.total_paise)
+          FROM lodge_charges lc
+          WHERE lc.reservation_id = r.id AND lc.status = 'posted'
+        ), 0)::bigint AS "totalChargesPaise",
+        COALESCE((
+          SELECT SUM(lp.amount_paise)
+          FROM lodge_payments lp
+          WHERE lp.reservation_id = r.id AND lp.status = 'posted'
+        ), 0)::bigint AS "totalPaymentsPaise"
+      FROM lodge_reservations r
+      JOIN lodge_rooms rm ON rm.id = r.room_id
+      JOIN spaces sp ON sp.id = rm.space_id
+      JOIN floors f ON f.id = sp.floor_id
+      JOIN buildings b ON b.id = f.building_id
+      JOIN properties p ON p.id = b.property_id
+      JOIN lodge_guests g ON g.id = r.guest_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY r.check_in_date DESC, r.created_at DESC;`,
+      params,
+    );
+
+    return res.rows.map((r) => this.mapReservationRow(r));
+  }
+
+  async getReservationById(orgId: string, id: string): Promise<LodgeReservation> {
+    const [resRows, chargeRows, paymentRows] = await this.db.tenantTransaction(orgId, (client) =>
+      runSequentially([
+        () =>
+          client.query(
+            `SELECT
+              r.id,
+              r.organization_id AS "organizationId",
+              r.reservation_number AS "reservationNumber",
+              r.room_id AS "roomId",
+              rm.space_id AS "spaceId",
+              sp.identifier AS "roomIdentifier",
+              sp.display_name AS "roomDisplayName",
+              p.name AS "propertyName",
+              r.guest_id AS "guestId",
+              g.name AS "guestName",
+              g.phone AS "guestPhone",
+              r.check_in_date AS "checkInDate",
+              r.check_out_date AS "checkOutDate",
+              r.adults_count AS "adultsCount",
+              r.children_count AS "childrenCount",
+              r.nightly_rate_paise AS "nightlyRatePaise",
+              r.status,
+              r.checked_in_at AS "checkedInAt",
+              r.checked_out_at AS "checkedOutAt",
+              r.cancelled_at AS "cancelledAt",
+              r.cancellation_reason AS "cancellationReason",
+              r.notes,
+              r.created_at AS "createdAt",
+              r.updated_at AS "updatedAt"
+            FROM lodge_reservations r
+            JOIN lodge_rooms rm ON rm.id = r.room_id
+            JOIN spaces sp ON sp.id = rm.space_id
+            JOIN floors f ON f.id = sp.floor_id
+            JOIN buildings b ON b.id = f.building_id
+            JOIN properties p ON p.id = b.property_id
+            JOIN lodge_guests g ON g.id = r.guest_id
+            WHERE r.organization_id = $1 AND r.id = $2;`,
+            [orgId, id],
+          ),
+        () =>
+          client.query(
+            `SELECT
+              id, organization_id AS "organizationId", reservation_id AS "reservationId",
+              guest_id AS "guestId", charge_date AS "chargeDate", charge_type AS "chargeType",
+              description, quantity, unit_amount_paise AS "unitAmountPaise",
+              total_paise AS "totalPaise", status, void_reason AS "voidReason",
+              created_by AS "createdBy", created_at AS "createdAt"
+            FROM lodge_charges
+            WHERE organization_id = $1 AND reservation_id = $2
+            ORDER BY charge_date ASC, created_at ASC;`,
+            [orgId, id],
+          ),
+        () =>
+          client.query(
+            `SELECT
+              id, organization_id AS "organizationId", reservation_id AS "reservationId",
+              guest_id AS "guestId", receipt_number AS "receiptNumber",
+              payment_date AS "paymentDate", amount_paise AS "amountPaise",
+              payment_method AS "paymentMethod", reference_number AS "referenceNumber",
+              status, reversed_at AS "reversedAt", reversal_reason AS "reversalReason",
+              reversed_by AS "reversedBy", recorded_by AS "recordedBy",
+              notes, created_at AS "createdAt"
+            FROM lodge_payments
+            WHERE organization_id = $1 AND reservation_id = $2
+            ORDER BY payment_date DESC, created_at DESC;`,
+            [orgId, id],
+          ),
+      ]),
+    );
+
+    if (resRows.rows.length === 0) {
+      throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+    }
+
+    const charges = chargeRows.rows.map((c) => this.mapChargeRow(c));
+    const payments = paymentRows.rows.map((p) => this.mapPaymentRow(p));
+    const folio = computeFolioBalance(charges, payments);
+    const reservation = this.mapReservationRow({
+      ...resRows.rows[0],
+      totalChargesPaise: folio.totalChargesPaise,
+      totalPaymentsPaise: folio.totalPaymentsPaise,
+    });
+    reservation.charges = charges;
+    reservation.payments = payments;
+    return reservation;
+  }
+
+  async createReservation(
+    orgId: string,
+    dto: CreateLodgeReservationDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    let nights: number;
+    try {
+      nights = computeStayNights(dto.checkInDate, dto.checkOutDate);
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : 'Invalid stay dates.');
+    }
+
+    const adultsCount = dto.adultsCount ?? 1;
+    const childrenCount = dto.childrenCount ?? 0;
+
+    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
+      const roomRes = await client.query<{
+        id: string;
+        base_nightly_rate_paise: string | number;
+        is_sellable: boolean;
+        operational_status: string;
+        housekeeping_status: string;
+        max_occupancy: number;
+      }>(
+        `SELECT id, base_nightly_rate_paise, is_sellable, operational_status,
+                housekeeping_status, max_occupancy
+         FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, dto.roomId],
+      );
+      if (roomRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge room '${dto.roomId}' not found.`);
+      }
+      const room = roomRes.rows[0];
+      await this.ensureRoomSellableForStay(room, adultsCount, childrenCount);
+
+      const guestRes = await client.query<{ id: string; status: string }>(
+        `SELECT id, status FROM lodge_guests WHERE organization_id = $1 AND id = $2;`,
+        [orgId, dto.guestId],
+      );
+      if (guestRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge guest '${dto.guestId}' not found.`);
+      }
+      if (guestRes.rows[0].status !== 'active') {
+        throw new ConflictException('Cannot create a reservation for an inactive guest.');
+      }
+
+      const existingRes = await client.query<{
+        id: string;
+        reservation_number: string;
+        check_in_date: string | Date;
+        check_out_date: string | Date;
+      }>(
+        `SELECT id, reservation_number, check_in_date, check_out_date
+         FROM lodge_reservations
+         WHERE organization_id = $1
+           AND room_id = $2
+           AND status IN ('confirmed', 'checked_in');`,
+        [orgId, dto.roomId],
+      );
+
+      for (const ex of existingRes.rows) {
+        const exStart = toYmdString(ex.check_in_date) ?? '';
+        const exEnd = toYmdString(ex.check_out_date) ?? '';
+        if (halfOpenStaysOverlap(dto.checkInDate, dto.checkOutDate, exStart, exEnd)) {
+          throw new ConflictException(
+            `Room is already booked (${ex.reservation_number}: ${exStart} to ${exEnd}).`,
+          );
+        }
+      }
+
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM lodge_reservations WHERE organization_id = $1;`,
+        [orgId],
+      );
+      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+      const resNumber = this.makeCode('RES', dto.checkInDate, seq);
+      const id = `lres-${crypto.randomUUID().slice(0, 12)}`;
+      const nightlyRatePaise =
+        dto.nightlyRatePaise ?? Number(room.base_nightly_rate_paise ?? 0);
+
+      await client.query(
+        `INSERT INTO lodge_reservations (
+          id, organization_id, reservation_number, room_id, guest_id,
+          check_in_date, check_out_date, adults_count, children_count,
+          nightly_rate_paise, status, notes, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'confirmed', $11, $12);`,
+        [
+          id,
+          orgId,
+          resNumber,
+          dto.roomId,
+          dto.guestId,
+          dto.checkInDate,
+          dto.checkOutDate,
+          adultsCount,
+          childrenCount,
+          nightlyRatePaise,
+          dto.notes?.trim() || null,
+          actorId ?? null,
+        ],
+      );
+
+      if (dto.postRoomCharge !== false && nightlyRatePaise > 0) {
+        await this.insertRoomTariffChargeInTx(client, orgId, {
+          reservationId: id,
+          guestId: dto.guestId,
+          chargeDate: dto.checkInDate,
+          nights,
+          nightlyRatePaise,
+          reservationNumber: resNumber,
+          actorId,
+        });
+      }
+
+      return id;
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async checkInReservation(
+    orgId: string,
+    id: string,
+    dto: CheckInReservationDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query(
+        `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0];
+      if (res.status !== 'confirmed') {
+        throw new ConflictException(
+          `Only confirmed reservations can be checked in (current status: '${res.status}').`,
+        );
+      }
+
+      const roomRes = await client.query<{
+        id: string;
+        space_id: string;
+        is_sellable: boolean;
+        operational_status: string;
+        housekeeping_status: string;
+        max_occupancy: number;
+      }>(
+        `SELECT id, space_id, is_sellable, operational_status, housekeeping_status, max_occupancy
+         FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, res.room_id],
+      );
+      const room = roomRes.rows[0];
+      if (!room) {
+        throw new NotFoundException(`Lodge room '${res.room_id}' not found.`);
+      }
+      await this.ensureRoomSellableForStay(
+        room,
+        Number(res.adults_count),
+        Number(res.children_count),
+      );
+      if (room.operational_status === 'occupied') {
+        throw new ConflictException('Room is currently occupied by another guest.');
+      }
+
+      const nextNotes = dto.notes?.trim()
+        ? [res.notes, dto.notes.trim()].filter(Boolean).join('\n')
+        : (res.notes as string | null);
+
+      await client.query(
+        `UPDATE lodge_reservations
+         SET status = 'checked_in',
+             checked_in_at = CURRENT_TIMESTAMP,
+             notes = $1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $2 AND id = $3;`,
+        [nextNotes ?? null, orgId, id],
+      );
+
+      await client.query(
+        `UPDATE lodge_rooms
+         SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $2;`,
+        [orgId, room.id],
+      );
+
+      await client.query(
+        `UPDATE spaces
+         SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $2;`,
+        [orgId, room.space_id],
+      );
+
+      if (dto.postRoomCharge) {
+        const existingTariff = await client.query(
+          `SELECT id FROM lodge_charges
+           WHERE organization_id = $1 AND reservation_id = $2
+             AND charge_type = 'room_tariff' AND status = 'posted'
+           LIMIT 1;`,
+          [orgId, id],
+        );
+        if (existingTariff.rows.length === 0) {
+          const checkIn = toYmdString(res.check_in_date as string | Date) ?? getTodayKolkata();
+          const checkOut = toYmdString(res.check_out_date as string | Date) ?? checkIn;
+          await this.insertRoomTariffChargeInTx(client, orgId, {
+            reservationId: id,
+            guestId: String(res.guest_id),
+            chargeDate: getTodayKolkata(),
+            nights: computeStayNights(checkIn, checkOut),
+            nightlyRatePaise: Number(res.nightly_rate_paise),
+            reservationNumber: String(res.reservation_number),
+            actorId,
+          });
+        }
+      }
+    });
+
+    return this.getReservationById(orgId, id);
+  }
+
+  async checkOutReservation(
+    orgId: string,
+    id: string,
+    dto: CheckOutReservationDto,
+  ): Promise<LodgeReservation> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query(
+        `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0];
+      if (res.status !== 'checked_in') {
+        throw new ConflictException(
+          `Only checked-in reservations can be checked out (current status: '${res.status}').`,
+        );
+      }
+
+      const roomRes = await client.query<{ id: string; space_id: string }>(
+        `SELECT id, space_id FROM lodge_rooms WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, res.room_id],
+      );
+      const room = roomRes.rows[0];
+
+      const nextNotes = dto.notes?.trim()
+        ? [res.notes, dto.notes.trim()].filter(Boolean).join('\n')
+        : (res.notes as string | null);
+
+      await client.query(
+        `UPDATE lodge_reservations
+         SET status = 'checked_out',
+             checked_out_at = CURRENT_TIMESTAMP,
+             notes = $1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $2 AND id = $3;`,
+        [nextNotes ?? null, orgId, id],
+      );
+
+      if (room) {
+        await client.query(
+          `UPDATE lodge_rooms
+           SET operational_status = 'available',
+               housekeeping_status = $1,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $2 AND id = $3;`,
+          [dto.markDirty === false ? 'clean' : 'dirty', orgId, room.id],
+        );
+
+        await client.query(
+          `UPDATE spaces
+           SET status = 'available', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, room.space_id],
+        );
+      }
+    });
+
+    return this.getReservationById(orgId, id);
+  }
+
+  private async cancelOrNoShowReservation(
+    orgId: string,
+    id: string,
+    targetStatus: 'cancelled' | 'no_show',
+    dto: CancelReservationDto,
+  ): Promise<LodgeReservation> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query(
+        `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0];
+      if (res.status !== 'confirmed') {
+        throw new ConflictException(
+          `Only confirmed reservations can be marked '${targetStatus}' (current status: '${res.status}').`,
+        );
+      }
+
+      await client.query(
+        `UPDATE lodge_reservations
+         SET status = $1,
+             cancelled_at = CURRENT_TIMESTAMP,
+             cancellation_reason = $2,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $3 AND id = $4;`,
+        [targetStatus, dto.reason?.trim() || null, orgId, id],
+      );
+
+      const payRes = await client.query<{ paid: string }>(
+        `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS paid
+         FROM lodge_payments
+         WHERE organization_id = $1 AND reservation_id = $2 AND status = 'posted';`,
+        [orgId, id],
+      );
+      if (Number(payRes.rows[0]?.paid ?? 0) === 0) {
+        await client.query(
+          `UPDATE lodge_charges
+           SET status = 'void',
+               void_reason = $1
+           WHERE organization_id = $2
+             AND reservation_id = $3
+             AND charge_type = 'room_tariff'
+             AND status = 'posted';`,
+          [`Reservation marked ${targetStatus}`, orgId, id],
+        );
+      }
+    });
+
+    return this.getReservationById(orgId, id);
+  }
+
+  async cancelReservation(
+    orgId: string,
+    id: string,
+    dto: CancelReservationDto,
+  ): Promise<LodgeReservation> {
+    return this.cancelOrNoShowReservation(orgId, id, 'cancelled', dto);
+  }
+
+  async markNoShowReservation(
+    orgId: string,
+    id: string,
+    dto: CancelReservationDto,
+  ): Promise<LodgeReservation> {
+    return this.cancelOrNoShowReservation(orgId, id, 'no_show', dto);
+  }
+
+  async addFolioCharge(
+    orgId: string,
+    reservationId: string,
+    dto: CreateLodgeChargeDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    if (dto.chargeType !== 'discount' && dto.unitAmountPaise < 0) {
+      throw new BadRequestException('Only discount charges may have a negative unitAmountPaise.');
+    }
+    if (dto.chargeType === 'discount' && dto.unitAmountPaise === 0) {
+      throw new BadRequestException('Discount amount cannot be zero.');
+    }
+
+    const quantity = dto.quantity ?? 1;
+    const totalPaise =
+      dto.chargeType === 'discount' && dto.unitAmountPaise > 0
+        ? -(quantity * dto.unitAmountPaise)
+        : quantity * dto.unitAmountPaise;
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<{ id: string; guest_id: string; status: string }>(
+        `SELECT id, guest_id, status FROM lodge_reservations WHERE organization_id = $1 AND id = $2;`,
+        [orgId, reservationId],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${reservationId}' not found.`);
+      }
+      if (resRow.rows[0].status === 'cancelled' || resRow.rows[0].status === 'no_show') {
+        throw new ConflictException('Cannot add charges to a cancelled or no-show reservation.');
+      }
+
+      await client.query(
+        `INSERT INTO lodge_charges (
+          id, organization_id, reservation_id, guest_id, charge_date, charge_type,
+          description, quantity, unit_amount_paise, total_paise, status, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posted', $11);`,
+        [
+          `lchg-${crypto.randomUUID().slice(0, 12)}`,
+          orgId,
+          reservationId,
+          resRow.rows[0].guest_id,
+          dto.chargeDate ?? getTodayKolkata(),
+          dto.chargeType,
+          dto.description.trim(),
+          quantity,
+          dto.unitAmountPaise,
+          totalPaise,
+          actorId ?? null,
+        ],
+      );
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async voidFolioCharge(
+    orgId: string,
+    chargeId: string,
+    dto: VoidLodgeChargeDto,
+  ): Promise<LodgeReservation> {
+    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
+      const chRes = await client.query<{ id: string; reservation_id: string; status: string }>(
+        `SELECT id, reservation_id, status FROM lodge_charges
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, chargeId],
+      );
+      if (chRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge charge '${chargeId}' not found.`);
+      }
+      if (chRes.rows[0].status === 'void') {
+        throw new ConflictException('Charge is already void.');
+      }
+
+      await client.query(
+        `UPDATE lodge_charges SET status = 'void', void_reason = $1
+         WHERE organization_id = $2 AND id = $3;`,
+        [dto.reason.trim(), orgId, chargeId],
+      );
+
+      return chRes.rows[0].reservation_id;
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async recordPayment(
+    orgId: string,
+    reservationId: string,
+    dto: RecordLodgePaymentDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    const paymentDate = dto.paymentDate ?? getTodayKolkata();
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<{
+        id: string;
+        guest_id: string;
+        guest_name: string;
+        reservation_number: string;
+        property_id: string;
+        status: string;
+      }>(
+        `SELECT r.id, r.guest_id, g.name AS guest_name, r.reservation_number,
+                p.id AS property_id, r.status
+         FROM lodge_reservations r
+         JOIN lodge_guests g ON g.id = r.guest_id
+         JOIN lodge_rooms rm ON rm.id = r.room_id
+         JOIN spaces sp ON sp.id = rm.space_id
+         JOIN floors f ON f.id = sp.floor_id
+         JOIN buildings b ON b.id = f.building_id
+         JOIN properties p ON p.id = b.property_id
+         WHERE r.organization_id = $1 AND r.id = $2;`,
+        [orgId, reservationId],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${reservationId}' not found.`);
+      }
+      const res = resRow.rows[0];
+
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM lodge_payments WHERE organization_id = $1;`,
+        [orgId],
+      );
+      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+      const receiptNumber = this.makeCode('LREC', paymentDate, seq);
+      const paymentId = `lpay-${crypto.randomUUID().slice(0, 12)}`;
+
+      await client.query(
+        `INSERT INTO lodge_payments (
+          id, organization_id, reservation_id, guest_id, receipt_number,
+          payment_date, amount_paise, payment_method, reference_number,
+          status, recorded_by, notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'posted', $10, $11);`,
+        [
+          paymentId,
+          orgId,
+          reservationId,
+          res.guest_id,
+          receiptNumber,
+          paymentDate,
+          dto.amountPaise,
+          dto.paymentMethod,
+          dto.referenceNumber?.trim() || null,
+          actorId ?? null,
+          dto.notes?.trim() || null,
+        ],
+      );
+
+      if (dto.financeAccountId) {
+        const accRes = await client.query<{ id: string }>(
+          `SELECT id FROM finance_accounts
+           WHERE organization_id = $1 AND id = $2 AND status = 'active';`,
+          [orgId, dto.financeAccountId],
+        );
+        if (accRes.rows.length === 0) {
+          throw new BadRequestException(
+            `Finance account '${dto.financeAccountId}' is invalid or archived.`,
+          );
+        }
+
+        await client.query(
+          `INSERT INTO finance_categories (id, organization_id, name, kind, is_system)
+           VALUES ($1, $2, 'Lodge & Guesthouse', 'income', TRUE)
+           ON CONFLICT (organization_id, kind, name) DO NOTHING;`,
+          [`fcat-${crypto.randomUUID().slice(0, 12)}`, orgId],
+        );
+
+        const catRes = await client.query<{ id: string }>(
+          `SELECT id FROM finance_categories
+           WHERE organization_id = $1 AND kind = 'income' AND name = 'Lodge & Guesthouse'
+           LIMIT 1;`,
+          [orgId],
+        );
+        const categoryId = catRes.rows[0]?.id;
+        const finCountRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM finance_transactions WHERE organization_id = $1;`,
+          [orgId],
+        );
+        const finSeq = (finCountRes.rows[0]?.cnt ?? 0) + 1;
+        const txNumber = this.makeCode('FIN', paymentDate, finSeq);
+
+        await client.query(
+          `INSERT INTO finance_transactions (
+            id, organization_id, transaction_number, transaction_date, transaction_type,
+            account_id, category_id, amount_paise, payment_method, counterparty,
+            reference_number, property_id, source_type, source_id, status, recorded_by, notes
+          ) VALUES (
+            $1, $2, $3, $4, 'income',
+            $5, $6, $7, $8, $9,
+            $10, $11, 'lodge_payment', $12, 'posted', $13, $14
+          );`,
+          [
+            `fin-${crypto.randomUUID().slice(0, 12)}`,
+            orgId,
+            txNumber,
+            paymentDate,
+            dto.financeAccountId,
+            categoryId,
+            dto.amountPaise,
+            dto.paymentMethod,
+            res.guest_name,
+            dto.referenceNumber?.trim() || receiptNumber,
+            res.property_id,
+            paymentId,
+            actorId ?? null,
+            `Lodge receipt ${receiptNumber} (${res.reservation_number})`,
+          ],
+        );
+      }
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async reversePayment(
+    orgId: string,
+    paymentId: string,
+    dto: ReverseLodgePaymentDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
+      const pRes = await client.query<{
+        id: string;
+        reservation_id: string;
+        receipt_number: string;
+        status: string;
+      }>(
+        `SELECT id, reservation_id, receipt_number, status
+         FROM lodge_payments
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, paymentId],
+      );
+      if (pRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge payment '${paymentId}' not found.`);
+      }
+      const p = pRes.rows[0];
+      if (p.status === 'reversed') {
+        throw new ConflictException('Lodge payment receipt has already been reversed.');
+      }
+
+      await client.query(
+        `UPDATE lodge_payments
+         SET status = 'reversed',
+             reversed_at = CURRENT_TIMESTAMP,
+             reversal_reason = $1,
+             reversed_by = $2
+         WHERE organization_id = $3 AND id = $4;`,
+        [dto.reason.trim(), actorId ?? null, orgId, paymentId],
+      );
+
+      await client.query(
+        `UPDATE finance_transactions
+         SET status = 'reversed',
+             reversed_at = CURRENT_TIMESTAMP,
+             reversal_reason = $1,
+             reversed_by = $2
+         WHERE organization_id = $3
+           AND source_type = 'lodge_payment'
+           AND source_id = $4
+           AND status = 'posted';`,
+        [
+          `Lodge receipt ${p.receipt_number} reversed: ${dto.reason.trim()}`,
+          actorId ?? null,
+          orgId,
+          paymentId,
+        ],
+      );
+
+      return p.reservation_id;
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async getSummary(orgId: string): Promise<LodgeSummary> {
+    const today = getTodayKolkata();
+    const parts = parseYmd(today);
+    const monthStart = formatYmd(parts.year, parts.month, 1);
+    const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+
+    const [roomRes, stayRes, moneyRes] = await this.db.tenantTransaction(orgId, (client) =>
+      runSequentially([
+        () =>
+          client.query(
+            `SELECT
+              COUNT(*)::int AS "totalRooms",
+              COUNT(*) FILTER (WHERE lr.is_sellable = TRUE)::int AS "sellableRooms",
+              COUNT(*) FILTER (
+                WHERE lr.is_sellable = TRUE
+                  AND lr.operational_status = 'available'
+                  AND lr.housekeeping_status != 'out_of_order'
+              )::int AS "availableRooms",
+              COUNT(*) FILTER (WHERE lr.operational_status = 'occupied')::int AS "occupiedRooms",
+              COUNT(*) FILTER (
+                WHERE lr.operational_status = 'maintenance' OR lr.housekeeping_status = 'out_of_order'
+              )::int AS "maintenanceRooms",
+              COUNT(*) FILTER (WHERE lr.housekeeping_status = 'dirty')::int AS "dirtyRooms"
+            FROM lodge_rooms lr
+            JOIN spaces s ON s.id = lr.space_id
+            WHERE lr.organization_id = $1 AND s.status != 'inactive';`,
+            [orgId],
+          ),
+        () =>
+          client.query(
+            `SELECT
+              COUNT(*) FILTER (WHERE status = 'confirmed' AND check_in_date = $2::date)::int AS "arrivalsTodayCount",
+              COUNT(*) FILTER (WHERE status = 'checked_in' AND check_out_date = $2::date)::int AS "departuresTodayCount",
+              COUNT(*) FILTER (WHERE status = 'checked_in')::int AS "inHouseCount",
+              COUNT(*) FILTER (WHERE status = 'confirmed' AND check_in_date >= $2::date)::int AS "confirmedUpcomingCount"
+            FROM lodge_reservations
+            WHERE organization_id = $1;`,
+            [orgId, today],
+          ),
+        () =>
+          client.query(
+            `SELECT
+              COALESCE((
+                SELECT SUM(amount_paise)
+                FROM lodge_payments
+                WHERE organization_id = $1
+                  AND status = 'posted'
+                  AND payment_date BETWEEN $2::date AND $3::date
+              ), 0)::bigint AS "collectedThisMonthPaise",
+              COALESCE((
+                SELECT SUM(
+                  GREATEST(
+                    0,
+                    COALESCE((SELECT SUM(lc.total_paise) FROM lodge_charges lc WHERE lc.reservation_id = lr.id AND lc.status = 'posted'), 0)
+                    - COALESCE((SELECT SUM(lp.amount_paise) FROM lodge_payments lp WHERE lp.reservation_id = lr.id AND lp.status = 'posted'), 0)
+                  )
+                )
+                FROM lodge_reservations lr
+                WHERE lr.organization_id = $1
+                  AND lr.status IN ('confirmed', 'checked_in', 'checked_out')
+              ), 0)::bigint AS "totalOutstandingFolioPaise";`,
+            [orgId, monthStart, monthEnd],
+          ),
+      ]),
+    );
+
+    const rm = roomRes.rows[0] ?? {};
+    const st = stayRes.rows[0] ?? {};
+    const mn = moneyRes.rows[0] ?? {};
+
+    const sellableRooms = Number(rm.sellableRooms ?? 0);
+    const occupiedRooms = Number(rm.occupiedRooms ?? 0);
+
+    return {
+      asOfDate: today,
+      timezone: 'Asia/Kolkata',
+      totalRooms: Number(rm.totalRooms ?? 0),
+      sellableRooms,
+      availableRooms: Number(rm.availableRooms ?? 0),
+      occupiedRooms,
+      maintenanceRooms: Number(rm.maintenanceRooms ?? 0),
+      dirtyRooms: Number(rm.dirtyRooms ?? 0),
+      occupancyPercent:
+        sellableRooms > 0 ? Math.round((occupiedRooms / sellableRooms) * 100) : 0,
+      arrivalsTodayCount: Number(st.arrivalsTodayCount ?? 0),
+      departuresTodayCount: Number(st.departuresTodayCount ?? 0),
+      inHouseCount: Number(st.inHouseCount ?? 0),
+      confirmedUpcomingCount: Number(st.confirmedUpcomingCount ?? 0),
+      collectedThisMonthPaise: Number(mn.collectedThisMonthPaise ?? 0),
+      totalOutstandingFolioPaise: Number(mn.totalOutstandingFolioPaise ?? 0),
+    };
+  }
+}

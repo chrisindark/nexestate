@@ -72,7 +72,7 @@ export function GuideSteps({
                 )}
               </li>
               {index < steps.length - 1 && (
-                <ArrowRight className="hidden h-4 w-4 text-zinc-600 sm:block" aria-hidden="true" />
+                <ArrowRight className="hidden h-4 w-4 text-zinc-500 sm:block" aria-hidden="true" />
               )}
             </React.Fragment>
           );

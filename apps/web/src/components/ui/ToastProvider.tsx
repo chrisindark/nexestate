@@ -198,7 +198,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         role="region"
         aria-label="Notifications"
         {...({ popover: 'manual' } as Record<string, unknown>)}
-        className={`pointer-events-none fixed inset-auto bottom-4 right-4 left-4 sm:left-auto z-50 m-0 w-auto sm:w-full sm:max-w-sm bg-transparent p-0 border-0 flex-col gap-2.5 ${
+        className={`pointer-events-none fixed inset-auto bottom-20 right-4 left-4 sm:left-auto z-50 m-0 flex-col gap-2.5 border-0 bg-transparent p-0 w-auto sm:w-full sm:max-w-sm lg:bottom-4 ${
           toasts.length > 0 ? 'flex' : 'hidden'
         }`}
       >

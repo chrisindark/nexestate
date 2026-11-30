@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -22,6 +23,16 @@ export class CreateOtcItemDto {
   @IsInt()
   @Min(0)
   defaultPricePaise!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  @IsOptional()
+  gstRateBps?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  taxInclusive?: boolean;
 
   @IsInt()
   @IsOptional()
@@ -44,6 +55,16 @@ export class UpdateOtcItemDto {
   @Min(0)
   @IsOptional()
   defaultPricePaise?: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  @IsOptional()
+  gstRateBps?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  taxInclusive?: boolean;
 
   @IsInt()
   @IsOptional()
