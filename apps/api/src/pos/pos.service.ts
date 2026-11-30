@@ -6,12 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type pg from 'pg';
-import { getTodayKolkata } from '../common/date.util.js';
+import { getTodayKolkata, parseYmd } from '../common/date.util.js';
 import { formatKolkataTimestamp, paiseToRupees } from '../common/money.util.js';
 import type {
   FinanceAccountType,
   OtcItem,
+  OtcRecipeIngredient,
   PaymentMethod,
+  PosDailySummary,
   PrintableReceipt,
   RentPaymentMethod,
   SalesOrder,
@@ -20,6 +22,7 @@ import type {
 import { DatabaseService } from '../database/database.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 import { CreateOtcItemDto, UpdateOtcItemDto } from './dto/otc-item.dto.js';
+import { SetOtcRecipeDto } from './dto/recipe.dto.js';
 import { VoidOrderDto } from './dto/void-order.dto.js';
 
 interface SalesOrderRow {
@@ -46,6 +49,7 @@ interface SalesOrderItemRow {
   id: string;
   sales_order_id: string;
   product_id: string | null;
+  otc_item_id: string | null;
   item_type: 'inventory' | 'custom_otc' | null;
   barcode: string | null;
   product_name: string;
@@ -72,13 +76,39 @@ interface OtcItemRow {
   name: string;
   category: string;
   default_price_paise: number;
+  gst_rate_bps: number | null;
+  tax_inclusive: boolean | null;
   sort_order: number;
   is_active: boolean;
   created_at: Date | string;
   updated_at: Date | string;
 }
 
-function mapOtcItem(row: OtcItemRow): OtcItem {
+interface OtcRecipeRow {
+  id: string;
+  otc_item_id: string;
+  ingredient_product_id: string;
+  ingredient_name: string;
+  ingredient_unit: string;
+  quantity_per_unit: number;
+  current_stock: number;
+}
+
+function computeLineItemTaxPaise(
+  totalPaise: number,
+  gstRateBps: number,
+  taxInclusive: boolean,
+): number {
+  if (gstRateBps <= 0) return 0;
+  return taxInclusive
+    ? Math.round((totalPaise * gstRateBps) / (10000 + gstRateBps))
+    : Math.round((totalPaise * gstRateBps) / 10000);
+}
+
+function mapOtcItem(
+  row: OtcItemRow,
+  recipeIngredients: OtcRecipeIngredient[] = [],
+): OtcItem {
   return {
     id: row.id,
     businessId: row.business_id,
@@ -86,8 +116,11 @@ function mapOtcItem(row: OtcItemRow): OtcItem {
     name: row.name,
     category: row.category || 'General',
     defaultPricePaise: Number(row.default_price_paise),
+    gstRateBps: Number(row.gst_rate_bps ?? 0),
+    taxInclusive: row.tax_inclusive ?? true,
     sortOrder: Number(row.sort_order ?? 0),
     isActive: row.is_active ?? true,
+    recipeIngredients,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };
@@ -106,6 +139,7 @@ function mapOrderItem(row: SalesOrderItemRow): SalesOrderItem {
     id: row.id,
     salesOrderId: row.sales_order_id,
     productId: row.product_id ?? null,
+    otcItemId: row.otc_item_id ?? null,
     itemType: row.item_type ?? (row.product_id ? 'inventory' : 'custom_otc'),
     barcode: row.barcode ?? null,
     productName: row.product_name,
@@ -161,17 +195,45 @@ export class PosService {
     businessId: string,
     includeInactive = false,
   ): Promise<OtcItem[]> {
-        const activeFilter = includeInactive ? '' : 'AND is_active = TRUE';
+    const activeFilter = includeInactive ? '' : 'AND is_active = TRUE';
     const result = await this.db.tenantQuery(
       orgId,
       `SELECT id, business_id, organization_id, name, category,
-              default_price_paise, sort_order, is_active, created_at, updated_at
+              default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at
        FROM otc_items
        WHERE organization_id = $1 AND business_id = $2 ${activeFilter}
        ORDER BY sort_order ASC, LOWER(name) ASC`,
       [orgId, businessId],
     );
-    return (result.rows as OtcItemRow[]).map(mapOtcItem);
+    const rows = result.rows as OtcItemRow[];
+    if (rows.length === 0) return [];
+
+    const recipeRes = await this.db.tenantQuery(
+      orgId,
+      `SELECT r.id, r.otc_item_id, r.ingredient_product_id, r.quantity_per_unit,
+              p.name AS ingredient_name, p.unit AS ingredient_unit, p.current_stock
+       FROM otc_item_recipes r
+       JOIN products p ON p.id = r.ingredient_product_id
+       WHERE r.organization_id = $1 AND r.otc_item_id = ANY($2::text[])
+       ORDER BY LOWER(p.name) ASC`,
+      [orgId, rows.map((r) => r.id)],
+    );
+    const recipesByItem = new Map<string, OtcRecipeIngredient[]>();
+    for (const r of recipeRes.rows as OtcRecipeRow[]) {
+      const list = recipesByItem.get(r.otc_item_id) ?? [];
+      list.push({
+        id: r.id,
+        otcItemId: r.otc_item_id,
+        ingredientProductId: r.ingredient_product_id,
+        ingredientName: r.ingredient_name,
+        ingredientUnit: r.ingredient_unit,
+        quantityPerUnit: Number(r.quantity_per_unit),
+        currentStock: Number(r.current_stock),
+      });
+      recipesByItem.set(r.otc_item_id, list);
+    }
+
+    return rows.map((row) => mapOtcItem(row, recipesByItem.get(row.id) ?? []));
   }
 
   async createOtcItem(
@@ -200,10 +262,10 @@ export class PosService {
         const res = await client.query(
           `INSERT INTO otc_items (
              id, business_id, organization_id, name, category,
-             default_price_paise, sort_order, is_active, created_at, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $8)
+             default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, $10, $10)
            RETURNING id, business_id, organization_id, name, category,
-                     default_price_paise, sort_order, is_active, created_at, updated_at`,
+                     default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at`,
           [
             id,
             businessId,
@@ -211,6 +273,8 @@ export class PosService {
             trimmedName,
             category,
             dto.defaultPricePaise,
+            dto.gstRateBps ?? 0,
+            dto.taxInclusive ?? true,
             dto.sortOrder ?? 0,
             nowIso,
           ],
@@ -234,10 +298,10 @@ export class PosService {
   ): Promise<OtcItem> {
     const nowIso = new Date().toISOString();
 
-        return this.db.tenantTransaction(orgId, async (client) => {
+    const updatedRow = await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query(
         `SELECT id, business_id, organization_id, name, category,
-                default_price_paise, sort_order, is_active, created_at, updated_at
+                default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at
          FROM otc_items
          WHERE organization_id = $1 AND business_id = $2 AND id = $3
          FOR UPDATE`,
@@ -255,6 +319,8 @@ export class PosService {
       const nextCategory =
         dto.category !== undefined ? dto.category.trim() || 'General' : existing.category;
       const nextPrice = dto.defaultPricePaise ?? existing.default_price_paise;
+      const nextGst = dto.gstRateBps ?? Number(existing.gst_rate_bps ?? 0);
+      const nextTaxInclusive = dto.taxInclusive ?? (existing.tax_inclusive ?? true);
       const nextSortOrder = dto.sortOrder ?? existing.sort_order;
       const nextActive = dto.isActive ?? existing.is_active;
 
@@ -264,16 +330,20 @@ export class PosService {
            SET name = $1,
                category = $2,
                default_price_paise = $3,
-               sort_order = $4,
-               is_active = $5,
-               updated_at = $6
-           WHERE organization_id = $7 AND business_id = $8 AND id = $9
+               gst_rate_bps = $4,
+               tax_inclusive = $5,
+               sort_order = $6,
+               is_active = $7,
+               updated_at = $8
+           WHERE organization_id = $9 AND business_id = $10 AND id = $11
            RETURNING id, business_id, organization_id, name, category,
-                     default_price_paise, sort_order, is_active, created_at, updated_at`,
+                     default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at`,
           [
             nextName,
             nextCategory,
             nextPrice,
+            nextGst,
+            nextTaxInclusive,
             nextSortOrder,
             nextActive,
             nowIso,
@@ -282,7 +352,7 @@ export class PosService {
             itemId,
           ],
         );
-        return mapOtcItem(updatedRes.rows[0] as OtcItemRow);
+        return updatedRes.rows[0] as OtcItemRow;
       } catch (err: unknown) {
         const pgErr = err as { code?: string };
         if (pgErr.code === '23505') {
@@ -291,6 +361,67 @@ export class PosService {
         throw err;
       }
     });
+
+    const list = await this.listOtcItems(orgId, businessId, true);
+    return list.find((i) => i.id === itemId) ?? mapOtcItem(updatedRow);
+  }
+
+  async setOtcItemRecipe(
+    orgId: string,
+    businessId: string,
+    itemId: string,
+    dto: SetOtcRecipeDto,
+  ): Promise<OtcItem> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const otcRes = await client.query<{ id: string }>(
+        `SELECT id FROM otc_items WHERE organization_id = $1 AND business_id = $2 AND id = $3`,
+        [orgId, businessId, itemId],
+      );
+      if (!otcRes.rows[0]) {
+        throw new NotFoundException(`OTC item ${itemId} not found`);
+      }
+
+      const deduped = new Map<string, number>();
+      for (const ing of dto.ingredients) {
+        deduped.set(
+          ing.ingredientProductId,
+          (deduped.get(ing.ingredientProductId) ?? 0) + ing.quantityPerUnit,
+        );
+      }
+
+      if (deduped.size > 0) {
+        const prodCheck = await client.query<{ id: string }>(
+          `SELECT id FROM products
+           WHERE organization_id = $1 AND business_id = $2 AND is_active = TRUE
+             AND id = ANY($3::text[])`,
+          [orgId, businessId, Array.from(deduped.keys())],
+        );
+        if (prodCheck.rows.length !== deduped.size) {
+          throw new BadRequestException(
+            'One or more recipe ingredients do not belong to this business or are inactive.',
+          );
+        }
+      }
+
+      await client.query(
+        `DELETE FROM otc_item_recipes WHERE organization_id = $1 AND otc_item_id = $2`,
+        [orgId, itemId],
+      );
+
+      for (const [ingredientProductId, quantityPerUnit] of deduped.entries()) {
+        await client.query(
+          `INSERT INTO otc_item_recipes (
+             id, organization_id, business_id, otc_item_id, ingredient_product_id, quantity_per_unit
+           ) VALUES ($1, $2, $3, $4, $5, $6)`,
+          [shortId('rec-', 32), orgId, businessId, itemId, ingredientProductId, quantityPerUnit],
+        );
+      }
+    });
+
+    const items = await this.listOtcItems(orgId, businessId, true);
+    const updated = items.find((i) => i.id === itemId);
+    if (!updated) throw new NotFoundException(`OTC item ${itemId} not found`);
+    return updated;
   }
 
   async deleteOtcItem(
@@ -467,35 +598,128 @@ export class PosService {
           }
 
           const isCustomOtc =
-            item.itemType === 'custom_otc' || (!item.productId && Boolean(item.customName));
+            item.itemType === 'custom_otc' ||
+            Boolean(item.otcItemId) ||
+            (!item.productId && Boolean(item.customName));
 
           if (isCustomOtc) {
-            const customName = item.customName?.trim();
+            let resolvedOtc: OtcItemRow | undefined;
+            if (item.otcItemId) {
+              const otcRes = await client.query<OtcItemRow>(
+                `SELECT id, business_id, organization_id, name, category,
+                        default_price_paise, gst_rate_bps, tax_inclusive, sort_order,
+                        is_active, created_at, updated_at
+                 FROM otc_items
+                 WHERE organization_id = $1 AND business_id = $2 AND id = $3`,
+                [orgId, businessId, item.otcItemId],
+              );
+              resolvedOtc = otcRes.rows[0];
+              if (!resolvedOtc) {
+                throw new BadRequestException(
+                  `Menu item ${item.otcItemId} invalid for business ${businessId}`,
+                );
+              }
+            }
+
+            const customName = item.customName?.trim() || resolvedOtc?.name;
             if (!customName) {
               throw new BadRequestException('Custom over-the-counter item requires a name.');
             }
-            if (item.unitPricePaise === undefined || item.unitPricePaise < 0) {
+            const unitPricePaise =
+              item.unitPricePaise !== undefined
+                ? item.unitPricePaise
+                : resolvedOtc
+                  ? Number(resolvedOtc.default_price_paise)
+                  : undefined;
+            if (unitPricePaise === undefined || unitPricePaise < 0) {
               throw new BadRequestException(
                 `Custom item "${customName}" requires a valid unit price in paise.`,
               );
             }
 
-            const itemTotalPaise = item.unitPricePaise * item.quantity;
+            const gstRateBps =
+              item.gstRateBps ?? Number(resolvedOtc?.gst_rate_bps ?? 0);
+            const taxInclusive =
+              item.taxInclusive ?? (resolvedOtc?.tax_inclusive ?? true);
+            const itemTotalPaise = unitPricePaise * item.quantity;
+            const itemTaxPaise = computeLineItemTaxPaise(
+              itemTotalPaise,
+              gstRateBps,
+              taxInclusive,
+            );
+            if (!taxInclusive) {
+              exclusiveItemTaxPaise += itemTaxPaise;
+            }
             subtotalPaise += itemTotalPaise;
+
+            if (resolvedOtc) {
+              const recipeRows = await client.query<{
+                ingredient_product_id: string;
+                quantity_per_unit: number;
+              }>(
+                `SELECT ingredient_product_id, quantity_per_unit
+                 FROM otc_item_recipes
+                 WHERE organization_id = $1 AND otc_item_id = $2`,
+                [orgId, resolvedOtc.id],
+              );
+
+              for (const rec of recipeRows.rows) {
+                const needed = Number(rec.quantity_per_unit) * item.quantity;
+                const ingRes = await client.query<{
+                  id: string;
+                  name: string;
+                  current_stock: number;
+                }>(
+                  `SELECT id, name, current_stock FROM products
+                   WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+                  [orgId, rec.ingredient_product_id],
+                );
+                const ing = ingRes.rows[0];
+                if (!ing) continue;
+                if (Number(ing.current_stock) < needed) {
+                  throw new BadRequestException(
+                    `Insufficient ingredient stock for ${customName}: needs ${needed} of ${ing.name}, has ${ing.current_stock}`,
+                  );
+                }
+                const nextIngStock = Number(ing.current_stock) - needed;
+                await client.query(
+                  `UPDATE products SET current_stock = $1, updated_at = $2
+                   WHERE organization_id = $3 AND id = $4`,
+                  [nextIngStock, now.toISOString(), orgId, ing.id],
+                );
+                await client.query(
+                  `INSERT INTO inventory_transactions (
+                     id, business_id, product_id, type, quantity, balance_after,
+                     reference_id, notes, created_at
+                   ) VALUES ($1, $2, $3, 'STOCK_OUT', $4, $5, $6, $7, $8)`,
+                  [
+                    shortId('tx-', 33),
+                    businessId,
+                    ing.id,
+                    -needed,
+                    nextIngStock,
+                    orderNumber,
+                    `Recipe deduction for ${customName} (${orderNumber})`,
+                    now.toISOString(),
+                  ],
+                );
+              }
+            }
 
             orderItems.push({
               id: shortId('item-', 31),
               salesOrderId: orderId,
               productId: null,
+              otcItemId: resolvedOtc?.id ?? null,
               itemType: 'custom_otc',
               barcode: item.barcode?.trim() || null,
               productName: customName,
               mrpPaise: null,
               hsnSacCode: null,
-              gstRateBps: 0,
-              taxInclusive: true,
-              taxPaise: 0,
-              unitPricePaise: item.unitPricePaise,
+              gstRateBps,
+              taxInclusive,
+              taxPaise: itemTaxPaise,
+              unitPricePaise,
               quantity: item.quantity,
               totalPaise: itemTotalPaise,
             });
@@ -543,12 +767,11 @@ export class PosService {
           const itemTotalPaise = unitPricePaise * item.quantity;
           const gstRateBps = Number(product.gst_rate_bps ?? 0);
           const taxInclusive = product.tax_inclusive ?? true;
-          const itemTaxPaise =
-            gstRateBps > 0
-              ? taxInclusive
-                ? Math.round((itemTotalPaise * gstRateBps) / (10000 + gstRateBps))
-                : Math.round((itemTotalPaise * gstRateBps) / 10000)
-              : 0;
+          const itemTaxPaise = computeLineItemTaxPaise(
+            itemTotalPaise,
+            gstRateBps,
+            taxInclusive,
+          );
           if (!taxInclusive) {
             exclusiveItemTaxPaise += itemTaxPaise;
           }
@@ -640,14 +863,15 @@ export class PosService {
         for (const item of orderItems) {
           await client.query(
             `INSERT INTO sales_order_items (
-               id, sales_order_id, product_id, item_type, barcode, product_name,
+               id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
                mrp_paise, hsn_sac_code, gst_rate_bps, tax_inclusive, tax_paise,
                unit_price_paise, quantity, total_paise
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               item.id,
               orderId,
               item.productId ?? null,
+              item.otcItemId ?? null,
               item.itemType ?? 'inventory',
               item.barcode ?? null,
               item.productName,
@@ -731,7 +955,7 @@ export class PosService {
       }
 
       const itemsRes = await client.query<SalesOrderItemRow>(
-        `SELECT id, sales_order_id, product_id, item_type, barcode, product_name,
+        `SELECT id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
                 mrp_paise, hsn_sac_code, gst_rate_bps, tax_inclusive, tax_paise,
                 unit_price_paise, quantity, total_paise
          FROM sales_order_items
@@ -772,6 +996,51 @@ export class PosService {
             nextStock,
             order.order_number,
             `Restored from voided POS order ${order.order_number}: ${dto.reason.trim()}`,
+            nowIso,
+          ],
+        );
+      }
+
+      // Restore any recipe-deducted ingredients tied to this order
+      const recipeDedRes = await client.query<{ product_id: string; quantity: number }>(
+        `SELECT product_id, quantity
+         FROM inventory_transactions
+         WHERE business_id = $1
+           AND reference_id = $2
+           AND type = 'STOCK_OUT'
+           AND notes LIKE 'Recipe deduction%'`,
+        [order.business_id, order.order_number],
+      );
+      for (const tx of recipeDedRes.rows) {
+        const restoreQty = Math.abs(Number(tx.quantity));
+        if (restoreQty <= 0) continue;
+        const prodRes = await client.query<{ id: string; current_stock: number }>(
+          `SELECT id, current_stock FROM products
+           WHERE organization_id = $1 AND id = $2
+           FOR UPDATE`,
+          [orgId, tx.product_id],
+        );
+        const prod = prodRes.rows[0];
+        if (!prod) continue;
+        const nextStock = Number(prod.current_stock) + restoreQty;
+        await client.query(
+          `UPDATE products SET current_stock = $1, updated_at = $2
+           WHERE organization_id = $3 AND id = $4`,
+          [nextStock, nowIso, orgId, prod.id],
+        );
+        await client.query(
+          `INSERT INTO inventory_transactions (
+             id, business_id, product_id, type, quantity, balance_after,
+             reference_id, notes, created_at
+           ) VALUES ($1, $2, $3, 'STOCK_IN', $4, $5, $6, $7, $8)`,
+          [
+            shortId('tx-', 33),
+            order.business_id,
+            prod.id,
+            restoreQty,
+            nextStock,
+            order.order_number,
+            `Recipe ingredient restored from voided POS order ${order.order_number}`,
             nowIso,
           ],
         );
@@ -822,7 +1091,7 @@ export class PosService {
 
     const itemsResult = await this.db.tenantQuery(
       orgId,
-      `SELECT id, sales_order_id, product_id, item_type, barcode, product_name,
+      `SELECT id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
               mrp_paise, hsn_sac_code, gst_rate_bps, tax_inclusive, tax_paise,
               unit_price_paise, quantity, total_paise
        FROM sales_order_items
@@ -859,7 +1128,7 @@ export class PosService {
 
     const itemsResult = await this.db.tenantQuery(
       orgId,
-      `SELECT id, sales_order_id, product_id, item_type, barcode, product_name,
+      `SELECT id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
               mrp_paise, hsn_sac_code, gst_rate_bps, tax_inclusive, tax_paise,
               unit_price_paise, quantity, total_paise
        FROM sales_order_items
@@ -942,6 +1211,128 @@ export class PosService {
       changeReturnedRupees: order.changeReturnedPaise
         ? paiseToRupees(order.changeReturnedPaise)
         : undefined,
+    };
+  }
+
+  async getDailySummary(
+    orgId: string,
+    businessId: string,
+    dateInput?: string,
+  ): Promise<PosDailySummary> {
+    const targetDate = dateInput?.trim() || getTodayKolkata();
+    parseYmd(targetDate);
+
+    const bizRes = await this.db.tenantQuery<{ id: string; name: string }>(
+      orgId,
+      `SELECT id, name FROM businesses WHERE organization_id = $1 AND id = $2`,
+      [orgId, businessId],
+    );
+    const business = bizRes.rows[0];
+    if (!business) {
+      throw new NotFoundException(`Business '${businessId}' not found`);
+    }
+
+    const totalsRes = await this.db.tenantQuery<{
+      completedOrdersCount: number;
+      voidedOrdersCount: number;
+      grossSubtotalPaise: string;
+      discountPaise: string;
+      taxPaise: string;
+      netSalesPaise: string;
+      voidedTotalPaise: string;
+    }>(
+      orgId,
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'COMPLETED')::int AS "completedOrdersCount",
+         COUNT(*) FILTER (WHERE status = 'VOIDED')::int AS "voidedOrdersCount",
+         COALESCE(SUM(subtotal_paise) FILTER (WHERE status = 'COMPLETED'), 0)::bigint AS "grossSubtotalPaise",
+         COALESCE(SUM(discount_paise) FILTER (WHERE status = 'COMPLETED'), 0)::bigint AS "discountPaise",
+         COALESCE(SUM(tax_paise) FILTER (WHERE status = 'COMPLETED'), 0)::bigint AS "taxPaise",
+         COALESCE(SUM(total_paise) FILTER (WHERE status = 'COMPLETED'), 0)::bigint AS "netSalesPaise",
+         COALESCE(SUM(total_paise) FILTER (WHERE status = 'VOIDED'), 0)::bigint AS "voidedTotalPaise"
+       FROM sales_orders
+       WHERE organization_id = $1
+         AND business_id = $2
+         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date`,
+      [orgId, businessId, targetDate],
+    );
+
+    const methodRes = await this.db.tenantQuery<{
+      paymentMethod: PaymentMethod;
+      count: number;
+      totalPaise: string;
+    }>(
+      orgId,
+      `SELECT payment_method AS "paymentMethod",
+              COUNT(*)::int AS count,
+              COALESCE(SUM(total_paise), 0)::bigint AS "totalPaise"
+       FROM sales_orders
+       WHERE organization_id = $1
+         AND business_id = $2
+         AND status = 'COMPLETED'
+         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date
+       GROUP BY payment_method`,
+      [orgId, businessId, targetDate],
+    );
+
+    const itemRes = await this.db.tenantQuery<{
+      productName: string;
+      itemType: 'inventory' | 'custom_otc';
+      quantitySold: string;
+      revenuePaise: string;
+      taxPaise: string;
+    }>(
+      orgId,
+      `SELECT soi.product_name AS "productName",
+              COALESCE(soi.item_type, 'inventory') AS "itemType",
+              COALESCE(SUM(soi.quantity), 0)::bigint AS "quantitySold",
+              COALESCE(SUM(soi.total_paise), 0)::bigint AS "revenuePaise",
+              COALESCE(SUM(soi.tax_paise), 0)::bigint AS "taxPaise"
+       FROM sales_order_items soi
+       JOIN sales_orders so ON so.id = soi.sales_order_id
+       WHERE so.organization_id = $1
+         AND so.business_id = $2
+         AND so.status = 'COMPLETED'
+         AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date
+       GROUP BY soi.product_name, COALESCE(soi.item_type, 'inventory')
+       ORDER BY "revenuePaise" DESC, "quantitySold" DESC`,
+      [orgId, businessId, targetDate],
+    );
+
+    const byPaymentMethod: PosDailySummary['byPaymentMethod'] = {
+      CASH: { count: 0, totalPaise: 0 },
+      UPI: { count: 0, totalPaise: 0 },
+      CARD: { count: 0, totalPaise: 0 },
+      CREDIT: { count: 0, totalPaise: 0 },
+    };
+    for (const row of methodRes.rows) {
+      byPaymentMethod[row.paymentMethod] = {
+        count: Number(row.count ?? 0),
+        totalPaise: Number(row.totalPaise ?? 0),
+      };
+    }
+
+    const t = totalsRes.rows[0];
+    return {
+      businessId,
+      businessName: business.name,
+      date: targetDate,
+      timezone: 'Asia/Kolkata',
+      completedOrdersCount: Number(t?.completedOrdersCount ?? 0),
+      voidedOrdersCount: Number(t?.voidedOrdersCount ?? 0),
+      grossSubtotalPaise: Number(t?.grossSubtotalPaise ?? 0),
+      discountPaise: Number(t?.discountPaise ?? 0),
+      taxPaise: Number(t?.taxPaise ?? 0),
+      netSalesPaise: Number(t?.netSalesPaise ?? 0),
+      voidedTotalPaise: Number(t?.voidedTotalPaise ?? 0),
+      byPaymentMethod,
+      byItem: itemRes.rows.map((r) => ({
+        productName: r.productName,
+        itemType: r.itemType,
+        quantitySold: Number(r.quantitySold ?? 0),
+        revenuePaise: Number(r.revenuePaise ?? 0),
+        taxPaise: Number(r.taxPaise ?? 0),
+      })),
     };
   }
 }

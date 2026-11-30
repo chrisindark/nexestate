@@ -50,6 +50,8 @@ const DEFAULT_ACCOUNTS: Array<{ name: string; type: FinanceAccountType }> = [
 const DEFAULT_CATEGORIES: Array<{ name: string; kind: FinanceCategoryKind }> = [
   { name: 'Rent Collections', kind: 'income' },
   { name: 'Retail & Cafe Sales', kind: 'income' },
+  { name: 'Lodge & Guesthouse', kind: 'income' },
+  { name: 'Dormitory Collections', kind: 'income' },
   { name: 'Other Income', kind: 'income' },
   { name: 'Property Maintenance', kind: 'expense' },
   { name: 'Utilities & Electricity', kind: 'expense' },
@@ -765,7 +767,9 @@ export class FinanceService {
       if (
         sourceType === 'rent_payment' ||
         sourceType === 'pos_sale' ||
-        sourceType === 'shop_expense'
+        sourceType === 'shop_expense' ||
+        sourceType === 'lodge_payment' ||
+        sourceType === 'dorm_payment'
       ) {
         throw new ConflictException(
           'Reconciled source transactions must be reversed and re-reconciled rather than corrected directly.',
@@ -1174,6 +1178,170 @@ export class FinanceService {
     return this.getTransactionById(orgId, txId);
   }
 
+  async reconcileLodgePayment(
+    orgId: string,
+    paymentId: string,
+    dto: ReconcileSourceDto,
+    actorId?: string,
+  ): Promise<FinanceTransaction> {
+    const txId = await this.db.tenantTransaction(orgId, async (client) => {
+      await this.ensureDefaultsInTx(client, orgId);
+
+      const payRes = await client.query(
+        `SELECT lp.id, lp.receipt_number, lp.payment_date, lp.amount_paise, lp.payment_method,
+                lp.reference_number, lp.status, lr.reservation_number,
+                lg.name AS guest_name, p.id AS property_id
+         FROM lodge_payments lp
+         JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+         JOIN lodge_guests lg ON lg.id = lp.guest_id
+         JOIN lodge_rooms rm ON rm.id = lr.room_id
+         JOIN spaces sp ON sp.id = rm.space_id
+         JOIN floors f ON f.id = sp.floor_id
+         JOIN buildings b ON b.id = f.building_id
+         JOIN properties p ON p.id = b.property_id
+         WHERE lp.organization_id = $1 AND lp.id = $2;`,
+        [orgId, paymentId],
+      );
+      if (payRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge payment '${paymentId}' not found.`);
+      }
+      const pay = payRes.rows[0];
+      if (pay.status !== 'posted') {
+        throw new ConflictException('Cannot reconcile a reversed lodge payment.');
+      }
+
+      let categoryId = dto.categoryId;
+      if (!categoryId) {
+        const catRes = await client.query<{ id: string }>(
+          `SELECT id FROM finance_categories
+           WHERE organization_id = $1 AND kind = 'income' AND name = 'Lodge & Guesthouse'
+           LIMIT 1;`,
+          [orgId],
+        );
+        categoryId = catRes.rows[0]?.id;
+      }
+
+      await this.validateAllocationsInTx(client, orgId, {
+        accountId: dto.accountId,
+        categoryId,
+        transactionType: 'income',
+        propertyId: (pay.property_id as string | null) ?? null,
+      });
+
+      const txDate = toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
+      try {
+        return await this.insertTransactionInTx(client, orgId, {
+          transactionDate: txDate,
+          transactionType: 'income',
+          accountId: dto.accountId,
+          categoryId,
+          amountPaise: Number(pay.amount_paise),
+          paymentMethod: pay.payment_method as RentPaymentMethod,
+          counterparty: String(pay.guest_name),
+          referenceNumber: (pay.reference_number as string | null) ?? String(pay.receipt_number),
+          propertyId: (pay.property_id as string | null) ?? null,
+          sourceType: 'lodge_payment',
+          sourceId: paymentId,
+          recordedBy: actorId ?? null,
+          notes:
+            dto.notes?.trim() ||
+            `Reconciled lodge receipt ${pay.receipt_number} (${pay.reservation_number})`,
+        });
+      } catch (err: unknown) {
+        if ((err as { code?: string }).code === '23505') {
+          throw new ConflictException(
+            `Lodge receipt '${pay.receipt_number}' is already reconciled in Finance.`,
+          );
+        }
+        throw err;
+      }
+    });
+
+    return this.getTransactionById(orgId, txId);
+  }
+
+  async reconcileDormPayment(
+    orgId: string,
+    paymentId: string,
+    dto: ReconcileSourceDto,
+    actorId?: string,
+  ): Promise<FinanceTransaction> {
+    const txId = await this.db.tenantTransaction(orgId, async (client) => {
+      await this.ensureDefaultsInTx(client, orgId);
+
+      const payRes = await client.query(
+        `SELECT dp.id, dp.receipt_number, dp.payment_date, dp.amount_paise, dp.payment_method,
+                dp.reference_number, dp.status, da.allocation_number,
+                dr.name AS resident_name, p.id AS property_id
+         FROM dorm_payments dp
+         JOIN dorm_allocations da ON da.id = dp.allocation_id
+         JOIN dorm_residents dr ON dr.id = dp.resident_id
+         JOIN dorm_beds db ON db.id = da.bed_id
+         JOIN spaces sp ON sp.id = db.space_id
+         JOIN floors f ON f.id = sp.floor_id
+         JOIN buildings b ON b.id = f.building_id
+         JOIN properties p ON p.id = b.property_id
+         WHERE dp.organization_id = $1 AND dp.id = $2;`,
+        [orgId, paymentId],
+      );
+      if (payRes.rows.length === 0) {
+        throw new NotFoundException(`Dormitory payment '${paymentId}' not found.`);
+      }
+      const pay = payRes.rows[0];
+      if (pay.status !== 'posted') {
+        throw new ConflictException('Cannot reconcile a reversed dormitory payment.');
+      }
+
+      let categoryId = dto.categoryId;
+      if (!categoryId) {
+        const catRes = await client.query<{ id: string }>(
+          `SELECT id FROM finance_categories
+           WHERE organization_id = $1 AND kind = 'income' AND name = 'Dormitory Collections'
+           LIMIT 1;`,
+          [orgId],
+        );
+        categoryId = catRes.rows[0]?.id;
+      }
+
+      await this.validateAllocationsInTx(client, orgId, {
+        accountId: dto.accountId,
+        categoryId,
+        transactionType: 'income',
+        propertyId: (pay.property_id as string | null) ?? null,
+      });
+
+      const txDate = toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
+      try {
+        return await this.insertTransactionInTx(client, orgId, {
+          transactionDate: txDate,
+          transactionType: 'income',
+          accountId: dto.accountId,
+          categoryId,
+          amountPaise: Number(pay.amount_paise),
+          paymentMethod: pay.payment_method as RentPaymentMethod,
+          counterparty: String(pay.resident_name),
+          referenceNumber: (pay.reference_number as string | null) ?? String(pay.receipt_number),
+          propertyId: (pay.property_id as string | null) ?? null,
+          sourceType: 'dorm_payment',
+          sourceId: paymentId,
+          recordedBy: actorId ?? null,
+          notes:
+            dto.notes?.trim() ||
+            `Reconciled dormitory receipt ${pay.receipt_number} (${pay.allocation_number})`,
+        });
+      } catch (err: unknown) {
+        if ((err as { code?: string }).code === '23505') {
+          throw new ConflictException(
+            `Dormitory receipt '${pay.receipt_number}' is already reconciled in Finance.`,
+          );
+        }
+        throw err;
+      }
+    });
+
+    return this.getTransactionById(orgId, txId);
+  }
+
   async getSummary(
     orgId: string,
     fromDateInput?: string,
@@ -1185,16 +1353,20 @@ export class FinanceService {
       .filter((a) => a.status === 'active')
       .reduce((sum, a) => sum + a.currentBalancePaise, 0);
 
-    // Direct Finance ledger aggregates (excluding mirrored rent_payment / pos_sale / shop_expense rows so nothing is ever double-counted)
+    // Direct Finance ledger aggregates (excluding mirrored source rows so nothing is ever double-counted)
     const [
       directTotalsRes,
       rentTotalRes,
       posTotalRes,
+      lodgeTotalRes,
+      dormTotalRes,
       shopExpTotalRes,
       depositNetRes,
       categoryRowsRes,
       propertyDirectRes,
       propertyRentRes,
+      propertyLodgeRes,
+      propertyDormRes,
       businessDirectRes,
       businessPosRes,
       businessShopExpRes,
@@ -1221,7 +1393,9 @@ export class FinanceService {
         [orgId, fromDate, toDate],
       ),
       () => client.query(
-        `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS total
+        `SELECT
+           COUNT(*)::int AS count,
+           COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM rent_payments
          WHERE organization_id = $1
            AND status = 'posted'
@@ -1229,7 +1403,9 @@ export class FinanceService {
         [orgId, fromDate, toDate],
       ),
       () => client.query(
-        `SELECT COALESCE(SUM(total_paise), 0)::bigint AS total
+        `SELECT
+           COUNT(*)::int AS count,
+           COALESCE(SUM(total_paise), 0)::bigint AS total
          FROM sales_orders
          WHERE organization_id = $1
            AND status = 'COMPLETED'
@@ -1237,22 +1413,49 @@ export class FinanceService {
         [orgId, fromDate, toDate],
       ),
       () => client.query(
-        `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS total
+        `SELECT
+           COUNT(*)::int AS count,
+           COALESCE(SUM(amount_paise), 0)::bigint AS total
+         FROM lodge_payments
+         WHERE organization_id = $1
+           AND status = 'posted'
+           AND payment_date BETWEEN $2::date AND $3::date;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
+           COUNT(*)::int AS count,
+           COALESCE(SUM(amount_paise), 0)::bigint AS total
+         FROM dorm_payments
+         WHERE organization_id = $1
+           AND status = 'posted'
+           AND payment_date BETWEEN $2::date AND $3::date;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
+           COUNT(*)::int AS count,
+           COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM shop_expenses
          WHERE organization_id = $1
            AND expense_date BETWEEN $2::date AND $3::date;`,
         [orgId, fromDate, toDate],
       ),
       () => client.query(
-        `SELECT COALESCE(SUM(
-           CASE
-             WHEN transaction_type = 'received' THEN amount_paise
-             ELSE -amount_paise
-           END
-         ), 0)::bigint AS net
-         FROM deposit_transactions
-         WHERE organization_id = $1
-           AND transaction_date BETWEEN $2::date AND $3::date;`,
+        `SELECT (
+           COALESCE((
+             SELECT SUM(CASE WHEN transaction_type = 'received' THEN amount_paise ELSE -amount_paise END)
+             FROM deposit_transactions
+             WHERE organization_id = $1
+               AND transaction_date BETWEEN $2::date AND $3::date
+           ), 0)
+           + COALESCE((
+             SELECT SUM(CASE WHEN transaction_type = 'received' THEN amount_paise ELSE -amount_paise END)
+             FROM dorm_deposit_transactions
+             WHERE organization_id = $1
+               AND transaction_date BETWEEN $2::date AND $3::date
+           ), 0)
+         )::bigint AS net;`,
         [orgId, fromDate, toDate],
       ),
       () => client.query(
@@ -1323,6 +1526,42 @@ export class FinanceService {
       ),
       () => client.query(
         `SELECT
+          p.id AS "entityId",
+          p.name AS "entityName",
+          COALESCE(SUM(lp.amount_paise), 0)::bigint AS "incomePaise"
+        FROM lodge_payments lp
+        JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+        JOIN lodge_rooms rm ON rm.id = lr.room_id
+        JOIN spaces sp ON sp.id = rm.space_id
+        JOIN floors f ON f.id = sp.floor_id
+        JOIN buildings b ON b.id = f.building_id
+        JOIN properties p ON p.id = b.property_id
+        WHERE lp.organization_id = $1
+          AND lp.status = 'posted'
+          AND lp.payment_date BETWEEN $2::date AND $3::date
+        GROUP BY p.id, p.name;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
+          p.id AS "entityId",
+          p.name AS "entityName",
+          COALESCE(SUM(dp.amount_paise), 0)::bigint AS "incomePaise"
+        FROM dorm_payments dp
+        JOIN dorm_allocations da ON da.id = dp.allocation_id
+        JOIN dorm_beds db ON db.id = da.bed_id
+        JOIN spaces sp ON sp.id = db.space_id
+        JOIN floors f ON f.id = sp.floor_id
+        JOIN buildings b ON b.id = f.building_id
+        JOIN properties p ON p.id = b.property_id
+        WHERE dp.organization_id = $1
+          AND dp.status = 'posted'
+          AND dp.payment_date BETWEEN $2::date AND $3::date
+        GROUP BY p.id, p.name;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
           COALESCE(SUM(
@@ -1380,8 +1619,15 @@ export class FinanceService {
     const directExpensePaise = Number(dt.directExpensePaise ?? 0);
     const transfersPaise = Number(dt.transfersPaise ?? 0);
     const rentIncomePaise = Number(rentTotalRes.rows[0]?.total ?? 0);
+    const rentIncomeCount = Number(rentTotalRes.rows[0]?.count ?? 0);
     const posSalesIncomePaise = Number(posTotalRes.rows[0]?.total ?? 0);
+    const posSalesIncomeCount = Number(posTotalRes.rows[0]?.count ?? 0);
+    const lodgeIncomePaise = Number(lodgeTotalRes.rows[0]?.total ?? 0);
+    const lodgeIncomeCount = Number(lodgeTotalRes.rows[0]?.count ?? 0);
+    const dormIncomePaise = Number(dormTotalRes.rows[0]?.total ?? 0);
+    const dormIncomeCount = Number(dormTotalRes.rows[0]?.count ?? 0);
     const shopExpensePaise = Number(shopExpTotalRes.rows[0]?.total ?? 0);
+    const shopExpenseCount = Number(shopExpTotalRes.rows[0]?.count ?? 0);
     const netDepositsPaise = Number(depositNetRes.rows[0]?.net ?? 0);
 
     const totals = computeCashFlowTotals({
@@ -1389,6 +1635,8 @@ export class FinanceService {
       refundsPaise,
       postedRentPaymentsPaise: rentIncomePaise,
       completedPosSalesPaise: posSalesIncomePaise,
+      postedLodgePaymentsPaise: lodgeIncomePaise,
+      postedDormPaymentsPaise: dormIncomePaise,
       directExpensePaise,
       shopExpensesPaise: shopExpensePaise,
     });
@@ -1407,7 +1655,7 @@ export class FinanceService {
         categoryName: 'Rent Collections (Rent Ledger)',
         kind: 'income',
         totalPaise: rentIncomePaise,
-        transactionCount: 1,
+        transactionCount: rentIncomeCount,
       });
     }
     if (posSalesIncomePaise > 0) {
@@ -1416,7 +1664,25 @@ export class FinanceService {
         categoryName: 'POS Retail & Cafe Sales',
         kind: 'income',
         totalPaise: posSalesIncomePaise,
-        transactionCount: 1,
+        transactionCount: posSalesIncomeCount,
+      });
+    }
+    if (lodgeIncomePaise > 0) {
+      byCategory.push({
+        categoryId: 'source:lodge_payments',
+        categoryName: 'Lodge & Guesthouse Stays',
+        kind: 'income',
+        totalPaise: lodgeIncomePaise,
+        transactionCount: lodgeIncomeCount,
+      });
+    }
+    if (dormIncomePaise > 0) {
+      byCategory.push({
+        categoryId: 'source:dorm_payments',
+        categoryName: 'Dormitory Collections',
+        kind: 'income',
+        totalPaise: dormIncomePaise,
+        transactionCount: dormIncomeCount,
       });
     }
     if (shopExpensePaise > 0) {
@@ -1425,7 +1691,7 @@ export class FinanceService {
         categoryName: 'Shop Register Expenses',
         kind: 'expense',
         totalPaise: shopExpensePaise,
-        transactionCount: 1,
+        transactionCount: shopExpenseCount,
       });
     }
 
@@ -1460,6 +1726,24 @@ export class FinanceService {
       );
     }
     for (const r of propertyRentRes.rows) {
+      upsertAlloc(
+        propMap,
+        String(r.entityId),
+        String(r.entityName),
+        Number(r.incomePaise ?? 0),
+        0,
+      );
+    }
+    for (const r of propertyLodgeRes.rows) {
+      upsertAlloc(
+        propMap,
+        String(r.entityId),
+        String(r.entityName),
+        Number(r.incomePaise ?? 0),
+        0,
+      );
+    }
+    for (const r of propertyDormRes.rows) {
       upsertAlloc(
         propMap,
         String(r.entityId),
@@ -1507,6 +1791,8 @@ export class FinanceService {
       refundsPaise,
       rentIncomePaise,
       posSalesIncomePaise,
+      lodgeIncomePaise,
+      dormIncomePaise,
       totalIncomePaise: totals.totalIncomePaise,
       directExpensePaise,
       shopExpensePaise,
@@ -1535,7 +1821,7 @@ export class FinanceService {
     await this.ensureDefaults(orgId);
     const { fromDate, toDate, asOfDate } = this.resolveDateRange(fromDateInput, toDateInput);
 
-    const [rentRes, posRes, shopExpRes, depositsRes] = await this.db.tenantTransaction(orgId, async (client) =>
+    const [rentRes, posRes, shopExpRes, lodgeRes, dormRes, depositsRes] = await this.db.tenantTransaction(orgId, async (client) =>
       runSequentially([
       () => client.query(
         `SELECT
@@ -1607,12 +1893,81 @@ export class FinanceService {
       ),
       () => client.query(
         `SELECT
-          COALESCE(SUM(amount_paise) FILTER (WHERE transaction_type = 'received'), 0)::bigint AS "receivedPaise",
-          COALESCE(SUM(amount_paise) FILTER (WHERE transaction_type = 'refunded'), 0)::bigint AS "refundedPaise",
-          COALESCE(SUM(amount_paise) FILTER (WHERE transaction_type = 'deducted'), 0)::bigint AS "deductedPaise"
-        FROM deposit_transactions
-        WHERE organization_id = $1
-          AND transaction_date BETWEEN $2::date AND $3::date;`,
+          lp.id,
+          lp.receipt_number AS "receiptNumber",
+          lp.payment_date AS "paymentDate",
+          lg.name AS "guestName",
+          lr.reservation_number AS "reservationNumber",
+          sp.identifier AS "roomIdentifier",
+          lp.amount_paise AS "amountPaise",
+          lp.payment_method AS "paymentMethod",
+          (ft.id IS NOT NULL) AS "isLinked"
+        FROM lodge_payments lp
+        JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+        JOIN lodge_guests lg ON lg.id = lp.guest_id
+        JOIN lodge_rooms rm ON rm.id = lr.room_id
+        JOIN spaces sp ON sp.id = rm.space_id
+        LEFT JOIN finance_transactions ft
+          ON ft.organization_id = lp.organization_id
+         AND ft.source_type = 'lodge_payment'
+         AND ft.source_id = lp.id
+         AND ft.status = 'posted'
+        WHERE lp.organization_id = $1
+          AND lp.status = 'posted'
+          AND lp.payment_date BETWEEN $2::date AND $3::date
+        ORDER BY lp.payment_date DESC, lp.created_at DESC;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
+          dp.id,
+          dp.receipt_number AS "receiptNumber",
+          dp.payment_date AS "paymentDate",
+          dr.name AS "residentName",
+          da.allocation_number AS "allocationNumber",
+          sp.identifier AS "bedIdentifier",
+          dp.amount_paise AS "amountPaise",
+          dp.payment_method AS "paymentMethod",
+          (ft.id IS NOT NULL) AS "isLinked"
+        FROM dorm_payments dp
+        JOIN dorm_allocations da ON da.id = dp.allocation_id
+        JOIN dorm_residents dr ON dr.id = dp.resident_id
+        JOIN dorm_beds db ON db.id = da.bed_id
+        JOIN spaces sp ON sp.id = db.space_id
+        LEFT JOIN finance_transactions ft
+          ON ft.organization_id = dp.organization_id
+         AND ft.source_type = 'dorm_payment'
+         AND ft.source_id = dp.id
+         AND ft.status = 'posted'
+        WHERE dp.organization_id = $1
+          AND dp.status = 'posted'
+          AND dp.payment_date BETWEEN $2::date AND $3::date
+        ORDER BY dp.payment_date DESC, dp.created_at DESC;`,
+        [orgId, fromDate, toDate],
+      ),
+      () => client.query(
+        `SELECT
+          (COALESCE(r1.received, 0) + COALESCE(r2.received, 0))::bigint AS "receivedPaise",
+          (COALESCE(r1.refunded, 0) + COALESCE(r2.refunded, 0))::bigint AS "refundedPaise",
+          (COALESCE(r1.deducted, 0) + COALESCE(r2.deducted, 0))::bigint AS "deductedPaise"
+        FROM (
+          SELECT
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'received') AS received,
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'refunded') AS refunded,
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'deducted') AS deducted
+          FROM deposit_transactions
+          WHERE organization_id = $1
+            AND transaction_date BETWEEN $2::date AND $3::date
+        ) r1
+        CROSS JOIN (
+          SELECT
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'received') AS received,
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'refunded') AS refunded,
+            SUM(amount_paise) FILTER (WHERE transaction_type = 'deducted') AS deducted
+          FROM dorm_deposit_transactions
+          WHERE organization_id = $1
+            AND transaction_date BETWEEN $2::date AND $3::date
+        ) r2;`,
         [orgId, fromDate, toDate],
       ),
       ]),
@@ -1714,6 +2069,72 @@ export class FinanceService {
       }
     }
 
+    const lodgeSummary = {
+      totalCount: 0,
+      totalPaise: 0,
+      linkedCount: 0,
+      linkedPaise: 0,
+      unlinkedCount: 0,
+      unlinkedPaise: 0,
+      unlinkedItems: [] as FinanceReconciliationReport['lodgePayments']['unlinkedItems'],
+    };
+
+    for (const r of lodgeRes.rows) {
+      const amt = Number(r.amountPaise ?? 0);
+      lodgeSummary.totalCount += 1;
+      lodgeSummary.totalPaise += amt;
+      if (r.isLinked) {
+        lodgeSummary.linkedCount += 1;
+        lodgeSummary.linkedPaise += amt;
+      } else {
+        lodgeSummary.unlinkedCount += 1;
+        lodgeSummary.unlinkedPaise += amt;
+        lodgeSummary.unlinkedItems.push({
+          id: String(r.id),
+          receiptNumber: String(r.receiptNumber),
+          paymentDate: toYmdString(r.paymentDate as string | Date) ?? '',
+          guestName: String(r.guestName),
+          reservationNumber: String(r.reservationNumber),
+          roomIdentifier: String(r.roomIdentifier),
+          amountPaise: amt,
+          paymentMethod: r.paymentMethod as RentPaymentMethod,
+        });
+      }
+    }
+
+    const dormSummary = {
+      totalCount: 0,
+      totalPaise: 0,
+      linkedCount: 0,
+      linkedPaise: 0,
+      unlinkedCount: 0,
+      unlinkedPaise: 0,
+      unlinkedItems: [] as FinanceReconciliationReport['dormPayments']['unlinkedItems'],
+    };
+
+    for (const r of dormRes.rows) {
+      const amt = Number(r.amountPaise ?? 0);
+      dormSummary.totalCount += 1;
+      dormSummary.totalPaise += amt;
+      if (r.isLinked) {
+        dormSummary.linkedCount += 1;
+        dormSummary.linkedPaise += amt;
+      } else {
+        dormSummary.unlinkedCount += 1;
+        dormSummary.unlinkedPaise += amt;
+        dormSummary.unlinkedItems.push({
+          id: String(r.id),
+          receiptNumber: String(r.receiptNumber),
+          paymentDate: toYmdString(r.paymentDate as string | Date) ?? '',
+          residentName: String(r.residentName),
+          allocationNumber: String(r.allocationNumber),
+          bedIdentifier: String(r.bedIdentifier),
+          amountPaise: amt,
+          paymentMethod: r.paymentMethod as RentPaymentMethod,
+        });
+      }
+    }
+
     const dep = depositsRes.rows[0] ?? {};
     const receivedPaise = Number(dep.receivedPaise ?? 0);
     const refundedPaise = Number(dep.refundedPaise ?? 0);
@@ -1726,6 +2147,8 @@ export class FinanceService {
       rentPayments: rentSummary,
       posSales: posSummary,
       shopExpenses: shopExpSummary,
+      lodgePayments: lodgeSummary,
+      dormPayments: dormSummary,
       deposits: {
         receivedPaise,
         refundedPaise,

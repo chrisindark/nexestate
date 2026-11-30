@@ -3,7 +3,14 @@
 import React from 'react';
 import { Building2, ClipboardList, ExternalLink, Package, Receipt, ShoppingBag } from 'lucide-react';
 import type { Business } from '@/types';
-import { Badge, Select } from '@/components/ui';
+import { Badge, LinkButton, Select, TabBar, type TabItem } from '@/components/ui';
+
+const WORKSPACE_TABS: readonly TabItem<PosWorkspaceTab>[] = [
+  { id: 'pos', label: 'POS & Billing', icon: ShoppingBag },
+  { id: 'orders', label: 'Bills & Orders', icon: ClipboardList },
+  { id: 'inventory', label: 'Inventory', icon: Package },
+  { id: 'expenses', label: 'Expenses & Day-End', icon: Receipt },
+];
 
 export type PosWorkspaceTab = 'pos' | 'orders' | 'inventory' | 'expenses';
 
@@ -70,7 +77,9 @@ export function PosToolbar({
             </Badge>
           )}
 
-          <a
+          <LinkButton
+            variant="secondary"
+            size="sm"
             href={
               selectedBusinessId
                 ? `/pos/checkout?businessId=${encodeURIComponent(selectedBusinessId)}`
@@ -79,81 +88,20 @@ export function PosToolbar({
             target="_blank"
             rel="noopener noreferrer"
             title="Open distraction-free Checkout / Bill screen in a separate browser tab or window"
-            className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 min-h-10 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-300 transition-colors whitespace-nowrap"
+            className="ml-auto gap-1.5 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
           >
-            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Open Checkout Tab</span>
-          </a>
+          </LinkButton>
         </div>
 
         {/* Row 2: workspace tabs */}
-        <div className="flex items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="POS sections"
-            className="flex items-center gap-1 bg-zinc-950/90 p-1 rounded-xl border border-zinc-800 overflow-x-auto"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'pos'}
-              onClick={() => onSelectTab('pos')}
-              className={`px-3 py-2 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'pos'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-              }`}
-            >
-              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>POS &amp; Billing</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'orders'}
-              onClick={() => onSelectTab('orders')}
-              className={`px-3 py-2 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'orders'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Bills &amp; Orders</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'inventory'}
-              onClick={() => onSelectTab('inventory')}
-              className={`px-3 py-2 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'inventory'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Inventory</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'expenses'}
-              onClick={() => onSelectTab('expenses')}
-              className={`px-3 py-2 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'expenses'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-              }`}
-            >
-              <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Expenses &amp; Day-End</span>
-            </button>
-          </div>
-        </div>
+        <TabBar
+          tabs={WORKSPACE_TABS}
+          value={activeTab}
+          onChange={onSelectTab}
+          label="POS sections"
+        />
       </div>
     </div>
   );

@@ -76,6 +76,22 @@ export class InventoryController {
     return this.inventoryService.getLowStockProducts(orgId, businessId);
   }
 
+  @Get(':businessId/transactions')
+  getTransactions(
+    @CurrentOrg() orgId: string,
+    @Param('businessId') businessId: string,
+    @Query('type') type?: 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'WASTAGE' | 'ADJUSTMENT',
+    @Query('productId') productId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit ? parseInt(limit, 10) : 100;
+    return this.inventoryService.getTransactions(orgId, businessId, {
+      type,
+      productId,
+      limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100,
+    });
+  }
+
   @Get(':businessId/scan/:barcode')
   scanBarcode(
     @CurrentOrg() orgId: string,

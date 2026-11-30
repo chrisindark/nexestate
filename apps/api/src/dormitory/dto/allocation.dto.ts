@@ -1,0 +1,114 @@
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import type { DormBillingCycle, RentPaymentMethod } from '../../common/types.js';
+
+export class CreateDormAllocationDto {
+  @IsString()
+  @IsNotEmpty()
+  bedId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  residentId: string;
+
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDate must be YYYY-MM-DD' })
+  startDate: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDate must be YYYY-MM-DD' })
+  endDate?: string;
+
+  @IsOptional()
+  @IsIn(['monthly', 'weekly', 'daily'])
+  billingCycle?: DormBillingCycle;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  feeAmountPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  securityDepositPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  depositPaidPaise?: number;
+
+  @IsOptional()
+  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  depositPaymentMethod?: RentPaymentMethod;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
+
+  @IsOptional()
+  @IsIn(['reserved', 'active'])
+  status?: 'reserved' | 'active';
+
+  @IsOptional()
+  @IsBoolean()
+  generateInitialCharge?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+}
+
+export class MoveOutDormAllocationDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'moveOutDate must be YYYY-MM-DD' })
+  moveOutDate?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  markDirty?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class TransferDormBedDto {
+  @IsString()
+  @IsNotEmpty()
+  targetBedId: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'transferDate must be YYYY-MM-DD' })
+  transferDate?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  feeAmountPaise?: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason: string;
+}
+
+export class CancelDormAllocationDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}

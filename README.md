@@ -143,10 +143,10 @@ pnpm test:e2e
 2. **Phase 1 (Completed):** Property foundation (organization boundary & Supabase auth, property → building → floor → space hierarchy, business assignments, database migrations, real-data dashboard).
 3. **Phase 2 (Completed):** Tenants and rent (tenant directory, multi-space leases, term history, deposits, prorated/scheduled rent charges, immutable payment receipts, partial/overpayment allocations, auditable reversals & adjustments, arrears).
 4. **Phase 3 (Completed):** Finance (accounts, income/expense categories, immutable ledger, corrections/reversals/refunds, property & business cash-flow summaries, anti-double-counting rent/POS reconciliation, CSV export).
-5. **Phase 4 (Next):** Lodge / guesthouse operations.
-6. **Phase 5:** Dormitory operations.
-7. **Phase 6:** Cafe operations.
-8. **Phase 7:** Automations.
+5. **Phase 4 (Completed):** Lodge / guesthouse (room inventory & housekeeping, guest directory, non-overlapping reservations, check-in/out transitions, folios & Finance reconciliation).
+6. **Phase 5 (Completed):** Dormitory (bed inventory, resident directory, conflict-free bed allocations & history-preserving transfers, fee schedules, deposits, collections & Finance reconciliation).
+7. **Phase 6 (Completed):** Cafe (menu categories/items with GST config, recipe/BOM mapping with automatic ingredient deduction & void restoration, supplier purchases & wastage logging, traceable stock movements, and IST daily sales & item summaries).
+8. **Phase 7 (Next):** Automations.
 9. **Phase 8:** Commercialization review.
 
 Refer to [`roadmap.md`](./roadmap.md) for full phase gates and acceptance criteria.

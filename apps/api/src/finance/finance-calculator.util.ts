@@ -46,6 +46,8 @@ export interface CashFlowInputs {
   refundsPaise: number;
   postedRentPaymentsPaise: number;
   completedPosSalesPaise: number;
+  postedLodgePaymentsPaise?: number;
+  postedDormPaymentsPaise?: number;
   directExpensePaise: number;
   shopExpensesPaise: number;
 }
@@ -58,7 +60,11 @@ export function computeCashFlowTotals(input: CashFlowInputs): {
 } {
   const netDirectIncomePaise = input.directIncomePaise - input.refundsPaise;
   const totalIncomePaise =
-    netDirectIncomePaise + input.postedRentPaymentsPaise + input.completedPosSalesPaise;
+    netDirectIncomePaise +
+    input.postedRentPaymentsPaise +
+    input.completedPosSalesPaise +
+    (input.postedLodgePaymentsPaise ?? 0) +
+    (input.postedDormPaymentsPaise ?? 0);
   const totalExpensePaise = input.directExpensePaise + input.shopExpensesPaise;
   return {
     netDirectIncomePaise,

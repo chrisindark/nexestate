@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -66,6 +66,8 @@ import {
   DateInput,
   Input,
   LinkButton,
+  Menu,
+  MenuAction,
   Modal,
   PageHeader,
   Select,
@@ -159,84 +161,36 @@ function BuildingOverflowMenu({
   onDeactivate: (b: Building) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <>
       <IconButton
         ref={triggerRef}
         aria-label={`Actions for ${building.name}`}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={`building-actions-${building.id}`}
         variant="secondary"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </IconButton>
 
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={`${building.name} actions`}
-          className="absolute right-0 mt-2 w-48 rounded-xl border border-zinc-800 bg-surface-1 p-1.5 shadow-2xl z-30"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onEdit(building);
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 min-h-10 rounded-lg text-xs font-medium text-zinc-200 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer text-left"
-          >
-            <Pencil className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
-            <span>Edit building</span>
-          </button>
-          {building.status !== 'inactive' && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onDeactivate(building);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-10 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer text-left"
-            >
-              <PowerOff className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
-              <span>Deactivate building</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+      <Menu
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`${building.name} actions`}
+        triggerRef={triggerRef}
+        id={`building-actions-${building.id}`}
+        width={224}
+      >
+        <MenuAction icon={Pencil} label="Edit building" onClick={() => { setOpen(false); onEdit(building); }} />
+        {building.status !== 'inactive' && (
+          <MenuAction icon={PowerOff} label="Deactivate building" danger onClick={() => { setOpen(false); onDeactivate(building); }} />
+        )}
+      </Menu>
+    </>
   );
 }
 
@@ -911,7 +865,7 @@ export default function PropertyHierarchyClient({
   return (
     <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
       {showStickyTitle && property && (
-        <div className="sticky top-14 z-30 -mx-4 mb-2 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md md:top-16 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 print:hidden">
+        <div className="sticky top-14 z-30 -mx-4 mb-2 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md sm:-mx-6 sm:px-6 sm:top-16 lg:-mx-8 lg:px-8 print:hidden">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-400">
               <Link href="/properties" className="shrink-0 transition-colors hover:text-zinc-100">

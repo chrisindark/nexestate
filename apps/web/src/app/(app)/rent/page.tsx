@@ -57,6 +57,7 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  TabBar,
   Textarea,
   useToast,
   type BadgeVariant,
@@ -603,41 +604,16 @@ function RentPageContent() {
 
       {/* Tabs + Filters */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-zinc-800 w-fit">
-          <button
-            type="button"
-            onClick={() => setTab('charges')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'charges'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Charges ({charges.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('payments')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'payments'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Receipts ({payments.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('expiring')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'expiring'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            Expiring leases ({expiringLeases.length})
-          </button>
-        </div>
+        <TabBar
+          label="Rent sections"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'charges', label: `Charges (${charges.length})` },
+            { id: 'payments', label: `Receipts (${payments.length})` },
+            { id: 'expiring', label: `Expiring leases (${expiringLeases.length})` },
+          ]}
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           <Select

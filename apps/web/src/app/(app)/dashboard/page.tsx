@@ -22,10 +22,12 @@ import {
   Utensils,
   type LucideIcon,
 } from 'lucide-react';
-import type { DashboardSummary, FinanceSummary, Property, RentSummary, Space } from '@/types';
+import type { DashboardSummary, DormitorySummary, FinanceSummary, LodgeSummary, Property, RentSummary, Space } from '@/types';
 import {
   fetchDashboardSummary,
+  fetchDormitorySummary,
   fetchFinanceSummary,
+  fetchLodgeSummary,
   fetchProperties,
   fetchRentSummary,
   fetchSpaces,
@@ -40,6 +42,8 @@ import {
   EmptyState,
   InfoHint,
   LinkButton,
+  Menu,
+  MenuLink,
   PageHeader,
   Skeleton,
 } from '@/components/ui';
@@ -64,6 +68,8 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [rentSummary, setRentSummary] = useState<RentSummary | null>(null);
   const [financeSummary, setFinanceSummary] = useState<FinanceSummary | null>(null);
+  const [lodgeSummary, setLodgeSummary] = useState<LodgeSummary | null>(null);
+  const [dormSummary, setDormSummary] = useState<DormitorySummary | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -71,39 +77,32 @@ export default function DashboardPage() {
   const [greeting, setGreeting] = useState('Welcome back');
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [showAllTypes, setShowAllTypes] = useState(false);
-  const moreActionsRef = useRef<HTMLDivElement>(null);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setGreeting(getTimeGreeting(new Date().getHours()));
   }, []);
 
-  useEffect(() => {
-    if (!moreActionsOpen) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (moreActionsRef.current && !moreActionsRef.current.contains(e.target as Node)) {
-        setMoreActionsOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [moreActionsOpen]);
-
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [sumData, propData, spaceData, rentData, finData] = await Promise.all([
+      const [sumData, propData, spaceData, rentData, finData, lodgeData, dormData] = await Promise.all([
         fetchDashboardSummary(),
         fetchProperties(),
         fetchSpaces().catch(() => [] as Space[]),
         fetchRentSummary(7).catch(() => null),
         fetchFinanceSummary().catch(() => null),
+        fetchLodgeSummary().catch(() => null),
+        fetchDormitorySummary().catch(() => null),
       ]);
       setSummary(sumData);
       setProperties(propData);
       setSpaces(spaceData);
       setRentSummary(rentData);
       setFinanceSummary(finData);
+      setLodgeSummary(lodgeData);
+      setDormSummary(dormData);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -163,54 +162,34 @@ export default function DashboardPage() {
                 <span>Open POS</span>
               </LinkButton>
             )}
-            <div className="relative" ref={moreActionsRef}>
+            <>
               <button
+                ref={moreActionsRef}
                 type="button"
                 onClick={() => setMoreActionsOpen((prev) => !prev)}
                 aria-expanded={moreActionsOpen}
+                aria-haspopup="dialog"
+                aria-controls="dashboard-more-menu"
                 aria-label="More dashboard actions"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-zinc-800 sm:min-h-9"
               >
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                 <span>More</span>
               </button>
-              {moreActionsOpen && (
-                <div className="absolute right-0 z-50 mt-2 w-52 rounded-xl border border-zinc-800 bg-surface-1 p-1.5 shadow-2xl">
-                  <Link
-                    href="/businesses?new=1"
-                    onClick={() => setMoreActionsOpen(false)}
-                    className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
-                  >
-                    <Briefcase className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    Register business
-                  </Link>
-                  <Link
-                    href="/tenants"
-                    onClick={() => setMoreActionsOpen(false)}
-                    className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
-                  >
-                    <UsersIcon className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    Add a tenant
-                  </Link>
-                  <Link
-                    href="/settings"
-                    onClick={() => setMoreActionsOpen(false)}
-                    className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
-                  >
-                    <Settings className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    Settings
-                  </Link>
-                  <Link
-                    href="/help"
-                    onClick={() => setMoreActionsOpen(false)}
-                    className="flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
-                  >
-                    <CircleHelp className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    Help &amp; glossary
-                  </Link>
-                </div>
-              )}
-            </div>
+              <Menu
+                open={moreActionsOpen}
+                onClose={() => setMoreActionsOpen(false)}
+                title="More actions"
+                triggerRef={moreActionsRef}
+                id="dashboard-more-menu"
+                width={224}
+              >
+                <MenuLink icon={Briefcase} label="Register business" href="/businesses?new=1" onClick={() => setMoreActionsOpen(false)} />
+                <MenuLink icon={UsersIcon} label="Add a tenant" href="/tenants" onClick={() => setMoreActionsOpen(false)} />
+                <MenuLink icon={Settings} label="Settings" href="/settings" onClick={() => setMoreActionsOpen(false)} />
+                <MenuLink icon={CircleHelp} label="Help & glossary" href="/help" onClick={() => setMoreActionsOpen(false)} />
+              </Menu>
+            </>
           </div>
         }
       />
@@ -564,6 +543,106 @@ export default function DashboardPage() {
                   <div className="text-xs text-zinc-400">Account balances</div>
                   <div className="mt-1 text-lg font-bold text-zinc-100 tabular-nums">
                     {formatPaise(financeSummary.totalAccountBalancePaise)}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {/* Lodge & Guesthouse Live Summary (Phase 4) */}
+          {lodgeSummary && lodgeSummary.totalRooms > 0 && (
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Lodge &amp; guesthouse
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Live room occupancy and front desk as of {lodgeSummary.asOfDate} ({lodgeSummary.timezone})
+                  </p>
+                </div>
+                <Link
+                  href="/lodge"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  <span>Open lodge front desk</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Rooms occupied</div>
+                  <div className="mt-1 text-lg font-bold text-zinc-100 tabular-nums">
+                    {lodgeSummary.occupiedRooms} / {lodgeSummary.sellableRooms} ({lodgeSummary.occupancyPercent}%)
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Arrivals / departures</div>
+                  <div className="mt-1 text-lg font-bold text-zinc-100 tabular-nums">
+                    {lodgeSummary.arrivalsTodayCount} in · {lodgeSummary.departuresTodayCount} out
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Folio due</div>
+                  <div className="mt-1 text-lg font-bold text-amber-300 tabular-nums">
+                    {formatPaise(lodgeSummary.totalOutstandingFolioPaise)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Collected this month</div>
+                  <div className="mt-1 text-lg font-bold text-emerald-400 tabular-nums">
+                    {formatPaise(lodgeSummary.collectedThisMonthPaise)}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {/* Dormitory Live Summary (Phase 5) */}
+          {dormSummary && dormSummary.totalBeds > 0 && (
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Dormitory beds &amp; fees
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Live bed allocations and collections as of {dormSummary.asOfDate} ({dormSummary.timezone})
+                  </p>
+                </div>
+                <Link
+                  href="/dormitory"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  <span>Open dormitory</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Beds occupied</div>
+                  <div className="mt-1 text-lg font-bold text-zinc-100 tabular-nums">
+                    {dormSummary.occupiedBeds} / {dormSummary.sellableBeds} ({dormSummary.occupancyPercent}%)
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Active residents</div>
+                  <div className="mt-1 text-lg font-bold text-zinc-100 tabular-nums">
+                    {dormSummary.activeResidentsCount}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Due fees</div>
+                  <div className="mt-1 text-lg font-bold text-amber-300 tabular-nums">
+                    {formatPaise(dormSummary.totalDueFeesPaise)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/70">
+                  <div className="text-xs text-zinc-400">Collected this month</div>
+                  <div className="mt-1 text-lg font-bold text-emerald-400 tabular-nums">
+                    {formatPaise(dormSummary.collectedThisMonthPaise)}
                   </div>
                 </div>
               </div>

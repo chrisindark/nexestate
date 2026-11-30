@@ -22,7 +22,7 @@ export function InfoHint({
         type="button"
         aria-label={label}
         aria-describedby={id}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-zinc-500 transition-colors hover:text-emerald-400 focus-visible:text-emerald-400 cursor-help"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-zinc-500 transition-colors hover:text-emerald-400 focus-visible:text-emerald-400 cursor-help sm:h-5 sm:w-5"
       >
         <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
       </button>

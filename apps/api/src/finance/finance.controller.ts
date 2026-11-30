@@ -87,6 +87,26 @@ export class FinanceController {
     return this.financeService.reconcileShopExpense(orgId, expenseId, dto, user?.userId);
   }
 
+  @Post('reconcile/lodge-payment/:paymentId')
+  reconcileLodgePayment(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param('paymentId') paymentId: string,
+    @Body() dto: ReconcileSourceDto,
+  ) {
+    return this.financeService.reconcileLodgePayment(orgId, paymentId, dto, user?.userId);
+  }
+
+  @Post('reconcile/dorm-payment/:paymentId')
+  reconcileDormPayment(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param('paymentId') paymentId: string,
+    @Body() dto: ReconcileSourceDto,
+  ) {
+    return this.financeService.reconcileDormPayment(orgId, paymentId, dto, user?.userId);
+  }
+
   @Get('transactions')
   getTransactions(
     @CurrentOrg() orgId: string,

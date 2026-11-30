@@ -9,13 +9,26 @@ import {
   Printer,
   RefreshCw,
 } from 'lucide-react';
-import type { Business, PrintableReceipt, SalesOrder } from '@/types';
-import { fetchPosOrders, fetchReceipt, formatPaise, voidPosOrder } from '@/lib/api';
+import type {
+  Business,
+  PaymentMethod,
+  PosDailySummary,
+  PrintableReceipt,
+  SalesOrder,
+} from '@/types';
+import {
+  fetchPosDailySummary,
+  fetchPosOrders,
+  fetchReceipt,
+  formatPaise,
+  voidPosOrder,
+} from '@/lib/api';
 import { PrintableReceiptModal } from '@/components/PrintableReceiptModal';
 import {
   Badge,
   Button,
   Card,
+  DateInput,
   EmptyState,
   Field,
   Modal,
@@ -23,6 +36,14 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+
+function getTodayIst(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(),
+  );
+}
+
+const PAYMENT_METHODS_ORDER: PaymentMethod[] = ['CASH', 'UPI', 'CARD', 'CREDIT'];
 
 interface PosOrdersViewProps {
   business: Business;
@@ -37,12 +58,27 @@ export function PosOrdersView({
 }: PosOrdersViewProps) {
   const toast = useToast();
   const [orders, setOrders] = useState<SalesOrder[]>([]);
+  const [summaryDate, setSummaryDate] = useState<string>(() => getTodayIst());
+  const [dailySummary, setDailySummary] = useState<PosDailySummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PrintableReceipt | null>(null);
   const [voidTarget, setVoidTarget] = useState<SalesOrder | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [isVoiding, setIsVoiding] = useState(false);
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const summary = await fetchPosDailySummary(business.id, summaryDate);
+      setDailySummary(summary);
+    } catch {
+      setDailySummary(null);
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, [business.id, summaryDate]);
 
   const loadOrders = useCallback(async () => {
     setIsLoading(true);
@@ -58,8 +94,12 @@ export function PosOrdersView({
   }, [business.id]);
 
   useEffect(() => {
-    loadOrders();
+    void loadOrders();
   }, [loadOrders]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary]);
 
   const handleOpenReceipt = async (orderId: string) => {
     try {
@@ -84,7 +124,7 @@ export function PosOrdersView({
         'Inventory stock restored and Finance ledger entry reversed.',
       );
       setVoidTarget(null);
-      await loadOrders();
+      await Promise.all([loadOrders(), loadSummary()]);
       onOrderVoided?.();
     } catch (err: unknown) {
       toast.error(
@@ -104,19 +144,146 @@ export function PosOrdersView({
         onClose={() => setReceipt(null)}
       />
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-zinc-100">
-            Recent bills &amp; receipts
+            Daily sales &amp; item summary
           </h2>
           <p className="text-xs text-zinc-400">
-            Print receipts on demand, check Finance ledger posting, or void bills to restore stock.
+            IST day totals, payment breakdown, GST collected, and items sold for {business.name}.
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={loadOrders}>
-          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Refresh</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <DateInput
+            aria-label="Summary date"
+            value={summaryDate}
+            onChange={(e) => setSummaryDate(e.target.value || getTodayIst())}
+            className="text-xs min-h-8"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              void loadOrders();
+              void loadSummary();
+            }}
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </Button>
+        </div>
+      </div>
+
+      {summaryLoading ? (
+        <Skeleton className="h-36 rounded-2xl" />
+      ) : dailySummary ? (
+        <Card padding="md" className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+              <div className="text-zinc-400">Net Sales ({dailySummary.date})</div>
+              <div className="mt-1 text-lg font-bold text-emerald-400 tabular-nums">
+                {formatPaise(dailySummary.netSalesPaise)}
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                {dailySummary.completedOrdersCount} completed bill
+                {dailySummary.completedOrdersCount === 1 ? '' : 's'}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+              <div className="text-zinc-400">Gross / Discounts</div>
+              <div className="mt-1 text-sm font-semibold text-zinc-100 tabular-nums">
+                {formatPaise(dailySummary.grossSubtotalPaise)}
+              </div>
+              <div className="text-[11px] text-amber-300 tabular-nums">
+                Discount: -{formatPaise(dailySummary.discountPaise)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+              <div className="text-zinc-400">GST / Tax</div>
+              <div className="mt-1 text-sm font-semibold text-zinc-100 tabular-nums">
+                {formatPaise(dailySummary.taxPaise)}
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                Recorded on completed bills
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800">
+              <div className="text-zinc-400">Voided Bills</div>
+              <div className="mt-1 text-sm font-semibold text-rose-300 tabular-nums">
+                {formatPaise(dailySummary.voidedTotalPaise)}
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                {dailySummary.voidedOrdersCount} voided bill
+                {dailySummary.voidedOrdersCount === 1 ? '' : 's'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            {PAYMENT_METHODS_ORDER.map((method) => {
+              const bucket = dailySummary.byPaymentMethod[method] ?? {
+                count: 0,
+                totalPaise: 0,
+              };
+              return (
+                <div
+                  key={method}
+                  className="px-3 py-2 rounded-xl border border-zinc-800/80 bg-zinc-950/40 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="font-semibold text-zinc-300">{method}</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {bucket.count} bill{bucket.count === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                  <div className="font-mono font-semibold text-zinc-100 tabular-nums">
+                    {formatPaise(bucket.totalPaise)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {dailySummary.byItem.length > 0 && (
+            <div className="rounded-xl border border-zinc-800 overflow-hidden">
+              <div className="px-3 py-2 bg-zinc-950/80 border-b border-zinc-800 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                Item-wise sales ({dailySummary.byItem.length})
+              </div>
+              <div className="max-h-48 overflow-y-auto divide-y divide-zinc-800/70 text-xs">
+                {dailySummary.byItem.map((row) => (
+                  <div
+                    key={`${row.itemType}:${row.productName}`}
+                    className="px-3 py-2 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-medium text-zinc-100 truncate">
+                        {row.productName}
+                      </span>
+                      <Badge variant="neutral">
+                        {row.itemType === 'custom_otc' ? 'Menu / OTC' : 'Stock'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-4 shrink-0 font-mono tabular-nums">
+                      <span className="text-zinc-400">Qty {row.quantitySold}</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {formatPaise(row.revenuePaise)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      ) : null}
+
+      <div className="pt-2">
+        <h3 className="text-sm font-semibold text-zinc-100">
+          Recent bills &amp; receipts
+        </h3>
+        <p className="text-xs text-zinc-400">
+          Print receipts on demand, check Finance ledger posting, or void bills to restore stock &amp; recipe ingredients.
+        </p>
       </div>
 
       {error && (

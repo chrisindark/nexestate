@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -34,6 +34,9 @@ import {
   IconButton,
   Input,
   LinkButton,
+  Menu,
+  MenuAction,
+  MenuLink,
   Modal,
   PageHeader,
   Select,
@@ -71,100 +74,42 @@ function PropertyActionsMenu({
   onDeactivate: (property: Property) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
+    <>
+      <Button
         ref={triggerRef}
-        type="button"
-        aria-haspopup="menu"
+        variant="secondary"
+        size="sm"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={`property-actions-${property.id}`}
         aria-label={`Actions for ${property.name}`}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center justify-center gap-1.5 min-h-9 px-3 rounded-[10px] border border-zinc-800 bg-zinc-900/70 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-colors cursor-pointer text-xs font-semibold"
       >
         <span>Actions</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
         />
-      </button>
+      </Button>
 
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={`${property.name} actions`}
-          className="absolute right-0 bottom-full mb-2 w-48 rounded-xl border border-zinc-800 bg-surface-1 p-1.5 shadow-2xl z-30"
-        >
-          <Link
-            href={`/properties/${property.id}`}
-            role="menuitem"
-            onClick={() => setOpen(false)}
-            className="flex items-center gap-2.5 px-3 py-2 min-h-10 rounded-lg text-xs font-medium text-zinc-200 hover:bg-zinc-900 hover:text-white transition-colors"
-          >
-            <Building2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-            <span>View hierarchy</span>
-          </Link>
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onEdit(property);
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 min-h-10 rounded-lg text-xs font-medium text-zinc-200 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer text-left"
-          >
-            <Pencil className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
-            <span>Edit property</span>
-          </button>
-
-          {property.status === 'active' && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onDeactivate(property);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-10 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer text-left"
-            >
-              <PowerOff className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
-              <span>Deactivate</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+      <Menu
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`${property.name} actions`}
+        triggerRef={triggerRef}
+        id={`property-actions-${property.id}`}
+        width={224}
+      >
+        <MenuLink icon={Building2} label="View hierarchy" href={`/properties/${property.id}`} onClick={() => setOpen(false)} />
+        <MenuAction icon={Pencil} label="Edit property" onClick={() => { setOpen(false); onEdit(property); }} />
+        {property.status === 'active' && (
+          <MenuAction icon={PowerOff} label="Deactivate" danger onClick={() => { setOpen(false); onDeactivate(property); }} />
+        )}
+      </Menu>
+    </>
   );
 }
 

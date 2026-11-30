@@ -1,6 +1,18 @@
 export { Button, LinkButton, type ButtonProps, type LinkButtonProps, type ButtonVariant, type ButtonSize } from './Button';
 export { IconButton, type IconButtonProps, type IconButtonVariant } from './IconButton';
 export { Input, Select, Textarea, type InputProps, type SelectProps, type TextareaProps } from './FormControls';
+export {
+  Menu,
+  MenuLink,
+  MenuAction,
+  MenuSectionLabel,
+  MenuDivider,
+  type MenuProps,
+  type MenuLinkProps,
+  type MenuActionProps,
+} from './Menu';
+export { TabBar, type TabBarProps, type TabItem } from './TabBar';
+export { Checkbox, type CheckboxProps } from './Checkbox';
 export { DateInput, type DateInputProps } from './DateInput';
 export { Field, type FieldProps, type FieldControlProps } from './Field';
 export { Card, Badge, Skeleton, type CardProps, type CardPadding, type BadgeProps, type BadgeVariant } from './Surface';

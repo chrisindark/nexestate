@@ -2,6 +2,7 @@
 
 import { Moon, Sun } from 'lucide-react';
 import { applyTheme, getCurrentTheme } from '@/lib/theme';
+import { IconButton } from './ui/IconButton';
 
 export function ThemeToggle({ className = '' }: { className?: string }) {
   const toggleTheme = () => {
@@ -9,15 +10,15 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
   };
 
   return (
-    <button
-      type="button"
+    <IconButton
+      variant="secondary"
       onClick={toggleTheme}
       aria-label="Toggle light and dark theme"
       title="Toggle light and dark theme"
-      className={`inline-flex items-center justify-center min-h-9 w-9 rounded-lg border border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 transition-colors cursor-pointer ${className}`}
+      className={className}
     >
-      <Sun className="theme-icon-light w-4 h-4" aria-hidden="true" />
-      <Moon className="theme-icon-dark w-4 h-4" aria-hidden="true" />
-    </button>
+      <Sun className="theme-icon-light h-4 w-4" aria-hidden="true" />
+      <Moon className="theme-icon-dark h-4 w-4" aria-hidden="true" />
+    </IconButton>
   );
 }
