@@ -1,8 +1,13 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { CurrentUser } from '../auth/auth.decorators.js';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  assertEntityScope,
+  assertOrgScope,
+  getAllowedScopeIds,
+} from '../auth/access-control.util.js';
+import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { RentChargeStatus } from '../common/types.js';
+import type { AccessLevel, RentChargeStatus } from '../common/types.js';
 import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
 import { CreateChargeDto } from './dto/create-charge.dto.js';
@@ -11,100 +16,206 @@ import { RecordPaymentDto } from './dto/record-payment.dto.js';
 import { ReversePaymentDto } from './dto/reverse-payment.dto.js';
 import { RentService } from './rent.service.js';
 
+@RequiresModule('tenancy')
 @Controller('rent')
 export class RentController {
   constructor(private readonly rentService: RentService) {}
 
+  private assertPropertyIds(
+    user: AuthenticatedUser | undefined,
+    level: AccessLevel,
+    propertyIds: string[],
+  ): void {
+    const allowed = getAllowedScopeIds(user, 'tenancy', 'property', level);
+    if (allowed === 'all') return;
+    if (propertyIds.length === 0) {
+      throw new ForbiddenException('You do not have access to this tenancy record.');
+    }
+    for (const propertyId of propertyIds) {
+      assertEntityScope(user, 'tenancy', level, { propertyId });
+    }
+  }
+
   @Get('summary')
+  @RequireAccess('tenancy', 'read')
   getSummary(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('upcomingDays') upcomingDays?: string,
   ) {
     const parsedDays = upcomingDays ? Number.parseInt(upcomingDays, 10) : 7;
-    return this.rentService.getSummary(orgId, Number.isFinite(parsedDays) ? parsedDays : 7);
+    const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
+    return this.rentService.getSummary(
+      orgId,
+      Number.isFinite(parsedDays) ? parsedDays : 7,
+      allowed === 'all' ? undefined : allowed,
+    );
   }
 
   @Get('charges')
+  @RequireAccess('tenancy', 'read')
   getCharges(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('leaseId') leaseId?: string,
     @Query('tenantId') tenantId?: string,
     @Query('status') status?: RentChargeStatus,
     @Query('overdueOnly') overdueOnly?: string,
   ) {
+    const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     return this.rentService.getCharges(orgId, {
       leaseId,
       tenantId,
       status,
       overdueOnly: overdueOnly === 'true',
+      allowedPropertyIds: allowed === 'all' ? undefined : allowed,
     });
   }
 
   @Get('charges/:id')
-  getCharge(@CurrentOrg() orgId: string, @Param('id') id: string) {
+  @RequireAccess('tenancy', 'read')
+  async getCharge(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param('id') id: string,
+  ) {
+    const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
+    if (propIds.length > 0) this.assertPropertyIds(user, 'read', propIds);
     return this.rentService.getChargeById(orgId, id);
   }
 
   @Post('charges/generate')
-  generateCharges(@CurrentOrg() orgId: string, @Body() dto: GenerateChargesDto) {
+  @RequireAccess('tenancy', 'operate')
+  async generateCharges(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: GenerateChargesDto,
+  ) {
+    if (dto.leaseId) {
+      const propIds = await this.rentService.getPropertyIdsForLease(orgId, dto.leaseId);
+      if (propIds.length > 0) this.assertPropertyIds(user, 'operate', propIds);
+    } else {
+      assertOrgScope(user, 'tenancy', 'operate');
+    }
     return this.rentService.generateRentCharges(orgId, dto);
   }
 
   @Post('charges')
-  createCharge(@CurrentOrg() orgId: string, @Body() dto: CreateChargeDto) {
+  @RequireAccess('tenancy', 'manage')
+  async createCharge(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreateChargeDto,
+  ) {
+    const propIds = await this.rentService.getPropertyIdsForLease(orgId, dto.leaseId);
+    if (propIds.length > 0) this.assertPropertyIds(user, 'manage', propIds);
     return this.rentService.createManualCharge(orgId, dto);
   }
 
   @Post('charges/:id/adjustments')
-  addAdjustment(
+  @RequireAccess('tenancy', 'manage')
+  async addAdjustment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: CreateAdjustmentDto,
   ) {
+    const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
+    if (propIds.length > 0) this.assertPropertyIds(user, 'manage', propIds);
     return this.rentService.addAdjustment(orgId, id, dto, user?.userId);
   }
 
   @Get('payments')
+  @RequireAccess('tenancy', 'read')
   getPayments(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('leaseId') leaseId?: string,
     @Query('tenantId') tenantId?: string,
     @Query('status') status?: 'posted' | 'reversed',
   ) {
-    return this.rentService.getPayments(orgId, { leaseId, tenantId, status });
+    const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
+    return this.rentService.getPayments(orgId, {
+      leaseId,
+      tenantId,
+      status,
+      allowedPropertyIds: allowed === 'all' ? undefined : allowed,
+    });
   }
 
   @Get('payments/:id')
-  getPayment(@CurrentOrg() orgId: string, @Param('id') id: string) {
-    return this.rentService.getPaymentById(orgId, id);
+  @RequireAccess('tenancy', 'read')
+  async getPayment(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param('id') id: string,
+  ) {
+    const payment = await this.rentService.getPaymentById(orgId, id);
+    const propIds = await this.rentService.getPropertyIdsForPayment(orgId, id);
+    if (propIds.length > 0) {
+      this.assertPropertyIds(user, 'read', propIds);
+    } else {
+      assertOrgScope(user, 'tenancy', 'read');
+    }
+    return payment;
   }
 
   @Post('payments')
-  recordPayment(
+  @RequireAccess('tenancy', 'operate')
+  async recordPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: RecordPaymentDto,
   ) {
+    if (dto.leaseId) {
+      const propIds = await this.rentService.getPropertyIdsForLease(orgId, dto.leaseId);
+      if (propIds.length > 0) this.assertPropertyIds(user, 'operate', propIds);
+    } else if (dto.allocations && dto.allocations.length > 0) {
+      for (const alloc of dto.allocations) {
+        const propIds = await this.rentService.getPropertyIdsForCharge(orgId, alloc.chargeId);
+        if (propIds.length > 0) this.assertPropertyIds(user, 'operate', propIds);
+      }
+    } else {
+      assertOrgScope(user, 'tenancy', 'operate');
+    }
     return this.rentService.recordPayment(orgId, dto, user?.userId);
   }
 
   @Post('payments/:id/allocate')
-  allocatePayment(
+  @RequireAccess('tenancy', 'operate')
+  async allocatePayment(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: AllocatePaymentDto,
   ) {
+    const paymentProps = await this.rentService.getPropertyIdsForPayment(orgId, id);
+    if (paymentProps.length > 0) {
+      this.assertPropertyIds(user, 'operate', paymentProps);
+    } else {
+      assertOrgScope(user, 'tenancy', 'operate');
+    }
+    for (const alloc of dto.allocations ?? []) {
+      const chargeProps = await this.rentService.getPropertyIdsForCharge(orgId, alloc.chargeId);
+      if (chargeProps.length > 0) this.assertPropertyIds(user, 'operate', chargeProps);
+    }
     return this.rentService.allocatePayment(orgId, id, dto);
   }
 
   @Post('payments/:id/reverse')
-  reversePayment(
+  @RequireAccess('tenancy', 'manage')
+  async reversePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: ReversePaymentDto,
   ) {
+    const propIds = await this.rentService.getPropertyIdsForPayment(orgId, id);
+    if (propIds.length > 0) {
+      this.assertPropertyIds(user, 'manage', propIds);
+    } else {
+      assertOrgScope(user, 'tenancy', 'manage');
+    }
     return this.rentService.reversePayment(orgId, id, dto, user?.userId);
   }
 }

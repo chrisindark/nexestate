@@ -39,7 +39,7 @@ export class TenantsService {
 
   async getAllTenants(
     orgId: string,
-    filters?: { status?: TenantStatus; search?: string },
+    filters?: { status?: TenantStatus; search?: string; allowedPropertyIds?: string[] },
   ): Promise<Tenant[]> {
     const where: string[] = ['t.organization_id = $1'];
     const params: unknown[] = [orgId];
@@ -58,6 +58,23 @@ export class TenantsService {
         `(t.name ILIKE $${idx} OR COALESCE(t.phone, '') ILIKE $${idx} OR COALESCE(t.email, '') ILIKE $${idx} OR COALESCE(t.contact_person, '') ILIKE $${idx})`,
       );
       params.push(q);
+      idx += 1;
+    }
+
+    if (filters?.allowedPropertyIds) {
+      where.push(`EXISTS (
+        SELECT 1
+        FROM leases scoped_lease
+        JOIN lease_spaces lss
+          ON lss.lease_id = scoped_lease.id AND lss.organization_id = scoped_lease.organization_id
+        JOIN spaces sp ON sp.id = lss.space_id
+        JOIN floors fl ON fl.id = sp.floor_id
+        JOIN buildings bl ON bl.id = fl.building_id
+        WHERE scoped_lease.tenant_id = t.id
+          AND scoped_lease.organization_id = t.organization_id
+          AND bl.property_id = ANY($${idx}::text[])
+      )`);
+      params.push(filters.allowedPropertyIds);
       idx += 1;
     }
 
@@ -99,6 +116,23 @@ export class TenantsService {
     );
 
     return res.rows.map((r) => this.mapTenantRow(r));
+  }
+
+  /** Properties a tenant is linked to through its leases (used for scoped access). */
+  async getPropertyIdsForTenant(orgId: string, tenantId: string): Promise<string[]> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM leases l
+       JOIN lease_spaces ls
+         ON ls.lease_id = l.id AND ls.organization_id = l.organization_id
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors fl ON fl.id = sp.floor_id
+       JOIN buildings b ON b.id = fl.building_id
+       WHERE l.organization_id = $1 AND l.tenant_id = $2;`,
+      [orgId, tenantId],
+    );
+    return res.rows.map((r) => r.property_id);
   }
 
   async getTenantById(orgId: string, id: string): Promise<Tenant> {

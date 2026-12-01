@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  Business,
   FinanceAccount,
   LodgeChargeType,
   LodgeGuest,
@@ -42,6 +43,7 @@ import {
   createLodgeGuest,
   createLodgeReservation,
   fetchAvailableLodgeRooms,
+  fetchBusinesses,
   fetchFinanceAccounts,
   fetchLodgeGuests,
   fetchLodgeReservation,
@@ -65,7 +67,6 @@ import {
   EmptyState,
   Field,
   Input,
-  LinkButton,
   Modal,
   PageHeader,
   Select,
@@ -124,6 +125,7 @@ function LodgePageContent() {
   const [summary, setSummary] = useState<LodgeSummary | null>(null);
   const [rooms, setRooms] = useState<LodgeRoom[]>([]);
   const [unconfiguredSpaces, setUnconfiguredSpaces] = useState<Space[]>([]);
+  const [businesses, setBusinesses] = useState<Business[]>([]);
   const [guests, setGuests] = useState<LodgeGuest[]>([]);
   const [reservations, setReservations] = useState<LodgeReservation[]>([]);
   const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
@@ -138,7 +140,11 @@ function LodgePageContent() {
 
   // Configure Room Modal
   const [isRoomOpen, setIsRoomOpen] = useState(false);
+  const [rmMode, setRmMode] = useState<'standalone' | 'space'>('standalone');
   const [rmSpaceId, setRmSpaceId] = useState('');
+  const [rmNumber, setRmNumber] = useState('');
+  const [rmName, setRmName] = useState('');
+  const [rmBusinessId, setRmBusinessId] = useState('');
   const [rmCategory, setRmCategory] = useState<LodgeRoomCategory>('standard');
   const [rmBedCount, setRmBedCount] = useState('1');
   const [rmMaxOcc, setRmMaxOcc] = useState('2');
@@ -186,10 +192,11 @@ function LodgePageContent() {
     setIsLoading(true);
     setError(null);
     try {
-      const [sumData, roomRows, unconfRows, guestRows, resRows, accRows] = await Promise.all([
+      const [sumData, roomRows, unconfRows, bizRows, guestRows, resRows, accRows] = await Promise.all([
         fetchLodgeSummary(),
         fetchLodgeRooms(),
         fetchUnconfiguredLodgeSpaces().catch(() => [] as Space[]),
+        fetchBusinesses().catch(() => [] as Business[]),
         fetchLodgeGuests(guestSearch || undefined),
         fetchLodgeReservations({
           status: statusFilter === 'all' ? undefined : statusFilter,
@@ -200,6 +207,7 @@ function LodgePageContent() {
       setSummary(sumData);
       setRooms(roomRows);
       setUnconfiguredSpaces(unconfRows);
+      setBusinesses(bizRows);
       setGuests(guestRows);
       setReservations(resRows);
       setFinanceAccounts(accRows.filter((a) => a.status === 'active'));
@@ -213,6 +221,16 @@ function LodgePageContent() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const openAddRoomModal = useCallback(() => {
+    const hasSpaces = unconfiguredSpaces.length > 0;
+    setRmMode(hasSpaces ? 'space' : 'standalone');
+    setRmSpaceId(hasSpaces ? unconfiguredSpaces[0].id : '');
+    setRmNumber('');
+    setRmName('');
+    setRmBusinessId(businesses.find((b) => b.businessType === 'lodge')?.id || businesses[0]?.id || '');
+    setIsRoomOpen(true);
+  }, [unconfiguredSpaces, businesses]);
 
   const openNewReservation = useCallback(() => {
     const firstRoom = rooms.find((r) => r.isSellable && r.operationalStatus !== 'maintenance') ?? rooms[0];
@@ -232,15 +250,14 @@ function LodgePageContent() {
     if (searchParams.get('new') === '1' && !isLoading) {
       if (rooms.length > 0 && guests.length > 0) {
         openNewReservation();
-      } else if (unconfiguredSpaces.length > 0) {
-        setRmSpaceId(unconfiguredSpaces[0].id);
-        setIsRoomOpen(true);
+      } else if (rooms.length === 0) {
+        openAddRoomModal();
       } else {
         setIsGuestOpen(true);
       }
       router.replace('/lodge');
     }
-  }, [searchParams, isLoading, rooms.length, guests.length, unconfiguredSpaces, openNewReservation, router]);
+  }, [searchParams, isLoading, rooms.length, guests.length, openAddRoomModal, openNewReservation, router]);
 
   const openFolio = async (id: string) => {
     try {
@@ -275,21 +292,28 @@ function LodgePageContent() {
       toast.error('Invalid nightly rate', 'Enter a non-negative INR rate.');
       return;
     }
+    if (rmMode === 'standalone' && !rmNumber.trim()) {
+      toast.error('Room number required', 'Enter a room number or identifier.');
+      return;
+    }
     setIsSavingRoom(true);
     try {
       await configureLodgeRoom({
-        spaceId: rmSpaceId,
+        spaceId: rmMode === 'space' ? rmSpaceId : undefined,
+        businessId: rmBusinessId || undefined,
+        roomNumber: rmMode === 'standalone' ? rmNumber.trim() : undefined,
+        roomName: rmMode === 'standalone' ? rmName.trim() || rmNumber.trim() : undefined,
         roomCategory: rmCategory,
         bedCount: Number.parseInt(rmBedCount, 10) || 1,
         maxOccupancy: Number.parseInt(rmMaxOcc, 10) || 2,
         baseNightlyRatePaise: ratePaise,
         amenities: rmAmenities.trim() || undefined,
       });
-      toast.success('Room configured', 'Room is now active in Lodge inventory.');
+      toast.success('Room added', 'Room is now active in Lodge inventory.');
       setIsRoomOpen(false);
       await loadData();
     } catch (err: unknown) {
-      toast.error('Failed to configure room', err instanceof Error ? err.message : 'Request failed.');
+      toast.error('Failed to add room', err instanceof Error ? err.message : 'Request failed.');
     } finally {
       setIsSavingRoom(false);
     }
@@ -507,19 +531,14 @@ function LodgePageContent() {
               <UserPlus className="w-4 h-4" aria-hidden="true" />
               <span>Add guest</span>
             </Button>
-            {unconfiguredSpaces.length > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setRmSpaceId(unconfiguredSpaces[0].id);
-                  setIsRoomOpen(true);
-                }}
-              >
-                <BedDouble className="w-4 h-4" aria-hidden="true" />
-                <span>Configure room ({unconfiguredSpaces.length})</span>
-              </Button>
-            )}
+            <Button variant="secondary" size="sm" onClick={openAddRoomModal}>
+              <BedDouble className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {unconfiguredSpaces.length > 0
+                  ? `Add room (${unconfiguredSpaces.length} unconfigured)`
+                  : 'Add room'}
+              </span>
+            </Button>
           </div>
         }
       />
@@ -657,27 +676,14 @@ function LodgePageContent() {
             title="No lodge rooms configured yet"
             description={
               unconfiguredSpaces.length > 0
-                ? 'You have Lodge Room spaces ready in your properties. Configure nightly rates and occupancy to start taking reservations.'
-                : 'Add spaces of type "Lodge / Guesthouse Room" inside a Property first, then configure them here.'
+                ? 'You have Lodge Room spaces ready in your properties, or you can add standalone lodge rooms directly.'
+                : 'Add rooms with room numbers and nightly rates to start taking guest reservations right away.'
             }
             primaryAction={
-              unconfiguredSpaces.length > 0 ? (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  onClick={() => {
-                    setRmSpaceId(unconfiguredSpaces[0].id);
-                    setIsRoomOpen(true);
-                  }}
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Configure first room</span>
-                </Button>
-              ) : (
-                <LinkButton href="/properties" variant="primary" size="lg">
-                  <span>Open properties</span>
-                </LinkButton>
-              )
+              <Button variant="primary" size="lg" onClick={openAddRoomModal}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add your first room</span>
+              </Button>
             }
           />
         ) : reservations.length === 0 ? (
@@ -731,7 +737,7 @@ function LodgePageContent() {
                       <span className="font-mono">
                         {res.checkInDate} → {res.checkOutDate}
                       </span>
-                      <span>{res.propertyName}</span>
+                      <span>{res.propertyName || 'Standalone lodge'}</span>
                       <span className="tabular-nums">
                         Rate: {formatPaise(res.nightlyRatePaise)}/night
                       </span>
@@ -834,7 +840,9 @@ function LodgePageContent() {
                           {rm.spaceIdentifier} — {rm.spaceDisplayName}
                         </div>
                         <div className="text-xs text-zinc-400">
-                          {rm.propertyName} · {rm.floorName} · {rm.roomCategory}
+                          {[rm.propertyName || 'Standalone', rm.floorName, rm.roomCategory]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                       </div>
                       <Badge
@@ -978,15 +986,75 @@ function LodgePageContent() {
         }
       >
         <form id="cfg-lodge-room" onSubmit={handleConfigureRoom} className="space-y-4">
-          <Field label="Space" required>
-            <Select value={rmSpaceId} onChange={(e) => setRmSpaceId(e.target.value)} required>
-              {unconfiguredSpaces.map((sp) => (
-                <option key={sp.id} value={sp.id}>
-                  {sp.propertyName} — {sp.identifier} ({sp.displayName})
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {unconfiguredSpaces.length > 0 && (
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1">
+              <button
+                type="button"
+                onClick={() => setRmMode('standalone')}
+                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  rmMode === 'standalone'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Standalone room
+              </button>
+              <button
+                type="button"
+                onClick={() => setRmMode('space')}
+                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  rmMode === 'space'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Link property space ({unconfiguredSpaces.length})
+              </button>
+            </div>
+          )}
+
+          {rmMode === 'space' && unconfiguredSpaces.length > 0 ? (
+            <Field label="Space" required>
+              <Select value={rmSpaceId} onChange={(e) => setRmSpaceId(e.target.value)} required>
+                {unconfiguredSpaces.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.propertyName} — {sp.identifier} ({sp.displayName})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="Room number" required>
+                <Input
+                  value={rmNumber}
+                  onChange={(e) => setRmNumber(e.target.value)}
+                  placeholder="e.g. 101"
+                  required
+                />
+              </Field>
+              <Field label="Room label">
+                <Input
+                  value={rmName}
+                  onChange={(e) => setRmName(e.target.value)}
+                  placeholder="e.g. Deluxe Sea View"
+                />
+              </Field>
+            </div>
+          )}
+
+          {businesses.length > 0 && (
+            <Field label="Lodge / Business (optional)">
+              <Select value={rmBusinessId} onChange={(e) => setRmBusinessId(e.target.value)}>
+                <option value="">Workspace-wide / Unassigned</option>
+                {businesses.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <Field label="Category">
               <Select

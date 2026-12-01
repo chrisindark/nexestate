@@ -119,7 +119,17 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
     expect(profileA.body.userId).toBe(userA);
     expect(profileA.body.organizationId).toBe(userA);
     expect(profileA.body.role).toBe('owner');
+    expect(profileA.body.isPrimaryOwner).toBe(true);
+    expect(Array.isArray(profileA.body.enabledModules)).toBe(true);
+    expect(profileA.body.workspaces).toHaveLength(1);
     expect(profileA.body.organizationName).toContain("Owner A's Portfolio");
+
+    // Spoofing another org via x-organization-id must fail with 403 Forbidden
+    await request(app.getHttpServer())
+      .get('/api/v1/properties')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('x-organization-id', userB)
+      .expect(403);
 
     const createdProp = await request(app.getHttpServer())
       .post('/api/v1/properties')
@@ -145,5 +155,46 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
       .set('Authorization', `Bearer ${tokenB}`)
       .expect(200);
     expect(listB.body).toEqual([]);
+  });
+
+  it('resolves invited scoped staff member to employer organization without creating a personal org', async () => {
+    const staffUser = crypto.randomUUID();
+    const db = app.get(DatabaseService);
+    const memberId = crypto.randomUUID();
+
+    await db.tenantTransaction(userA, async (client) => {
+      await client.query(
+        `INSERT INTO organization_members (
+           id, organization_id, user_id, email, full_name, role, is_primary_owner, status
+         )
+         VALUES ($1, $2, $3, 'cashier@nexestate.in', 'Cafe Cashier', 'staff', FALSE, 'active');`,
+        [memberId, userA, staffUser],
+      );
+      await client.query(
+        `INSERT INTO member_scopes (
+           id, organization_id, member_id, module, scope_type, scope_id, access_level
+         )
+         VALUES ($1, $2, $3, 'pos', 'business', 'biz-cafe-1', 'operate');`,
+        [crypto.randomUUID(), userA, memberId],
+      );
+    });
+
+    const staffToken = await signUserJwt(staffUser, 'cashier@nexestate.in', 'Cafe Cashier');
+    const staffProfile = await request(app.getHttpServer())
+      .get('/api/v1/user/me')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .expect(200);
+
+    expect(staffProfile.body.organizationId).toBe(userA);
+    expect(staffProfile.body.role).toBe('staff');
+    expect(staffProfile.body.isPrimaryOwner).toBe(false);
+    expect(staffProfile.body.scopes).toHaveLength(1);
+    expect(staffProfile.body.scopes[0]).toMatchObject({
+      module: 'pos',
+      scopeType: 'business',
+      scopeId: 'biz-cafe-1',
+      accessLevel: 'operate',
+    });
+    expect(staffProfile.body.workspaces).toHaveLength(1);
   });
 });

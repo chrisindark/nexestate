@@ -17,6 +17,7 @@ export interface AppConfiguration {
     projectName: string;
     apiPrefix: string;
     bodyLimit: string;
+    appUrl: string;
   };
   cors: {
     origins: string[];
@@ -38,6 +39,8 @@ export interface AppConfiguration {
   auth: {
     enabled: boolean;
     explicitlyDisabled: boolean;
+    supabaseUrl: string;
+    secretKey: string | undefined;
     jwksUrl: string;
     audience: string | undefined;
     algorithms: string[];
@@ -168,6 +171,10 @@ export default function configuration(): AppConfiguration {
       projectName: readString('PROJECT_NAME', 'nexestate'),
       apiPrefix: readString('API_PREFIX', 'api'),
       bodyLimit: readString('BODY_LIMIT', '10mb'),
+      appUrl: readString('APP_URL', readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000')).replace(
+        /\/+$/,
+        '',
+      ),
     },
     cors: {
       origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
@@ -194,6 +201,10 @@ export default function configuration(): AppConfiguration {
     auth: {
       enabled: !authExplicitlyDisabled && jwksUrl.length > 0,
       explicitlyDisabled: authExplicitlyDisabled,
+      supabaseUrl: supabaseUrl.replace(/\/+$/, ''),
+      secretKey:
+        readOptionalString('SUPABASE_SECRET_KEY') ??
+        readOptionalString('SUPABASE_SERVICE_ROLE_KEY'),
       jwksUrl,
       audience: readOptionalString('SUPABASE_JWT_AUDIENCE') ?? 'authenticated',
       algorithms: readList('SUPABASE_JWT_ALGORITHMS', ['ES256', 'RS256']),

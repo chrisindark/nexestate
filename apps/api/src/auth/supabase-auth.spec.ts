@@ -50,10 +50,15 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
       providers: [SupabaseAuthService],
     }).compile();
     const config = moduleRef.get(ConfigService) as AppConfigService;
-    config.set('auth.jwksUrl', jwksUrl);
-    config.set('auth.enabled', true);
-    config.set('auth.audience', 'authenticated');
-    config.set('auth.algorithms', ['ES256']);
+    config.set('auth', {
+      enabled: true,
+      explicitlyDisabled: false,
+      supabaseUrl: '',
+      secretKey: undefined,
+      jwksUrl,
+      audience: 'authenticated',
+      algorithms: ['ES256'],
+    });
     return { moduleRef, config };
   }
 

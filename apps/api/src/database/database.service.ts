@@ -94,4 +94,59 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       client.release();
     }
   }
+
+  /**
+   * Run one statement under authenticated user RLS context (`app.current_user_id`,
+   * `app.current_user_email`, and optional `app.invite_token_hash`), used for
+   * discovering multi-organization memberships and pending invitations safely.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async userContextQuery<T extends pg.QueryResultRow = any>(
+    ctx: {
+      userId?: string | null;
+      email?: string | null;
+      inviteTokenHash?: string | null;
+      organizationId?: string | null;
+    },
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<pg.QueryResult<T>> {
+    return this.userContextTransaction(ctx, (client) => client.query<T>(sql, params));
+  }
+
+  async userContextTransaction<T>(
+    ctx: {
+      userId?: string | null;
+      email?: string | null;
+      inviteTokenHash?: string | null;
+      organizationId?: string | null;
+    },
+    fn: (client: pg.PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `SELECT
+           set_config('app.current_user_id', $1, true),
+           set_config('app.current_user_email', $2, true),
+           set_config('app.invite_token_hash', $3, true),
+           set_config('app.current_organization_id', $4, true)`,
+        [
+          ctx.userId ?? '',
+          ctx.email ?? '',
+          ctx.inviteTokenHash ?? '',
+          ctx.organizationId ?? '',
+        ],
+      );
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }

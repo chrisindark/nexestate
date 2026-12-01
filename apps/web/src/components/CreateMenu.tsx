@@ -11,39 +11,133 @@ import {
   FileText,
   Landmark,
   Plus,
+  ShoppingBag,
   Users,
+  type LucideIcon,
 } from 'lucide-react';
+import { useAuth } from '@/context/auth-context';
+import { hasModuleAccess } from '@/lib/workspace-access';
+import type { AccessLevel, AppModuleKey } from '@/types';
 import { Button } from './ui/Button';
 import { Menu, MenuDivider, MenuLink, MenuSectionLabel } from './ui/Menu';
 
-const CONTEXT_ACTIONS = [
-  { prefix: '/properties', label: 'Add property', href: '/properties?new=1' },
-  { prefix: '/businesses', label: 'Register business', href: '/businesses?new=1' },
-  { prefix: '/tenants', label: 'Add tenant', href: '/tenants?new=1' },
-  { prefix: '/leases', label: 'New lease', href: '/leases?new=1' },
-  { prefix: '/rent', label: 'Add rent charge', href: '/rent?new=1' },
-  { prefix: '/finance', label: 'Add transaction', href: '/finance?new=1' },
-  { prefix: '/lodge', label: 'New reservation', href: '/lodge?new=1' },
-  { prefix: '/dormitory', label: 'Allocate bed', href: '/dormitory?new=1' },
-  { prefix: '/pos', label: 'Add product', href: '/pos?new=product' },
-] as const;
-
-function getContextAction(pathname: string) {
-  const match = CONTEXT_ACTIONS.find(
-    (action) => pathname === action.prefix || pathname.startsWith(`${action.prefix}/`),
-  );
-  return match ?? { label: 'Add property', href: '/properties?new=1' };
+interface QuickCreateAction {
+  prefix: string;
+  label: string;
+  menuLabel: string;
+  href: string;
+  icon: LucideIcon;
+  module: AppModuleKey;
+  level: AccessLevel;
 }
+
+const QUICK_CREATE_ACTIONS: QuickCreateAction[] = [
+  {
+    prefix: '/properties',
+    label: 'Add property',
+    menuLabel: 'New property',
+    href: '/properties?new=1',
+    icon: Building2,
+    module: 'properties',
+    level: 'manage',
+  },
+  {
+    prefix: '/businesses',
+    label: 'Register business',
+    menuLabel: 'New business',
+    href: '/businesses?new=1',
+    icon: Briefcase,
+    module: 'businesses',
+    level: 'manage',
+  },
+  {
+    prefix: '/tenants',
+    label: 'Add tenant',
+    menuLabel: 'New tenant',
+    href: '/tenants?new=1',
+    icon: Users,
+    module: 'tenancy',
+    level: 'manage',
+  },
+  {
+    prefix: '/leases',
+    label: 'New lease',
+    menuLabel: 'New lease',
+    href: '/leases?new=1',
+    icon: FileText,
+    module: 'tenancy',
+    level: 'manage',
+  },
+  {
+    prefix: '/finance',
+    label: 'Add transaction',
+    menuLabel: 'Finance transaction',
+    href: '/finance?new=1',
+    icon: Landmark,
+    module: 'finance',
+    level: 'operate',
+  },
+  {
+    prefix: '/lodge',
+    label: 'New reservation',
+    menuLabel: 'Lodge reservation',
+    href: '/lodge?new=1',
+    icon: BedDouble,
+    module: 'lodge',
+    level: 'operate',
+  },
+  {
+    prefix: '/dormitory',
+    label: 'Allocate bed',
+    menuLabel: 'Dormitory bed allocation',
+    href: '/dormitory?new=1',
+    icon: Bed,
+    module: 'dormitory',
+    level: 'operate',
+  },
+  {
+    prefix: '/pos',
+    label: 'Add product',
+    menuLabel: 'New POS product',
+    href: '/pos?new=product',
+    icon: ShoppingBag,
+    module: 'pos',
+    level: 'manage',
+  },
+];
 
 export function CreateMenu() {
   const pathname = usePathname();
-  const action = getContextAction(pathname);
+  const { profile } = useAuth();
+  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  const activeProfile = mounted ? profile : null;
+  const allowedActions = QUICK_CREATE_ACTIONS.filter((item) =>
+    hasModuleAccess(activeProfile, item.module, item.level),
+  );
+
+  if (mounted && allowedActions.length === 0) {
+    return null;
+  }
+
+  const contextAction =
+    allowedActions.find(
+      (action) => pathname === action.prefix || pathname.startsWith(`${action.prefix}/`),
+    ) ??
+    allowedActions[0] ??
+    QUICK_CREATE_ACTIONS[0];
+
+  const otherActions = allowedActions.filter((a) => a.href !== contextAction.href);
 
   return (
     <>
@@ -73,16 +167,28 @@ export function CreateMenu() {
         width={248}
       >
         <MenuSectionLabel>Quick create on this page</MenuSectionLabel>
-        <MenuLink icon={Plus} label={action.label} href={action.href} active onClick={() => setOpen(false)} />
-        <MenuDivider />
-        <MenuSectionLabel>Other things you can create</MenuSectionLabel>
-        <MenuLink icon={Building2} label="New property" href="/properties?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={Briefcase} label="New business" href="/businesses?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={Users} label="New tenant" href="/tenants?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={FileText} label="New lease" href="/leases?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={Landmark} label="Finance transaction" href="/finance?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={BedDouble} label="Lodge reservation" href="/lodge?new=1" onClick={() => setOpen(false)} />
-        <MenuLink icon={Bed} label="Dormitory bed allocation" href="/dormitory?new=1" onClick={() => setOpen(false)} />
+        <MenuLink
+          icon={Plus}
+          label={contextAction.label}
+          href={contextAction.href}
+          active
+          onClick={() => setOpen(false)}
+        />
+        {otherActions.length > 0 && (
+          <>
+            <MenuDivider />
+            <MenuSectionLabel>Other things you can create</MenuSectionLabel>
+            {otherActions.map((item) => (
+              <MenuLink
+                key={item.href}
+                icon={item.icon}
+                label={item.menuLabel}
+                href={item.href}
+                onClick={() => setOpen(false)}
+              />
+            ))}
+          </>
+        )}
       </Menu>
     </>
   );

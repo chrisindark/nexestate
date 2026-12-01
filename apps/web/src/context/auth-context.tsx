@@ -8,9 +8,31 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
 } from '../lib/supabase';
-import { setAuthTokenProvider } from '../lib/api';
+import { setActiveOrgIdProvider, setAuthTokenProvider } from '../lib/api';
+import type { WorkspaceMembership } from '../types';
 import { getUserProfile, type UserProfile } from '../lib/user-api';
 import { formatAuthError } from '../lib/auth-errors';
+
+const ACTIVE_ORG_STORAGE_KEY = 'nexestate.active-org-id';
+
+function readStoredOrgId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredOrgId(orgId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (orgId) window.localStorage.setItem(ACTIVE_ORG_STORAGE_KEY, orgId);
+    else window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface SignUpResult {
   error: Error | null;
@@ -22,6 +44,7 @@ interface AuthContextType {
   session: Session | null;
   accessToken: string | null;
   organizationId: string | null;
+  workspaces: WorkspaceMembership[];
   profile: UserProfile | null;
   profileError: boolean;
   isLoading: boolean;
@@ -35,6 +58,7 @@ interface AuthContextType {
     email: string,
     password: string,
     fullName?: string,
+    nextPath?: string,
   ) => Promise<SignUpResult>;
   signInWithOAuth: (
     provider: 'github' | 'google',
@@ -45,7 +69,8 @@ interface AuthContextType {
   updatePassword: (password: string) => Promise<{ error: Error | null }>;
   updateFullName: (fullName: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: (overrideOrgId?: string | null) => Promise<void>;
+  switchOrganization: (orgId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -57,7 +82,7 @@ function getOrigin(): string {
   return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '') || '';
 }
 
-const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password'];
+const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/invite'];
 
 function isPublicOrAuthPath(pathname: string): boolean {
   if (pathname === '/') return true;
@@ -71,19 +96,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(() => readStoredOrgId());
   const [profileError, setProfileError] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(() => isSupabaseConfigured);
   const handlingUnauthorizedRef = useRef(false);
 
   const supabase = getSupabaseClient();
 
-  const fetchProfile = async (token: string) => {
+  const fetchProfile = async (token: string, requestedOrgId?: string | null) => {
+    const targetOrg = requestedOrgId !== undefined ? requestedOrgId : readStoredOrgId();
     try {
-      const p = await getUserProfile(token);
+      const p = await getUserProfile(token, targetOrg);
       setProfile(p);
+      setSelectedOrgId(p.organizationId);
+      writeStoredOrgId(p.organizationId);
       setProfileError(false);
     } catch {
-      // Backend may be offline or unconfigured; fall back to user id
+      if (targetOrg) {
+        // Fallback cleanly if stored workspace is no longer accessible
+        writeStoredOrgId(null);
+        setSelectedOrgId(null);
+        try {
+          const fallback = await getUserProfile(token, null);
+          setProfile(fallback);
+          setSelectedOrgId(fallback.organizationId);
+          writeStoredOrgId(fallback.organizationId);
+          setProfileError(false);
+          return;
+        } catch {
+          // ignore
+        }
+      }
       setProfile(null);
       setProfileError(true);
     }
@@ -92,6 +135,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setAuthTokenProvider(() => session?.access_token ?? null);
   }, [session?.access_token]);
+
+  useEffect(() => {
+    setActiveOrgIdProvider(() => profile?.organizationId ?? selectedOrgId ?? null);
+  }, [profile?.organizationId, selectedOrgId]);
 
   useEffect(() => {
     const handleUnauthorized = async () => {
@@ -190,6 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     email: string,
     password: string,
     fullName?: string,
+    nextPath = '/dashboard',
   ): Promise<SignUpResult> => {
     if (!supabase) {
       return {
@@ -198,12 +246,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
     }
     const origin = getOrigin();
+    const safeNext =
+      nextPath.startsWith('/') && !nextPath.startsWith('//')
+        ? nextPath
+        : '/dashboard';
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         emailRedirectTo: origin
-          ? `${origin}/auth/callback?next=/dashboard`
+          ? `${origin}/auth/callback?next=${encodeURIComponent(safeNext)}`
           : undefined,
         data: fullName?.trim() ? { full_name: fullName.trim() } : undefined,
       },
@@ -304,18 +356,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    writeStoredOrgId(null);
+    setSelectedOrgId(null);
     setUser(null);
     setSession(null);
     setProfile(null);
   };
 
-  const refreshProfile = async () => {
+  const refreshProfile = async (overrideOrgId?: string | null) => {
     if (session?.access_token) {
-      await fetchProfile(session.access_token);
+      await fetchProfile(session.access_token, overrideOrgId);
     }
   };
 
-  const organizationId = profile?.organizationId || user?.id || null;
+  const switchOrganization = async (orgId: string) => {
+    writeStoredOrgId(orgId);
+    setSelectedOrgId(orgId);
+    if (session?.access_token) {
+      await fetchProfile(session.access_token, orgId);
+    }
+  };
+
+  const organizationId = profile?.organizationId || selectedOrgId || user?.id || null;
+  const workspaces = profile?.workspaces ?? [];
 
   return (
     <AuthContext.Provider
@@ -324,6 +387,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         session,
         accessToken: session?.access_token ?? null,
         organizationId,
+        workspaces,
         profile,
         profileError,
         isLoading,
@@ -338,6 +402,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updateFullName,
         signOut,
         refreshProfile,
+        switchOrganization,
       }}
     >
       {children}

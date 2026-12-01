@@ -231,6 +231,7 @@ export class LeasesService {
               'identifier', sp.identifier,
               'displayName', sp.display_name,
               'spaceType', sp.space_type,
+              'propertyId', p.id,
               'propertyName', p.name,
               'buildingName', b.name,
               'floorName', f.name,
@@ -301,6 +302,7 @@ export class LeasesService {
               'identifier', sp.identifier,
               'displayName', sp.display_name,
               'spaceType', sp.space_type,
+              'propertyId', p.id,
               'propertyName', p.name,
               'buildingName', b.name,
               'floorName', f.name,
@@ -958,5 +960,33 @@ export class LeasesService {
     });
 
     return this.getLeaseById(orgId, leaseId);
+  }
+
+  async getPropertyIdsForLease(orgId: string, leaseId: string): Promise<string[]> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM lease_spaces ls
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE ls.organization_id = $1 AND ls.lease_id = $2;`,
+      [orgId, leaseId],
+    );
+    return res.rows.map((r) => r.property_id);
+  }
+
+  async getPropertyIdsForSpaceIds(orgId: string, spaceIds: string[]): Promise<string[]> {
+    if (spaceIds.length === 0) return [];
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM spaces sp
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE sp.organization_id = $1 AND sp.id = ANY($2::text[]);`,
+      [orgId, spaceIds],
+    );
+    return res.rows.map((r) => r.property_id);
   }
 }

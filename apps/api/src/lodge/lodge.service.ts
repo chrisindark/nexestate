@@ -66,18 +66,30 @@ export class LodgeService {
   }
 
   private mapRoomRow(row: Record<string, unknown>): LodgeRoom {
+    const spaceIdentifier =
+      this.asOptionalString(row.spaceIdentifier) ??
+      this.asOptionalString(row.roomNumber) ??
+      'Room';
+    const spaceDisplayName =
+      this.asOptionalString(row.spaceDisplayName) ??
+      this.asOptionalString(row.roomName) ??
+      spaceIdentifier;
+
     return {
       id: String(row.id),
       organizationId: String(row.organizationId),
-      spaceId: String(row.spaceId),
-      spaceIdentifier: String(row.spaceIdentifier),
-      spaceDisplayName: String(row.spaceDisplayName),
-      propertyId: String(row.propertyId),
-      propertyName: String(row.propertyName),
-      buildingId: String(row.buildingId),
-      buildingName: String(row.buildingName),
-      floorId: String(row.floorId),
-      floorName: String(row.floorName),
+      businessId: (row.businessId as string | null) ?? null,
+      spaceId: (row.spaceId as string | null) ?? null,
+      roomNumber: (row.roomNumber as string | null) ?? null,
+      roomName: (row.roomName as string | null) ?? null,
+      spaceIdentifier,
+      spaceDisplayName,
+      propertyId: (row.propertyId as string | null) ?? null,
+      propertyName: (row.propertyName as string | null) ?? null,
+      buildingId: (row.buildingId as string | null) ?? null,
+      buildingName: (row.buildingName as string | null) ?? null,
+      floorId: (row.floorId as string | null) ?? null,
+      floorName: (row.floorName as string | null) ?? null,
       roomCategory: row.roomCategory as LodgeRoomCategory,
       bedCount: Number(row.bedCount ?? 1),
       maxOccupancy: Number(row.maxOccupancy ?? 2),
@@ -292,17 +304,25 @@ export class LodgeService {
     orgId: string,
     filters?: {
       propertyId?: string;
+      businessId?: string;
       operationalStatus?: LodgeOperationalStatus;
       housekeepingStatus?: LodgeHousekeepingStatus;
     },
   ): Promise<LodgeRoom[]> {
-    const where: string[] = ['lr.organization_id = $1', "s.status != 'inactive'"];
+    const where: string[] = [
+      'lr.organization_id = $1',
+      "(s.id IS NULL OR s.status != 'inactive')",
+    ];
     const params: unknown[] = [orgId];
     let idx = 2;
 
     if (filters?.propertyId) {
       where.push(`p.id = $${idx++}`);
       params.push(filters.propertyId);
+    }
+    if (filters?.businessId) {
+      where.push(`lr.business_id = $${idx++}`);
+      params.push(filters.businessId);
     }
     if (filters?.operationalStatus) {
       where.push(`lr.operational_status = $${idx++}`);
@@ -318,7 +338,10 @@ export class LodgeService {
       `SELECT
         lr.id,
         lr.organization_id AS "organizationId",
+        lr.business_id AS "businessId",
         lr.space_id AS "spaceId",
+        lr.room_number AS "roomNumber",
+        lr.room_name AS "roomName",
         s.identifier AS "spaceIdentifier",
         s.display_name AS "spaceDisplayName",
         p.id AS "propertyId",
@@ -341,16 +364,16 @@ export class LodgeService {
         lr.created_at AS "createdAt",
         lr.updated_at AS "updatedAt"
       FROM lodge_rooms lr
-      JOIN spaces s ON s.id = lr.space_id
-      JOIN floors f ON f.id = s.floor_id
-      JOIN buildings b ON b.id = f.building_id
-      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN spaces s ON s.id = lr.space_id
+      LEFT JOIN floors f ON f.id = s.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
       LEFT JOIN lodge_reservations active_res
         ON active_res.room_id = lr.id AND active_res.status = 'checked_in'
       LEFT JOIN lodge_guests active_guest
         ON active_guest.id = active_res.guest_id
       WHERE ${where.join(' AND ')}
-      ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
+      ORDER BY COALESCE(p.name, '') ASC, COALESCE(b.name, '') ASC, COALESCE(f.sort_order, 0) ASC, COALESCE(s.identifier, lr.room_number, lr.id) ASC;`,
       params,
     );
 
@@ -377,7 +400,10 @@ export class LodgeService {
       `SELECT
         lr.id,
         lr.organization_id AS "organizationId",
+        lr.business_id AS "businessId",
         lr.space_id AS "spaceId",
+        lr.room_number AS "roomNumber",
+        lr.room_name AS "roomName",
         s.identifier AS "spaceIdentifier",
         s.display_name AS "spaceDisplayName",
         p.id AS "propertyId",
@@ -400,12 +426,12 @@ export class LodgeService {
         lr.created_at AS "createdAt",
         lr.updated_at AS "updatedAt"
       FROM lodge_rooms lr
-      JOIN spaces s ON s.id = lr.space_id
-      JOIN floors f ON f.id = s.floor_id
-      JOIN buildings b ON b.id = f.building_id
-      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN spaces s ON s.id = lr.space_id
+      LEFT JOIN floors f ON f.id = s.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
       WHERE lr.organization_id = $1
-        AND s.status != 'inactive'
+        AND (s.id IS NULL OR s.status != 'inactive')
         AND lr.is_sellable = TRUE
         AND lr.operational_status != 'maintenance'
         AND lr.housekeeping_status != 'out_of_order'
@@ -418,7 +444,7 @@ export class LodgeService {
             AND res.check_in_date < $3::date
             AND res.check_out_date > $2::date
         )
-      ORDER BY p.name ASC, s.identifier ASC;`,
+      ORDER BY COALESCE(p.name, '') ASC, COALESCE(s.identifier, lr.room_number, lr.id) ASC;`,
       [orgId, checkInDate, checkOutDate],
     );
 
@@ -426,30 +452,60 @@ export class LodgeService {
   }
 
   async configureRoom(orgId: string, dto: ConfigureLodgeRoomDto): Promise<LodgeRoom> {
+    if (!dto.spaceId?.trim() && !dto.roomNumber?.trim()) {
+      throw new BadRequestException('Either spaceId or roomNumber is required.');
+    }
+
     const roomId = await this.db.tenantTransaction(orgId, async (client) => {
-      const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
-        `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
-        [orgId, dto.spaceId],
-      );
-      if (spaceRes.rows.length === 0) {
-        throw new NotFoundException(`Space '${dto.spaceId}' not found.`);
-      }
-      const sp = spaceRes.rows[0];
-      if (sp.status === 'inactive') {
-        throw new ConflictException('Cannot configure an inactive space as a lodge room.');
-      }
-      if (sp.space_type !== 'lodge_room') {
-        throw new BadRequestException(
-          `Space '${dto.spaceId}' has type '${sp.space_type}'; expected 'lodge_room'.`,
+      const spaceId = dto.spaceId?.trim() || null;
+      const roomNumber = dto.roomNumber?.trim() || null;
+      const roomName = dto.roomName?.trim() || null;
+      const businessId = dto.businessId?.trim() || null;
+
+      if (businessId) {
+        const bizRes = await client.query<{ id: string }>(
+          `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+          [orgId, businessId],
         );
+        if (bizRes.rows.length === 0) {
+          throw new NotFoundException(`Business '${businessId}' not found.`);
+        }
       }
 
-      const existingRes = await client.query<{ id: string }>(
-        `SELECT id FROM lodge_rooms WHERE organization_id = $1 AND space_id = $2;`,
-        [orgId, dto.spaceId],
-      );
-      if (existingRes.rows.length > 0) {
-        throw new ConflictException('This space is already configured as a lodge room.');
+      if (spaceId) {
+        const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
+          `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
+          [orgId, spaceId],
+        );
+        if (spaceRes.rows.length === 0) {
+          throw new NotFoundException(`Space '${spaceId}' not found.`);
+        }
+        const sp = spaceRes.rows[0];
+        if (sp.status === 'inactive') {
+          throw new ConflictException('Cannot configure an inactive space as a lodge room.');
+        }
+        if (sp.space_type !== 'lodge_room') {
+          throw new BadRequestException(
+            `Space '${spaceId}' has type '${sp.space_type}'; expected 'lodge_room'.`,
+          );
+        }
+
+        const existingRes = await client.query<{ id: string }>(
+          `SELECT id FROM lodge_rooms WHERE organization_id = $1 AND space_id = $2;`,
+          [orgId, spaceId],
+        );
+        if (existingRes.rows.length > 0) {
+          throw new ConflictException('This space is already configured as a lodge room.');
+        }
+      } else if (roomNumber) {
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM lodge_rooms
+           WHERE organization_id = $1 AND space_id IS NULL AND room_number = $2;`,
+          [orgId, roomNumber],
+        );
+        if (dupRes.rows.length > 0) {
+          throw new ConflictException(`Standalone lodge room '${roomNumber}' already exists.`);
+        }
       }
 
       const id = `lrm-${crypto.randomUUID().slice(0, 12)}`;
@@ -458,14 +514,18 @@ export class LodgeService {
 
       await client.query(
         `INSERT INTO lodge_rooms (
-          id, organization_id, space_id, room_category, bed_count, max_occupancy,
+          id, organization_id, business_id, space_id, room_number, room_name,
+          room_category, bed_count, max_occupancy,
           base_nightly_rate_paise, is_sellable, operational_status, housekeeping_status,
           amenities, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`,
         [
           id,
           orgId,
-          dto.spaceId,
+          businessId,
+          spaceId,
+          roomNumber,
+          roomName,
           dto.roomCategory ?? 'standard',
           dto.bedCount ?? 1,
           dto.maxOccupancy ?? 2,
@@ -478,11 +538,11 @@ export class LodgeService {
         ],
       );
 
-      if (opStatus === 'maintenance' || hkStatus === 'out_of_order') {
+      if (spaceId && (opStatus === 'maintenance' || hkStatus === 'out_of_order')) {
         await client.query(
           `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $1 AND id = $2;`,
-          [orgId, dto.spaceId],
+          [orgId, spaceId],
         );
       }
 
@@ -496,7 +556,7 @@ export class LodgeService {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
-        space_id: string;
+        space_id: string | null;
         operational_status: LodgeOperationalStatus;
         housekeeping_status: LodgeHousekeepingStatus;
       }>(
@@ -529,6 +589,14 @@ export class LodgeService {
       const values: unknown[] = [];
       let idx = 1;
 
+      if (dto.roomNumber !== undefined) {
+        fields.push(`room_number = $${idx++}`);
+        values.push(dto.roomNumber?.trim() || null);
+      }
+      if (dto.roomName !== undefined) {
+        fields.push(`room_name = $${idx++}`);
+        values.push(dto.roomName?.trim() || null);
+      }
       if (dto.roomCategory !== undefined) {
         fields.push(`room_category = $${idx++}`);
         values.push(dto.roomCategory);
@@ -579,7 +647,7 @@ export class LodgeService {
 
       const nextOp = dto.operationalStatus ?? existing.operational_status;
       const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
-      if (nextOp !== 'occupied') {
+      if (existing.space_id && nextOp !== 'occupied') {
         const nextSpaceStatus =
           nextOp === 'maintenance' || nextHk === 'out_of_order' ? 'maintenance' : 'available';
         await client.query(
@@ -593,12 +661,44 @@ export class LodgeService {
     return this.getRoomById(orgId, id);
   }
 
-  async getGuests(orgId: string, search?: string): Promise<LodgeGuest[]> {
+  async getGuests(
+    orgId: string,
+    search?: string,
+    scope?: { businessIds: 'all' | string[]; propertyIds: 'all' | string[] },
+  ): Promise<LodgeGuest[]> {
     const where: string[] = ['g.organization_id = $1'];
     const params: unknown[] = [orgId];
     if (search?.trim()) {
       where.push(`(g.name ILIKE $2 OR g.phone ILIKE $2 OR g.id_proof_number ILIKE $2)`);
       params.push(`%${search.trim()}%`);
+    }
+
+    if (scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all')) {
+      const parts: string[] = [];
+      if (scope.businessIds === 'all') {
+        parts.push('lrm.business_id IS NOT NULL');
+      } else if (scope.businessIds.length > 0) {
+        parts.push(`lrm.business_id = ANY($${params.length + 1}::text[])`);
+        params.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        parts.push('b.property_id IS NOT NULL');
+      } else if (scope.propertyIds.length > 0) {
+        parts.push(`b.property_id = ANY($${params.length + 1}::text[])`);
+        params.push(scope.propertyIds);
+      }
+      if (parts.length === 0) return [];
+      where.push(`EXISTS (
+        SELECT 1
+        FROM lodge_reservations lr
+        JOIN lodge_rooms lrm ON lrm.id = lr.room_id
+        LEFT JOIN spaces sp ON sp.id = lrm.space_id
+        LEFT JOIN floors fl ON fl.id = sp.floor_id
+        LEFT JOIN buildings b ON b.id = fl.building_id
+        WHERE lr.guest_id = g.id
+          AND lr.organization_id = g.organization_id
+          AND (${parts.join(' OR ')})
+      )`);
     }
 
     const res = await this.db.tenantQuery(
@@ -731,12 +831,39 @@ export class LodgeService {
       fromDate?: string;
       toDate?: string;
       view?: 'arrivals' | 'departures' | 'in_house';
+      scope?: {
+        businessIds: 'all' | string[];
+        propertyIds: 'all' | string[];
+      };
     },
   ): Promise<LodgeReservation[]> {
     const today = getTodayKolkata();
     const where: string[] = ['r.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
+
+    if (filters?.scope) {
+      const { businessIds, propertyIds } = filters.scope;
+      if (businessIds !== 'all' || propertyIds !== 'all') {
+        const parts: string[] = [];
+        if (businessIds === 'all') {
+          parts.push('rm.business_id IS NOT NULL');
+        } else if (businessIds.length > 0) {
+          parts.push(`rm.business_id = ANY($${idx++}::text[])`);
+          params.push(businessIds);
+        }
+        if (propertyIds === 'all') {
+          parts.push('b.property_id IS NOT NULL');
+        } else if (propertyIds.length > 0) {
+          parts.push(`b.property_id = ANY($${idx++}::text[])`);
+          params.push(propertyIds);
+        }
+        if (parts.length === 0) {
+          return [];
+        }
+        where.push(`(${parts.join(' OR ')})`);
+      }
+    }
 
     if (filters?.status) {
       where.push(`r.status = $${idx++}`);
@@ -778,8 +905,8 @@ export class LodgeService {
         r.reservation_number AS "reservationNumber",
         r.room_id AS "roomId",
         rm.space_id AS "spaceId",
-        sp.identifier AS "roomIdentifier",
-        sp.display_name AS "roomDisplayName",
+        COALESCE(sp.identifier, rm.room_number, rm.id) AS "roomIdentifier",
+        COALESCE(sp.display_name, rm.room_name, rm.room_number, 'Room') AS "roomDisplayName",
         p.name AS "propertyName",
         r.guest_id AS "guestId",
         g.name AS "guestName",
@@ -809,10 +936,10 @@ export class LodgeService {
         ), 0)::bigint AS "totalPaymentsPaise"
       FROM lodge_reservations r
       JOIN lodge_rooms rm ON rm.id = r.room_id
-      JOIN spaces sp ON sp.id = rm.space_id
-      JOIN floors f ON f.id = sp.floor_id
-      JOIN buildings b ON b.id = f.building_id
-      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN spaces sp ON sp.id = rm.space_id
+      LEFT JOIN floors f ON f.id = sp.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
       JOIN lodge_guests g ON g.id = r.guest_id
       WHERE ${where.join(' AND ')}
       ORDER BY r.check_in_date DESC, r.created_at DESC;`,
@@ -833,8 +960,8 @@ export class LodgeService {
               r.reservation_number AS "reservationNumber",
               r.room_id AS "roomId",
               rm.space_id AS "spaceId",
-              sp.identifier AS "roomIdentifier",
-              sp.display_name AS "roomDisplayName",
+              COALESCE(sp.identifier, rm.room_number, rm.id) AS "roomIdentifier",
+              COALESCE(sp.display_name, rm.room_name, rm.room_number, 'Room') AS "roomDisplayName",
               p.name AS "propertyName",
               r.guest_id AS "guestId",
               g.name AS "guestName",
@@ -854,10 +981,10 @@ export class LodgeService {
               r.updated_at AS "updatedAt"
             FROM lodge_reservations r
             JOIN lodge_rooms rm ON rm.id = r.room_id
-            JOIN spaces sp ON sp.id = rm.space_id
-            JOIN floors f ON f.id = sp.floor_id
-            JOIN buildings b ON b.id = f.building_id
-            JOIN properties p ON p.id = b.property_id
+            LEFT JOIN spaces sp ON sp.id = rm.space_id
+            LEFT JOIN floors f ON f.id = sp.floor_id
+            LEFT JOIN buildings b ON b.id = f.building_id
+            LEFT JOIN properties p ON p.id = b.property_id
             JOIN lodge_guests g ON g.id = r.guest_id
             WHERE r.organization_id = $1 AND r.id = $2;`,
             [orgId, id],
@@ -1055,7 +1182,7 @@ export class LodgeService {
 
       const roomRes = await client.query<{
         id: string;
-        space_id: string;
+        space_id: string | null;
         is_sellable: boolean;
         operational_status: string;
         housekeeping_status: string;
@@ -1101,12 +1228,14 @@ export class LodgeService {
         [orgId, room.id],
       );
 
-      await client.query(
-        `UPDATE spaces
-         SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $1 AND id = $2;`,
-        [orgId, room.space_id],
-      );
+      if (room.space_id) {
+        await client.query(
+          `UPDATE spaces
+           SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, room.space_id],
+        );
+      }
 
       if (dto.postRoomCharge) {
         const existingTariff = await client.query(
@@ -1155,7 +1284,7 @@ export class LodgeService {
         );
       }
 
-      const roomRes = await client.query<{ id: string; space_id: string }>(
+      const roomRes = await client.query<{ id: string; space_id: string | null }>(
         `SELECT id, space_id FROM lodge_rooms WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, res.room_id],
       );
@@ -1185,12 +1314,14 @@ export class LodgeService {
           [dto.markDirty === false ? 'clean' : 'dirty', orgId, room.id],
         );
 
-        await client.query(
-          `UPDATE spaces
-           SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, room.space_id],
-        );
+        if (room.space_id) {
+          await client.query(
+            `UPDATE spaces
+             SET status = 'available', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, room.space_id],
+          );
+        }
       }
     });
 
@@ -1366,18 +1497,19 @@ export class LodgeService {
         guest_id: string;
         guest_name: string;
         reservation_number: string;
-        property_id: string;
+        property_id: string | null;
+        business_id: string | null;
         status: string;
       }>(
         `SELECT r.id, r.guest_id, g.name AS guest_name, r.reservation_number,
-                p.id AS property_id, r.status
+                p.id AS property_id, rm.business_id, r.status
          FROM lodge_reservations r
          JOIN lodge_guests g ON g.id = r.guest_id
          JOIN lodge_rooms rm ON rm.id = r.room_id
-         JOIN spaces sp ON sp.id = rm.space_id
-         JOIN floors f ON f.id = sp.floor_id
-         JOIN buildings b ON b.id = f.building_id
-         JOIN properties p ON p.id = b.property_id
+         LEFT JOIN spaces sp ON sp.id = rm.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         LEFT JOIN properties p ON p.id = b.property_id
          WHERE r.organization_id = $1 AND r.id = $2;`,
         [orgId, reservationId],
       );
@@ -1452,11 +1584,11 @@ export class LodgeService {
           `INSERT INTO finance_transactions (
             id, organization_id, transaction_number, transaction_date, transaction_type,
             account_id, category_id, amount_paise, payment_method, counterparty,
-            reference_number, property_id, source_type, source_id, status, recorded_by, notes
+            reference_number, property_id, business_id, source_type, source_id, status, recorded_by, notes
           ) VALUES (
             $1, $2, $3, $4, 'income',
             $5, $6, $7, $8, $9,
-            $10, $11, 'lodge_payment', $12, 'posted', $13, $14
+            $10, $11, $12, 'lodge_payment', $13, 'posted', $14, $15
           );`,
           [
             `fin-${crypto.randomUUID().slice(0, 12)}`,
@@ -1470,6 +1602,7 @@ export class LodgeService {
             res.guest_name,
             dto.referenceNumber?.trim() || receiptNumber,
             res.property_id,
+            res.business_id,
             paymentId,
             actorId ?? null,
             `Lodge receipt ${receiptNumber} (${res.reservation_number})`,
@@ -1542,11 +1675,45 @@ export class LodgeService {
     return this.getReservationById(orgId, reservationId);
   }
 
-  async getSummary(orgId: string): Promise<LodgeSummary> {
+  async getSummary(
+    orgId: string,
+    scope?: {
+      businessIds: 'all' | string[];
+      propertyIds: 'all' | string[];
+    },
+  ): Promise<LodgeSummary> {
     const today = getTodayKolkata();
     const parts = parseYmd(today);
     const monthStart = formatYmd(parts.year, parts.month, 1);
     const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+
+    const isScoped = Boolean(
+      scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
+    );
+    const buildRmScope = (baseParams: unknown[]) => {
+      if (!scope || !isScoped) return { clause: '', params: baseParams };
+      const next = [...baseParams];
+      let pIdx = next.length + 1;
+      const conds: string[] = [];
+      if (scope.businessIds === 'all') {
+        conds.push('rm.business_id IS NOT NULL');
+      } else if (scope.businessIds.length > 0) {
+        conds.push(`rm.business_id = ANY($${pIdx++}::text[])`);
+        next.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        conds.push('b.property_id IS NOT NULL');
+      } else if (scope.propertyIds.length > 0) {
+        conds.push(`b.property_id = ANY($${pIdx++}::text[])`);
+        next.push(scope.propertyIds);
+      }
+      if (conds.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      return { clause: `AND (${conds.join(' OR ')})`, params: next };
+    };
+
+    const roomScope = buildRmScope([orgId]);
+    const stayScope = buildRmScope([orgId, today]);
+    const moneyScope = buildRmScope([orgId, monthStart, monthEnd]);
 
     const [roomRes, stayRes, moneyRes] = await this.db.tenantTransaction(orgId, (client) =>
       runSequentially([
@@ -1554,42 +1721,56 @@ export class LodgeService {
           client.query(
             `SELECT
               COUNT(*)::int AS "totalRooms",
-              COUNT(*) FILTER (WHERE lr.is_sellable = TRUE)::int AS "sellableRooms",
+              COUNT(*) FILTER (WHERE rm.is_sellable = TRUE)::int AS "sellableRooms",
               COUNT(*) FILTER (
-                WHERE lr.is_sellable = TRUE
-                  AND lr.operational_status = 'available'
-                  AND lr.housekeeping_status != 'out_of_order'
+                WHERE rm.is_sellable = TRUE
+                  AND rm.operational_status = 'available'
+                  AND rm.housekeeping_status != 'out_of_order'
               )::int AS "availableRooms",
-              COUNT(*) FILTER (WHERE lr.operational_status = 'occupied')::int AS "occupiedRooms",
+              COUNT(*) FILTER (WHERE rm.operational_status = 'occupied')::int AS "occupiedRooms",
               COUNT(*) FILTER (
-                WHERE lr.operational_status = 'maintenance' OR lr.housekeeping_status = 'out_of_order'
+                WHERE rm.operational_status = 'maintenance' OR rm.housekeeping_status = 'out_of_order'
               )::int AS "maintenanceRooms",
-              COUNT(*) FILTER (WHERE lr.housekeeping_status = 'dirty')::int AS "dirtyRooms"
-            FROM lodge_rooms lr
-            JOIN spaces s ON s.id = lr.space_id
-            WHERE lr.organization_id = $1 AND s.status != 'inactive';`,
-            [orgId],
+              COUNT(*) FILTER (WHERE rm.housekeeping_status = 'dirty')::int AS "dirtyRooms"
+            FROM lodge_rooms rm
+            LEFT JOIN spaces s ON s.id = rm.space_id
+            LEFT JOIN floors f ON f.id = s.floor_id
+            LEFT JOIN buildings b ON b.id = f.building_id
+            WHERE rm.organization_id = $1 AND (s.id IS NULL OR s.status != 'inactive')
+              ${roomScope.clause};`,
+            roomScope.params,
           ),
         () =>
           client.query(
             `SELECT
-              COUNT(*) FILTER (WHERE status = 'confirmed' AND check_in_date = $2::date)::int AS "arrivalsTodayCount",
-              COUNT(*) FILTER (WHERE status = 'checked_in' AND check_out_date = $2::date)::int AS "departuresTodayCount",
-              COUNT(*) FILTER (WHERE status = 'checked_in')::int AS "inHouseCount",
-              COUNT(*) FILTER (WHERE status = 'confirmed' AND check_in_date >= $2::date)::int AS "confirmedUpcomingCount"
-            FROM lodge_reservations
-            WHERE organization_id = $1;`,
-            [orgId, today],
+              COUNT(*) FILTER (WHERE r.status = 'confirmed' AND r.check_in_date = $2::date)::int AS "arrivalsTodayCount",
+              COUNT(*) FILTER (WHERE r.status = 'checked_in' AND r.check_out_date = $2::date)::int AS "departuresTodayCount",
+              COUNT(*) FILTER (WHERE r.status = 'checked_in')::int AS "inHouseCount",
+              COUNT(*) FILTER (WHERE r.status = 'confirmed' AND r.check_in_date >= $2::date)::int AS "confirmedUpcomingCount"
+            FROM lodge_reservations r
+            JOIN lodge_rooms rm ON rm.id = r.room_id
+            LEFT JOIN spaces s ON s.id = rm.space_id
+            LEFT JOIN floors f ON f.id = s.floor_id
+            LEFT JOIN buildings b ON b.id = f.building_id
+            WHERE r.organization_id = $1
+              ${stayScope.clause};`,
+            stayScope.params,
           ),
         () =>
           client.query(
             `SELECT
               COALESCE((
-                SELECT SUM(amount_paise)
-                FROM lodge_payments
-                WHERE organization_id = $1
-                  AND status = 'posted'
-                  AND payment_date BETWEEN $2::date AND $3::date
+                SELECT SUM(lp.amount_paise)
+                FROM lodge_payments lp
+                JOIN lodge_reservations r ON r.id = lp.reservation_id
+                JOIN lodge_rooms rm ON rm.id = r.room_id
+                LEFT JOIN spaces s ON s.id = rm.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
+                WHERE lp.organization_id = $1
+                  AND lp.status = 'posted'
+                  AND lp.payment_date BETWEEN $2::date AND $3::date
+                  ${moneyScope.clause}
               ), 0)::bigint AS "collectedThisMonthPaise",
               COALESCE((
                 SELECT SUM(
@@ -1600,10 +1781,15 @@ export class LodgeService {
                   )
                 )
                 FROM lodge_reservations lr
+                JOIN lodge_rooms rm ON rm.id = lr.room_id
+                LEFT JOIN spaces s ON s.id = rm.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
                 WHERE lr.organization_id = $1
                   AND lr.status IN ('confirmed', 'checked_in', 'checked_out')
+                  ${moneyScope.clause}
               ), 0)::bigint AS "totalOutstandingFolioPaise";`,
-            [orgId, monthStart, monthEnd],
+            moneyScope.params,
           ),
       ]),
     );
@@ -1632,6 +1818,146 @@ export class LodgeService {
       confirmedUpcomingCount: Number(st.confirmedUpcomingCount ?? 0),
       collectedThisMonthPaise: Number(mn.collectedThisMonthPaise ?? 0),
       totalOutstandingFolioPaise: Number(mn.totalOutstandingFolioPaise ?? 0),
+    };
+  }
+
+  async getSpacePropertyId(orgId: string, spaceId: string): Promise<string | null> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT b.property_id
+       FROM spaces s
+       JOIN floors f ON f.id = s.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE s.organization_id = $1 AND s.id = $2
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    return res.rows[0]?.property_id ?? null;
+  }
+
+  /** Entities a guest has stayed at; an empty list means the guest is unassigned. */
+  async getGuestScope(
+    orgId: string,
+    guestId: string,
+  ): Promise<Array<{ businessId?: string | null; propertyId?: string | null }>> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT DISTINCT rm.business_id, b.property_id
+       FROM lodge_reservations lr
+       JOIN lodge_rooms rm ON rm.id = lr.room_id
+       LEFT JOIN spaces sp ON sp.id = rm.space_id
+       LEFT JOIN floors f ON f.id = sp.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE lr.organization_id = $1 AND lr.guest_id = $2;`,
+      [orgId, guestId],
+    );
+    return res.rows.map((r) => ({
+      businessId: r.business_id ?? null,
+      propertyId: r.property_id ?? null,
+    }));
+  }
+
+  async getRoomScope(
+    orgId: string,
+    roomId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT rm.business_id, b.property_id
+       FROM lodge_rooms rm
+       LEFT JOIN spaces s ON s.id = rm.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE rm.organization_id = $1 AND rm.id = $2
+       LIMIT 1;`,
+      [orgId, roomId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async getReservationScope(
+    orgId: string,
+    reservationId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT rm.business_id, b.property_id
+       FROM lodge_reservations lr
+       JOIN lodge_rooms rm ON rm.id = lr.room_id
+       LEFT JOIN spaces s ON s.id = rm.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE lr.organization_id = $1 AND lr.id = $2
+       LIMIT 1;`,
+      [orgId, reservationId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async getChargeScope(
+    orgId: string,
+    chargeId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT rm.business_id, b.property_id
+       FROM lodge_charges lc
+       JOIN lodge_reservations lr ON lr.id = lc.reservation_id
+       JOIN lodge_rooms rm ON rm.id = lr.room_id
+       LEFT JOIN spaces s ON s.id = rm.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE lc.organization_id = $1 AND lc.id = $2
+       LIMIT 1;`,
+      [orgId, chargeId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async getPaymentScope(
+    orgId: string,
+    paymentId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT rm.business_id, b.property_id
+       FROM lodge_payments lp
+       JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+       JOIN lodge_rooms rm ON rm.id = lr.room_id
+       LEFT JOIN spaces s ON s.id = rm.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE lp.organization_id = $1 AND lp.id = $2
+       LIMIT 1;`,
+      [orgId, paymentId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
     };
   }
 }

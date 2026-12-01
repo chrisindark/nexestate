@@ -141,7 +141,7 @@ function BusinessesPageContent() {
     try {
       const [bizList, availSpaces, fullSpaces] = await Promise.all([
         fetchBusinesses(),
-        fetchSpaces({ status: 'available' }),
+        fetchSpaces({ status: 'available' }).catch(() => [] as Space[]),
         fetchSpaces().catch(() => [] as Space[]),
       ]);
       setBusinesses(bizList);

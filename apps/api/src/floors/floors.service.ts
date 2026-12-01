@@ -146,4 +146,26 @@ export class FloorsService {
       [orgId, id],
     );
   }
+
+  async getPropertyIdForBuilding(orgId: string, buildingId: string): Promise<string | null> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT property_id FROM buildings WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+      [orgId, buildingId],
+    );
+    return res.rows[0]?.property_id ?? null;
+  }
+
+  async getPropertyIdForFloor(orgId: string, floorId: string): Promise<string | null> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT b.property_id
+       FROM floors f
+       JOIN buildings b ON b.id = f.building_id
+       WHERE f.organization_id = $1 AND f.id = $2
+       LIMIT 1;`,
+      [orgId, floorId],
+    );
+    return res.rows[0]?.property_id ?? null;
+  }
 }

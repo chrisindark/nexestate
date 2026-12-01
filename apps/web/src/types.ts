@@ -848,15 +848,18 @@ export type LodgeChargeType =
 export interface LodgeRoom {
   id: string;
   organizationId: string;
-  spaceId: string;
+  businessId?: string | null;
+  spaceId: string | null;
+  roomNumber?: string | null;
+  roomName?: string | null;
   spaceIdentifier: string;
   spaceDisplayName: string;
-  propertyId: string;
-  propertyName: string;
-  buildingId: string;
-  buildingName: string;
-  floorId: string;
-  floorName: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  buildingId: string | null;
+  buildingName: string | null;
+  floorId: string | null;
+  floorName: string | null;
   roomCategory: LodgeRoomCategory;
   bedCount: number;
   maxOccupancy: number;
@@ -1000,15 +1003,18 @@ export type DormFeeChargeType =
 export interface DormBed {
   id: string;
   organizationId: string;
-  spaceId: string;
+  businessId?: string | null;
+  spaceId: string | null;
+  bedIdentifier?: string | null;
+  bedName?: string | null;
   spaceIdentifier: string;
   spaceDisplayName: string;
-  propertyId: string;
-  propertyName: string;
-  buildingId: string;
-  buildingName: string;
-  floorId: string;
-  floorName: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  buildingId: string | null;
+  buildingName: string | null;
+  floorId: string | null;
+  floorName: string | null;
   roomLabel: string;
   bedType: DormBedType;
   genderPolicy: DormGenderPolicy;
@@ -1154,4 +1160,125 @@ export interface DormitorySummary {
   overdueFeesPaise: number;
   collectedThisMonthPaise: number;
   depositsHeldPaise: number;
+}
+
+// --- Modular Workspaces, Roles, Scoped Access & Invitations ---
+
+export type AppModuleKey =
+  | 'properties'
+  | 'businesses'
+  | 'tenancy'
+  | 'pos'
+  | 'lodge'
+  | 'dormitory'
+  | 'finance';
+
+export const ALL_APP_MODULES: AppModuleKey[] = [
+  'properties',
+  'businesses',
+  'tenancy',
+  'pos',
+  'lodge',
+  'dormitory',
+  'finance',
+];
+
+export type OnboardingPreset = 'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+export type MemberRole = 'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
+export type AccessLevel = 'read' | 'operate' | 'manage';
+export type ScopeType = 'organization' | 'business' | 'property';
+
+export type InviteRoleTemplate =
+  | 'co_owner'
+  | 'business_partner'
+  | 'pos_cashier'
+  | 'lodge_desk'
+  | 'dorm_desk'
+  | 'rental_manager'
+  | 'accountant'
+  | 'custom';
+
+export interface MemberScope {
+  id: string;
+  module: AppModuleKey;
+  scopeType: ScopeType;
+  scopeId?: string | null;
+  accessLevel: AccessLevel;
+}
+
+export interface WorkspaceMembership {
+  organizationId: string;
+  organizationName: string;
+  role: MemberRole;
+  isPrimaryOwner: boolean;
+  enabledModules: AppModuleKey[];
+  onboardingPreset?: OnboardingPreset | null;
+  onboardingCompleted: boolean;
+  scopes: MemberScope[];
+}
+
+export interface OrganizationSettings {
+  id: string;
+  name: string;
+  enabledModules: AppModuleKey[];
+  onboardingPreset?: OnboardingPreset | null;
+  onboardingCompleted: boolean;
+  role: MemberRole;
+  isPrimaryOwner: boolean;
+  scopes: MemberScope[];
+  createdBusinessId?: string | null;
+}
+
+export interface OrganizationMember {
+  id: string;
+  organizationId: string;
+  userId: string;
+  email: string | null;
+  fullName: string | null;
+  role: MemberRole;
+  isPrimaryOwner: boolean;
+  status: 'active' | 'disabled';
+  scopes: MemberScope[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrganizationInvitation {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  email: string;
+  invitedRole: MemberRole;
+  roleTemplate: InviteRoleTemplate;
+  scopes: Array<{
+    module: AppModuleKey;
+    scopeType: ScopeType;
+    scopeId?: string | null;
+    accessLevel: AccessLevel;
+  }>;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  invitedBy: string;
+  acceptedBy?: string | null;
+  acceptedAt?: string | null;
+  createdAt: string;
+}
+
+export interface CreateInvitationResponse {
+  invitation: OrganizationInvitation;
+  inviteUrl: string;
+  whatsappShareUrl: string;
+  emailSent: boolean;
+  emailNote: string;
+}
+
+export interface InvitationPreview {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  maskedEmail: string;
+  invitedRole: MemberRole;
+  roleTemplate: InviteRoleTemplate;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
 }

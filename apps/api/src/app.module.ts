@@ -4,9 +4,12 @@ import { AppConfigModule } from './config/config.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ModuleAccessGuard } from './auth/module-access.guard.js';
 import { SupabaseAuthGuard } from './auth/supabase-auth.guard.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
+import { InvitationsModule } from './invitations/invitations.module.js';
+import { MembersModule } from './members/members.module.js';
 import { OrganizationsModule } from './organizations/organizations.module.js';
 import { UserModule } from './user/user.module.js';
 import { PropertiesModule } from './properties/properties.module.js';
@@ -31,6 +34,8 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     DatabaseModule,
     AuthModule,
     OrganizationsModule,
+    MembersModule,
+    InvitationsModule,
     HealthModule,
     UserModule,
     PropertiesModule,
@@ -55,6 +60,10 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     {
       provide: APP_GUARD,
       useClass: SupabaseAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: ModuleAccessGuard,
     },
   ],
 })

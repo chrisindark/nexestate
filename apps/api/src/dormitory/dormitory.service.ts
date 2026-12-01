@@ -90,19 +90,31 @@ export class DormitoryService {
   }
 
   private mapBedRow(row: Record<string, unknown>): DormBed {
+    const spaceIdentifier =
+      this.asOptionalString(row.spaceIdentifier) ??
+      this.asOptionalString(row.bedIdentifier) ??
+      'Bed';
+    const spaceDisplayName =
+      this.asOptionalString(row.spaceDisplayName) ??
+      this.asOptionalString(row.bedName) ??
+      spaceIdentifier;
+
     return {
       id: String(row.id),
       organizationId: String(row.organizationId),
-      spaceId: String(row.spaceId),
-      spaceIdentifier: String(row.spaceIdentifier),
-      spaceDisplayName: String(row.spaceDisplayName),
-      propertyId: String(row.propertyId),
-      propertyName: String(row.propertyName),
-      buildingId: String(row.buildingId),
-      buildingName: String(row.buildingName),
-      floorId: String(row.floorId),
-      floorName: String(row.floorName),
-      roomLabel: String(row.roomLabel ?? 'General Dorm'),
+      businessId: (row.businessId as string | null) ?? null,
+      spaceId: (row.spaceId as string | null) ?? null,
+      bedIdentifier: (row.bedIdentifier as string | null) ?? null,
+      bedName: (row.bedName as string | null) ?? null,
+      spaceIdentifier,
+      spaceDisplayName,
+      propertyId: (row.propertyId as string | null) ?? null,
+      propertyName: (row.propertyName as string | null) ?? null,
+      buildingId: (row.buildingId as string | null) ?? null,
+      buildingName: (row.buildingName as string | null) ?? null,
+      floorId: (row.floorId as string | null) ?? null,
+      floorName: (row.floorName as string | null) ?? null,
+      roomLabel: this.asOptionalString(row.roomLabel) ?? 'General Dorm',
       bedType: row.bedType as DormBedType,
       genderPolicy: row.genderPolicy as DormGenderPolicy,
       monthlyFeePaise: Number(row.monthlyFeePaise ?? 0),
@@ -256,10 +268,15 @@ export class DormitoryService {
     endDate: string | null,
     targetStatus: 'reserved' | 'active',
     excludeAllocationId?: string,
-  ): Promise<{ spaceId: string; monthlyFeePaise: number; dailyFeePaise: number; securityDepositPaise: number }> {
+  ): Promise<{
+    spaceId: string | null;
+    monthlyFeePaise: number;
+    dailyFeePaise: number;
+    securityDepositPaise: number;
+  }> {
     const bedRes = await client.query<{
       id: string;
-      space_id: string;
+      space_id: string | null;
       is_sellable: boolean;
       operational_status: string;
       housekeeping_status: string;
@@ -366,18 +383,26 @@ export class DormitoryService {
     orgId: string,
     filters?: {
       propertyId?: string;
+      businessId?: string;
       operationalStatus?: DormOperationalStatus;
       housekeepingStatus?: DormHousekeepingStatus;
       genderPolicy?: DormGenderPolicy;
     },
   ): Promise<DormBed[]> {
-    const where: string[] = ['db.organization_id = $1', "s.status != 'inactive'"];
+    const where: string[] = [
+      'db.organization_id = $1',
+      "(s.id IS NULL OR s.status != 'inactive')",
+    ];
     const params: unknown[] = [orgId];
     let idx = 2;
 
     if (filters?.propertyId) {
       where.push(`p.id = $${idx++}`);
       params.push(filters.propertyId);
+    }
+    if (filters?.businessId) {
+      where.push(`db.business_id = $${idx++}`);
+      params.push(filters.businessId);
     }
     if (filters?.operationalStatus) {
       where.push(`db.operational_status = $${idx++}`);
@@ -397,7 +422,10 @@ export class DormitoryService {
       `SELECT
         db.id,
         db.organization_id AS "organizationId",
+        db.business_id AS "businessId",
         db.space_id AS "spaceId",
+        db.bed_identifier AS "bedIdentifier",
+        db.bed_name AS "bedName",
         s.identifier AS "spaceIdentifier",
         s.display_name AS "spaceDisplayName",
         p.id AS "propertyId",
@@ -421,16 +449,16 @@ export class DormitoryService {
         db.created_at AS "createdAt",
         db.updated_at AS "updatedAt"
       FROM dorm_beds db
-      JOIN spaces s ON s.id = db.space_id
-      JOIN floors f ON f.id = s.floor_id
-      JOIN buildings b ON b.id = f.building_id
-      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN spaces s ON s.id = db.space_id
+      LEFT JOIN floors f ON f.id = s.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
       LEFT JOIN dorm_allocations active_alloc
         ON active_alloc.bed_id = db.id AND active_alloc.status = 'active'
       LEFT JOIN dorm_residents active_res
         ON active_res.id = active_alloc.resident_id
       WHERE ${where.join(' AND ')}
-      ORDER BY p.name ASC, db.room_label ASC, s.identifier ASC;`,
+      ORDER BY COALESCE(p.name, '') ASC, db.room_label ASC, COALESCE(s.identifier, db.bed_identifier, db.id) ASC;`,
       params,
     );
 
@@ -494,30 +522,63 @@ export class DormitoryService {
   }
 
   async configureBed(orgId: string, dto: ConfigureDormBedDto): Promise<DormBed> {
+    if (!dto.spaceId?.trim() && !dto.bedIdentifier?.trim()) {
+      throw new BadRequestException('Either spaceId or bedIdentifier is required.');
+    }
+
     const bedId = await this.db.tenantTransaction(orgId, async (client) => {
-      const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
-        `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
-        [orgId, dto.spaceId],
-      );
-      if (spaceRes.rows.length === 0) {
-        throw new NotFoundException(`Space '${dto.spaceId}' not found.`);
-      }
-      const sp = spaceRes.rows[0];
-      if (sp.status === 'inactive') {
-        throw new ConflictException('Cannot configure an inactive space as a dormitory bed.');
-      }
-      if (sp.space_type !== 'dorm_bed') {
-        throw new BadRequestException(
-          `Space '${dto.spaceId}' has type '${sp.space_type}'; expected 'dorm_bed'.`,
+      const spaceId = dto.spaceId?.trim() || null;
+      const bedIdentifier = dto.bedIdentifier?.trim() || null;
+      const bedName = dto.bedName?.trim() || null;
+      const businessId = dto.businessId?.trim() || null;
+      const roomLabel = dto.roomLabel?.trim() || 'General Dorm';
+
+      if (businessId) {
+        const bizRes = await client.query<{ id: string }>(
+          `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+          [orgId, businessId],
         );
+        if (bizRes.rows.length === 0) {
+          throw new NotFoundException(`Business '${businessId}' not found.`);
+        }
       }
 
-      const existingRes = await client.query<{ id: string }>(
-        `SELECT id FROM dorm_beds WHERE organization_id = $1 AND space_id = $2;`,
-        [orgId, dto.spaceId],
-      );
-      if (existingRes.rows.length > 0) {
-        throw new ConflictException('This space is already configured as a dormitory bed.');
+      if (spaceId) {
+        const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
+          `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
+          [orgId, spaceId],
+        );
+        if (spaceRes.rows.length === 0) {
+          throw new NotFoundException(`Space '${spaceId}' not found.`);
+        }
+        const sp = spaceRes.rows[0];
+        if (sp.status === 'inactive') {
+          throw new ConflictException('Cannot configure an inactive space as a dormitory bed.');
+        }
+        if (sp.space_type !== 'dorm_bed') {
+          throw new BadRequestException(
+            `Space '${spaceId}' has type '${sp.space_type}'; expected 'dorm_bed'.`,
+          );
+        }
+
+        const existingRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_beds WHERE organization_id = $1 AND space_id = $2;`,
+          [orgId, spaceId],
+        );
+        if (existingRes.rows.length > 0) {
+          throw new ConflictException('This space is already configured as a dormitory bed.');
+        }
+      } else if (bedIdentifier) {
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_beds
+           WHERE organization_id = $1 AND space_id IS NULL AND room_label = $2 AND bed_identifier = $3;`,
+          [orgId, roomLabel, bedIdentifier],
+        );
+        if (dupRes.rows.length > 0) {
+          throw new ConflictException(
+            `Standalone dormitory bed '${bedIdentifier}' already exists in '${roomLabel}'.`,
+          );
+        }
       }
 
       const id = `dbed-${crypto.randomUUID().slice(0, 12)}`;
@@ -526,15 +587,19 @@ export class DormitoryService {
 
       await client.query(
         `INSERT INTO dorm_beds (
-          id, organization_id, space_id, room_label, bed_type, gender_policy,
+          id, organization_id, business_id, space_id, bed_identifier, bed_name,
+          room_label, bed_type, gender_policy,
           monthly_fee_paise, daily_fee_paise, security_deposit_paise,
           is_sellable, operational_status, housekeeping_status, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
         [
           id,
           orgId,
-          dto.spaceId,
-          dto.roomLabel?.trim() || 'General Dorm',
+          businessId,
+          spaceId,
+          bedIdentifier,
+          bedName,
+          roomLabel,
           dto.bedType ?? 'single',
           dto.genderPolicy ?? 'mixed',
           dto.monthlyFeePaise,
@@ -547,11 +612,11 @@ export class DormitoryService {
         ],
       );
 
-      if (opStatus === 'maintenance' || hkStatus === 'out_of_order') {
+      if (spaceId && (opStatus === 'maintenance' || hkStatus === 'out_of_order')) {
         await client.query(
           `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $1 AND id = $2;`,
-          [orgId, dto.spaceId],
+          [orgId, spaceId],
         );
       }
 
@@ -565,7 +630,7 @@ export class DormitoryService {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
-        space_id: string;
+        space_id: string | null;
         operational_status: DormOperationalStatus;
         housekeeping_status: DormHousekeepingStatus;
       }>(
@@ -595,6 +660,14 @@ export class DormitoryService {
       const values: unknown[] = [];
       let idx = 1;
 
+      if (dto.bedIdentifier !== undefined) {
+        fields.push(`bed_identifier = $${idx++}`);
+        values.push(dto.bedIdentifier?.trim() || null);
+      }
+      if (dto.bedName !== undefined) {
+        fields.push(`bed_name = $${idx++}`);
+        values.push(dto.bedName?.trim() || null);
+      }
       if (dto.roomLabel !== undefined) {
         fields.push(`room_label = $${idx++}`);
         values.push(dto.roomLabel.trim() || 'General Dorm');
@@ -648,7 +721,7 @@ export class DormitoryService {
 
       const nextOp = dto.operationalStatus ?? existing.operational_status;
       const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
-      if (nextOp !== 'occupied') {
+      if (existing.space_id && nextOp !== 'occupied') {
         const nextSpaceStatus =
           nextOp === 'maintenance' || nextHk === 'out_of_order' ? 'maintenance' : 'available';
         await client.query(
@@ -662,12 +735,44 @@ export class DormitoryService {
     return this.getBedById(orgId, id);
   }
 
-  async getResidents(orgId: string, search?: string): Promise<DormResident[]> {
+  async getResidents(
+    orgId: string,
+    search?: string,
+    scope?: { businessIds: 'all' | string[]; propertyIds: 'all' | string[] },
+  ): Promise<DormResident[]> {
     const where: string[] = ['r.organization_id = $1'];
     const params: unknown[] = [orgId];
     if (search?.trim()) {
       where.push(`(r.name ILIKE $2 OR r.phone ILIKE $2 OR r.id_proof_number ILIKE $2)`);
       params.push(`%${search.trim()}%`);
+    }
+
+    if (scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all')) {
+      const parts: string[] = [];
+      if (scope.businessIds === 'all') {
+        parts.push('scoped_bed.business_id IS NOT NULL');
+      } else if (scope.businessIds.length > 0) {
+        parts.push(`scoped_bed.business_id = ANY($${params.length + 1}::text[])`);
+        params.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        parts.push('b2.property_id IS NOT NULL');
+      } else if (scope.propertyIds.length > 0) {
+        parts.push(`b2.property_id = ANY($${params.length + 1}::text[])`);
+        params.push(scope.propertyIds);
+      }
+      if (parts.length === 0) return [];
+      where.push(`EXISTS (
+        SELECT 1
+        FROM dorm_allocations scoped_alloc
+        JOIN dorm_beds scoped_bed ON scoped_bed.id = scoped_alloc.bed_id
+        LEFT JOIN spaces sp2 ON sp2.id = scoped_bed.space_id
+        LEFT JOIN floors fl2 ON fl2.id = sp2.floor_id
+        LEFT JOIN buildings b2 ON b2.id = fl2.building_id
+        WHERE scoped_alloc.resident_id = r.id
+          AND scoped_alloc.organization_id = r.organization_id
+          AND (${parts.join(' OR ')})
+      )`);
     }
 
     const res = await this.db.tenantQuery(
@@ -689,7 +794,7 @@ export class DormitoryService {
         r.created_at AS "createdAt",
         r.updated_at AS "updatedAt",
         active_alloc.id AS "activeAllocationId",
-        active_sp.identifier AS "activeBedIdentifier",
+        COALESCE(active_sp.identifier, active_bed.bed_identifier) AS "activeBedIdentifier",
         COUNT(all_alloc.id)::int AS "totalAllocationsCount"
       FROM dorm_residents r
       LEFT JOIN dorm_allocations active_alloc
@@ -701,7 +806,7 @@ export class DormitoryService {
       LEFT JOIN dorm_allocations all_alloc
         ON all_alloc.resident_id = r.id
       WHERE ${where.join(' AND ')}
-      GROUP BY r.id, active_alloc.id, active_sp.identifier
+      GROUP BY r.id, active_alloc.id, active_sp.identifier, active_bed.bed_identifier
       ORDER BY r.created_at DESC, r.name ASC;`,
       params,
     );
@@ -830,11 +935,38 @@ export class DormitoryService {
       status?: DormAllocationStatus;
       bedId?: string;
       residentId?: string;
+      scope?: {
+        businessIds: 'all' | string[];
+        propertyIds: 'all' | string[];
+      };
     },
   ): Promise<DormAllocation[]> {
     const where: string[] = ['a.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
+
+    if (filters?.scope) {
+      const { businessIds, propertyIds } = filters.scope;
+      if (businessIds !== 'all' || propertyIds !== 'all') {
+        const parts: string[] = [];
+        if (businessIds === 'all') {
+          parts.push('db.business_id IS NOT NULL');
+        } else if (businessIds.length > 0) {
+          parts.push(`db.business_id = ANY($${idx++}::text[])`);
+          params.push(businessIds);
+        }
+        if (propertyIds === 'all') {
+          parts.push('b.property_id IS NOT NULL');
+        } else if (propertyIds.length > 0) {
+          parts.push(`b.property_id = ANY($${idx++}::text[])`);
+          params.push(propertyIds);
+        }
+        if (parts.length === 0) {
+          return [];
+        }
+        where.push(`(${parts.join(' OR ')})`);
+      }
+    }
 
     if (filters?.status) {
       where.push(`a.status = $${idx++}`);
@@ -857,7 +989,7 @@ export class DormitoryService {
         a.allocation_number AS "allocationNumber",
         a.bed_id AS "bedId",
         db.space_id AS "spaceId",
-        sp.identifier AS "bedIdentifier",
+        COALESCE(sp.identifier, db.bed_identifier, db.id) AS "bedIdentifier",
         db.room_label AS "roomLabel",
         p.name AS "propertyName",
         a.resident_id AS "residentId",
@@ -891,10 +1023,10 @@ export class DormitoryService {
         ), 0)::bigint AS "totalPaymentsPaise"
       FROM dorm_allocations a
       JOIN dorm_beds db ON db.id = a.bed_id
-      JOIN spaces sp ON sp.id = db.space_id
-      JOIN floors f ON f.id = sp.floor_id
-      JOIN buildings b ON b.id = f.building_id
-      JOIN properties p ON p.id = b.property_id
+      LEFT JOIN spaces sp ON sp.id = db.space_id
+      LEFT JOIN floors f ON f.id = sp.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
       JOIN dorm_residents r ON r.id = a.resident_id
       WHERE ${where.join(' AND ')}
       ORDER BY a.start_date DESC, a.created_at DESC;`,
@@ -918,7 +1050,7 @@ export class DormitoryService {
                 a.allocation_number AS "allocationNumber",
                 a.bed_id AS "bedId",
                 db.space_id AS "spaceId",
-                sp.identifier AS "bedIdentifier",
+                COALESCE(sp.identifier, db.bed_identifier, db.id) AS "bedIdentifier",
                 db.room_label AS "roomLabel",
                 p.name AS "propertyName",
                 a.resident_id AS "residentId",
@@ -942,10 +1074,10 @@ export class DormitoryService {
                 a.updated_at AS "updatedAt"
               FROM dorm_allocations a
               JOIN dorm_beds db ON db.id = a.bed_id
-              JOIN spaces sp ON sp.id = db.space_id
-              JOIN floors f ON f.id = sp.floor_id
-              JOIN buildings b ON b.id = f.building_id
-              JOIN properties p ON p.id = b.property_id
+              LEFT JOIN spaces sp ON sp.id = db.space_id
+              LEFT JOIN floors f ON f.id = sp.floor_id
+              LEFT JOIN buildings b ON b.id = f.building_id
+              LEFT JOIN properties p ON p.id = b.property_id
               JOIN dorm_residents r ON r.id = a.resident_id
               WHERE a.organization_id = $1 AND a.id = $2;`,
               [orgId, id],
@@ -1153,11 +1285,13 @@ export class DormitoryService {
            WHERE organization_id = $1 AND id = $2;`,
           [orgId, dto.bedId],
         );
-        await client.query(
-          `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, bedInfo.spaceId],
-        );
+        if (bedInfo.spaceId) {
+          await client.query(
+            `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, bedInfo.spaceId],
+          );
+        }
       }
 
       if (depositPaidPaise > 0) {
@@ -1248,11 +1382,13 @@ export class DormitoryService {
          WHERE organization_id = $1 AND id = $2;`,
         [orgId, alloc.bed_id],
       );
-      await client.query(
-        `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $1 AND id = $2;`,
-        [orgId, bedInfo.spaceId],
-      );
+      if (bedInfo.spaceId) {
+        await client.query(
+          `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, bedInfo.spaceId],
+        );
+      }
     });
 
     return this.getAllocationById(orgId, id);
@@ -1292,7 +1428,7 @@ export class DormitoryService {
         throw new BadRequestException('moveOutDate cannot be earlier than startDate.');
       }
 
-      const bedRes = await client.query<{ id: string; space_id: string }>(
+      const bedRes = await client.query<{ id: string; space_id: string | null }>(
         `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, alloc.bed_id],
       );
@@ -1320,11 +1456,13 @@ export class DormitoryService {
            WHERE organization_id = $2 AND id = $3;`,
           [dto.markDirty === false ? 'clean' : 'dirty', orgId, bedRes.rows[0].id],
         );
-        await client.query(
-          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, bedRes.rows[0].space_id],
-        );
+        if (bedRes.rows[0].space_id) {
+          await client.query(
+            `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, bedRes.rows[0].space_id],
+          );
+        }
       }
     });
 
@@ -1375,7 +1513,7 @@ export class DormitoryService {
         throw new BadRequestException('transferDate cannot be earlier than allocation startDate.');
       }
 
-      const oldBedRes = await client.query<{ id: string; space_id: string }>(
+      const oldBedRes = await client.query<{ id: string; space_id: string | null }>(
         `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, oldAlloc.bed_id],
       );
@@ -1411,11 +1549,13 @@ export class DormitoryService {
            WHERE organization_id = $1 AND id = $2;`,
           [orgId, oldBedRes.rows[0].id],
         );
-        await client.query(
-          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, oldBedRes.rows[0].space_id],
-        );
+        if (oldBedRes.rows[0].space_id) {
+          await client.query(
+            `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, oldBedRes.rows[0].space_id],
+          );
+        }
       }
 
       const countRes = await client.query<{ cnt: number }>(
@@ -1458,11 +1598,13 @@ export class DormitoryService {
          WHERE organization_id = $1 AND id = $2;`,
         [orgId, dto.targetBedId],
       );
-      await client.query(
-        `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $1 AND id = $2;`,
-        [orgId, targetBedInfo.spaceId],
-      );
+      if (targetBedInfo.spaceId) {
+        await client.query(
+          `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, targetBedInfo.spaceId],
+        );
+      }
 
       return newId;
     });
@@ -1576,17 +1718,18 @@ export class DormitoryService {
         allocation_number: string;
         resident_id: string;
         resident_name: string;
-        property_id: string;
+        property_id: string | null;
+        business_id: string | null;
       }>(
         `SELECT a.id, a.allocation_number, a.resident_id, r.name AS resident_name,
-                p.id AS property_id
+                p.id AS property_id, db.business_id
          FROM dorm_allocations a
          JOIN dorm_residents r ON r.id = a.resident_id
          JOIN dorm_beds db ON db.id = a.bed_id
-         JOIN spaces sp ON sp.id = db.space_id
-         JOIN floors f ON f.id = sp.floor_id
-         JOIN buildings b ON b.id = f.building_id
-         JOIN properties p ON p.id = b.property_id
+         LEFT JOIN spaces sp ON sp.id = db.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         LEFT JOIN properties p ON p.id = b.property_id
          WHERE a.organization_id = $1 AND a.id = $2;`,
         [orgId, allocationId],
       );
@@ -1696,11 +1839,11 @@ export class DormitoryService {
           `INSERT INTO finance_transactions (
             id, organization_id, transaction_number, transaction_date, transaction_type,
             account_id, category_id, amount_paise, payment_method, counterparty,
-            reference_number, property_id, source_type, source_id, status, recorded_by, notes
+            reference_number, property_id, business_id, source_type, source_id, status, recorded_by, notes
           ) VALUES (
             $1, $2, $3, $4, 'income',
             $5, $6, $7, $8, $9,
-            $10, $11, 'dorm_payment', $12, 'posted', $13, $14
+            $10, $11, $12, 'dorm_payment', $13, 'posted', $14, $15
           );`,
           [
             `fin-${crypto.randomUUID().slice(0, 12)}`,
@@ -1714,6 +1857,7 @@ export class DormitoryService {
             alloc.resident_name,
             dto.referenceNumber?.trim() || receiptNumber,
             alloc.property_id,
+            alloc.business_id,
             paymentId,
             actorId ?? null,
             `Dormitory receipt ${receiptNumber} (${alloc.allocation_number})`,
@@ -1889,11 +2033,45 @@ export class DormitoryService {
     return this.getAllocationById(orgId, allocationId);
   }
 
-  async getSummary(orgId: string): Promise<DormitorySummary> {
+  async getSummary(
+    orgId: string,
+    scope?: {
+      businessIds: 'all' | string[];
+      propertyIds: 'all' | string[];
+    },
+  ): Promise<DormitorySummary> {
     const today = getTodayKolkata();
     const parts = parseYmd(today);
     const monthStart = formatYmd(parts.year, parts.month, 1);
     const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+
+    const isScoped = Boolean(
+      scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
+    );
+    const buildBedScope = (baseParams: unknown[]) => {
+      if (!scope || !isScoped) return { clause: '', params: baseParams };
+      const next = [...baseParams];
+      let pIdx = next.length + 1;
+      const conds: string[] = [];
+      if (scope.businessIds === 'all') {
+        conds.push('db.business_id IS NOT NULL');
+      } else if (scope.businessIds.length > 0) {
+        conds.push(`db.business_id = ANY($${pIdx++}::text[])`);
+        next.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        conds.push('b.property_id IS NOT NULL');
+      } else if (scope.propertyIds.length > 0) {
+        conds.push(`b.property_id = ANY($${pIdx++}::text[])`);
+        next.push(scope.propertyIds);
+      }
+      if (conds.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      return { clause: `AND (${conds.join(' OR ')})`, params: next };
+    };
+
+    const bedScope = buildBedScope([orgId]);
+    const allocScope = buildBedScope([orgId]);
+    const moneyScope = buildBedScope([orgId, today, monthStart, monthEnd]);
 
     const [bedRes, allocRes, moneyRes] = await this.db.tenantTransaction(orgId, (client) =>
       runSequentially([
@@ -1913,49 +2091,82 @@ export class DormitoryService {
               )::int AS "maintenanceBeds",
               COUNT(*) FILTER (WHERE db.housekeeping_status = 'dirty')::int AS "dirtyBeds"
             FROM dorm_beds db
-            JOIN spaces s ON s.id = db.space_id
-            WHERE db.organization_id = $1 AND s.status != 'inactive';`,
-            [orgId],
+            LEFT JOIN spaces s ON s.id = db.space_id
+            LEFT JOIN floors f ON f.id = s.floor_id
+            LEFT JOIN buildings b ON b.id = f.building_id
+            WHERE db.organization_id = $1 AND (s.id IS NULL OR s.status != 'inactive')
+              ${bedScope.clause};`,
+            bedScope.params,
           ),
         () =>
           client.query(
             `SELECT
-              COUNT(DISTINCT resident_id) FILTER (WHERE status = 'active')::int AS "activeResidentsCount",
-              COUNT(*) FILTER (WHERE status = 'reserved')::int AS "reservedAllocationsCount"
-            FROM dorm_allocations
-            WHERE organization_id = $1;`,
-            [orgId],
+              COUNT(DISTINCT a.resident_id) FILTER (WHERE a.status = 'active')::int AS "activeResidentsCount",
+              COUNT(*) FILTER (WHERE a.status = 'reserved')::int AS "reservedAllocationsCount"
+            FROM dorm_allocations a
+            JOIN dorm_beds db ON db.id = a.bed_id
+            LEFT JOIN spaces s ON s.id = db.space_id
+            LEFT JOIN floors f ON f.id = s.floor_id
+            LEFT JOIN buildings b ON b.id = f.building_id
+            WHERE a.organization_id = $1
+              ${allocScope.clause};`,
+            allocScope.params,
           ),
         () =>
           client.query(
             `SELECT
               COALESCE((
-                SELECT SUM(GREATEST(0, net_amount_paise - paid_amount_paise))
-                FROM dorm_fee_charges
-                WHERE organization_id = $1 AND status IN ('pending', 'partially_paid')
+                SELECT SUM(GREATEST(0, dc.net_amount_paise - dc.paid_amount_paise))
+                FROM dorm_fee_charges dc
+                JOIN dorm_allocations a ON a.id = dc.allocation_id
+                JOIN dorm_beds db ON db.id = a.bed_id
+                LEFT JOIN spaces s ON s.id = db.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
+                WHERE dc.organization_id = $1
+                  AND dc.status IN ('pending', 'partially_paid')
+                  ${moneyScope.clause}
               ), 0)::bigint AS "totalDueFeesPaise",
               COALESCE((
-                SELECT SUM(GREATEST(0, net_amount_paise - paid_amount_paise))
-                FROM dorm_fee_charges
-                WHERE organization_id = $1
-                  AND status IN ('pending', 'partially_paid')
-                  AND due_date < $2::date
+                SELECT SUM(GREATEST(0, dc.net_amount_paise - dc.paid_amount_paise))
+                FROM dorm_fee_charges dc
+                JOIN dorm_allocations a ON a.id = dc.allocation_id
+                JOIN dorm_beds db ON db.id = a.bed_id
+                LEFT JOIN spaces s ON s.id = db.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
+                WHERE dc.organization_id = $1
+                  AND dc.status IN ('pending', 'partially_paid')
+                  AND dc.due_date < $2::date
+                  ${moneyScope.clause}
               ), 0)::bigint AS "overdueFeesPaise",
               COALESCE((
-                SELECT SUM(amount_paise)
-                FROM dorm_payments
-                WHERE organization_id = $1
-                  AND status = 'posted'
-                  AND payment_date BETWEEN $3::date AND $4::date
+                SELECT SUM(dp.amount_paise)
+                FROM dorm_payments dp
+                JOIN dorm_allocations a ON a.id = dp.allocation_id
+                JOIN dorm_beds db ON db.id = a.bed_id
+                LEFT JOIN spaces s ON s.id = db.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
+                WHERE dp.organization_id = $1
+                  AND dp.status = 'posted'
+                  AND dp.payment_date BETWEEN $3::date AND $4::date
+                  ${moneyScope.clause}
               ), 0)::bigint AS "collectedThisMonthPaise",
               COALESCE((
                 SELECT SUM(
-                  CASE WHEN transaction_type = 'received' THEN amount_paise ELSE -amount_paise END
+                  CASE WHEN ddt.transaction_type = 'received' THEN ddt.amount_paise ELSE -ddt.amount_paise END
                 )
-                FROM dorm_deposit_transactions
-                WHERE organization_id = $1
+                FROM dorm_deposit_transactions ddt
+                JOIN dorm_allocations a ON a.id = ddt.allocation_id
+                JOIN dorm_beds db ON db.id = a.bed_id
+                LEFT JOIN spaces s ON s.id = db.space_id
+                LEFT JOIN floors f ON f.id = s.floor_id
+                LEFT JOIN buildings b ON b.id = f.building_id
+                WHERE ddt.organization_id = $1
+                  ${moneyScope.clause}
               ), 0)::bigint AS "depositsHeldPaise";`,
-            [orgId, today, monthStart, monthEnd],
+            moneyScope.params,
           ),
       ]),
     );
@@ -1983,6 +2194,120 @@ export class DormitoryService {
       overdueFeesPaise: Number(m.overdueFeesPaise ?? 0),
       collectedThisMonthPaise: Number(m.collectedThisMonthPaise ?? 0),
       depositsHeldPaise: Number(m.depositsHeldPaise ?? 0),
+    };
+  }
+
+  async getSpacePropertyId(orgId: string, spaceId: string): Promise<string | null> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT b.property_id
+       FROM spaces s
+       JOIN floors f ON f.id = s.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE s.organization_id = $1 AND s.id = $2
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    return res.rows[0]?.property_id ?? null;
+  }
+
+  /** Entities a resident has been allocated to; an empty list means unassigned. */
+  async getResidentScope(
+    orgId: string,
+    residentId: string,
+  ): Promise<Array<{ businessId?: string | null; propertyId?: string | null }>> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT DISTINCT db.business_id, b.property_id
+       FROM dorm_allocations da
+       JOIN dorm_beds db ON db.id = da.bed_id
+       LEFT JOIN spaces sp ON sp.id = db.space_id
+       LEFT JOIN floors f ON f.id = sp.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE da.organization_id = $1 AND da.resident_id = $2;`,
+      [orgId, residentId],
+    );
+    return res.rows.map((r) => ({
+      businessId: r.business_id ?? null,
+      propertyId: r.property_id ?? null,
+    }));
+  }
+
+  async getBedScope(
+    orgId: string,
+    bedId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT db.business_id, b.property_id
+       FROM dorm_beds db
+       LEFT JOIN spaces s ON s.id = db.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE db.organization_id = $1 AND db.id = $2
+       LIMIT 1;`,
+      [orgId, bedId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async getAllocationScope(
+    orgId: string,
+    allocationId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT db.business_id, b.property_id
+       FROM dorm_allocations da
+       JOIN dorm_beds db ON db.id = da.bed_id
+       LEFT JOIN spaces s ON s.id = db.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE da.organization_id = $1 AND da.id = $2
+       LIMIT 1;`,
+      [orgId, allocationId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async getPaymentScope(
+    orgId: string,
+    paymentId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT db.business_id, b.property_id
+       FROM dorm_payments dp
+       JOIN dorm_allocations da ON da.id = dp.allocation_id
+       JOIN dorm_beds db ON db.id = da.bed_id
+       LEFT JOIN spaces s ON s.id = db.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE dp.organization_id = $1 AND dp.id = $2
+       LIMIT 1;`,
+      [orgId, paymentId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
     };
   }
 }

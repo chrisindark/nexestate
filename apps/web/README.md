@@ -31,4 +31,4 @@ Configure `apps/web/.env.local` (or deployment environment):
 
 - `NEXT_PUBLIC_API_BASE_URL` — Backend API base URL (defaults to `http://localhost:4000/api/v1`)
 - `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase anonymous public key
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — Supabase publishable public key (`sb_publishable_...`; legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` also supported)

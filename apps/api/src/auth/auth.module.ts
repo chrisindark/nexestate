@@ -1,13 +1,14 @@
 import { Global, Module } from '@nestjs/common';
 import { AppConfigModule } from '../config/config.module.js';
 import { OrganizationsModule } from '../organizations/organizations.module.js';
+import { ModuleAccessGuard } from './module-access.guard.js';
 import { SupabaseAuthGuard } from './supabase-auth.guard.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
 
 @Global()
 @Module({
   imports: [AppConfigModule, OrganizationsModule],
-  providers: [SupabaseAuthService, SupabaseAuthGuard],
-  exports: [SupabaseAuthService, SupabaseAuthGuard],
+  providers: [SupabaseAuthService, SupabaseAuthGuard, ModuleAccessGuard],
+  exports: [SupabaseAuthService, SupabaseAuthGuard, ModuleAccessGuard],
 })
 export class AuthModule {}

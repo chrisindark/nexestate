@@ -1,8 +1,14 @@
 import { Body, Controller, Get, Header, Param, Post, Query } from '@nestjs/common';
-import { CurrentUser } from '../auth/auth.decorators.js';
+import {
+  assertEntityScope,
+  assertOrgScope,
+  getAllowedScopeIds,
+  hasScopeAccess,
+} from '../auth/access-control.util.js';
+import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { FinanceCategoryKind, FinanceTransactionType } from '../common/types.js';
+import type { AccessLevel, FinanceCategoryKind, FinanceTransactionType } from '../common/types.js';
 import { CorrectFinanceTransactionDto } from './dto/correct-transaction.dto.js';
 import { CreateFinanceAccountDto } from './dto/create-account.dto.js';
 import { CreateFinanceCategoryDto } from './dto/create-category.dto.js';
@@ -12,21 +18,82 @@ import { RefundFinanceTransactionDto } from './dto/refund-transaction.dto.js';
 import { ReverseFinanceTransactionDto } from './dto/reverse-transaction.dto.js';
 import { FinanceService } from './finance.service.js';
 
+@RequiresModule('finance')
 @Controller('finance')
 export class FinanceController {
   constructor(private readonly financeService: FinanceService) {}
 
+  private assertTransactionAllocationAccess(
+    user: AuthenticatedUser | undefined,
+    level: AccessLevel,
+    refs: { propertyId?: string | null; businessId?: string | null },
+  ): void {
+    if (!user?.memberRole || user.memberRole === 'owner') return;
+    if (refs.businessId && hasScopeAccess(user, 'finance', level, { businessId: refs.businessId })) {
+      return;
+    }
+    if (refs.propertyId && hasScopeAccess(user, 'finance', level, { propertyId: refs.propertyId })) {
+      return;
+    }
+    if (refs.businessId) {
+      assertEntityScope(user, 'finance', level, { businessId: refs.businessId });
+      return;
+    }
+    if (refs.propertyId) {
+      assertEntityScope(user, 'finance', level, { propertyId: refs.propertyId });
+      return;
+    }
+    assertOrgScope(user, 'finance', level);
+  }
+
+  private assertSourceReconcileAccess(
+    user: AuthenticatedUser | undefined,
+    refs: { businessIds: string[]; propertyIds: string[] },
+  ): void {
+    if (!user?.memberRole || user.memberRole === 'owner') return;
+    if (refs.businessIds.some((id) => hasScopeAccess(user, 'finance', 'operate', { businessId: id }))) {
+      return;
+    }
+    if (refs.propertyIds.some((id) => hasScopeAccess(user, 'finance', 'operate', { propertyId: id }))) {
+      return;
+    }
+    if (refs.businessIds.length > 0) {
+      assertEntityScope(user, 'finance', 'operate', { businessId: refs.businessIds[0] });
+      return;
+    }
+    if (refs.propertyIds.length > 0) {
+      assertEntityScope(user, 'finance', 'operate', { propertyId: refs.propertyIds[0] });
+      return;
+    }
+    assertOrgScope(user, 'finance', 'operate');
+  }
+
+  private getFinanceScopeFilter(user: AuthenticatedUser | undefined) {
+    return {
+      businessIds: getAllowedScopeIds(user, 'finance', 'business', 'read'),
+      propertyIds: getAllowedScopeIds(user, 'finance', 'property', 'read'),
+    };
+  }
+
   @Get('accounts')
+  @RequireAccess('finance', 'read')
   getAccounts(@CurrentOrg() orgId: string) {
     return this.financeService.getAccounts(orgId);
   }
 
   @Post('accounts')
-  createAccount(@CurrentOrg() orgId: string, @Body() dto: CreateFinanceAccountDto) {
+  @RequireAccess('finance', 'manage')
+  createAccount(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreateFinanceAccountDto,
+  ) {
+    assertOrgScope(user, 'finance', 'manage');
     return this.financeService.createAccount(orgId, dto);
   }
 
   @Get('categories')
+  @RequireAccess('finance', 'read')
   getCategories(
     @CurrentOrg() orgId: string,
     @Query('kind') kind?: FinanceCategoryKind,
@@ -35,81 +102,110 @@ export class FinanceController {
   }
 
   @Post('categories')
-  createCategory(@CurrentOrg() orgId: string, @Body() dto: CreateFinanceCategoryDto) {
+  @RequireAccess('finance', 'manage')
+  createCategory(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreateFinanceCategoryDto,
+  ) {
+    assertOrgScope(user, 'finance', 'manage');
     return this.financeService.createCategory(orgId, dto);
   }
 
   @Get('summary')
+  @RequireAccess('finance', 'read')
   getSummary(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
   ) {
-    return this.financeService.getSummary(orgId, fromDate, toDate);
+    const scope = this.getFinanceScopeFilter(user);
+    return this.financeService.getSummary(orgId, fromDate, toDate, scope);
   }
 
   @Get('reconciliation')
+  @RequireAccess('finance', 'read')
   getReconciliation(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
   ) {
+    assertOrgScope(user, 'finance', 'read');
     return this.financeService.getReconciliationReport(orgId, fromDate, toDate);
   }
 
   @Post('reconcile/rent-payment/:paymentId')
-  reconcileRentPayment(
+  @RequireAccess('finance', 'operate')
+  async reconcileRentPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('paymentId') paymentId: string,
     @Body() dto: ReconcileSourceDto,
   ) {
+    const scope = await this.financeService.getSourceScope(orgId, 'rent_payment', paymentId);
+    this.assertSourceReconcileAccess(user, scope);
     return this.financeService.reconcileRentPayment(orgId, paymentId, dto, user?.userId);
   }
 
   @Post('reconcile/pos-order/:orderId')
-  reconcilePosOrder(
+  @RequireAccess('finance', 'operate')
+  async reconcilePosOrder(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('orderId') orderId: string,
     @Body() dto: ReconcileSourceDto,
   ) {
+    const scope = await this.financeService.getSourceScope(orgId, 'pos_order', orderId);
+    this.assertSourceReconcileAccess(user, scope);
     return this.financeService.reconcilePosOrder(orgId, orderId, dto, user?.userId);
   }
 
   @Post('reconcile/shop-expense/:expenseId')
-  reconcileShopExpense(
+  @RequireAccess('finance', 'operate')
+  async reconcileShopExpense(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('expenseId') expenseId: string,
     @Body() dto: ReconcileSourceDto,
   ) {
+    const scope = await this.financeService.getSourceScope(orgId, 'shop_expense', expenseId);
+    this.assertSourceReconcileAccess(user, scope);
     return this.financeService.reconcileShopExpense(orgId, expenseId, dto, user?.userId);
   }
 
   @Post('reconcile/lodge-payment/:paymentId')
-  reconcileLodgePayment(
+  @RequireAccess('finance', 'operate')
+  async reconcileLodgePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('paymentId') paymentId: string,
     @Body() dto: ReconcileSourceDto,
   ) {
+    const scope = await this.financeService.getSourceScope(orgId, 'lodge_payment', paymentId);
+    this.assertSourceReconcileAccess(user, scope);
     return this.financeService.reconcileLodgePayment(orgId, paymentId, dto, user?.userId);
   }
 
   @Post('reconcile/dorm-payment/:paymentId')
-  reconcileDormPayment(
+  @RequireAccess('finance', 'operate')
+  async reconcileDormPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('paymentId') paymentId: string,
     @Body() dto: ReconcileSourceDto,
   ) {
+    const scope = await this.financeService.getSourceScope(orgId, 'dorm_payment', paymentId);
+    this.assertSourceReconcileAccess(user, scope);
     return this.financeService.reconcileDormPayment(orgId, paymentId, dto, user?.userId);
   }
 
   @Get('transactions')
+  @RequireAccess('finance', 'read')
   getTransactions(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
     @Query('transactionType') transactionType?: FinanceTransactionType,
@@ -120,6 +216,8 @@ export class FinanceController {
     @Query('businessId') businessId?: string,
     @Query('leaseId') leaseId?: string,
   ) {
+    if (propertyId) assertEntityScope(user, 'finance', 'read', { propertyId });
+    if (businessId) assertEntityScope(user, 'finance', 'read', { businessId });
     return this.financeService.getTransactions(orgId, {
       fromDate,
       toDate,
@@ -130,14 +228,17 @@ export class FinanceController {
       propertyId,
       businessId,
       leaseId,
+      scope: this.getFinanceScopeFilter(user),
     });
   }
 
   @Get('export.csv')
+  @RequireAccess('finance', 'read')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="nexestate-finance-ledger.csv"')
   exportCsv(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
     @Query('transactionType') transactionType?: FinanceTransactionType,
@@ -145,6 +246,8 @@ export class FinanceController {
     @Query('propertyId') propertyId?: string,
     @Query('businessId') businessId?: string,
   ) {
+    if (propertyId) assertEntityScope(user, 'finance', 'read', { propertyId });
+    if (businessId) assertEntityScope(user, 'finance', 'read', { businessId });
     return this.financeService.exportTransactionsCsv(orgId, {
       fromDate,
       toDate,
@@ -152,50 +255,84 @@ export class FinanceController {
       status,
       propertyId,
       businessId,
+      scope: this.getFinanceScopeFilter(user),
     });
   }
 
   @Get('transactions/:id')
-  getTransaction(@CurrentOrg() orgId: string, @Param('id') id: string) {
-    return this.financeService.getTransactionById(orgId, id);
+  @RequireAccess('finance', 'read')
+  async getTransaction(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param('id') id: string,
+  ) {
+    const tx = await this.financeService.getTransactionById(orgId, id);
+    this.assertTransactionAllocationAccess(user, 'read', {
+      propertyId: tx.propertyId,
+      businessId: tx.businessId,
+    });
+    return tx;
   }
 
   @Post('transactions')
+  @RequireAccess('finance', 'operate')
   createTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: CreateFinanceTransactionDto,
   ) {
+    this.assertTransactionAllocationAccess(user, 'operate', {
+      propertyId: dto.propertyId,
+      businessId: dto.businessId,
+    });
     return this.financeService.createTransaction(orgId, dto, user?.userId);
   }
 
   @Post('transactions/:id/reverse')
-  reverseTransaction(
+  @RequireAccess('finance', 'manage')
+  async reverseTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: ReverseFinanceTransactionDto,
   ) {
+    const tx = await this.financeService.getTransactionById(orgId, id);
+    this.assertTransactionAllocationAccess(user, 'manage', {
+      propertyId: tx.propertyId,
+      businessId: tx.businessId,
+    });
     return this.financeService.reverseTransaction(orgId, id, dto, user?.userId);
   }
 
   @Post('transactions/:id/correct')
-  correctTransaction(
+  @RequireAccess('finance', 'manage')
+  async correctTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: CorrectFinanceTransactionDto,
   ) {
+    const tx = await this.financeService.getTransactionById(orgId, id);
+    this.assertTransactionAllocationAccess(user, 'manage', {
+      propertyId: tx.propertyId,
+      businessId: tx.businessId,
+    });
     return this.financeService.correctTransaction(orgId, id, dto, user?.userId);
   }
 
   @Post('transactions/:id/refund')
-  refundTransaction(
+  @RequireAccess('finance', 'manage')
+  async refundTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
     @Body() dto: RefundFinanceTransactionDto,
   ) {
+    const tx = await this.financeService.getTransactionById(orgId, id);
+    this.assertTransactionAllocationAccess(user, 'manage', {
+      propertyId: tx.propertyId,
+      businessId: tx.businessId,
+    });
     return this.financeService.refundTransaction(orgId, id, dto, user?.userId);
   }
 }

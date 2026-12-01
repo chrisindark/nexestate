@@ -8,8 +8,12 @@ const PROTECTED_PREFIXES = [
   '/tenants',
   '/leases',
   '/rent',
+  '/finance',
+  '/lodge',
+  '/dormitory',
   '/pos',
   '/settings',
+  '/help',
 ];
 
 function isProtectedRoute(pathname: string): boolean {
