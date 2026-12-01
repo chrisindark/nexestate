@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,7 +9,9 @@ import {
   Camera,
   CheckCircle2,
   ChevronDown,
+  Clock,
   CreditCard,
+  Flame,
   Lock,
   Minus,
   Package,
@@ -36,6 +38,7 @@ import type {
   PaymentMethod,
   PrintableReceipt,
   Product,
+  SalesOrder,
 } from '@/types';
 import {
   checkoutOrder,
@@ -43,6 +46,7 @@ import {
   createProduct,
   deleteOtcItem,
   fetchOtcItems,
+  fetchPosOrders,
   fetchReceipt,
   formatPaise,
   rupeesToPaiseExact,
@@ -51,6 +55,7 @@ import {
   updateOtcItem,
 } from '@/lib/api';
 import { suggestSku } from '@/lib/csv';
+import { derivePosQuickPicks } from '@/lib/pos-quick-picks';
 import { playScanFeedback } from '@/lib/scan-feedback';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from '@/components/CameraBarcodeModal';
@@ -136,6 +141,8 @@ export function PosView({
   const toast = useToast();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [localOtcItems, setLocalOtcItems] = useState<OtcItem[]>([]);
+  const [recentOrders, setRecentOrders] = useState<SalesOrder[]>([]);
+  const [isDesktopLandscape, setIsDesktopLandscape] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [manualBarcodeInput, setManualBarcodeInput] = useState<string>('');
   const [scanQty, setScanQty] = useState<string>('1');
@@ -155,6 +162,53 @@ export function PosView({
   const autoScanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const otcItems = otcItemsProp ?? localOtcItems;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px) and (orientation: landscape)');
+    const sync = () => setIsDesktopLandscape(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const refreshQuickPickOrders = useCallback(async () => {
+    if (!isDesktopLandscape) return;
+    try {
+      const orders = await fetchPosOrders(business.id, 100);
+      setRecentOrders(orders);
+    } catch {
+      // Non-critical shortcut list; leave existing items intact
+    }
+  }, [business.id, isDesktopLandscape]);
+
+  useEffect(() => {
+    if (!isDesktopLandscape) {
+      setRecentOrders([]);
+      return;
+    }
+    let active = true;
+    fetchPosOrders(business.id, 100)
+      .then((orders) => {
+        if (active) setRecentOrders(orders);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [business.id, isDesktopLandscape]);
+
+  const quickPicks = useMemo(
+    () => derivePosQuickPicks(recentOrders, products, otcItems, 6),
+    [recentOrders, products, otcItems],
+  );
+
+  const hasQuickPicks =
+    quickPicks.mostBoughtInventory.length > 0 ||
+    quickPicks.recentInventory.length > 0 ||
+    quickPicks.recentOtc.length > 0;
 
   useEffect(() => {
     if (otcItemsProp !== undefined) return;
@@ -1083,6 +1137,7 @@ export function PosView({
       );
       onProductUpdated?.();
       void refreshOtcItems();
+      void refreshQuickPickOrders();
       if (keepScannerFocused) focusBarcodeInput();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
@@ -1179,6 +1234,7 @@ export function PosView({
       );
       onProductUpdated?.();
       void refreshOtcItems();
+      void refreshQuickPickOrders();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
       setPaymentError(msg);
@@ -1211,6 +1267,42 @@ export function PosView({
     const currentPaise = rupeesToPaiseExact(cashTenderedRupees || '0');
     const safeCurrent = Number.isNaN(currentPaise) ? 0 : currentPaise;
     setCashTenderedRupees(((safeCurrent + amount * 100) / 100).toFixed(2));
+  };
+
+  const renderInventoryQuickPickButton = (
+    key: string,
+    product: Product,
+    soldPrefix?: string,
+  ) => {
+    const isOut = product.currentStock <= 0;
+    const inCart = cartQtyById.get(product.id) ?? 0;
+    return (
+      <button
+        key={key}
+        type="button"
+        disabled={isOut}
+        onClick={() => addInventoryToCart(product, 1)}
+        className={`min-h-10 px-2.5 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 ${
+          isOut
+            ? 'border-zinc-800/60 bg-zinc-950/50 text-zinc-500 cursor-not-allowed'
+            : 'border-zinc-800 bg-zinc-950/70 hover:border-emerald-500/40 hover:bg-zinc-900 cursor-pointer'
+        }`}
+      >
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-zinc-100 truncate">
+            {product.name}
+          </div>
+          <div className="text-[11px] text-zinc-400 tabular-nums">
+            {soldPrefix ?? ''}
+            {isOut ? (soldPrefix ? 'Out' : 'Out of stock') : `${product.currentStock} left`}
+            {inCart > 0 ? ` · In bill (${inCart})` : ''}
+          </div>
+        </div>
+        <span className="text-xs font-mono font-semibold text-emerald-400 tabular-nums shrink-0">
+          {formatPaise(product.sellingPricePaise)}
+        </span>
+      </button>
+    );
   };
 
   return (
@@ -1309,10 +1401,10 @@ export function PosView({
               </div>
             )}
 
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2.5">
+            <div className="space-y-2.5">
               <form
                 onSubmit={handleManualBarcodeSubmit}
-                className="xl:col-span-8 flex flex-wrap gap-2 min-w-0"
+                className="flex flex-wrap gap-2 min-w-0"
               >
                 <Input
                   ref={barcodeInputRef}
@@ -1352,7 +1444,7 @@ export function PosView({
                 </Button>
               </form>
 
-              <div className="relative xl:col-span-4 min-w-0">
+              <div className="relative min-w-0">
                 <Search
                   className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -1692,6 +1784,87 @@ export function PosView({
                 </ul>
               )}
             </Card>
+          )}
+
+          {!hasSearchQuery && hasQuickPicks && (
+            <div className="hidden lg:landscape:block space-y-3">
+              {(quickPicks.mostBoughtInventory.length > 0 ||
+                quickPicks.recentInventory.length > 0) && (
+                <Card padding="sm" className="space-y-3">
+                  {quickPicks.mostBoughtInventory.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                        <Flame className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                        <span>Most bought inventory</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {quickPicks.mostBoughtInventory.map(({ product, totalQuantity }) =>
+                          renderInventoryQuickPickButton(
+                            `most:${product.id}`,
+                            product,
+                            `${totalQuantity} sold · `,
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {quickPicks.recentInventory.length > 0 && (
+                    <div
+                      className={`space-y-2 ${
+                        quickPicks.mostBoughtInventory.length > 0
+                          ? 'pt-2.5 border-t border-zinc-800/80'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                        <Clock className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                        <span>Recently bought inventory</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {quickPicks.recentInventory.map((product) =>
+                          renderInventoryQuickPickButton(`recent:${product.id}`, product),
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              )}
+
+              {quickPicks.recentOtc.length > 0 && (
+                <Card padding="sm" className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                    <Tag className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                    <span>Recently bought OTC</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {quickPicks.recentOtc.map((otc) => (
+                      <button
+                        key={otc.key}
+                        type="button"
+                        onClick={() => {
+                          addOtcLineToCart(otc.name, otc.unitPricePaise, 1, null, {
+                            otcItemId: otc.otcItemId,
+                            gstRateBps: otc.gstRateBps,
+                            taxInclusive: otc.taxInclusive,
+                          });
+                          toast.success(`Added ${otc.name}`, formatPaise(otc.unitPricePaise));
+                          if (keepScannerFocused) focusBarcodeInput();
+                        }}
+                        className="min-h-10 px-2.5 py-2 rounded-xl border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/40 hover:bg-zinc-900 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="text-xs font-semibold text-zinc-100 truncate">
+                          {otc.name}
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-amber-300 tabular-nums shrink-0">
+                          {formatPaise(otc.unitPricePaise)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </Card>
+              )}
+            </div>
           )}
         </div>
 
