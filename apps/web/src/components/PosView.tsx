@@ -91,6 +91,38 @@ function defaultAccountForMethod(
   return (active.find((a) => a.accountType === targetType) ?? active[0]).id;
 }
 
+function CartQtyInput({
+  name,
+  quantity,
+  onCommit,
+}: {
+  name: string;
+  quantity: number;
+  onCommit: (nextQty: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return (
+    <input
+      type="number"
+      min={1}
+      aria-label={`Quantity for ${name}`}
+      value={draft ?? String(quantity)}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = Number.parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed >= 1) {
+          onCommit(parsed);
+        }
+      }}
+      onBlur={() => setDraft(null)}
+      className="w-11 h-8 rounded-lg border border-zinc-800 bg-zinc-950 text-center font-semibold text-zinc-100 tabular-nums text-xs focus:border-emerald-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+    />
+  );
+}
+
 export function PosView({
   business,
   products,
@@ -1182,7 +1214,7 @@ export function PosView({
   };
 
   return (
-    <div className="space-y-4 pb-20 lg:pb-0">
+    <div className={`space-y-4 ${cart.length > 0 ? 'pb-20 lg:pb-0' : ''}`}>
       <PrintableReceiptModal
         receipt={receipt}
         propertyName={propertyName}
@@ -1720,7 +1752,7 @@ export function PosView({
                 {cart.map((item) => (
                   <div
                     key={item.key}
-                    className="py-3 flex items-center justify-between gap-2 text-xs"
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5">
@@ -1734,52 +1766,48 @@ export function PosView({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <IconButton
-                        aria-label={`Decrease quantity for ${item.name}`}
-                        variant="secondary"
-                        onClick={() => updateQuantity(item.key, -1)}
-                      >
-                        <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                      </IconButton>
-                      <input
-                        type="number"
-                        min={1}
-                        aria-label={`Quantity for ${item.name}`}
-                        value={item.quantity}
-                        onChange={(e) => {
-                          const parsed = Number.parseInt(e.target.value, 10);
-                          if (!Number.isNaN(parsed)) {
-                            setExactQuantity(item.key, parsed);
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <IconButton
+                          aria-label={`Decrease quantity for ${item.name}`}
+                          variant="secondary"
+                          onClick={() => updateQuantity(item.key, -1)}
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </IconButton>
+                        <CartQtyInput
+                          name={item.name}
+                          quantity={item.quantity}
+                          onCommit={(parsed) => setExactQuantity(item.key, parsed)}
+                        />
+                        <IconButton
+                          aria-label={`Increase quantity for ${item.name}`}
+                          variant="secondary"
+                          disabled={
+                            item.itemType === 'inventory' &&
+                            Boolean(item.product) &&
+                            item.quantity >= item.product!.currentStock
                           }
-                        }}
-                        className="w-11 h-8 rounded-lg border border-zinc-800 bg-zinc-950 text-center font-semibold text-zinc-100 tabular-nums text-xs focus:border-emerald-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <IconButton
-                        aria-label={`Increase quantity for ${item.name}`}
-                        variant="secondary"
-                        disabled={
-                          item.itemType === 'inventory' &&
-                          Boolean(item.product) &&
-                          item.quantity >= item.product!.currentStock
-                        }
-                        onClick={() => updateQuantity(item.key, 1)}
-                      >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                      </IconButton>
-                    </div>
+                          onClick={() => updateQuantity(item.key, 1)}
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </IconButton>
+                      </div>
 
-                    <div className="w-16 text-right font-semibold text-zinc-100 tabular-nums shrink-0">
-                      {formatPaise(item.unitPricePaise * item.quantity)}
-                    </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="w-16 text-right font-semibold text-zinc-100 tabular-nums shrink-0">
+                          {formatPaise(item.unitPricePaise * item.quantity)}
+                        </div>
 
-                    <IconButton
-                      aria-label={`Remove ${item.name} from bill`}
-                      variant="danger"
-                      onClick={() => removeFromCart(item.key)}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </IconButton>
+                        <IconButton
+                          aria-label={`Remove ${item.name} from bill`}
+                          variant="danger"
+                          onClick={() => removeFromCart(item.key)}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </IconButton>
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1919,7 +1947,9 @@ export function PosView({
       {cart.length > 0 && (
         <div
           className={`lg:hidden fixed inset-x-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-md px-3 py-2 flex items-center justify-between gap-2 print:hidden ${
-            standaloneCheckout ? 'bottom-0 pb-[calc(0.5rem+env(safe-area-inset-bottom))]' : 'bottom-14 md:bottom-0'
+            standaloneCheckout
+              ? 'bottom-0 pb-[calc(0.5rem+env(safe-area-inset-bottom))]'
+              : 'bottom-[calc(3.0625rem+env(safe-area-inset-bottom))]'
           }`}
         >
           <div className="min-w-0">
@@ -1973,8 +2003,8 @@ export function PosView({
         description={business.name}
         size="md"
         footer={
-          <div className="w-full flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center justify-between sm:justify-start gap-2">
               <Button
                 type="button"
                 variant="ghost"
@@ -2002,6 +2032,7 @@ export function PosView({
               variant="primary"
               size="md"
               loading={isSubmitting}
+              className="w-full sm:w-auto"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>Complete sale</span>

@@ -7,8 +7,6 @@ import {
   Briefcase,
   Plus,
   ShoppingBag,
-  Store,
-  Utensils,
 } from 'lucide-react';
 import type { Business, FinanceAccount, OtcItem, Product, Space } from '@/types';
 import {
@@ -24,9 +22,7 @@ import { PosOrdersView } from '@/components/PosOrdersView';
 import { InventoryView } from '@/components/InventoryView';
 import { ExpensesView } from '@/components/ExpensesView';
 import {
-  Badge,
   Button,
-  Card,
   EmptyState,
   LinkButton,
   Skeleton,
@@ -180,13 +176,6 @@ export function PosWorkspaceClient({ routeBusinessId }: PosWorkspaceClientProps)
   }, [currentBusiness, spaces]);
 
   const propertyName = assignedSpace?.propertyName ?? null;
-  const BusinessIcon =
-    currentBusiness?.businessType === 'food_beverage'
-      ? Utensils
-      : currentBusiness?.businessType === 'retail_fmcg'
-        ? ShoppingBag
-        : Store;
-
   const isRedirecting = !isLoading && !routeBusinessId && businesses.length > 0;
 
   return (
@@ -199,12 +188,13 @@ export function PosWorkspaceClient({ routeBusinessId }: PosWorkspaceClientProps)
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
           propertyName={propertyName}
+          productCount={products.length}
         />
       )}
 
       <main
         id="main-content"
-        className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6"
+        className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 flex-1 space-y-4"
       >
         {apiError && (
           <div
@@ -227,45 +217,10 @@ export function PosWorkspaceClient({ routeBusinessId }: PosWorkspaceClientProps)
             <Skeleton className="h-96 rounded-2xl" />
           </div>
         ) : currentBusiness ? (
-          <div className="space-y-6">
-            <Card
-              padding="sm"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
-                  <BusinessIcon className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-100 truncate">
-                      {currentBusiness.name}
-                    </h1>
-                    {(assignedSpace?.identifier || currentBusiness.spaceName) && (
-                      <Badge variant="neutral" className="font-mono">
-                        {assignedSpace?.identifier || currentBusiness.spaceName}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    {propertyName
-                      ? `${propertyName} · Daily billing, inventory & cash drawer`
-                      : 'Daily billing, inventory & cash drawer'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Badge variant="neutral" className="tabular-nums">
-                  {products.length} {products.length === 1 ? 'product' : 'products'}
-                </Badge>
-                <Badge
-                  variant={currentBusiness.status === 'active' ? 'success' : 'neutral'}
-                >
-                  {currentBusiness.status === 'active' ? 'Active' : 'Inactive'}
-                </Badge>
-              </div>
-            </Card>
+          <div className="space-y-4">
+            <h1 className="sr-only">
+              {currentBusiness.name} — POS workspace
+            </h1>
 
             {activeTab === 'pos' && (
               <PosView
