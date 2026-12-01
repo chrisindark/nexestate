@@ -11,10 +11,10 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import {
+  assertCanReadBusinesses,
   assertEntityScope,
   assertOrgScope,
   getAnyBusinessAllowedIds,
-  isModuleEnabledForUser,
 } from '../auth/access-control.util.js';
 import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
@@ -23,23 +23,6 @@ import { CreateBusinessDto } from './dto/create-business.dto.js';
 import { UpdateBusinessDto } from './dto/update-business.dto.js';
 import { AssignSpaceDto } from './dto/assign-space.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AppModuleKey } from '../common/types.js';
-
-const BUSINESS_CONSUMER_MODULES: AppModuleKey[] = [
-  'businesses',
-  'pos',
-  'lodge',
-  'dormitory',
-  'finance',
-];
-
-function assertCanReadBusinesses(user: AuthenticatedUser | undefined): void {
-  if (!user?.memberRole) return;
-  const hasAny = BUSINESS_CONSUMER_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
-  if (!hasAny) {
-    throw new ForbiddenException('Businesses access requires an active business-facing module.');
-  }
-}
 
 @Controller('businesses')
 export class BusinessesController {

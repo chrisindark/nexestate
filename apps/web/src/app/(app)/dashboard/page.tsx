@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   Business,
+  DashboardSection,
   DashboardSummary,
   DormitorySummary,
   FinanceSummary,
@@ -32,17 +33,7 @@ import type {
   RentSummary,
   Space,
 } from '@/types';
-import {
-  fetchBusinesses,
-  fetchDashboardSummary,
-  fetchDormitorySummary,
-  fetchFinanceSummary,
-  fetchLodgeSummary,
-  fetchProperties,
-  fetchRentSummary,
-  fetchSpaces,
-  formatPaise,
-} from '@/lib/api';
+import { fetchDashboardOverview, formatPaise } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
 import { canViewBusinessesNav, hasModuleAccess } from '@/lib/workspace-access';
 import { GettingStartedCard } from '@/components/GettingStartedCard';
@@ -76,7 +67,14 @@ function getTimeGreeting(hour: number): string {
 }
 
 export default function DashboardPage() {
-  const { organizationId, profile } = useAuth();
+  const {
+    organizationId,
+    user,
+    profile,
+    profileError,
+    isLoading: isAuthLoading,
+    isConfigured: isAuthConfigured,
+  } = useAuth();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [rentSummary, setRentSummary] = useState<RentSummary | null>(null);
   const [financeSummary, setFinanceSummary] = useState<FinanceSummary | null>(null);
@@ -104,37 +102,15 @@ export default function DashboardPage() {
   const canReadDormitory = hasModuleAccess(profile, 'dormitory', 'read');
   const canReadPos = hasModuleAccess(profile, 'pos', 'read');
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const [sumData, propData, bizData, spaceData, rentData, finData, lodgeData, dormData] = await Promise.all([
-        fetchDashboardSummary(),
-        canReadProperties ? fetchProperties().catch(() => [] as Property[]) : Promise.resolve([] as Property[]),
-        canReadBusinesses ? fetchBusinesses().catch(() => [] as Business[]) : Promise.resolve([] as Business[]),
-        canReadProperties ? fetchSpaces().catch(() => [] as Space[]) : Promise.resolve([] as Space[]),
-        canReadTenancy ? fetchRentSummary(7).catch(() => null) : Promise.resolve(null),
-        canReadFinance ? fetchFinanceSummary().catch(() => null) : Promise.resolve(null),
-        canReadLodge ? fetchLodgeSummary().catch(() => null) : Promise.resolve(null),
-        canReadDormitory ? fetchDormitorySummary().catch(() => null) : Promise.resolve(null),
-      ]);
-      setSummary(sumData);
-      setProperties(propData);
-      setBusinesses(bizData);
-      setSpaces(spaceData);
-      setRentSummary(rentData);
-      setFinanceSummary(finData);
-      setLodgeSummary(lodgeData);
-      setDormSummary(dormData);
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to load portfolio overview right now.';
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-    }
+  const sections = useMemo<DashboardSection[]>(() => {
+    const requested: DashboardSection[] = ['summary'];
+    if (canReadProperties) requested.push('properties', 'spaces');
+    if (canReadBusinesses) requested.push('businesses');
+    if (canReadTenancy) requested.push('rent');
+    if (canReadFinance) requested.push('finance');
+    if (canReadLodge) requested.push('lodge');
+    if (canReadDormitory) requested.push('dormitory');
+    return requested;
   }, [
     canReadProperties,
     canReadBusinesses,
@@ -144,9 +120,38 @@ export default function DashboardPage() {
     canReadDormitory,
   ]);
 
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const overview = await fetchDashboardOverview(sections);
+      setSummary(overview.summary ?? null);
+      setProperties(overview.properties ?? []);
+      setBusinesses(overview.businesses ?? []);
+      setSpaces(overview.spaces ?? []);
+      setRentSummary(overview.rent ?? null);
+      setFinanceSummary(overview.finance ?? null);
+      setLodgeSummary(overview.lodge ?? null);
+      setDormSummary(overview.dormitory ?? null);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to load portfolio overview right now.';
+      setError(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [sections]);
+
+  const canLoadOverview =
+    !isAuthLoading &&
+    (!isAuthConfigured || !user || Boolean(profile) || profileError);
+
   useEffect(() => {
+    if (!canLoadOverview) return;
     loadData();
-  }, [loadData, profile?.organizationId]);
+  }, [canLoadOverview, loadData, profile?.organizationId]);
 
   const occupancyByProperty = useMemo(() => {
     const map = new Map<string, { occupied: number; total: number }>();

@@ -1,30 +1,57 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import {
+  assertCanReadBusinesses,
+  assertModuleReadAccess,
+  BUSINESS_FACING_MODULES,
+  filterByAllowedIds,
   getAllowedScopeIds,
   getAnyBusinessAllowedIds,
+  getBusinessAndPropertyScope,
   isModuleEnabledForUser,
 } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { BusinessesService } from '../businesses/businesses.service.js';
 import { DatabaseService } from '../database/database.service.js';
-import { AppModuleKey, DashboardSummary } from '../common/types.js';
+import { DormitoryService } from '../dormitory/dormitory.service.js';
+import { FinanceService } from '../finance/finance.service.js';
+import { LodgeService } from '../lodge/lodge.service.js';
+import { PropertiesService } from '../properties/properties.service.js';
+import { RentService } from '../rent/rent.service.js';
+import { SpacesService } from '../spaces/spaces.service.js';
+import {
+  DashboardOverview,
+  DashboardSection,
+  DashboardSummary,
+} from '../common/types.js';
 
-const BUSINESS_DASHBOARD_MODULES: AppModuleKey[] = [
-  'businesses',
-  'pos',
-  'lodge',
-  'dormitory',
-  'finance',
-];
+const SECTION_FALLBACKS: Partial<
+  Record<DashboardSection, DashboardOverview[DashboardSection]>
+> = {
+  properties: [],
+  spaces: [],
+  businesses: [],
+};
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly db: DatabaseService) {}
+  private readonly logger = new Logger(DashboardService.name);
+
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly propertiesService: PropertiesService,
+    private readonly businessesService: BusinessesService,
+    private readonly spacesService: SpacesService,
+    private readonly rentService: RentService,
+    private readonly financeService: FinanceService,
+    private readonly lodgeService: LodgeService,
+    private readonly dormitoryService: DormitoryService,
+  ) {}
 
   async getSummary(orgId: string, user?: AuthenticatedUser): Promise<DashboardSummary> {
     const canSeeProperties = !user?.memberRole || isModuleEnabledForUser(user, 'properties');
     const canSeeBusinesses =
       !user?.memberRole ||
-      BUSINESS_DASHBOARD_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
+      BUSINESS_FACING_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
 
     const allowedPropertyIds = canSeeProperties
       ? getAllowedScopeIds(user, 'properties', 'property', 'read')
@@ -125,6 +152,110 @@ export class DashboardService {
       ...propMetrics,
       totalBusinesses,
     });
+  }
+
+  /** One request returns every requested card; sections are loaded in parallel in-process. */
+  async getOverview(
+    orgId: string,
+    user: AuthenticatedUser | undefined,
+    sections: DashboardSection[],
+  ): Promise<DashboardOverview> {
+    const requested = [...new Set(sections)];
+    const values = await Promise.all(
+      requested.map(async (section) => {
+        try {
+          return await this.loadSection(orgId, user, section);
+        } catch (err) {
+          if (section === 'summary' || err instanceof ForbiddenException) {
+            throw err;
+          }
+          this.logger.warn(
+            `Dashboard section '${section}' failed for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return SECTION_FALLBACKS[section];
+        }
+      }),
+    );
+    return Object.fromEntries(
+      requested.map((section, index) => [section, values[index]]),
+    ) as DashboardOverview;
+  }
+
+  private async loadSection(
+    orgId: string,
+    user: AuthenticatedUser | undefined,
+    section: DashboardSection,
+  ): Promise<DashboardOverview[DashboardSection]> {
+    switch (section) {
+      case 'summary':
+        return this.getSummary(orgId, user);
+
+      case 'properties': {
+        assertModuleReadAccess(user, 'properties');
+        const properties = await this.propertiesService.getAllProperties(orgId);
+        return filterByAllowedIds(
+          properties,
+          (property) => property.id,
+          getAllowedScopeIds(user, 'properties', 'property', 'read'),
+        );
+      }
+
+      case 'spaces': {
+        assertModuleReadAccess(user, 'properties');
+        const spaces = await this.spacesService.getAllSpaces(orgId);
+        return filterByAllowedIds(
+          spaces,
+          (space) => space.propertyId,
+          getAllowedScopeIds(user, 'properties', 'property', 'read'),
+        );
+      }
+
+      case 'businesses': {
+        assertCanReadBusinesses(user);
+        const businesses = await this.businessesService.getAllBusinesses(orgId);
+        return filterByAllowedIds(
+          businesses,
+          (business) => business.id,
+          getAnyBusinessAllowedIds(user),
+        );
+      }
+
+      case 'rent': {
+        assertModuleReadAccess(user, 'tenancy');
+        const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
+        return this.rentService.getSummary(
+          orgId,
+          7,
+          allowed === 'all' ? undefined : allowed,
+        );
+      }
+
+      case 'finance': {
+        assertModuleReadAccess(user, 'finance');
+        return this.financeService.getSummary(
+          orgId,
+          undefined,
+          undefined,
+          getBusinessAndPropertyScope(user, 'finance'),
+        );
+      }
+
+      case 'lodge': {
+        assertModuleReadAccess(user, 'lodge');
+        return this.lodgeService.getSummary(
+          orgId,
+          getBusinessAndPropertyScope(user, 'lodge'),
+        );
+      }
+
+      case 'dormitory': {
+        assertModuleReadAccess(user, 'dormitory');
+        return this.dormitoryService.getSummary(
+          orgId,
+          getBusinessAndPropertyScope(user, 'dormitory'),
+        );
+      }
+    }
   }
 
   private mapSummaryRow(row: Record<string, any>): DashboardSummary {

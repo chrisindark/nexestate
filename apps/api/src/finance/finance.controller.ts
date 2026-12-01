@@ -2,7 +2,7 @@ import { Body, Controller, Get, Header, Param, Post, Query } from '@nestjs/commo
 import {
   assertEntityScope,
   assertOrgScope,
-  getAllowedScopeIds,
+  getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
 import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
@@ -68,13 +68,6 @@ export class FinanceController {
     assertOrgScope(user, 'finance', 'operate');
   }
 
-  private getFinanceScopeFilter(user: AuthenticatedUser | undefined) {
-    return {
-      businessIds: getAllowedScopeIds(user, 'finance', 'business', 'read'),
-      propertyIds: getAllowedScopeIds(user, 'finance', 'property', 'read'),
-    };
-  }
-
   @Get('accounts')
   @RequireAccess('finance', 'read')
   getAccounts(@CurrentOrg() orgId: string) {
@@ -120,7 +113,7 @@ export class FinanceController {
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
   ) {
-    const scope = this.getFinanceScopeFilter(user);
+    const scope = getBusinessAndPropertyScope(user, 'finance');
     return this.financeService.getSummary(orgId, fromDate, toDate, scope);
   }
 
@@ -228,7 +221,7 @@ export class FinanceController {
       propertyId,
       businessId,
       leaseId,
-      scope: this.getFinanceScopeFilter(user),
+      scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
 
@@ -255,7 +248,7 @@ export class FinanceController {
       status,
       propertyId,
       businessId,
-      scope: this.getFinanceScopeFilter(user),
+      scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
 

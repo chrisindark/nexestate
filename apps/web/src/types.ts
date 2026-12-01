@@ -125,6 +125,27 @@ export interface DashboardSummary {
   };
 }
 
+export type DashboardSection =
+  | 'summary'
+  | 'properties'
+  | 'businesses'
+  | 'spaces'
+  | 'rent'
+  | 'finance'
+  | 'lodge'
+  | 'dormitory';
+
+export interface DashboardOverview {
+  summary?: DashboardSummary;
+  properties?: Property[];
+  businesses?: Business[];
+  spaces?: Space[];
+  rent?: RentSummary;
+  finance?: FinanceSummary;
+  lodge?: LodgeSummary;
+  dormitory?: DormitorySummary;
+}
+
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
 
 export interface Product {

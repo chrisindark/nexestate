@@ -29,6 +29,7 @@ pnpm --filter web run build
 
 Configure `apps/web/.env.local` (or deployment environment):
 
-- `NEXT_PUBLIC_API_BASE_URL` — Backend API base URL (defaults to `http://localhost:4000/api/v1`)
+- `NEXT_PUBLIC_API_URL` — Backend API origin, e.g. `https://api.example.com` (defaults to `http://localhost:4000`). Requests are made same-origin to `/api/*` and proxied to this origin by `next.config.ts`. Set `NEXT_PUBLIC_API_PROXY=false` to call the origin directly instead.
+- `NEXT_PUBLIC_API_CACHE_TTL_MS` — Client-side read cache TTL in milliseconds (defaults to `15000`). Set `NEXT_PUBLIC_API_CACHE_ENABLED=false` to disable the cache.
 - `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — Supabase publishable public key (`sb_publishable_...`; legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` also supported)
