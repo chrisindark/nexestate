@@ -428,12 +428,39 @@ export class FinanceService {
       propertyId?: string;
       businessId?: string;
       leaseId?: string;
+      scope?: {
+        businessIds: 'all' | string[];
+        propertyIds: 'all' | string[];
+      };
     },
   ): Promise<FinanceTransaction[]> {
     await this.ensureDefaults(orgId);
     const where: string[] = ['ft.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
+
+    if (filters?.scope) {
+      const { businessIds, propertyIds } = filters.scope;
+      if (businessIds !== 'all' || propertyIds !== 'all') {
+        const scopeParts: string[] = [];
+        if (businessIds === 'all') {
+          scopeParts.push('ft.business_id IS NOT NULL');
+        } else if (businessIds.length > 0) {
+          scopeParts.push(`ft.business_id = ANY($${idx++}::text[])`);
+          params.push(businessIds);
+        }
+        if (propertyIds === 'all') {
+          scopeParts.push('ft.property_id IS NOT NULL');
+        } else if (propertyIds.length > 0) {
+          scopeParts.push(`ft.property_id = ANY($${idx++}::text[])`);
+          params.push(propertyIds);
+        }
+        if (scopeParts.length === 0) {
+          return [];
+        }
+        where.push(`(${scopeParts.join(' OR ')})`);
+      }
+    }
 
     if (filters?.fromDate) {
       parseYmd(filters.fromDate);
@@ -1346,12 +1373,122 @@ export class FinanceService {
     orgId: string,
     fromDateInput?: string,
     toDateInput?: string,
+    scope?: {
+      businessIds: 'all' | string[];
+      propertyIds: 'all' | string[];
+    },
   ): Promise<FinanceSummary> {
     const { fromDate, toDate, asOfDate } = this.resolveDateRange(fromDateInput, toDateInput);
-    const accounts = await this.getAccounts(orgId);
+    const isScoped = Boolean(
+      scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
+    );
+    const accounts = isScoped ? [] : await this.getAccounts(orgId);
     const totalAccountBalancePaise = accounts
       .filter((a) => a.status === 'active')
       .reduce((sum, a) => sum + a.currentBalancePaise, 0);
+
+    const buildFtScope = (alias: string, baseParams: unknown[]) => {
+      if (!scope || !isScoped) return { clause: '', params: baseParams };
+      const nextParams = [...baseParams];
+      let pIdx = nextParams.length + 1;
+      const parts: string[] = [];
+      if (scope.businessIds === 'all') {
+        parts.push(`${alias}.business_id IS NOT NULL`);
+      } else if (scope.businessIds.length > 0) {
+        parts.push(`${alias}.business_id = ANY($${pIdx++}::text[])`);
+        nextParams.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        parts.push(`${alias}.property_id IS NOT NULL`);
+      } else if (scope.propertyIds.length > 0) {
+        parts.push(`${alias}.property_id = ANY($${pIdx++}::text[])`);
+        nextParams.push(scope.propertyIds);
+      }
+      if (parts.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      return { clause: `AND (${parts.join(' OR ')})`, params: nextParams };
+    };
+
+    const buildColScope = (col: string, ids: 'all' | string[], baseParams: unknown[]) => {
+      if (ids === 'all') return { clause: '', params: baseParams };
+      if (ids.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      return {
+        clause: `AND ${col} = ANY($${baseParams.length + 1}::text[])`,
+        params: [...baseParams, ids],
+      };
+    };
+
+    const buildEntityScope = (
+      bizCol: string,
+      propCol: string,
+      baseParams: unknown[],
+    ) => {
+      if (!scope || !isScoped) return { clause: '', params: baseParams };
+      const nextParams = [...baseParams];
+      let pIdx = nextParams.length + 1;
+      const parts: string[] = [];
+      if (scope.businessIds === 'all') {
+        parts.push(`${bizCol} IS NOT NULL`);
+      } else if (scope.businessIds.length > 0) {
+        parts.push(`${bizCol} = ANY($${pIdx++}::text[])`);
+        nextParams.push(scope.businessIds);
+      }
+      if (scope.propertyIds === 'all') {
+        parts.push(`${propCol} IS NOT NULL`);
+      } else if (scope.propertyIds.length > 0) {
+        parts.push(`${propCol} = ANY($${pIdx++}::text[])`);
+        nextParams.push(scope.propertyIds);
+      }
+      if (parts.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      return { clause: `AND (${parts.join(' OR ')})`, params: nextParams };
+    };
+
+    const dateParams = [orgId, fromDate, toDate];
+    const directScope = buildFtScope('finance_transactions', dateParams);
+    const ftCatScope = buildFtScope('ft', dateParams);
+    const rentScopeClause = !scope || scope.propertyIds === 'all'
+      ? { clause: '', params: dateParams }
+      : scope.propertyIds.length === 0
+        ? { clause: 'AND FALSE', params: dateParams }
+        : {
+            clause: `AND EXISTS (
+              SELECT 1 FROM lease_spaces ls
+              JOIN spaces sp ON sp.id = ls.space_id
+              JOIN floors f ON f.id = sp.floor_id
+              JOIN buildings b ON b.id = f.building_id
+              WHERE ls.organization_id = rent_payments.organization_id
+                AND ls.lease_id = rent_payments.lease_id
+                AND b.property_id = ANY($4::text[])
+            )`,
+            params: [...dateParams, scope.propertyIds],
+          };
+    const posScope = buildColScope('business_id', scope?.businessIds ?? 'all', dateParams);
+    const shopExpScope = buildColScope('business_id', scope?.businessIds ?? 'all', dateParams);
+    const lodgeTotalScope = buildEntityScope('rm.business_id', 'b.property_id', dateParams);
+    const dormTotalScope = buildEntityScope('db.business_id', 'b.property_id', dateParams);
+    const propDirectScope = buildColScope('p.id', scope?.propertyIds ?? 'all', dateParams);
+    const bizDirectScope = buildColScope('b.id', scope?.businessIds ?? 'all', dateParams);
+
+    const leaseDepositClause = !scope || scope.propertyIds === 'all'
+      ? { clause: '', params: dateParams }
+      : scope.propertyIds.length === 0
+        ? { clause: 'AND FALSE', params: dateParams }
+        : {
+            clause: `AND EXISTS (
+              SELECT 1 FROM lease_spaces ls
+              JOIN spaces sp ON sp.id = ls.space_id
+              JOIN floors f ON f.id = sp.floor_id
+              JOIN buildings b ON b.id = f.building_id
+              WHERE ls.organization_id = deposit_transactions.organization_id
+                AND ls.lease_id = deposit_transactions.lease_id
+                AND b.property_id = ANY($4::text[])
+            )`,
+            params: [...dateParams, scope.propertyIds],
+          };
+    const dormDepositScope = buildEntityScope(
+      'db.business_id',
+      'b.property_id',
+      leaseDepositClause.params,
+    );
 
     // Direct Finance ledger aggregates (excluding mirrored source rows so nothing is ever double-counted)
     const [
@@ -1389,8 +1526,9 @@ export class FinanceService {
         FROM finance_transactions
         WHERE organization_id = $1
           AND status = 'posted'
-          AND transaction_date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+          AND transaction_date BETWEEN $2::date AND $3::date
+          ${directScope.clause};`,
+        directScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1399,8 +1537,9 @@ export class FinanceService {
          FROM rent_payments
          WHERE organization_id = $1
            AND status = 'posted'
-           AND payment_date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+           AND payment_date BETWEEN $2::date AND $3::date
+           ${rentScopeClause.clause};`,
+        rentScopeClause.params,
       ),
       () => client.query(
         `SELECT
@@ -1409,28 +1548,41 @@ export class FinanceService {
          FROM sales_orders
          WHERE organization_id = $1
            AND status = 'COMPLETED'
-           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+           ${posScope.clause};`,
+        posScope.params,
       ),
       () => client.query(
         `SELECT
            COUNT(*)::int AS count,
-           COALESCE(SUM(amount_paise), 0)::bigint AS total
-         FROM lodge_payments
-         WHERE organization_id = $1
-           AND status = 'posted'
-           AND payment_date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+           COALESCE(SUM(lp.amount_paise), 0)::bigint AS total
+         FROM lodge_payments lp
+         JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+         JOIN lodge_rooms rm ON rm.id = lr.room_id
+         LEFT JOIN spaces sp ON sp.id = rm.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         WHERE lp.organization_id = $1
+           AND lp.status = 'posted'
+           AND lp.payment_date BETWEEN $2::date AND $3::date
+           ${lodgeTotalScope.clause};`,
+        lodgeTotalScope.params,
       ),
       () => client.query(
         `SELECT
            COUNT(*)::int AS count,
-           COALESCE(SUM(amount_paise), 0)::bigint AS total
-         FROM dorm_payments
-         WHERE organization_id = $1
-           AND status = 'posted'
-           AND payment_date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+           COALESCE(SUM(dp.amount_paise), 0)::bigint AS total
+         FROM dorm_payments dp
+         JOIN dorm_allocations da ON da.id = dp.allocation_id
+         JOIN dorm_beds db ON db.id = da.bed_id
+         LEFT JOIN spaces sp ON sp.id = db.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         WHERE dp.organization_id = $1
+           AND dp.status = 'posted'
+           AND dp.payment_date BETWEEN $2::date AND $3::date
+           ${dormTotalScope.clause};`,
+        dormTotalScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1438,8 +1590,9 @@ export class FinanceService {
            COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM shop_expenses
          WHERE organization_id = $1
-           AND expense_date BETWEEN $2::date AND $3::date;`,
-        [orgId, fromDate, toDate],
+           AND expense_date BETWEEN $2::date AND $3::date
+           ${shopExpScope.clause};`,
+        shopExpScope.params,
       ),
       () => client.query(
         `SELECT (
@@ -1448,15 +1601,22 @@ export class FinanceService {
              FROM deposit_transactions
              WHERE organization_id = $1
                AND transaction_date BETWEEN $2::date AND $3::date
+               ${leaseDepositClause.clause}
            ), 0)
            + COALESCE((
-             SELECT SUM(CASE WHEN transaction_type = 'received' THEN amount_paise ELSE -amount_paise END)
-             FROM dorm_deposit_transactions
-             WHERE organization_id = $1
-               AND transaction_date BETWEEN $2::date AND $3::date
+             SELECT SUM(CASE WHEN ddt.transaction_type = 'received' THEN ddt.amount_paise ELSE -ddt.amount_paise END)
+             FROM dorm_deposit_transactions ddt
+             JOIN dorm_allocations da ON da.id = ddt.allocation_id
+             JOIN dorm_beds db ON db.id = da.bed_id
+             LEFT JOIN spaces sp ON sp.id = db.space_id
+             LEFT JOIN floors f ON f.id = sp.floor_id
+             LEFT JOIN buildings b ON b.id = f.building_id
+             WHERE ddt.organization_id = $1
+               AND ddt.transaction_date BETWEEN $2::date AND $3::date
+               ${dormDepositScope.clause}
            ), 0)
          )::bigint AS net;`,
-        [orgId, fromDate, toDate],
+        dormDepositScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1474,9 +1634,10 @@ export class FinanceService {
           AND ft.transaction_type IN ('income', 'expense', 'refund')
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
+          ${ftCatScope.clause}
         GROUP BY fc.id, fc.name, fc.kind
         ORDER BY fc.kind ASC, "totalPaise" DESC;`,
-        [orgId, fromDate, toDate],
+        ftCatScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1498,8 +1659,9 @@ export class FinanceService {
           AND ft.status = 'posted'
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
+          ${propDirectScope.clause}
         GROUP BY p.id, p.name;`,
-        [orgId, fromDate, toDate],
+        propDirectScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1521,8 +1683,9 @@ export class FinanceService {
         WHERE rp.organization_id = $1
           AND rp.status = 'posted'
           AND rp.payment_date BETWEEN $2::date AND $3::date
+          ${buildColScope('lp.property_id', scope?.propertyIds ?? 'all', dateParams).clause}
         GROUP BY lp.property_id, lp.property_name;`,
-        [orgId, fromDate, toDate],
+        buildColScope('lp.property_id', scope?.propertyIds ?? 'all', dateParams).params,
       ),
       () => client.query(
         `SELECT
@@ -1539,8 +1702,9 @@ export class FinanceService {
         WHERE lp.organization_id = $1
           AND lp.status = 'posted'
           AND lp.payment_date BETWEEN $2::date AND $3::date
+          ${propDirectScope.clause}
         GROUP BY p.id, p.name;`,
-        [orgId, fromDate, toDate],
+        propDirectScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1557,8 +1721,9 @@ export class FinanceService {
         WHERE dp.organization_id = $1
           AND dp.status = 'posted'
           AND dp.payment_date BETWEEN $2::date AND $3::date
+          ${propDirectScope.clause}
         GROUP BY p.id, p.name;`,
-        [orgId, fromDate, toDate],
+        propDirectScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1580,8 +1745,9 @@ export class FinanceService {
           AND ft.status = 'posted'
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
+          ${bizDirectScope.clause}
         GROUP BY b.id, b.name;`,
-        [orgId, fromDate, toDate],
+        bizDirectScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1593,8 +1759,9 @@ export class FinanceService {
         WHERE so.organization_id = $1
           AND so.status = 'COMPLETED'
           AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+          ${bizDirectScope.clause}
         GROUP BY b.id, b.name;`,
-        [orgId, fromDate, toDate],
+        bizDirectScope.params,
       ),
       () => client.query(
         `SELECT
@@ -1605,8 +1772,9 @@ export class FinanceService {
         JOIN businesses b ON b.id = se.business_id
         WHERE se.organization_id = $1
           AND se.expense_date BETWEEN $2::date AND $3::date
+          ${bizDirectScope.clause}
         GROUP BY b.id, b.name;`,
-        [orgId, fromDate, toDate],
+        bizDirectScope.params,
       ),
       ]),
     );
@@ -2158,6 +2326,94 @@ export class FinanceService {
     };
   }
 
+  async getSourceScope(
+    orgId: string,
+    sourceType: 'rent_payment' | 'pos_order' | 'shop_expense' | 'lodge_payment' | 'dorm_payment',
+    sourceId: string,
+  ): Promise<{ businessIds: string[]; propertyIds: string[] }> {
+    if (sourceType === 'pos_order') {
+      const res = await this.db.tenantQuery<{ business_id: string | null }>(
+        orgId,
+        `SELECT business_id FROM sales_orders WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, sourceId],
+      );
+      return {
+        businessIds: res.rows[0]?.business_id ? [res.rows[0].business_id] : [],
+        propertyIds: [],
+      };
+    }
+    if (sourceType === 'shop_expense') {
+      const res = await this.db.tenantQuery<{ business_id: string | null }>(
+        orgId,
+        `SELECT business_id FROM shop_expenses WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, sourceId],
+      );
+      return {
+        businessIds: res.rows[0]?.business_id ? [res.rows[0].business_id] : [],
+        propertyIds: [],
+      };
+    }
+    if (sourceType === 'lodge_payment') {
+      const res = await this.db.tenantQuery<{
+        business_id: string | null;
+        property_id: string | null;
+      }>(
+        orgId,
+        `SELECT rm.business_id, b.property_id
+         FROM lodge_payments lp
+         JOIN lodge_reservations lr ON lr.id = lp.reservation_id
+         JOIN lodge_rooms rm ON rm.id = lr.room_id
+         LEFT JOIN spaces sp ON sp.id = rm.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         WHERE lp.organization_id = $1 AND lp.id = $2
+         LIMIT 1;`,
+        [orgId, sourceId],
+      );
+      return {
+        businessIds: res.rows[0]?.business_id ? [res.rows[0].business_id] : [],
+        propertyIds: res.rows[0]?.property_id ? [res.rows[0].property_id] : [],
+      };
+    }
+    if (sourceType === 'dorm_payment') {
+      const res = await this.db.tenantQuery<{
+        business_id: string | null;
+        property_id: string | null;
+      }>(
+        orgId,
+        `SELECT db.business_id, b.property_id
+         FROM dorm_payments dp
+         JOIN dorm_allocations da ON da.id = dp.allocation_id
+         JOIN dorm_beds db ON db.id = da.bed_id
+         LEFT JOIN spaces sp ON sp.id = db.space_id
+         LEFT JOIN floors f ON f.id = sp.floor_id
+         LEFT JOIN buildings b ON b.id = f.building_id
+         WHERE dp.organization_id = $1 AND dp.id = $2
+         LIMIT 1;`,
+        [orgId, sourceId],
+      );
+      return {
+        businessIds: res.rows[0]?.business_id ? [res.rows[0].business_id] : [],
+        propertyIds: res.rows[0]?.property_id ? [res.rows[0].property_id] : [],
+      };
+    }
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM rent_payments rp
+       JOIN lease_spaces ls ON ls.lease_id = rp.lease_id AND ls.organization_id = rp.organization_id
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE rp.organization_id = $1 AND rp.id = $2;`,
+      [orgId, sourceId],
+    );
+    return {
+      businessIds: [],
+      propertyIds: res.rows.map((r) => r.property_id),
+    };
+  }
+
   async exportTransactionsCsv(
     orgId: string,
     filters?: {
@@ -2167,6 +2423,10 @@ export class FinanceService {
       status?: 'posted' | 'reversed';
       propertyId?: string;
       businessId?: string;
+      scope?: {
+        businessIds: 'all' | string[];
+        propertyIds: 'all' | string[];
+      };
     },
   ): Promise<string> {
     const transactions = await this.getTransactions(orgId, filters);

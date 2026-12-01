@@ -1,3 +1,4 @@
+import type { AppModuleKey, MemberRole, MemberScope, OnboardingPreset, WorkspaceMembership } from '@/types';
 import { API_BASE, ApiError, apiFetch, dispatchUnauthorized } from './api';
 
 export interface UserProfile {
@@ -6,14 +7,28 @@ export interface UserProfile {
   organizationName: string;
   email: string | null;
   fullName: string | null;
-  role: string | null;
+  role: MemberRole | null;
+  isPrimaryOwner: boolean;
+  enabledModules: AppModuleKey[];
+  onboardingPreset: OnboardingPreset | null;
+  onboardingCompleted: boolean;
+  scopes: MemberScope[];
+  workspaces: WorkspaceMembership[];
 }
 
-export async function getUserProfile(token: string): Promise<UserProfile> {
+export async function getUserProfile(
+  token: string,
+  organizationId?: string | null,
+): Promise<UserProfile> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (organizationId) {
+    headers['x-organization-id'] = organizationId;
+  }
+
   const res = await apiFetch(`${API_BASE}/api/v1/user/me`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     cache: 'no-store',
   });
 

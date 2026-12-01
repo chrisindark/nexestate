@@ -65,6 +65,17 @@ import {
   DormOperationalStatus,
   DormResident,
   DormitorySummary,
+  AppModuleKey,
+  AccessLevel,
+  ScopeType,
+  MemberRole,
+  OnboardingPreset,
+  OrganizationSettings,
+  OrganizationMember,
+  InviteRoleTemplate,
+  OrganizationInvitation,
+  CreateInvitationResponse,
+  InvitationPreview,
 } from '../types';
 
 import { getSupabaseClient } from './supabase';
@@ -77,9 +88,14 @@ function normalizeApiBase(rawUrl: string | undefined): string {
 export const API_BASE = normalizeApiBase(process.env.NEXT_PUBLIC_API_URL);
 
 let tokenGetter: () => string | null = () => null;
+let activeOrgGetter: () => string | null = () => null;
 
 export function setAuthTokenProvider(getter: () => string | null) {
   tokenGetter = getter;
+}
+
+export function setActiveOrgIdProvider(getter: () => string | null) {
+  activeOrgGetter = getter;
 }
 
 async function resolveAccessToken(): Promise<string | null> {
@@ -108,6 +124,12 @@ export async function apiFetch(
     const token = await resolveAccessToken();
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
+  if (!headers.has('x-organization-id')) {
+    const orgId = activeOrgGetter();
+    if (orgId) {
+      headers.set('x-organization-id', orgId);
     }
   }
   return fetch(input, { ...init, headers });
@@ -1451,11 +1473,13 @@ export async function fetchUnconfiguredLodgeSpaces(): Promise<Space[]> {
 
 export async function fetchLodgeRooms(query?: {
   propertyId?: string;
+  businessId?: string;
   operationalStatus?: LodgeOperationalStatus;
   housekeepingStatus?: LodgeHousekeepingStatus;
 }): Promise<LodgeRoom[]> {
   const params = new URLSearchParams();
   if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.businessId) params.set('businessId', query.businessId);
   if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
   if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
   const qs = params.toString() ? `?${params.toString()}` : '';
@@ -1475,7 +1499,10 @@ export async function fetchAvailableLodgeRooms(
 }
 
 export async function configureLodgeRoom(data: {
-  spaceId: string;
+  spaceId?: string;
+  businessId?: string;
+  roomNumber?: string;
+  roomName?: string;
   roomCategory?: LodgeRoomCategory;
   bedCount?: number;
   maxOccupancy?: number;
@@ -1497,6 +1524,8 @@ export async function configureLodgeRoom(data: {
 export async function updateLodgeRoom(
   id: string,
   data: {
+    roomNumber?: string;
+    roomName?: string;
     roomCategory?: LodgeRoomCategory;
     bedCount?: number;
     maxOccupancy?: number;
@@ -1713,12 +1742,14 @@ export async function fetchUnconfiguredDormBeds(): Promise<Space[]> {
 
 export async function fetchDormBeds(query?: {
   propertyId?: string;
+  businessId?: string;
   operationalStatus?: DormOperationalStatus;
   housekeepingStatus?: DormHousekeepingStatus;
   genderPolicy?: DormGenderPolicy;
 }): Promise<DormBed[]> {
   const params = new URLSearchParams();
   if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.businessId) params.set('businessId', query.businessId);
   if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
   if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
   if (query?.genderPolicy) params.set('genderPolicy', query.genderPolicy);
@@ -1740,7 +1771,10 @@ export async function fetchAvailableDormBeds(
 }
 
 export async function configureDormBed(data: {
-  spaceId: string;
+  spaceId?: string;
+  businessId?: string;
+  bedIdentifier?: string;
+  bedName?: string;
   roomLabel?: string;
   bedType?: DormBedType;
   genderPolicy?: DormGenderPolicy;
@@ -1763,6 +1797,8 @@ export async function configureDormBed(data: {
 export async function updateDormBed(
   id: string,
   data: {
+    bedIdentifier?: string;
+    bedName?: string;
     roomLabel?: string;
     bedType?: DormBedType;
     genderPolicy?: DormGenderPolicy;
@@ -1994,4 +2030,141 @@ export async function downloadFinanceCsv(query?: {
     throw new ApiError(`CSV export failed (${res.status})`, res.status);
   }
   return res.text();
+}
+
+// --- Workspaces, Members & Invitations ---
+
+export async function fetchOrganizationSettings(): Promise<OrganizationSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationSettings>(res);
+}
+
+export async function updateOrganizationModules(data: {
+  name?: string;
+  enabledModules?: AppModuleKey[];
+  onboardingPreset?: OnboardingPreset;
+  onboardingCompleted?: boolean;
+}): Promise<OrganizationSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/modules`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OrganizationSettings>(res);
+}
+
+export async function completeOnboarding(data: {
+  preset: OnboardingPreset;
+  organizationName?: string;
+  businessName?: string;
+  businessType?: BusinessType;
+  extraModules?: AppModuleKey[];
+}): Promise<OrganizationSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/onboarding`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OrganizationSettings>(res);
+}
+
+export async function fetchMembers(): Promise<OrganizationMember[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/members`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationMember[]>(res);
+}
+
+export async function updateMember(
+  memberId: string,
+  data: {
+    role?: MemberRole;
+    status?: 'active' | 'disabled';
+    scopes?: Array<{
+      module: AppModuleKey;
+      scopeType: ScopeType;
+      scopeId?: string | null;
+      accessLevel: AccessLevel;
+    }>;
+  },
+): Promise<OrganizationMember> {
+  const res = await apiFetch(`${API_BASE}/api/v1/members/${memberId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OrganizationMember>(res);
+}
+
+export async function removeMember(memberId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/members/${memberId}`, {
+    method: 'DELETE',
+  });
+  await handleResponse<Record<string, never>>(res);
+}
+
+export async function fetchInvitations(): Promise<OrganizationInvitation[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/invitations`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationInvitation[]>(res);
+}
+
+export async function createInvitation(data: {
+  email: string;
+  roleTemplate?: InviteRoleTemplate;
+  invitedRole?: MemberRole;
+  businessIds?: string[];
+  propertyIds?: string[];
+  scopes?: Array<{
+    module: AppModuleKey;
+    scopeType: ScopeType;
+    scopeId?: string | null;
+    accessLevel: AccessLevel;
+  }>;
+  sendEmail?: boolean;
+  expiresInDays?: number;
+}): Promise<CreateInvitationResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/invitations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<CreateInvitationResponse>(res);
+}
+
+export async function revokeInvitation(invitationId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/invitations/${invitationId}`, {
+    method: 'DELETE',
+  });
+  await handleResponse<Record<string, never>>(res);
+}
+
+export async function previewInvitation(token: string): Promise<InvitationPreview> {
+  const qs = new URLSearchParams({ token });
+  const res = await fetch(`${API_BASE}/api/v1/invitations/preview?${qs.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<InvitationPreview>(res);
+}
+
+export async function fetchPendingInvitationsForMe(): Promise<OrganizationInvitation[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/invitations/pending-for-me`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationInvitation[]>(res);
+}
+
+export async function acceptInvitation(data: {
+  token?: string;
+  invitationId?: string;
+}): Promise<{ organizationId: string; memberId: string; role: MemberRole }> {
+  const res = await apiFetch(`${API_BASE}/api/v1/invitations/accept`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<{ organizationId: string; memberId: string; role: MemberRole }>(res);
 }

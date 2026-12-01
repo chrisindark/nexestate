@@ -269,6 +269,7 @@ function SignUpFormContent() {
         email.trim(),
         password,
         fullName,
+        nextPath,
       );
       if (signUpError) {
         setError(formatAuthError(signUpError));

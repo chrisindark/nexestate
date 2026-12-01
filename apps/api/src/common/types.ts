@@ -405,6 +405,7 @@ export interface LeaseSpace {
   identifier: string;
   displayName: string;
   spaceType: SpaceType;
+  propertyId?: string;
   propertyName?: string;
   buildingName?: string;
   floorName?: string;
@@ -823,15 +824,18 @@ export type LodgeChargeType =
 export interface LodgeRoom {
   id: string;
   organizationId: string;
-  spaceId: string;
+  businessId?: string | null;
+  spaceId: string | null;
+  roomNumber?: string | null;
+  roomName?: string | null;
   spaceIdentifier: string;
   spaceDisplayName: string;
-  propertyId: string;
-  propertyName: string;
-  buildingId: string;
-  buildingName: string;
-  floorId: string;
-  floorName: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  buildingId: string | null;
+  buildingName: string | null;
+  floorId: string | null;
+  floorName: string | null;
   roomCategory: LodgeRoomCategory;
   bedCount: number;
   maxOccupancy: number;
@@ -975,15 +979,18 @@ export type DormFeeChargeType =
 export interface DormBed {
   id: string;
   organizationId: string;
-  spaceId: string;
+  businessId?: string | null;
+  spaceId: string | null;
+  bedIdentifier?: string | null;
+  bedName?: string | null;
   spaceIdentifier: string;
   spaceDisplayName: string;
-  propertyId: string;
-  propertyName: string;
-  buildingId: string;
-  buildingName: string;
-  floorId: string;
-  floorName: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  buildingId: string | null;
+  buildingName: string | null;
+  floorId: string | null;
+  floorName: string | null;
   roomLabel: string;
   bedType: DormBedType;
   genderPolicy: DormGenderPolicy;
@@ -1129,4 +1136,73 @@ export interface DormitorySummary {
   overdueFeesPaise: number;
   collectedThisMonthPaise: number;
   depositsHeldPaise: number;
+}
+
+// --- Milestone A: Modular Workspaces, Multi-Owner & Scoped Access ---
+
+export type AppModuleKey =
+  | 'properties'
+  | 'businesses'
+  | 'tenancy'
+  | 'finance'
+  | 'lodge'
+  | 'dormitory'
+  | 'pos';
+
+export const ALL_APP_MODULES: AppModuleKey[] = [
+  'properties',
+  'businesses',
+  'tenancy',
+  'finance',
+  'lodge',
+  'dormitory',
+  'pos',
+];
+
+export type OnboardingPreset = 'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+
+export type MemberRole = 'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
+
+export type ScopeType = 'organization' | 'property' | 'business';
+
+export type AccessLevel = 'read' | 'operate' | 'manage';
+
+export interface MemberScope {
+  id: string;
+  module: AppModuleKey;
+  scopeType: ScopeType;
+  scopeId: string | null;
+  accessLevel: AccessLevel;
+}
+
+export interface WorkspaceMembership {
+  organizationId: string;
+  organizationName: string;
+  role: MemberRole;
+  isPrimaryOwner: boolean;
+  enabledModules: AppModuleKey[];
+  onboardingPreset: OnboardingPreset | null;
+  onboardingCompleted: boolean;
+  scopes: MemberScope[];
+}
+
+export interface OrganizationInvitation {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  email: string;
+  invitedRole: MemberRole;
+  roleTemplate?: string | null;
+  scopes: Array<{
+    module: AppModuleKey;
+    scopeType: ScopeType;
+    scopeId: string | null;
+    accessLevel: AccessLevel;
+  }>;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  expiresAt: string;
+  invitedBy: string;
+  acceptedBy?: string | null;
+  acceptedAt?: string | null;
+  createdAt: string;
 }

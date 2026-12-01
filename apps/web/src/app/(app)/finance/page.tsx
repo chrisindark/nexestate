@@ -222,7 +222,7 @@ function FinancePageContent() {
         fetchFinanceAccounts(),
         fetchFinanceCategories(),
         fetchFinanceSummary({ fromDate, toDate }),
-        fetchFinanceReconciliation({ fromDate, toDate }),
+        fetchFinanceReconciliation({ fromDate, toDate }).catch(() => null),
         fetchFinanceTransactions({
           fromDate,
           toDate,
@@ -1515,6 +1515,11 @@ function FinancePageContent() {
                 </Card>
               )}
             </>
+          )}
+          {!reconciliation && (
+            <Card padding="lg" className="text-center text-sm text-zinc-400">
+              Organization-wide reconciliation is restricted to Workspace Owners and Organization Accountants. Your scoped transactions and Accounts &amp; P&amp;L tabs remain active.
+            </Card>
           )}
         </div>
       )}

@@ -10,7 +10,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { DashboardSummary } from '@/types';
+import type { DashboardSummary, DormitorySummary, LodgeSummary } from '@/types';
+import type { UserProfile } from '@/lib/user-api';
+import {
+  canViewBusinessesNav,
+  hasModuleAccess,
+  isModuleEnabled,
+  isOwnerProfile,
+} from '@/lib/workspace-access';
 import { Badge, Card, IconButton } from '@/components/ui';
 
 interface GettingStartedStep {
@@ -26,12 +33,18 @@ export interface GettingStartedCardProps {
   summary: DashboardSummary;
   firstPropertyId?: string;
   organizationId?: string | null;
+  profile?: UserProfile | null;
+  lodgeSummary?: LodgeSummary | null;
+  dormSummary?: DormitorySummary | null;
 }
 
 export function GettingStartedCard({
   summary,
   firstPropertyId,
   organizationId,
+  profile,
+  lodgeSummary,
+  dormSummary,
 }: GettingStartedCardProps) {
   const storageKey = `nexestate.getting-started.dismissed:${organizationId || 'default'}`;
 
@@ -49,10 +62,62 @@ export function GettingStartedCard({
     }
   }, [storageKey]);
 
-  const steps: GettingStartedStep[] = useMemo(() => {
-    const propertyBase = firstPropertyId ? `/properties/${firstPropertyId}` : '/properties?new=1';
+  const propertiesEnabled = isModuleEnabled(profile, 'properties');
+  const posEnabled = isModuleEnabled(profile, 'pos');
+  const lodgeEnabled = isModuleEnabled(profile, 'lodge');
+  const dormEnabled = isModuleEnabled(profile, 'dormitory');
+  const businessesEnabled = canViewBusinessesNav(profile);
+  const tenancyEnabled = isModuleEnabled(profile, 'tenancy');
+  const financeEnabled = isModuleEnabled(profile, 'finance');
 
-    return [
+  const steps: GettingStartedStep[] = useMemo(() => {
+    if (!propertiesEnabled) {
+      const standaloneSteps: GettingStartedStep[] = [];
+      if (posEnabled || businessesEnabled) {
+        standaloneSteps.push({
+          id: 'business',
+          title: 'Set up your business / shop',
+          description: 'Review your active shop details or register a new counter.',
+          completed: summary.totalBusinesses > 0,
+          href: summary.totalBusinesses > 0 ? '/businesses' : '/businesses?new=1',
+          ctaLabel: summary.totalBusinesses > 0 ? 'View businesses' : 'Add business',
+        });
+      }
+      if (posEnabled) {
+        standaloneSteps.push({
+          id: 'pos-billing',
+          title: 'Add catalog items & open POS',
+          description: 'Stock your inventory or OTC items and start billing.',
+          completed: false,
+          href: '/pos',
+          ctaLabel: 'Open POS',
+        });
+      }
+      if (lodgeEnabled) {
+        standaloneSteps.push({
+          id: 'lodge-rooms',
+          title: 'Add your standalone lodge rooms',
+          description: 'Create room numbers, categories, and nightly tariffs.',
+          completed: (lodgeSummary?.totalRooms ?? 0) > 0,
+          href: '/lodge',
+          ctaLabel: 'Open Lodge',
+        });
+      }
+      if (dormEnabled) {
+        standaloneSteps.push({
+          id: 'dorm-beds',
+          title: 'Add your dormitory beds',
+          description: 'Configure bed identifiers, gender policies, and monthly/daily fees.',
+          completed: (dormSummary?.totalBeds ?? 0) > 0,
+          href: '/dormitory',
+          ctaLabel: 'Open Dormitory',
+        });
+      }
+      return standaloneSteps;
+    }
+
+    const propertyBase = firstPropertyId ? `/properties/${firstPropertyId}` : '/properties?new=1';
+    const propSteps: GettingStartedStep[] = [
       {
         id: 'property',
         title: 'Create your first property',
@@ -85,34 +150,52 @@ export function GettingStartedCard({
         href: firstPropertyId ? `${propertyBase}?new=space` : '/properties?new=1',
         ctaLabel: 'Add space',
       },
-      {
-        id: 'business',
-        title: 'Register a business',
-        description: 'Set up a shop, eatery, lodge, or tenant operation.',
-        completed: summary.totalBusinesses > 0,
-        href: '/businesses?new=1',
-        ctaLabel: 'Register business',
-      },
-      {
-        id: 'assign',
-        title: 'Assign a space to a business',
-        description: 'Link a physical space to a business to track occupancy.',
-        completed: summary.spacesByStatus.occupied > 0,
-        href: summary.totalBusinesses > 0 ? '/businesses' : '/businesses?new=1',
-        ctaLabel: 'Assign space',
-      },
     ];
-  }, [summary, firstPropertyId]);
+
+    if (businessesEnabled && hasModuleAccess(profile, 'businesses', 'manage')) {
+      propSteps.push(
+        {
+          id: 'business',
+          title: 'Register a business',
+          description: 'Set up a shop, eatery, lodge, or tenant operation.',
+          completed: summary.totalBusinesses > 0,
+          href: '/businesses?new=1',
+          ctaLabel: 'Register business',
+        },
+        {
+          id: 'assign',
+          title: 'Assign a space to a business',
+          description: 'Link a physical space to a business to track occupancy.',
+          completed: summary.spacesByStatus.occupied > 0,
+          href: summary.totalBusinesses > 0 ? '/businesses' : '/businesses?new=1',
+          ctaLabel: 'Assign space',
+        },
+      );
+    }
+
+    return propSteps;
+  }, [
+    summary,
+    firstPropertyId,
+    propertiesEnabled,
+    posEnabled,
+    lodgeEnabled,
+    dormEnabled,
+    businessesEnabled,
+    lodgeSummary?.totalRooms,
+    dormSummary?.totalBeds,
+    profile,
+  ]);
+
+  if (!hydrated || dismissed || steps.length === 0 || (profile && !isOwnerProfile(profile))) {
+    return null;
+  }
 
   const completedCount = steps.filter((s) => s.completed).length;
   const totalCount = steps.length;
   const isAllComplete = completedCount === totalCount;
   const nextStepId = steps.find((s) => !s.completed)?.id;
   const isCollapsed = collapsedOverride ?? isAllComplete;
-
-  if (!hydrated || dismissed) {
-    return null;
-  }
 
   const handleDismiss = () => {
     setDismissed(true);
@@ -125,17 +208,17 @@ export function GettingStartedCard({
 
   if (isAllComplete) {
     const suggestions = [
-      {
+      posEnabled && {
         label: 'Add products to your shop',
         href: '/pos',
         description: 'Build a catalog so billing takes seconds.',
       },
-      {
+      tenancyEnabled && {
         label: 'Set up a tenant and lease',
         href: '/tenants',
         description: 'Track rent bills and arrears automatically.',
       },
-      {
+      financeEnabled && {
         label: 'Review your cash flow',
         href: '/finance',
         description: 'See income, expenses, and account balances.',
@@ -145,7 +228,7 @@ export function GettingStartedCard({
         href: '/help',
         description: 'Glossary and a short guided tour.',
       },
-    ];
+    ].filter((item): item is { label: string; href: string; description: string } => Boolean(item));
 
     return (
       <Card padding="none" className="mb-6 overflow-hidden">

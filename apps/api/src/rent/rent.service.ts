@@ -149,8 +149,12 @@ export class RentService {
       tenantId?: string;
       status?: RentChargeStatus;
       overdueOnly?: boolean;
+      allowedPropertyIds?: string[];
     },
   ): Promise<RentCharge[]> {
+    if (filters?.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
+      return [];
+    }
     const today = getTodayKolkata();
     const where: string[] = ['rc.organization_id = $1'];
     const params: unknown[] = [orgId];
@@ -167,6 +171,21 @@ export class RentService {
     if (filters?.status) {
       where.push(`rc.status = $${idx++}`);
       params.push(filters.status);
+    }
+    if (filters?.allowedPropertyIds) {
+      where.push(
+        `EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN spaces sp ON sp.id = ls.space_id
+           JOIN floors f ON f.id = sp.floor_id
+           JOIN buildings b ON b.id = f.building_id
+           WHERE ls.organization_id = rc.organization_id
+             AND ls.lease_id = rc.lease_id
+             AND b.property_id = ANY($${idx++}::text[])
+         )`,
+      );
+      params.push(filters.allowedPropertyIds);
     }
 
     const res = await this.db.tenantQuery(
@@ -675,8 +694,16 @@ export class RentService {
 
   async getPayments(
     orgId: string,
-    filters?: { leaseId?: string; tenantId?: string; status?: 'posted' | 'reversed' },
+    filters?: {
+      leaseId?: string;
+      tenantId?: string;
+      status?: 'posted' | 'reversed';
+      allowedPropertyIds?: string[];
+    },
   ): Promise<RentPayment[]> {
+    if (filters?.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
+      return [];
+    }
     const where: string[] = ['rp.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
@@ -692,6 +719,21 @@ export class RentService {
     if (filters?.status) {
       where.push(`rp.status = $${idx++}`);
       params.push(filters.status);
+    }
+    if (filters?.allowedPropertyIds) {
+      where.push(
+        `EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN spaces sp ON sp.id = ls.space_id
+           JOIN floors f ON f.id = sp.floor_id
+           JOIN buildings b ON b.id = f.building_id
+           WHERE ls.organization_id = rp.organization_id
+             AND ls.lease_id = rp.lease_id
+             AND b.property_id = ANY($${idx++}::text[])
+         )`,
+      );
+      params.push(filters.allowedPropertyIds);
     }
 
     const res = await this.db.tenantQuery(
@@ -1034,7 +1076,11 @@ export class RentService {
     return this.getPaymentById(orgId, paymentId);
   }
 
-  async getSummary(orgId: string, upcomingDays = 7): Promise<RentSummary> {
+  async getSummary(
+    orgId: string,
+    upcomingDays = 7,
+    allowedPropertyIds?: string[],
+  ): Promise<RentSummary> {
     const today = getTodayKolkata();
     const upcomingHorizon = addDaysYmd(today, Math.max(1, upcomingDays));
     const expiryHorizon = addDaysYmd(today, 30);
@@ -1042,20 +1088,65 @@ export class RentService {
     const parts = parseYmd(today);
     const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
 
+    if (allowedPropertyIds && allowedPropertyIds.length === 0) {
+      return {
+        asOfDate: today,
+        timezone: 'Asia/Kolkata',
+        activeLeasesCount: 0,
+        totalTenantsCount: 0,
+        totalOutstandingPaise: 0,
+        totalOverduePaise: 0,
+        overdueChargesCount: 0,
+        upcomingDuePaise: 0,
+        upcomingDueCount: 0,
+        collectedThisMonthPaise: 0,
+        unallocatedCreditPaise: 0,
+        expiringLeasesCount: 0,
+      };
+    }
+
+    const leaseScopeFilter = allowedPropertyIds
+      ? `AND EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN spaces sp ON sp.id = ls.space_id
+           JOIN floors f ON f.id = sp.floor_id
+           JOIN buildings b ON b.id = f.building_id
+           WHERE ls.organization_id = l.organization_id
+             AND ls.lease_id = l.id
+             AND b.property_id = ANY($6::text[])
+         )`
+      : '';
+    const paymentScopeFilter = allowedPropertyIds
+      ? `AND EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN spaces sp ON sp.id = ls.space_id
+           JOIN floors f ON f.id = sp.floor_id
+           JOIN buildings b ON b.id = f.building_id
+           WHERE ls.organization_id = rp.organization_id
+             AND ls.lease_id = rp.lease_id
+             AND b.property_id = ANY($6::text[])
+         )`
+      : '';
+    const countParams = allowedPropertyIds
+      ? [orgId, monthStart, monthEnd, today, expiryHorizon, allowedPropertyIds]
+      : [orgId, monthStart, monthEnd, today, expiryHorizon];
+
     const [charges, countsRes] = await Promise.all([
-      this.getCharges(orgId),
+      this.getCharges(orgId, allowedPropertyIds ? { allowedPropertyIds } : undefined),
       this.db.tenantQuery(
         orgId,
         `SELECT
-          (SELECT COUNT(*)::int FROM leases WHERE organization_id = $1 AND status = 'active') AS "activeLeasesCount",
+          (SELECT COUNT(*)::int FROM leases l WHERE l.organization_id = $1 AND l.status = 'active' ${leaseScopeFilter}) AS "activeLeasesCount",
           (SELECT COUNT(*)::int FROM tenants WHERE organization_id = $1 AND status = 'active') AS "totalTenantsCount",
-          (SELECT COALESCE(SUM(amount_paise), 0)::bigint FROM rent_payments
-           WHERE organization_id = $1 AND status = 'posted' AND payment_date BETWEEN $2 AND $3) AS "collectedThisMonthPaise",
-          (SELECT COALESCE(SUM(unallocated_paise), 0)::bigint FROM rent_payments
-           WHERE organization_id = $1 AND status = 'posted') AS "unallocatedCreditPaise",
-          (SELECT COUNT(*)::int FROM leases
-           WHERE organization_id = $1 AND status = 'active' AND end_date IS NOT NULL AND end_date BETWEEN $4 AND $5) AS "expiringLeasesCount";`,
-        [orgId, monthStart, monthEnd, today, expiryHorizon],
+          (SELECT COALESCE(SUM(rp.amount_paise), 0)::bigint FROM rent_payments rp
+           WHERE rp.organization_id = $1 AND rp.status = 'posted' AND rp.payment_date BETWEEN $2 AND $3 ${paymentScopeFilter}) AS "collectedThisMonthPaise",
+          (SELECT COALESCE(SUM(rp.unallocated_paise), 0)::bigint FROM rent_payments rp
+           WHERE rp.organization_id = $1 AND rp.status = 'posted' ${paymentScopeFilter}) AS "unallocatedCreditPaise",
+          (SELECT COUNT(*)::int FROM leases l
+           WHERE l.organization_id = $1 AND l.status = 'active' AND l.end_date IS NOT NULL AND l.end_date BETWEEN $4 AND $5 ${leaseScopeFilter}) AS "expiringLeasesCount";`,
+        countParams,
       ),
     ]);
 
@@ -1093,5 +1184,49 @@ export class RentService {
       unallocatedCreditPaise: Number(row.unallocatedCreditPaise ?? 0),
       expiringLeasesCount: Number(row.expiringLeasesCount ?? 0),
     };
+  }
+
+  async getPropertyIdsForLease(orgId: string, leaseId: string): Promise<string[]> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM lease_spaces ls
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE ls.organization_id = $1 AND ls.lease_id = $2;`,
+      [orgId, leaseId],
+    );
+    return res.rows.map((r) => r.property_id);
+  }
+
+  async getPropertyIdsForCharge(orgId: string, chargeId: string): Promise<string[]> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM rent_charges rc
+       JOIN lease_spaces ls ON ls.lease_id = rc.lease_id AND ls.organization_id = rc.organization_id
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE rc.organization_id = $1 AND rc.id = $2;`,
+      [orgId, chargeId],
+    );
+    return res.rows.map((r) => r.property_id);
+  }
+
+  async getPropertyIdsForPayment(orgId: string, paymentId: string): Promise<string[]> {
+    const res = await this.db.tenantQuery<{ property_id: string }>(
+      orgId,
+      `SELECT DISTINCT b.property_id
+       FROM rent_payments rp
+       JOIN lease_spaces ls ON ls.lease_id = rp.lease_id AND ls.organization_id = rp.organization_id
+       JOIN spaces sp ON sp.id = ls.space_id
+       JOIN floors f ON f.id = sp.floor_id
+       JOIN buildings b ON b.id = f.building_id
+       WHERE rp.organization_id = $1 AND rp.id = $2;`,
+      [orgId, paymentId],
+    );
+    return res.rows.map((r) => r.property_id);
   }
 }

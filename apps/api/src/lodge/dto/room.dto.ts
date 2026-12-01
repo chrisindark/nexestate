@@ -2,7 +2,6 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
-  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
@@ -15,9 +14,23 @@ import type {
 } from '../../common/types.js';
 
 export class ConfigureLodgeRoomDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  spaceId: string;
+  spaceId?: string;
+
+  @IsOptional()
+  @IsString()
+  businessId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  roomNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  roomName?: string;
 
   @IsOptional()
   @IsIn(['standard', 'deluxe', 'suite', 'family', 'single', 'double'])
@@ -61,6 +74,16 @@ export class ConfigureLodgeRoomDto {
 }
 
 export class UpdateLodgeRoomDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  roomNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  roomName?: string | null;
+
   @IsOptional()
   @IsIn(['standard', 'deluxe', 'suite', 'family', 'single', 'double'])
   roomCategory?: LodgeRoomCategory;

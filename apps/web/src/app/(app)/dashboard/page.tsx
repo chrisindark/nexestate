@@ -22,8 +22,18 @@ import {
   Utensils,
   type LucideIcon,
 } from 'lucide-react';
-import type { DashboardSummary, DormitorySummary, FinanceSummary, LodgeSummary, Property, RentSummary, Space } from '@/types';
+import type {
+  Business,
+  DashboardSummary,
+  DormitorySummary,
+  FinanceSummary,
+  LodgeSummary,
+  Property,
+  RentSummary,
+  Space,
+} from '@/types';
 import {
+  fetchBusinesses,
   fetchDashboardSummary,
   fetchDormitorySummary,
   fetchFinanceSummary,
@@ -34,7 +44,9 @@ import {
   formatPaise,
 } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
+import { canViewBusinessesNav, hasModuleAccess } from '@/lib/workspace-access';
 import { GettingStartedCard } from '@/components/GettingStartedCard';
+import { OnboardingWizard } from '@/components/OnboardingWizard';
 import {
   Badge,
   Button,
@@ -71,6 +83,7 @@ export default function DashboardPage() {
   const [lodgeSummary, setLodgeSummary] = useState<LodgeSummary | null>(null);
   const [dormSummary, setDormSummary] = useState<DormitorySummary | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [businesses, setBusinesses] = useState<Business[]>([]);
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -83,21 +96,31 @@ export default function DashboardPage() {
     setGreeting(getTimeGreeting(new Date().getHours()));
   }, []);
 
+  const canReadProperties = hasModuleAccess(profile, 'properties', 'read');
+  const canReadBusinesses = canViewBusinessesNav(profile);
+  const canReadTenancy = hasModuleAccess(profile, 'tenancy', 'read');
+  const canReadFinance = hasModuleAccess(profile, 'finance', 'read');
+  const canReadLodge = hasModuleAccess(profile, 'lodge', 'read');
+  const canReadDormitory = hasModuleAccess(profile, 'dormitory', 'read');
+  const canReadPos = hasModuleAccess(profile, 'pos', 'read');
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [sumData, propData, spaceData, rentData, finData, lodgeData, dormData] = await Promise.all([
+      const [sumData, propData, bizData, spaceData, rentData, finData, lodgeData, dormData] = await Promise.all([
         fetchDashboardSummary(),
-        fetchProperties(),
-        fetchSpaces().catch(() => [] as Space[]),
-        fetchRentSummary(7).catch(() => null),
-        fetchFinanceSummary().catch(() => null),
-        fetchLodgeSummary().catch(() => null),
-        fetchDormitorySummary().catch(() => null),
+        canReadProperties ? fetchProperties().catch(() => [] as Property[]) : Promise.resolve([] as Property[]),
+        canReadBusinesses ? fetchBusinesses().catch(() => [] as Business[]) : Promise.resolve([] as Business[]),
+        canReadProperties ? fetchSpaces().catch(() => [] as Space[]) : Promise.resolve([] as Space[]),
+        canReadTenancy ? fetchRentSummary(7).catch(() => null) : Promise.resolve(null),
+        canReadFinance ? fetchFinanceSummary().catch(() => null) : Promise.resolve(null),
+        canReadLodge ? fetchLodgeSummary().catch(() => null) : Promise.resolve(null),
+        canReadDormitory ? fetchDormitorySummary().catch(() => null) : Promise.resolve(null),
       ]);
       setSummary(sumData);
       setProperties(propData);
+      setBusinesses(bizData);
       setSpaces(spaceData);
       setRentSummary(rentData);
       setFinanceSummary(finData);
@@ -112,11 +135,18 @@ export default function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [
+    canReadProperties,
+    canReadBusinesses,
+    canReadTenancy,
+    canReadFinance,
+    canReadLodge,
+    canReadDormitory,
+  ]);
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, profile?.organizationId]);
 
   const occupancyByProperty = useMemo(() => {
     const map = new Map<string, { occupied: number; total: number }>();
@@ -149,17 +179,39 @@ export default function DashboardPage() {
     <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
       <PageHeader
         title={`${greeting}, ${orgName}`}
-        description="Overview of your properties, space occupancy, and active businesses."
+        description={
+          canReadProperties
+            ? 'Overview of your properties, space occupancy, and active businesses.'
+            : 'Workspace overview and quick access to your active operations.'
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <LinkButton href="/properties?new=1" variant="primary" size="sm">
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Add property</span>
-            </LinkButton>
-            {summary && summary.totalBusinesses > 0 && (
-              <LinkButton href="/pos" variant="secondary" size="sm">
+            {hasModuleAccess(profile, 'properties', 'manage') && (
+              <LinkButton href="/properties?new=1" variant="primary" size="sm">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add property</span>
+              </LinkButton>
+            )}
+            {canReadPos && (
+              <LinkButton
+                href={businesses.length === 1 ? `/pos/${businesses[0].id}` : '/pos'}
+                variant={hasModuleAccess(profile, 'properties', 'manage') ? 'secondary' : 'primary'}
+                size="sm"
+              >
                 <ShoppingBag className="w-4 h-4" aria-hidden="true" />
                 <span>Open POS</span>
+              </LinkButton>
+            )}
+            {canReadLodge && !canReadPos && (
+              <LinkButton href="/lodge" variant="primary" size="sm">
+                <BedDouble className="w-4 h-4" aria-hidden="true" />
+                <span>Open Lodge</span>
+              </LinkButton>
+            )}
+            {canReadDormitory && !canReadPos && !canReadLodge && (
+              <LinkButton href="/dormitory" variant="primary" size="sm">
+                <Bed className="w-4 h-4" aria-hidden="true" />
+                <span>Open Dormitory</span>
               </LinkButton>
             )}
             <>
@@ -184,15 +236,21 @@ export default function DashboardPage() {
                 id="dashboard-more-menu"
                 width={224}
               >
-                <MenuLink icon={Briefcase} label="Register business" href="/businesses?new=1" onClick={() => setMoreActionsOpen(false)} />
-                <MenuLink icon={UsersIcon} label="Add a tenant" href="/tenants" onClick={() => setMoreActionsOpen(false)} />
-                <MenuLink icon={Settings} label="Settings" href="/settings" onClick={() => setMoreActionsOpen(false)} />
+                {hasModuleAccess(profile, 'businesses', 'manage') && (
+                  <MenuLink icon={Briefcase} label="Register business" href="/businesses?new=1" onClick={() => setMoreActionsOpen(false)} />
+                )}
+                {hasModuleAccess(profile, 'tenancy', 'read') && (
+                  <MenuLink icon={UsersIcon} label="Tenants & leases" href="/tenants" onClick={() => setMoreActionsOpen(false)} />
+                )}
+                <MenuLink icon={Settings} label="Workspace & settings" href="/settings" onClick={() => setMoreActionsOpen(false)} />
                 <MenuLink icon={CircleHelp} label="Help & glossary" href="/help" onClick={() => setMoreActionsOpen(false)} />
               </Menu>
             </>
           </div>
         }
       />
+
+      <OnboardingWizard onCompleted={loadData} />
 
       {error && (
         <div
@@ -218,12 +276,21 @@ export default function DashboardPage() {
           </div>
           <Skeleton className="h-64 rounded-2xl" />
         </div>
-      ) : summary && summary.totalProperties === 0 ? (
+      ) : summary &&
+        canReadProperties &&
+        summary.totalProperties === 0 &&
+        businesses.length === 0 &&
+        !canReadPos &&
+        !canReadLodge &&
+        !canReadDormitory ? (
         <div>
           <GettingStartedCard
             summary={summary}
             firstPropertyId={properties[0]?.id}
             organizationId={organizationId}
+            profile={profile}
+            lodgeSummary={lodgeSummary}
+            dormSummary={dormSummary}
           />
           <EmptyState
             icon={Building2}
@@ -243,77 +310,138 @@ export default function DashboardPage() {
             summary={summary}
             firstPropertyId={properties[0]?.id}
             organizationId={organizationId}
+            profile={profile}
+            lodgeSummary={lodgeSummary}
+            dormSummary={dormSummary}
           />
 
           {/* Key Metric Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-            <Link href="/properties" className="block group">
-              <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
-                <div className="flex items-center justify-between text-zinc-400">
-                  <span className="text-xs font-medium">Properties</span>
-                  <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
-                  {summary.totalProperties}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-400">Active properties</p>
-              </Card>
-            </Link>
+          {(canReadProperties || canReadBusinesses) && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+              {canReadProperties && (
+                <>
+                  <Link href="/properties" className="block group">
+                    <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
+                      <div className="flex items-center justify-between text-zinc-400">
+                        <span className="text-xs font-medium">Properties</span>
+                        <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                      </div>
+                      <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
+                        {summary.totalProperties}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">Active properties</p>
+                    </Card>
+                  </Link>
 
-            <Link href="/properties" className="block group">
-              <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
-                <div className="flex items-center justify-between text-zinc-400">
-                  <span className="text-xs font-medium">Buildings</span>
-                  <Layers className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
-                  {summary.totalBuildings}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-400">e.g. blocks or wings</p>
-              </Card>
-            </Link>
+                  <Link href="/properties" className="block group">
+                    <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
+                      <div className="flex items-center justify-between text-zinc-400">
+                        <span className="text-xs font-medium">Buildings</span>
+                        <Layers className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                      </div>
+                      <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
+                        {summary.totalBuildings}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">e.g. blocks or wings</p>
+                    </Card>
+                  </Link>
 
-            <Link href="/properties" className="block group">
-              <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
-                <div className="flex items-center justify-between text-zinc-400">
-                  <span className="text-xs font-medium">Floors</span>
-                  <LayoutGrid className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
-                  {summary.totalFloors}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-400">Levels you have mapped</p>
-              </Card>
-            </Link>
+                  <Link href="/properties" className="block group">
+                    <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
+                      <div className="flex items-center justify-between text-zinc-400">
+                        <span className="text-xs font-medium">Floors</span>
+                        <LayoutGrid className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                      </div>
+                      <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
+                        {summary.totalFloors}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">Levels you have mapped</p>
+                    </Card>
+                  </Link>
 
-            <Link href="/properties" className="block group">
-              <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
-                <div className="flex items-center justify-between text-zinc-400">
-                  <span className="text-xs font-medium">Spaces</span>
-                  <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
-                  {summary.totalSpaces}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-400">Rooms, shops, and units</p>
-              </Card>
-            </Link>
+                  <Link href="/properties" className="block group">
+                    <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
+                      <div className="flex items-center justify-between text-zinc-400">
+                        <span className="text-xs font-medium">Spaces</span>
+                        <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                      </div>
+                      <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
+                        {summary.totalSpaces}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">Rooms, shops, and units</p>
+                    </Card>
+                  </Link>
+                </>
+              )}
 
-            <Link href="/businesses" className="block group col-span-2 sm:col-span-1">
-              <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
-                <div className="flex items-center justify-between text-zinc-400">
-                  <span className="text-xs font-medium">Businesses</span>
-                  <Briefcase className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              {canReadBusinesses && (
+                <Link
+                  href="/businesses"
+                  className={`block group ${canReadProperties ? 'col-span-2 sm:col-span-1' : 'col-span-2 sm:col-span-1'}`}
+                >
+                  <Card padding="sm" className="h-full hover:border-zinc-700 transition-colors">
+                    <div className="flex items-center justify-between text-zinc-400">
+                      <span className="text-xs font-medium">Businesses</span>
+                      <Briefcase className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                    </div>
+                    <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
+                      {summary.totalBusinesses}
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-400">Active businesses</p>
+                  </Card>
+                </Link>
+              )}
+            </div>
+          )}
+
+          {/* Active Businesses & Quick POS Launch */}
+          {canReadBusinesses && businesses.length > 0 && (!canReadProperties || canReadPos) && (
+            <Card padding="md" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Your active businesses
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Jump directly into billing, inventory, or business settings.
+                  </p>
                 </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-bold text-zinc-100 tabular-nums group-hover:text-emerald-400 transition-colors">
-                  {summary.totalBusinesses}
-                </div>
-                <p className="mt-0.5 text-xs text-zinc-400">Shops and operations</p>
-              </Card>
-            </Link>
-          </div>
+                <Link
+                  href="/businesses"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  <span>Manage businesses</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {businesses.map((biz) => (
+                  <div
+                    key={biz.id}
+                    className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-zinc-100 truncate">
+                        {biz.name}
+                      </div>
+                      <div className="text-xs text-zinc-400 truncate">
+                        {biz.spaceName ? biz.spaceName : 'Standalone business'}
+                      </div>
+                    </div>
+                    {canReadPos && (
+                      <LinkButton href={`/pos/${biz.id}`} variant="secondary" size="sm">
+                        <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>POS</span>
+                      </LinkButton>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           {/* Occupancy + Spaces by Type */}
+          {canReadProperties && totalSpaces > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <Card padding="md" className="space-y-5">
               <div className="flex items-center justify-between gap-2">
@@ -444,6 +572,7 @@ export default function DashboardPage() {
               </div>
             </Card>
           </div>
+          )}
 
           {/* Rent & Tenancy Live Summary (Phase 2) */}
           {rentSummary && (rentSummary.activeLeasesCount > 0 || rentSummary.totalTenantsCount > 0) && (
@@ -550,7 +679,7 @@ export default function DashboardPage() {
           )}
 
           {/* Lodge & Guesthouse Live Summary (Phase 4) */}
-          {lodgeSummary && lodgeSummary.totalRooms > 0 && (
+          {lodgeSummary && (lodgeSummary.totalRooms > 0 || !canReadProperties) && (
             <Card padding="md" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -600,7 +729,7 @@ export default function DashboardPage() {
           )}
 
           {/* Dormitory Live Summary (Phase 5) */}
-          {dormSummary && dormSummary.totalBeds > 0 && (
+          {dormSummary && (dormSummary.totalBeds > 0 || !canReadProperties) && (
             <Card padding="md" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -650,6 +779,7 @@ export default function DashboardPage() {
           )}
 
           {/* Properties List */}
+          {canReadProperties && properties.length > 0 && (
           <Card padding="md" className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-zinc-100">
@@ -715,6 +845,7 @@ export default function DashboardPage() {
               })}
             </div>
           </Card>
+          )}
         </div>
       ) : null}
     </main>

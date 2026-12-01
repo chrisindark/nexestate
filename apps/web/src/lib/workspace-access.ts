@@ -1,0 +1,278 @@
+import type {
+  AccessLevel,
+  AppModuleKey,
+  InviteRoleTemplate,
+  MemberRole,
+  MemberScope,
+  OnboardingPreset,
+} from '@/types';
+import type { UserProfile } from './user-api';
+
+const ACCESS_RANK: Record<AccessLevel, number> = {
+  read: 1,
+  operate: 2,
+  manage: 3,
+};
+
+export interface AccessTarget {
+  businessId?: string | null;
+  propertyId?: string | null;
+}
+
+export function isOwnerProfile(profile: UserProfile | null | undefined): boolean {
+  return !profile?.role || profile.role === 'owner';
+}
+
+export function isModuleEnabled(
+  profile: UserProfile | null | undefined,
+  module: AppModuleKey,
+): boolean {
+  if (!profile) return true;
+  if (!Array.isArray(profile.enabledModules) || profile.enabledModules.length === 0) {
+    return true;
+  }
+  return profile.enabledModules.includes(module);
+}
+
+export function hasModuleAccess(
+  profile: UserProfile | null | undefined,
+  module: AppModuleKey,
+  requiredLevel: AccessLevel = 'read',
+  target?: AccessTarget,
+): boolean {
+  if (!profile) return true;
+  if (!isModuleEnabled(profile, module)) return false;
+  if (!profile.role || profile.role === 'owner') return true;
+
+  const scopes: MemberScope[] = profile.scopes ?? [];
+  const needed = ACCESS_RANK[requiredLevel];
+
+  return scopes.some((s) => {
+    if (s.module !== module) return false;
+    if (ACCESS_RANK[s.accessLevel] < needed) return false;
+    if (s.scopeType === 'organization') return true;
+
+    if (!target || (!target.businessId && !target.propertyId)) {
+      return true;
+    }
+    if (s.scopeType === 'business' && target.businessId) {
+      return s.scopeId === target.businessId;
+    }
+    if (s.scopeType === 'property' && target.propertyId) {
+      return s.scopeId === target.propertyId;
+    }
+    return false;
+  });
+}
+
+export function canViewBusinessesNav(profile: UserProfile | null | undefined): boolean {
+  if (!profile) return true;
+  const consumerModules: AppModuleKey[] = [
+    'businesses',
+    'pos',
+    'lodge',
+    'dormitory',
+    'finance',
+  ];
+  return consumerModules.some((m) => isModuleEnabled(profile, m));
+}
+
+export function getAllowedScopeIds(
+  profile: UserProfile | null | undefined,
+  module: AppModuleKey,
+  scopeType: 'business' | 'property',
+  minLevel: AccessLevel = 'read',
+): 'all' | string[] {
+  if (!profile?.role || profile.role === 'owner') {
+    return 'all';
+  }
+  const needed = ACCESS_RANK[minLevel];
+  const matching = (profile.scopes ?? []).filter(
+    (s) => s.module === module && ACCESS_RANK[s.accessLevel] >= needed,
+  );
+  if (matching.some((s) => s.scopeType === 'organization')) {
+    return 'all';
+  }
+  return Array.from(
+    new Set(
+      matching
+        .filter((s) => s.scopeType === scopeType && typeof s.scopeId === 'string')
+        .map((s) => s.scopeId as string),
+    ),
+  );
+}
+
+export function canInviteTeamMembers(profile: UserProfile | null | undefined): boolean {
+  if (!profile?.role) return true;
+  return profile.role === 'owner' || profile.role === 'partner';
+}
+
+export function getDefaultLandingRoute(profile: UserProfile | null | undefined): string {
+  if (!profile) return '/dashboard';
+  const mods = profile.enabledModules ?? [];
+  if (mods.length === 1 && mods[0] === 'pos') return '/pos';
+  if (mods.length === 1 && mods[0] === 'lodge') return '/lodge';
+  if (mods.length === 1 && mods[0] === 'dormitory') return '/dormitory';
+  return '/dashboard';
+}
+
+export const MODULE_CATALOG: Array<{
+  key: AppModuleKey;
+  label: string;
+  description: string;
+  dependsOn?: AppModuleKey[];
+}> = [
+  {
+    key: 'pos',
+    label: 'Retail & Cafe POS',
+    description: 'Standalone billing counter, inventory, barcode lookup, and shop expenses.',
+  },
+  {
+    key: 'lodge',
+    label: 'Lodge & Guesthouse',
+    description: 'Rooms, reservations, check-in/out, guest folios, and receipts (standalone or space-linked).',
+  },
+  {
+    key: 'dormitory',
+    label: 'Dormitory & Hostel',
+    description: 'Beds, resident allocations, bed transfers, monthly/daily fees, and deposits.',
+  },
+  {
+    key: 'properties',
+    label: 'Properties & Spaces',
+    description: 'Buildings, floors, physical units/shops, and space assignments.',
+  },
+  {
+    key: 'tenancy',
+    label: 'Tenants, Leases & Rent',
+    description: 'Rental agreements, rent schedules, arrears, and tenant payments (uses Properties).',
+    dependsOn: ['properties'],
+  },
+  {
+    key: 'businesses',
+    label: 'Businesses Registry',
+    description: 'Manage multiple shops, cafes, or business entities in one portfolio.',
+  },
+  {
+    key: 'finance',
+    label: 'Finance & Cashflow',
+    description: 'Unified accounts, categories, income/expense ledger, CSV export, and reconciliation.',
+  },
+];
+
+export const ONBOARDING_PRESETS: Array<{
+  preset: OnboardingPreset;
+  title: string;
+  subtitle: string;
+  modules: AppModuleKey[];
+  needsBusinessName: boolean;
+}> = [
+  {
+    preset: 'pos_only',
+    title: 'Shop / Cafe POS Only',
+    subtitle: 'Just billing, stock, and daily expenses — zero property setup.',
+    modules: ['pos'],
+    needsBusinessName: true,
+  },
+  {
+    preset: 'rentals',
+    title: 'Properties & Rentals',
+    subtitle: 'Buildings, units, tenants, leases, rent tracking, and finance.',
+    modules: ['properties', 'tenancy', 'finance'],
+    needsBusinessName: false,
+  },
+  {
+    preset: 'lodge',
+    title: 'Lodge / Guesthouse',
+    subtitle: 'Standalone rooms, reservations, check-ins, and guest folios.',
+    modules: ['lodge', 'finance'],
+    needsBusinessName: true,
+  },
+  {
+    preset: 'dormitory',
+    title: 'Dormitory / Hostel',
+    subtitle: 'Standalone beds, resident allocations, fee dues, and deposits.',
+    modules: ['dormitory', 'finance'],
+    needsBusinessName: true,
+  },
+  {
+    preset: 'full',
+    title: 'Full Multi-Entity Portfolio',
+    subtitle: 'Everything enabled: properties, shops, POS, lodge, dorms, and finance.',
+    modules: ['properties', 'businesses', 'tenancy', 'pos', 'lodge', 'dormitory', 'finance'],
+    needsBusinessName: false,
+  },
+];
+
+export const ROLE_LABELS: Record<MemberRole, string> = {
+  owner: 'Owner',
+  partner: 'Partner (Co-owner)',
+  manager: 'Manager',
+  accountant: 'Accountant',
+  staff: 'Staff',
+};
+
+export const INVITE_TEMPLATE_META: Array<{
+  template: InviteRoleTemplate;
+  label: string;
+  description: string;
+  defaultRole: MemberRole;
+  scopeKind: 'none' | 'business' | 'property' | 'either_or_org' | 'custom';
+}> = [
+  {
+    template: 'co_owner',
+    label: 'Workspace Co-Owner',
+    description: 'Full control across the whole organization (can manage modules, members, and finance).',
+    defaultRole: 'owner',
+    scopeKind: 'none',
+  },
+  {
+    template: 'business_partner',
+    label: 'Entity Partner (Co-Owner)',
+    description: 'Co-owns selected business(es) or property(ies), sees their Finance, and can invite staff for them.',
+    defaultRole: 'partner',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'pos_cashier',
+    label: 'POS Cashier / Counter Staff',
+    description: 'Operate checkout, stock adjustments, and daily expenses only in selected shop(s).',
+    defaultRole: 'staff',
+    scopeKind: 'business',
+  },
+  {
+    template: 'lodge_desk',
+    label: 'Lodge Front Desk',
+    description: 'Manage reservations, check-ins, check-outs, and guest payments for selected lodge(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'dorm_desk',
+    label: 'Dormitory Warden / Desk',
+    description: 'Manage resident allocations, check-ins, and fee receipts for selected dorm(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'rental_manager',
+    label: 'Rental Property Manager',
+    description: 'Manage properties, tenants, leases, and rent ledger for selected property(ies).',
+    defaultRole: 'manager',
+    scopeKind: 'property',
+  },
+  {
+    template: 'accountant',
+    label: 'Accountant (Read/Export Finance)',
+    description: 'Organization-wide Finance summary, ledger export, and reconciliation view.',
+    defaultRole: 'accountant',
+    scopeKind: 'none',
+  },
+  {
+    template: 'custom',
+    label: 'Custom Role & Permissions',
+    description: 'Pick exact modules, entity scopes, and read / operate / manage permissions.',
+    defaultRole: 'staff',
+    scopeKind: 'custom',
+  },
+];

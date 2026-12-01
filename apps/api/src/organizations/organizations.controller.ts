@@ -1,0 +1,172 @@
+import { Body, Controller, ForbiddenException, Get, Post, Put } from '@nestjs/common';
+import crypto from 'node:crypto';
+import { isOrganizationOwner } from '../auth/access-control.util.js';
+import { CurrentUser } from '../auth/auth.decorators.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import {
+  ALL_APP_MODULES,
+  type AppModuleKey,
+  type BusinessType,
+  type OnboardingPreset,
+} from '../common/types.js';
+import { DatabaseService } from '../database/database.service.js';
+import {
+  CompleteOnboardingDto,
+  UpdateOrganizationModulesDto,
+} from './dto/organization-settings.dto.js';
+import { OrganizationsService } from './organizations.service.js';
+
+function modulesForPreset(
+  preset: OnboardingPreset,
+  extraModules: AppModuleKey[] = [],
+): AppModuleKey[] {
+  const base: Record<OnboardingPreset, AppModuleKey[]> = {
+    pos_only: ['pos'],
+    rentals: ['properties', 'tenancy', 'finance'],
+    lodge: ['lodge', 'finance'],
+    dormitory: ['dormitory', 'finance'],
+    full: [...ALL_APP_MODULES],
+  };
+
+  const merged = new Set<AppModuleKey>([...base[preset], ...extraModules]);
+  // Tenancy requires properties to manage buildings/floors/spaces for leases.
+  if (merged.has('tenancy')) {
+    merged.add('properties');
+  }
+  return Array.from(merged);
+}
+
+@Controller('organizations')
+export class OrganizationsController {
+  constructor(
+    private readonly organizationsService: OrganizationsService,
+    private readonly db: DatabaseService,
+  ) {}
+
+  @Get('current')
+  async getCurrent(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    const orgRes = await this.db.tenantQuery<{
+      id: string;
+      name: string;
+      enabledModules: AppModuleKey[];
+      onboardingPreset: OnboardingPreset | null;
+      onboardingCompleted: boolean;
+    }>(
+      orgId,
+      `SELECT
+        id,
+        name,
+        enabled_modules AS "enabledModules",
+        onboarding_preset AS "onboardingPreset",
+        onboarding_completed AS "onboardingCompleted"
+       FROM organizations
+       WHERE id = $1
+       LIMIT 1;`,
+      [orgId],
+    );
+
+    const row = orgRes.rows[0];
+    return {
+      id: row?.id ?? orgId,
+      name: row?.name ?? 'My Property Portfolio',
+      enabledModules: row?.enabledModules ?? [...ALL_APP_MODULES],
+      onboardingPreset: row?.onboardingPreset ?? null,
+      onboardingCompleted: Boolean(row?.onboardingCompleted),
+      role: user?.memberRole ?? 'owner',
+      isPrimaryOwner: user?.isPrimaryOwner ?? true,
+      scopes: user?.scopes ?? [],
+    };
+  }
+
+  @Put('current/modules')
+  async updateModules(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateOrganizationModulesDto,
+  ) {
+    if (!isOrganizationOwner(user)) {
+      throw new ForbiddenException('Only organization owners can update workspace modules.');
+    }
+
+    let nextModules = dto.enabledModules ? [...dto.enabledModules] : undefined;
+    if (nextModules && nextModules.includes('tenancy') && !nextModules.includes('properties')) {
+      nextModules.push('properties');
+    }
+
+    await this.organizationsService.updateOrganizationConfig(orgId, {
+      name: dto.name,
+      enabledModules: nextModules,
+      onboardingPreset: dto.onboardingPreset,
+      onboardingCompleted: dto.onboardingCompleted,
+    });
+
+    return this.getCurrent(orgId, user);
+  }
+
+  @Post('current/onboarding')
+  async completeOnboarding(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CompleteOnboardingDto,
+  ) {
+    if (!isOrganizationOwner(user)) {
+      throw new ForbiddenException('Only organization owners can configure onboarding.');
+    }
+
+    const enabledModules = modulesForPreset(dto.preset, dto.extraModules ?? []);
+
+    await this.organizationsService.updateOrganizationConfig(orgId, {
+      name: dto.organizationName,
+      enabledModules,
+      onboardingPreset: dto.preset,
+      onboardingCompleted: true,
+    });
+
+    // Auto-provision an initial standalone business for POS / Lodge / Dormitory presets
+    // when the workspace does not have one yet.
+    let createdBusinessId: string | null = null;
+    if (dto.preset === 'pos_only' || dto.preset === 'lodge' || dto.preset === 'dormitory') {
+      const existingBiz = await this.db.tenantQuery<{ id: string }>(
+        orgId,
+        `SELECT id FROM businesses WHERE organization_id = $1 AND status != 'inactive' LIMIT 1;`,
+        [orgId],
+      );
+
+      if (existingBiz.rows.length === 0) {
+        const defaultType: BusinessType =
+          dto.businessType ??
+          (dto.preset === 'lodge'
+            ? 'lodge'
+            : dto.preset === 'dormitory'
+              ? 'dormitory'
+              : 'retail_fmcg');
+        const defaultName =
+          dto.businessName?.trim() ||
+          dto.organizationName?.trim() ||
+          (dto.preset === 'lodge'
+            ? 'My Lodge'
+            : dto.preset === 'dormitory'
+              ? 'My Dormitory'
+              : 'My Store');
+
+        createdBusinessId = `biz-${crypto.randomUUID().slice(0, 12)}`;
+        await this.db.tenantQuery(
+          orgId,
+          `INSERT INTO businesses (id, organization_id, name, business_type, status)
+           VALUES ($1, $2, $3, $4, 'active');`,
+          [createdBusinessId, orgId, defaultName, defaultType],
+        );
+      }
+    }
+
+    const workspace = await this.getCurrent(orgId, user);
+    return {
+      ...workspace,
+      createdBusinessId,
+    };
+  }
+}

@@ -26,6 +26,8 @@ import {
   THEME_CHANGE_EVENT,
   type ThemeChoice,
 } from '@/lib/theme';
+import { WorkspaceSettingsSection } from '@/components/settings/WorkspaceSettingsSection';
+import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSection';
 import {
   Badge,
   Button,
@@ -337,6 +339,12 @@ export default function SettingsPage() {
               Open guide
             </LinkButton>
           </Card>
+
+          {/* Workspace Modules */}
+          <WorkspaceSettingsSection />
+
+          {/* Team, Partners, Co-owners & Invitations */}
+          <TeamAndInvitesSection />
 
           {/* Organization */}
           <Card padding="lg" className="space-y-4">

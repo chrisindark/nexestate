@@ -75,6 +75,7 @@ must set the database and auth values.
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` | `authenticated` |
 | `SUPABASE_JWT_ALGORITHMS` | `ES256,RS256` | keep |
 | `SUPABASE_JWKS_URL` | derived | leave unset |
+| `SUPABASE_SECRET_KEY` | empty | optional server-side `sb_secret_...` key for invite emails |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.
@@ -99,7 +100,7 @@ root" setting.
 | `NEXT_PUBLIC_API_URL` | `https://<api-domain>` (no trailing slash) |
 | `NEXT_PUBLIC_APP_URL` | `https://<web-domain>` |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<REF>.supabase.co` |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable/anon key (never `service_role`) |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable/anon key (never `sb_secret_...` or `service_role`) |
 
 `NEXT_PUBLIC_*` values are baked into the browser bundle at build time.
 

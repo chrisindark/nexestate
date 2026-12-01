@@ -2,7 +2,6 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
-  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
@@ -16,9 +15,23 @@ import type {
 } from '../../common/types.js';
 
 export class ConfigureDormBedDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  spaceId: string;
+  spaceId?: string;
+
+  @IsOptional()
+  @IsString()
+  businessId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  bedIdentifier?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  bedName?: string;
 
   @IsOptional()
   @IsString()
@@ -66,6 +79,16 @@ export class ConfigureDormBedDto {
 }
 
 export class UpdateDormBedDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  bedIdentifier?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  bedName?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(64)

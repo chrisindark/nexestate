@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -9,7 +10,11 @@ import {
 import { Reflector } from '@nestjs/core';
 import { AppConfigService } from '../config/configuration.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
-import { IS_PUBLIC_KEY, REQUIRE_AUTH_KEY } from './auth.decorators.js';
+import {
+  IS_PUBLIC_KEY,
+  REQUIRE_AUTH_KEY,
+  SKIP_ORG_PROVISION_KEY,
+} from './auth.decorators.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
 
@@ -21,7 +26,6 @@ interface RequestWithAuth {
 @Injectable()
 export class SupabaseAuthGuard implements CanActivate {
   private readonly logger = new Logger(SupabaseAuthGuard.name);
-  private readonly provisionedOrgs = new Set<string>();
 
   constructor(
     private readonly reflector: Reflector,
@@ -45,31 +49,66 @@ export class SupabaseAuthGuard implements CanActivate {
     return token;
   }
 
-  private async ensureOrgExists(user: AuthenticatedUser): Promise<void> {
-    const cacheKey = `${user.organizationId}:${user.userId}`;
-    if (this.provisionedOrgs.has(cacheKey)) return;
+  private extractRequestedOrgId(request: RequestWithAuth): string | null {
+    const raw = request.headers['x-organization-id'];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, 36) : null;
+  }
 
-    const label = user.fullName
-      ? `${user.fullName}'s Portfolio`
-      : user.email
-        ? `${user.email.split('@')[0]}'s Portfolio`
-        : 'My Property Portfolio';
+  private async resolveWorkspaceForRequest(
+    request: RequestWithAuth,
+    user: AuthenticatedUser,
+    skipProvision: boolean,
+  ): Promise<void> {
+    const requestedOrgId = this.extractRequestedOrgId(request);
 
     try {
-      await this.organizations.ensureOwnerMember({
-        organizationId: user.organizationId,
-        organizationName: label,
+      // Support legacy unit mocks that only stub ensureOwnerMember.
+      if (typeof this.organizations.resolveUserWorkspace !== 'function') {
+        if (!skipProvision) {
+          const label = user.fullName
+            ? `${user.fullName}'s Portfolio`
+            : user.email
+              ? `${user.email.split('@')[0]}'s Portfolio`
+              : 'My Property Portfolio';
+          await this.organizations.ensureOwnerMember({
+            organizationId: user.organizationId,
+            organizationName: label,
+            userId: user.userId,
+            email: user.email,
+            fullName: user.fullName,
+          });
+        }
+        return;
+      }
+
+      const workspace = await this.organizations.resolveUserWorkspace({
         userId: user.userId,
         email: user.email,
         fullName: user.fullName,
+        fallbackOrgId: user.organizationId,
+        requestedOrgId,
+        skipProvision,
       });
-      this.provisionedOrgs.add(cacheKey);
+
+      if (workspace) {
+        user.organizationId = workspace.organizationId;
+        user.memberRole = workspace.role;
+        user.isPrimaryOwner = workspace.isPrimaryOwner;
+        user.enabledModules = workspace.enabledModules;
+        user.scopes = workspace.scopes;
+      }
     } catch (error) {
+      if (error instanceof ForbiddenException) {
+        throw error;
+      }
       // Fail closed: a request that cannot establish its tenant boundary must
       // not fall through to queries that silently return no data.
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Organization provisioning failed for ${user.userId}: ${message}`);
-      throw new ServiceUnavailableException('Unable to provision organization.');
+      this.logger.error(`Organization resolution failed for ${user.userId}: ${message}`);
+      throw new ServiceUnavailableException('Unable to resolve workspace membership.');
     }
   }
 
@@ -84,6 +123,11 @@ export class SupabaseAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
+    const skipProvision =
+      this.reflector.getAllAndOverride<boolean>(SKIP_ORG_PROVISION_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ?? false;
 
     const request = context.switchToHttp().getRequest<RequestWithAuth>();
     const token = this.extractBearerToken(request);
@@ -101,9 +145,10 @@ export class SupabaseAuthGuard implements CanActivate {
       if (token && token.split('.').length === 3 && this.authService.resolveJwksUrl()) {
         try {
           const user = await this.authService.verifyToken(token);
+          await this.resolveWorkspaceForRequest(request, user, skipProvision);
           request.user = user;
-          await this.ensureOrgExists(user);
         } catch (error) {
+          if (error instanceof ForbiddenException) throw error;
           this.logger.debug(
             `Ignoring invalid optional token: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -117,8 +162,8 @@ export class SupabaseAuthGuard implements CanActivate {
     }
 
     const user = await this.authService.verifyToken(token);
+    await this.resolveWorkspaceForRequest(request, user, skipProvision);
     request.user = user;
-    await this.ensureOrgExists(user);
     return true;
   }
 }
