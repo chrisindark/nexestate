@@ -147,6 +147,31 @@ export interface DashboardSummary {
   };
 }
 
+export const DASHBOARD_SECTIONS = [
+  'summary',
+  'properties',
+  'businesses',
+  'spaces',
+  'rent',
+  'finance',
+  'lodge',
+  'dormitory',
+] as const;
+
+export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number];
+
+/** Only requested keys are present; each section uses the same scope filters as its standalone route. */
+export interface DashboardOverview {
+  summary?: DashboardSummary;
+  properties?: Property[];
+  businesses?: Business[];
+  spaces?: Space[];
+  rent?: RentSummary;
+  finance?: FinanceSummary;
+  lodge?: LodgeSummary;
+  dormitory?: DormitorySummary;
+}
+
 export interface Product {
   id: string;
   businessId: string;

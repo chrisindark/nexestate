@@ -4,6 +4,7 @@ import {
   assertEntityScope,
   assertOrgScope,
   getAllowedScopeIds,
+  getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
 import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
@@ -36,13 +37,6 @@ import { DormitoryService } from './dormitory.service.js';
 @Controller('dormitory')
 export class DormitoryController {
   constructor(private readonly dormitoryService: DormitoryService) {}
-
-  private getScopeFilter(user: AuthenticatedUser | undefined) {
-    return {
-      businessIds: getAllowedScopeIds(user, 'dormitory', 'business', 'read'),
-      propertyIds: getAllowedScopeIds(user, 'dormitory', 'property', 'read'),
-    };
-  }
 
   private assertTargetScope(
     user: AuthenticatedUser | undefined,
@@ -78,7 +72,7 @@ export class DormitoryController {
     beds: T[],
   ): T[] {
     if (!user?.memberRole || user.memberRole === 'owner') return beds;
-    const { businessIds, propertyIds } = this.getScopeFilter(user);
+    const { businessIds, propertyIds } = getBusinessAndPropertyScope(user, 'dormitory');
     if (businessIds === 'all' && propertyIds === 'all') return beds;
     const bizSet = businessIds === 'all' ? null : new Set(businessIds);
     const propSet = propertyIds === 'all' ? null : new Set(propertyIds);
@@ -95,7 +89,7 @@ export class DormitoryController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.dormitoryService.getSummary(orgId, this.getScopeFilter(user));
+    return this.dormitoryService.getSummary(orgId, getBusinessAndPropertyScope(user, 'dormitory'));
   }
 
   @Get('beds/unconfigured')
@@ -187,7 +181,7 @@ export class DormitoryController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('search') search?: string,
   ) {
-    return this.dormitoryService.getResidents(orgId, search, this.getScopeFilter(user));
+    return this.dormitoryService.getResidents(orgId, search, getBusinessAndPropertyScope(user, 'dormitory'));
   }
 
   @Post('residents')
@@ -222,7 +216,7 @@ export class DormitoryController {
       status,
       bedId,
       residentId,
-      scope: this.getScopeFilter(user),
+      scope: getBusinessAndPropertyScope(user, 'dormitory'),
     });
   }
 

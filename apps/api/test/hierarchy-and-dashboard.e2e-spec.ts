@@ -60,6 +60,24 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
     expect(res.body.spacesByStatus.occupied).toBe(0);
   });
 
+  it('1b. GET /api/v1/dashboard/overview - returns only requested sections in one response', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/v1/dashboard/overview?sections=summary,properties')
+      .set('x-organization-id', testOrgId)
+      .expect(200);
+
+    expect(Object.keys(res.body).sort()).toEqual(['properties', 'summary']);
+    expect(res.body.summary.totalProperties).toBe(0);
+    expect(Array.isArray(res.body.properties)).toBe(true);
+  });
+
+  it('1c. GET /api/v1/dashboard/overview - rejects unknown sections', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/dashboard/overview?sections=summary,unknown')
+      .set('x-organization-id', testOrgId)
+      .expect(400);
+  });
+
   it('2. POST /api/v1/properties - creates a property with valid PIN code', async () => {
     const res = await request(app.getHttpServer())
       .post('/api/v1/properties')

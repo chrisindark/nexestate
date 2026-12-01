@@ -61,7 +61,6 @@ import {
   Card,
   EmptyState,
   Field,
-  GuideSteps,
   IconButton,
   Input,
   Modal,
@@ -101,12 +100,10 @@ export function PosView({
   standaloneCheckout = false,
   onProductUpdated,
   onOtcItemsUpdated,
-  onOpenInventory,
 }: PosViewProps) {
   const toast = useToast();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [localOtcItems, setLocalOtcItems] = useState<OtcItem[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [manualBarcodeInput, setManualBarcodeInput] = useState<string>('');
   const [scanQty, setScanQty] = useState<string>('1');
@@ -223,26 +220,19 @@ export function PosView({
     savedToLedger: boolean;
   } | null>(null);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      if (p.category) set.add(p.category);
-    });
-    return ['All', ...Array.from(set)];
-  }, [products]);
+  const trimmedSearchQuery = searchQuery.trim();
+  const hasSearchQuery = trimmedSearchQuery.length > 0;
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-    return products.filter((p) => {
-      const matchesCategory = selectedCategory === 'All' || p.category === selectedCategory;
-      const matchesSearch =
-        !q ||
+    const q = trimmedSearchQuery.toLowerCase();
+    if (!q) return [];
+    return products.filter(
+      (p) =>
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
-        (p.barcode && p.barcode.includes(q));
-      return matchesCategory && matchesSearch;
-    });
-  }, [products, selectedCategory, searchQuery]);
+        (p.barcode && p.barcode.toLowerCase().includes(q)),
+    );
+  }, [products, trimmedSearchQuery]);
 
   const cartQtyById = useMemo(() => {
     const map = new Map<string, number>();
@@ -1192,7 +1182,7 @@ export function PosView({
   };
 
   return (
-    <div className="space-y-6 pb-20 lg:pb-0">
+    <div className="space-y-4 pb-20 lg:pb-0">
       <PrintableReceiptModal
         receipt={receipt}
         propertyName={propertyName}
@@ -1209,17 +1199,9 @@ export function PosView({
         lastScannedLabel={lastCameraItemLabel}
       />
 
-      <GuideSteps
-        title="How to make a sale"
-        description="Scan or tap items, choose a payment, then print the bill."
-        current={cart.length === 0 ? 0 : 1}
-        steps={[{ label: 'Add items' }, { label: 'Choose payment' }, { label: 'Print bill' }]}
-        className="print:hidden"
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start print:hidden">
-        {/* Left: Barcode, Quick OTC Entry, Filters, Product Grid */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start print:hidden">
+        {/* Left: Barcode, Quick OTC Entry, Search-only Matches */}
+        <div className="lg:col-span-6 space-y-4">
           <Card padding="sm" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
@@ -1584,149 +1566,107 @@ export function PosView({
             </div>
           </Card>
 
-          {products.length === 0 ? (
-            <EmptyState
-              icon={Package}
-              title="No barcoded catalog products yet"
-              description={`Use More options to ring up a custom item, or add barcoded products to ${business.name}'s inventory.`}
-              primaryAction={
-                onOpenInventory && (
-                  <Button variant="secondary" size="md" onClick={onOpenInventory}>
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                    <span>Add catalog product</span>
-                  </Button>
-                )
-              }
-            />
-          ) : (
-            <>
-              {/* Category Tabs */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    aria-pressed={selectedCategory === cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`min-h-9 px-3 py-1.5 rounded-[10px] text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
-                      selectedCategory === cat
-                        ? 'bg-emerald-600 text-white border-emerald-500/40'
-                        : 'bg-zinc-900/70 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+          {hasSearchQuery && (
+            <Card padding="sm" className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p aria-live="polite" className="text-xs font-medium text-zinc-300">
+                  {filteredProducts.length === 0
+                    ? `No catalog matches for "${trimmedSearchQuery}"`
+                    : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'match' : 'matches'} for "${trimmedSearchQuery}"`}
+                </p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSearchQuery('')}
+                  className="text-xs"
+                >
+                  Clear
+                </Button>
               </div>
 
-              {/* Products Grid */}
               {filteredProducts.length === 0 ? (
                 <EmptyState
                   icon={Search}
                   title="No matching products"
-                  description="Try a different product name, SKU, or category, or use More options for a custom item."
-                  primaryAction={
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedCategory('All');
-                      }}
-                    >
-                      Clear filters
-                    </Button>
-                  }
+                  description="Try a different product name, SKU, or barcode, or use More options for a custom item."
                 />
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                <ul className="divide-y divide-zinc-800/70 max-h-80 overflow-y-auto pr-1">
                   {filteredProducts.map((p) => {
                     const isOutOfStock = p.currentStock <= 0;
                     const isLow = !isOutOfStock && p.currentStock <= p.lowStockThreshold;
                     const inCartQty = cartQtyById.get(p.id) ?? 0;
 
                     return (
-                      <div
+                      <li
                         key={p.id}
-                        className={`p-4 rounded-xl border transition-colors flex flex-col gap-3 ${
-                          isOutOfStock
-                            ? 'border-zinc-800/60 bg-zinc-950/50'
-                            : isLow
-                              ? 'border-amber-500/40 bg-amber-500/[0.04]'
-                              : 'border-zinc-800 bg-surface-1 hover:border-emerald-500/40'
-                        }`}
+                        className="py-2.5 flex items-center justify-between gap-3 text-xs"
                       >
-                        <div className="space-y-2 w-full">
-                          <div className="flex flex-wrap items-start justify-between gap-1.5">
-                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 truncate max-w-[110px]">
-                              {p.category}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-sm text-zinc-100 truncate">
+                              {p.name}
                             </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {isLow && (
-                                <Badge
-                                  variant="warning"
-                                  title={`Low stock: at or below ${p.lowStockThreshold} ${p.unit}`}
-                                >
-                                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                                  <span>Low stock</span>
-                                </Badge>
-                              )}
+                            {isLow && (
                               <Badge
-                                variant={
-                                  isOutOfStock ? 'danger' : isLow ? 'warning' : 'neutral'
-                                }
+                                variant="warning"
+                                title={`Low stock: at or below ${p.lowStockThreshold} ${p.unit}`}
                               >
-                                <span className="tabular-nums">
-                                  {isOutOfStock ? 'Out' : `${p.currentStock} left`}
-                                </span>
+                                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                                <span>Low</span>
                               </Badge>
-                            </div>
+                            )}
+                            <Badge
+                              variant={
+                                isOutOfStock ? 'danger' : isLow ? 'warning' : 'neutral'
+                              }
+                            >
+                              <span className="tabular-nums">
+                                {isOutOfStock ? 'Out' : `${p.currentStock} left`}
+                              </span>
+                            </Badge>
+                            {inCartQty > 0 && (
+                              <span className="text-[11px] font-semibold text-emerald-400 tabular-nums">
+                                In bill ({inCartQty})
+                              </span>
+                            )}
                           </div>
-                          <div className="text-base font-semibold text-zinc-100 leading-snug line-clamp-2">
-                            {p.name}
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                            <span>{p.category}</span>
+                            {p.barcode && <span className="font-mono">{p.barcode}</span>}
                           </div>
-                          {p.barcode && (
-                            <div className="text-xs font-mono text-zinc-400 truncate">
-                              {p.barcode}
-                            </div>
-                          )}
                         </div>
 
-                        <div className="w-full flex items-center justify-between pt-3 border-t border-zinc-800/70">
-                          <span className="text-base font-bold text-zinc-100 tabular-nums">
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span className="text-sm font-bold text-zinc-100 tabular-nums">
                             {formatPaise(p.sellingPricePaise)}
                           </span>
-                          {inCartQty > 0 && (
-                            <span className="text-xs font-semibold text-emerald-400 tabular-nums">
-                              In bill ({inCartQty})
-                            </span>
-                          )}
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={isOutOfStock}
+                            onClick={() => addInventoryToCart(p, 1)}
+                            className="min-h-9"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{isOutOfStock ? 'Out' : 'Add'}</span>
+                          </Button>
                         </div>
-
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="md"
-                          disabled={isOutOfStock}
-                          onClick={() => addInventoryToCart(p, 1)}
-                          className="w-full min-h-11"
-                        >
-                          <Plus className="w-4 h-4" aria-hidden="true" />
-                          <span>{isOutOfStock ? 'Out of stock' : 'Add'}</span>
-                        </Button>
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
-            </>
+            </Card>
           )}
         </div>
 
         {/* Right: Sticky Cart / Bill Summary */}
         <Card
           padding="md"
-          className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20 flex flex-col justify-between gap-4"
+          className="lg:col-span-6 lg:sticky lg:top-20 flex flex-col justify-between gap-4"
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
@@ -1772,7 +1712,7 @@ export function PosView({
                 </div>
                 <p className="text-sm font-medium text-zinc-300">Bill is empty</p>
                 <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                  Scan a barcode, pick catalog items, or enter an over-the-counter item.
+                  Scan a barcode, search catalog by name or SKU, or enter an over-the-counter item.
                 </p>
               </div>
             ) : (

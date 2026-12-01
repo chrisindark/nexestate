@@ -8,6 +8,8 @@ import {
   Business,
   BusinessType,
   DashboardSummary,
+  DashboardOverview,
+  DashboardSection,
   Product,
   InventoryTransaction,
   InventoryTransactionType,
@@ -79,13 +81,19 @@ import {
 } from '../types';
 
 import { getSupabaseClient } from './supabase';
+import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
 
 function normalizeApiBase(rawUrl: string | undefined): string {
   const trimmed = (rawUrl || 'http://localhost:4000').trim().replace(/\/+$/, '');
   return trimmed;
 }
 
-export const API_BASE = normalizeApiBase(process.env.NEXT_PUBLIC_API_URL);
+// Same-origin `/api/*` rewrite in next.config.ts keeps browser calls free of
+// CORS preflight. Set NEXT_PUBLIC_API_PROXY=false to call the API origin directly.
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_PROXY === 'false'
+    ? normalizeApiBase(process.env.NEXT_PUBLIC_API_URL)
+    : '';
 
 let tokenGetter: () => string | null = () => null;
 let activeOrgGetter: () => string | null = () => null;
@@ -115,11 +123,16 @@ async function resolveAccessToken(): Promise<string | null> {
   }
 }
 
+export type ApiFetchInit = RequestInit & {
+  bypassCache?: boolean;
+};
+
 export async function apiFetch(
   input: string,
-  init: RequestInit = {},
+  init: ApiFetchInit = {},
 ): Promise<Response> {
-  const headers = new Headers(init.headers);
+  const { bypassCache, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
   if (!headers.has('Authorization')) {
     const token = await resolveAccessToken();
     if (token) {
@@ -132,7 +145,20 @@ export async function apiFetch(
       headers.set('x-organization-id', orgId);
     }
   }
-  return fetch(input, { ...init, headers });
+
+  const method = (fetchInit.method ?? 'GET').toUpperCase();
+  const isRead = method === 'GET' || method === 'HEAD';
+  const key = isRead ? buildApiCacheKey(input, headers) : null;
+  const response = await cachedFetch(
+    key,
+    () => fetch(input, { ...fetchInit, headers }),
+    { bypassCache },
+  );
+
+  if (!isRead && response.ok) {
+    clearApiCache();
+  }
+  return response;
 }
 
 export class ApiError extends Error {
@@ -146,6 +172,7 @@ export class ApiError extends Error {
 }
 
 export function dispatchUnauthorized(status = 401): void {
+  clearApiCache();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('auth:unauthorized', { detail: { status } }),
@@ -175,6 +202,16 @@ async function handleResponse<T>(res: Response): Promise<T> {
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {
   const res = await apiFetch(`${API_BASE}/api/v1/dashboard/summary`, { cache: 'no-store' });
   return handleResponse<DashboardSummary>(res);
+}
+
+export async function fetchDashboardOverview(
+  sections: DashboardSection[],
+): Promise<DashboardOverview> {
+  const query = sections.length ? `?sections=${encodeURIComponent(sections.join(','))}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dashboard/overview${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DashboardOverview>(res);
 }
 
 // --- Properties API ---
@@ -446,6 +483,7 @@ export async function terminateSpaceAssignment(
 export async function fetchProducts(
   businessId: string,
   query?: { search?: string; category?: string; barcode?: string },
+  options?: { bypassCache?: boolean },
 ): Promise<Product[]> {
   const params = new URLSearchParams();
   if (query?.search) params.append('search', query.search);
@@ -453,7 +491,7 @@ export async function fetchProducts(
   if (query?.barcode) params.append('barcode', query.barcode);
 
   const url = `${API_BASE}/api/v1/inventory/${businessId}/products?${params.toString()}`;
-  const res = await apiFetch(url, { cache: 'no-store' });
+  const res = await apiFetch(url, { cache: 'no-store', bypassCache: options?.bypassCache });
   return handleResponse<Product[]>(res);
 }
 
@@ -714,9 +752,13 @@ export async function fetchReceipt(orderId: string): Promise<PrintableReceipt> {
   return handleResponse<PrintableReceipt>(res);
 }
 
-export async function fetchOtcItems(businessId: string): Promise<OtcItem[]> {
+export async function fetchOtcItems(
+  businessId: string,
+  options?: { bypassCache?: boolean },
+): Promise<OtcItem[]> {
   const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/otc-items`, {
     cache: 'no-store',
+    bypassCache: options?.bypassCache,
   });
   return handleResponse<OtcItem[]>(res);
 }

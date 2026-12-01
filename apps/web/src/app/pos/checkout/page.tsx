@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   Briefcase,
   Building2,
-  Monitor,
   Plus,
   RefreshCw,
 } from 'lucide-react';
@@ -87,12 +86,12 @@ function StandaloneCheckoutContent() {
     loadInitial();
   }, [loadInitial]);
 
-  const loadBusinessCatalog = useCallback(async (bId: string) => {
+  const loadBusinessCatalog = useCallback(async (bId: string, bypassCache = false) => {
     if (!bId) return;
     try {
       const [prods, items] = await Promise.all([
-        fetchProducts(bId),
-        fetchOtcItems(bId).catch(() => [] as OtcItem[]),
+        fetchProducts(bId, undefined, { bypassCache }),
+        fetchOtcItems(bId, { bypassCache }).catch(() => [] as OtcItem[]),
       ]);
       setProducts(prods);
       setOtcItems(items);
@@ -201,7 +200,7 @@ function StandaloneCheckoutContent() {
             {currentBusiness && (
               <button
                 type="button"
-                onClick={() => void loadBusinessCatalog(currentBusiness.id)}
+                onClick={() => void loadBusinessCatalog(currentBusiness.id, true)}
                 title="Refresh products & saved OTC items"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 hover:bg-zinc-900 text-xs text-zinc-300 hover:text-zinc-100 cursor-pointer"
               >
@@ -230,16 +229,8 @@ function StandaloneCheckoutContent() {
 
       <main
         id="main-content"
-        className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-8 py-4 sm:py-6 flex-1 space-y-4"
+        className="max-w-[1440px] mx-auto w-full px-3 sm:px-6 lg:px-8 py-3 sm:py-4 flex-1 space-y-3"
       >
-        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-3 text-xs text-emerald-100 print:hidden">
-          <Monitor className="w-4 h-4 shrink-0 text-emerald-400" aria-hidden="true" />
-          <p>
-            Use this window on a second screen or for a single counter. Changes sync with
-            the POS workspace.
-          </p>
-        </div>
-
         {apiError && (
           <div
             role="alert"

@@ -186,3 +186,57 @@ export function getAnyBusinessAllowedIds(user: AuthenticatedUser | undefined): '
   return Array.from(new Set(ids));
 }
 
+/** Modules whose data is business-facing; any one of them grants business-registry read access. */
+export const BUSINESS_FACING_MODULES: AppModuleKey[] = [
+  'businesses',
+  'pos',
+  'lodge',
+  'dormitory',
+  'finance',
+];
+
+export function assertCanReadBusinesses(user: AuthenticatedUser | undefined): void {
+  if (!user?.memberRole) return;
+  const hasAny = BUSINESS_FACING_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
+  if (!hasAny) {
+    throw new ForbiddenException('Businesses access requires an active business-facing module.');
+  }
+}
+
+/** Mirrors ModuleAccessGuard for code paths that call services directly, such as batched reads. */
+export function assertModuleReadAccess(
+  user: AuthenticatedUser | undefined,
+  module: AppModuleKey,
+): void {
+  if (!user) return;
+  if (!isModuleEnabledForUser(user, module)) {
+    throw new ForbiddenException(`The '${module}' module is not enabled for this workspace.`);
+  }
+  if (!hasScopeAccess(user, module, 'read')) {
+    throw new ForbiddenException(`You do not have 'read' permission for '${module}'.`);
+  }
+}
+
+export function getBusinessAndPropertyScope(
+  user: AuthenticatedUser | undefined,
+  module: AppModuleKey,
+): { businessIds: 'all' | string[]; propertyIds: 'all' | string[] } {
+  return {
+    businessIds: getAllowedScopeIds(user, module, 'business', 'read'),
+    propertyIds: getAllowedScopeIds(user, module, 'property', 'read'),
+  };
+}
+
+export function filterByAllowedIds<T>(
+  items: T[],
+  getId: (item: T) => string | null | undefined,
+  allowed: 'all' | string[],
+): T[] {
+  if (allowed === 'all') return items;
+  const allowedSet = new Set(allowed);
+  return items.filter((item) => {
+    const id = getId(item);
+    return Boolean(id && allowedSet.has(id));
+  });
+}
+

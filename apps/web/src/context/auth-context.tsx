@@ -9,6 +9,7 @@ import {
   isSupabaseConfigured,
 } from '../lib/supabase';
 import { setActiveOrgIdProvider, setAuthTokenProvider } from '../lib/api';
+import { clearApiCache } from '../lib/api-cache';
 import type { WorkspaceMembership } from '../types';
 import { getUserProfile, type UserProfile } from '../lib/user-api';
 import { formatAuthError } from '../lib/auth-errors';
@@ -353,6 +354,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    clearApiCache();
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -370,6 +372,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const switchOrganization = async (orgId: string) => {
+    clearApiCache();
     writeStoredOrgId(orgId);
     setSelectedOrgId(orgId);
     if (session?.access_token) {

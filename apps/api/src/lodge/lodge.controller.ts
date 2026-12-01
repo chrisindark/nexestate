@@ -4,6 +4,7 @@ import {
   assertEntityScope,
   assertOrgScope,
   getAllowedScopeIds,
+  getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
 import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
@@ -36,13 +37,6 @@ import { LodgeService } from './lodge.service.js';
 export class LodgeController {
   constructor(private readonly lodgeService: LodgeService) {}
 
-  private getScopeFilter(user: AuthenticatedUser | undefined) {
-    return {
-      businessIds: getAllowedScopeIds(user, 'lodge', 'business', 'read'),
-      propertyIds: getAllowedScopeIds(user, 'lodge', 'property', 'read'),
-    };
-  }
-
   private assertTargetScope(
     user: AuthenticatedUser | undefined,
     level: AccessLevel,
@@ -71,7 +65,7 @@ export class LodgeController {
     rooms: T[],
   ): T[] {
     if (!user?.memberRole || user.memberRole === 'owner') return rooms;
-    const { businessIds, propertyIds } = this.getScopeFilter(user);
+    const { businessIds, propertyIds } = getBusinessAndPropertyScope(user, 'lodge');
     if (businessIds === 'all' && propertyIds === 'all') return rooms;
     const bizSet = businessIds === 'all' ? null : new Set(businessIds);
     const propSet = propertyIds === 'all' ? null : new Set(propertyIds);
@@ -88,7 +82,7 @@ export class LodgeController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.lodgeService.getSummary(orgId, this.getScopeFilter(user));
+    return this.lodgeService.getSummary(orgId, getBusinessAndPropertyScope(user, 'lodge'));
   }
 
   @Get('rooms/unconfigured')
@@ -178,7 +172,7 @@ export class LodgeController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Query('search') search?: string,
   ) {
-    return this.lodgeService.getGuests(orgId, search, this.getScopeFilter(user));
+    return this.lodgeService.getGuests(orgId, search, getBusinessAndPropertyScope(user, 'lodge'));
   }
 
   @Post('guests')
@@ -219,7 +213,7 @@ export class LodgeController {
       fromDate,
       toDate,
       view,
-      scope: this.getScopeFilter(user),
+      scope: getBusinessAndPropertyScope(user, 'lodge'),
     });
   }
 
