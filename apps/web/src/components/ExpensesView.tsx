@@ -21,6 +21,7 @@ import {
   fetchExpenses,
   formatPaise,
 } from '@/lib/api';
+import { getTodayIst } from '@/lib/date';
 import {
   Badge,
   Button,
@@ -51,9 +52,7 @@ const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
 
 export function ExpensesView({ business }: ExpensesViewProps) {
   const toast = useToast();
-  const [selectedDate, setSelectedDate] = useState<string>(
-    () => new Date().toISOString().split('T')[0],
-  );
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIst());
   const [expenses, setExpenses] = useState<ShopExpense[]>([]);
   const [reconciliation, setReconciliation] =
     useState<DayEndReconciliation | null>(null);
@@ -169,9 +168,8 @@ export function ExpensesView({ business }: ExpensesViewProps) {
           </label>
           <DateInput
             id="expense-date"
-
             value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
+            onChange={(e) => setSelectedDate(e.target.value || getTodayIst())}
             className="w-auto min-h-10 py-1.5 text-xs font-mono"
           />
         </div>

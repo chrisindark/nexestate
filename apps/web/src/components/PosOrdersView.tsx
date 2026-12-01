@@ -23,6 +23,7 @@ import {
   formatPaise,
   voidPosOrder,
 } from '@/lib/api';
+import { getTodayIst } from '@/lib/date';
 import { PrintableReceiptModal } from '@/components/PrintableReceiptModal';
 import {
   Badge,
@@ -36,12 +37,6 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
-
-function getTodayIst(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
-    new Date(),
-  );
-}
 
 const PAYMENT_METHODS_ORDER: PaymentMethod[] = ['CASH', 'UPI', 'CARD', 'CREDIT'];
 
@@ -253,17 +248,17 @@ export function PosOrdersView({
                 {dailySummary.byItem.map((row) => (
                   <div
                     key={`${row.itemType}:${row.productName}`}
-                    className="px-3 py-2 flex items-center justify-between gap-3"
+                    className="px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
                   >
-                    <div className="min-w-0 flex items-center gap-2">
+                    <div className="min-w-0 flex items-center gap-2 max-w-full">
                       <span className="font-medium text-zinc-100 truncate">
                         {row.productName}
                       </span>
-                      <Badge variant="neutral">
+                      <Badge variant="neutral" className="shrink-0">
                         {row.itemType === 'custom_otc' ? 'Menu / OTC' : 'Stock'}
                       </Badge>
                     </div>
-                    <div className="flex items-center gap-4 shrink-0 font-mono tabular-nums">
+                    <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums ml-auto">
                       <span className="text-zinc-400">Qty {row.quantitySold}</span>
                       <span className="text-emerald-400 font-semibold">
                         {formatPaise(row.revenuePaise)}

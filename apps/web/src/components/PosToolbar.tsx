@@ -21,6 +21,7 @@ interface PosToolbarProps {
   activeTab: PosWorkspaceTab;
   onSelectTab: (tab: PosWorkspaceTab) => void;
   propertyName?: string | null;
+  productCount?: number;
 }
 
 export function PosToolbar({
@@ -30,6 +31,7 @@ export function PosToolbar({
   activeTab,
   onSelectTab,
   propertyName,
+  productCount,
 }: PosToolbarProps) {
   const currentBusiness = businesses.find((b) => b.id === selectedBusinessId);
   const spaceLabel =
@@ -43,39 +45,51 @@ export function PosToolbar({
       aria-label="POS workspace controls"
       className="border-b border-zinc-800/80 bg-zinc-900/40 print:hidden"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 space-y-3">
-        {/* Row 1: business selector, space badge, and checkout link */}
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
-            <label
-              htmlFor="pos-business-select"
-              className="text-xs font-medium text-zinc-400 shrink-0"
-            >
-              Business:
-            </label>
-            <Select
-              id="pos-business-select"
-              value={selectedBusinessId}
-              onChange={(e) => onSelectBusiness(e.target.value)}
-              className="min-h-10 py-1.5 text-xs sm:w-72"
-            >
-              {businesses.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                  {b.spaceName ? ` (${b.spaceName})` : ''}
-                </option>
-              ))}
-            </Select>
-          </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 space-y-2.5">
+        {/* Row 1: business selector, space/status badges, and checkout link */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
+              <label
+                htmlFor="pos-business-select"
+                className="text-xs font-medium text-zinc-400 shrink-0"
+              >
+                Business:
+              </label>
+              <Select
+                id="pos-business-select"
+                value={selectedBusinessId}
+                onChange={(e) => onSelectBusiness(e.target.value)}
+                className="min-h-10 py-1.5 text-xs sm:w-64"
+              >
+                {businesses.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                    {b.spaceName ? ` (${b.spaceName})` : ''}
+                  </option>
+                ))}
+              </Select>
+            </div>
 
-          {(propertyName || spaceLabel) && (
-            <Badge variant="neutral" className="self-center">
-              <Building2 className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-              <span>
-                {[propertyName, spaceLabel].filter(Boolean).join(' · ')}
-              </span>
-            </Badge>
-          )}
+            {(propertyName || spaceLabel) && (
+              <Badge variant="neutral" className="self-center">
+                <Building2 className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                <span>
+                  {[propertyName, spaceLabel].filter(Boolean).join(' · ')}
+                </span>
+              </Badge>
+            )}
+
+            {productCount !== undefined && (
+              <Badge variant="neutral" className="tabular-nums">
+                {productCount} {productCount === 1 ? 'product' : 'products'}
+              </Badge>
+            )}
+
+            {currentBusiness && currentBusiness.status !== 'active' && (
+              <Badge variant="neutral">Inactive</Badge>
+            )}
+          </div>
 
           <LinkButton
             variant="secondary"
@@ -88,7 +102,7 @@ export function PosToolbar({
             target="_blank"
             rel="noopener noreferrer"
             title="Open distraction-free Checkout / Bill screen in a separate browser tab or window"
-            className="ml-auto gap-1.5 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+            className="self-start sm:self-auto shrink-0 gap-1.5 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Open Checkout Tab</span>
