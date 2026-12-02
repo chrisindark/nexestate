@@ -16,7 +16,11 @@
     "test": "pnpm --filter api run test",
     "test:api": "pnpm --filter api run test",
     "test:e2e": "pnpm --filter api run test:e2e",
+    "audit": "node scripts/audit-node.mjs",
+    "check:docs": "node scripts/check-doc-links.mjs",
+    "check:pins": "node scripts/check-pinned-deps.mjs",
     "format": "pnpm --filter api run format",
+    "prepare": "node -e \"if (require('fs').existsSync('.git')) require('child_process').execSync('husky', { stdio: 'inherit' })\"",
     "db:migrate": "pnpm --filter api run db:migrate",
     "db:status": "pnpm --filter api run db:status",
     "db:create": "pnpm --filter api run db:create",
@@ -26,7 +30,18 @@
     "apps/*"
   ],
   "devDependencies": {
-    "concurrently": "10.0.7"
+    "concurrently": "10.0.7",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.3"
+  },
+  "lint-staged": {
+    "apps/api/{src,test}/**/*.ts": [
+      "pnpm --filter api exec prettier --write",
+      "pnpm --filter api exec oxlint --type-aware"
+    ],
+    "apps/web/src/**/*.{js,jsx,ts,tsx}": [
+      "pnpm --filter web exec eslint --fix"
+    ]
   },
   "packageManager": "pnpm@11.22.0"
 }

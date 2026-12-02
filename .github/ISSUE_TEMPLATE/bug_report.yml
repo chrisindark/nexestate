@@ -1,0 +1,59 @@
+name: 🐛 Bug report
+description: Report something broken in the Nexestate API or Web UI.
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen and how to reproduce it.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Auth & multi-tenancy (Supabase JWT / RLS / guards)
+        - Properties, buildings, floors & spaces
+        - Tenants, leases & rent
+        - Finance & ledger
+        - Lodge / Dormitory operations
+        - POS / Inventory / Expenses
+        - Web UI (Next.js)
+        - Migrations & deployment (Vercel / Docker)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: how-run
+    attributes:
+      label: How are you running the stack?
+      options:
+        - docker compose up -d + pnpm dev
+        - docker compose --profile full up
+        - Vercel + Supabase
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: "`git rev-parse --short HEAD` output."
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: |
+        Redact JWTs, database URLs, Supabase keys, and tenant/PII data before
+        pasting.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: "GET /api/v1/health reports database status up"
+        - label: I searched for an existing issue about this
+          required: true
