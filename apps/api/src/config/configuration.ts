@@ -23,6 +23,11 @@ export interface AppConfiguration {
     origins: string[];
     credentials: boolean;
   };
+  throttle: {
+    enabled: boolean;
+    ttlMs: number;
+    limit: number;
+  };
   database: {
     url: string;
     ssl: false | { rejectUnauthorized: boolean; ca?: Buffer };
@@ -75,7 +80,12 @@ function readBoolean(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-function readInteger(key: string, fallback: number, min: number, max: number): number {
+function readInteger(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   const parsed = Number.parseInt(process.env[key]?.trim() ?? '', 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, parsed));
@@ -104,7 +114,9 @@ function resolveJwksUrl(supabaseUrl: string): string {
  * Supabase's shared pooler in transaction mode. `ssl` is expressed as a pg
  * option so `sslmode=require` in the URL cannot silently downgrade to prefer.
  */
-function resolveSsl(connectionString: string): false | { rejectUnauthorized: boolean; ca?: Buffer } {
+function resolveSsl(
+  connectionString: string,
+): false | { rejectUnauthorized: boolean; ca?: Buffer } {
   const explicit = readBoolean('DATABASE_SSL', false);
   // A second pass distinguishes "unset" from an explicit false.
   const raw = process.env.DATABASE_SSL?.trim().toLowerCase();
@@ -120,7 +132,11 @@ function resolveSsl(connectionString: string): false | { rejectUnauthorized: boo
       const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
       if (sslMode === 'disable') {
         enabled = false;
-      } else if (sslMode === 'require' || sslMode === 'verify-full' || sslMode === 'verify-ca') {
+      } else if (
+        sslMode === 'require' ||
+        sslMode === 'verify-full' ||
+        sslMode === 'verify-ca'
+      ) {
         enabled = true;
       } else {
         const host = parsed.hostname.toLowerCase();
@@ -142,10 +158,16 @@ function resolveSsl(connectionString: string): false | { rejectUnauthorized: boo
   // Supabase's shared pooler uses a self-signed certificate, so verification
   // needs the root CA downloaded from Database settings. Without it we keep
   // encryption but cannot verify the peer.
-  const rejectUnauthorized = readBoolean('DATABASE_SSL_REJECT_UNAUTHORIZED', false);
+  const rejectUnauthorized = readBoolean(
+    'DATABASE_SSL_REJECT_UNAUTHORIZED',
+    false,
+  );
   const caPath = readOptionalString('DATABASE_SSL_ROOT_CERT');
   if (caPath) {
-    return { rejectUnauthorized: true, ca: fs.readFileSync(path.resolve(caPath)) };
+    return {
+      rejectUnauthorized: true,
+      ca: fs.readFileSync(path.resolve(caPath)),
+    };
   }
   return { rejectUnauthorized };
 }
@@ -155,11 +177,15 @@ export default function configuration(): AppConfiguration {
   const isVercel = readBoolean('VERCEL', false);
   const isProduction = env === 'production' || isVercel;
 
-  const databaseUrl = readString('DATABASE_URL', readString('DIRECT_URL', LOCAL_DATABASE_URL));
+  const databaseUrl = readString(
+    'DATABASE_URL',
+    readString('DIRECT_URL', LOCAL_DATABASE_URL),
+  );
   const supabaseUrl = readString('SUPABASE_URL', '');
   const jwksUrl = resolveJwksUrl(supabaseUrl);
   const authFlag = process.env.SUPABASE_AUTH_ENABLED?.trim().toLowerCase();
-  const authExplicitlyDisabled = authFlag === 'false' || authFlag === '0' || authFlag === 'no';
+  const authExplicitlyDisabled =
+    authFlag === 'false' || authFlag === '0' || authFlag === 'no';
 
   return {
     app: {
@@ -171,14 +197,19 @@ export default function configuration(): AppConfiguration {
       projectName: readString('PROJECT_NAME', 'nexestate'),
       apiPrefix: readString('API_PREFIX', 'api'),
       bodyLimit: readString('BODY_LIMIT', '10mb'),
-      appUrl: readString('APP_URL', readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000')).replace(
-        /\/+$/,
-        '',
-      ),
+      appUrl: readString(
+        'APP_URL',
+        readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'),
+      ).replace(/\/+$/, ''),
     },
     cors: {
       origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
       credentials: readBoolean('CORS_ALLOW_CREDENTIALS', true),
+    },
+    throttle: {
+      enabled: readBoolean('THROTTLE_ENABLED', env !== 'test'),
+      ttlMs: readInteger('THROTTLE_TTL_MS', 60000, 1000, 3600000),
+      limit: readInteger('THROTTLE_LIMIT', 120, 1, 10000),
     },
     database: {
       url: databaseUrl,
@@ -186,8 +217,18 @@ export default function configuration(): AppConfiguration {
       // Supabase Free shares one 15-connection backend pool across clients.
       // One connection per warm serverless instance is the documented default.
       poolMax: readInteger('DATABASE_POOL_MAX', isVercel ? 1 : 10, 1, 50),
-      connectionTimeoutMs: readInteger('DATABASE_CONNECTION_TIMEOUT_MS', 8000, 100, 60000),
-      idleTimeoutMs: readInteger('DATABASE_IDLE_TIMEOUT_MS', isVercel ? 10000 : 30000, 1000, 600000),
+      connectionTimeoutMs: readInteger(
+        'DATABASE_CONNECTION_TIMEOUT_MS',
+        8000,
+        100,
+        60000,
+      ),
+      idleTimeoutMs: readInteger(
+        'DATABASE_IDLE_TIMEOUT_MS',
+        isVercel ? 10000 : 30000,
+        1000,
+        600000,
+      ),
     },
     migrations: {
       url: readString(

@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppConfigModule } from './config/config.module.js';
+import { AppConfigService } from './config/configuration.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -31,6 +33,18 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
 @Module({
   imports: [
     AppConfigModule,
+    ThrottlerModule.forRootAsync({
+      inject: [AppConfigService],
+      useFactory: (config: AppConfigService) => ({
+        skipIf: () => !config.get('throttle.enabled', { infer: true }),
+        throttlers: [
+          {
+            ttl: config.get('throttle.ttlMs', { infer: true }),
+            limit: config.get('throttle.limit', { infer: true }),
+          },
+        ],
+      }),
+    }),
     DatabaseModule,
     AuthModule,
     OrganizationsModule,
@@ -57,6 +71,10 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
   controllers: [AppController],
   providers: [
     AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
     {
       provide: APP_GUARD,
       useClass: SupabaseAuthGuard,
