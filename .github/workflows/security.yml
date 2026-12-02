@@ -27,6 +27,11 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: always
+          allow-dependencies-licenses: >-
+            pkg:githubactions/actions/checkout,
+            pkg:githubactions/actions/dependency-review-action,
+            pkg:githubactions/actions/setup-node,
+            pkg:githubactions/pnpm/action-setup
 
   vulnerability-audit:
     name: Audit Monorepo Dependencies
