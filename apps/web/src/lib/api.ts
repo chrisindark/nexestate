@@ -470,6 +470,9 @@ export async function createBusiness(data: {
   businessType: BusinessType;
   contactName?: string;
   contactPhone?: string;
+  gstin?: string;
+  address?: string;
+  stateName?: string;
   status?: 'active' | 'inactive';
 }): Promise<Business> {
   const res = await apiFetch(`${API_BASE}/api/v1/businesses`, {
@@ -487,6 +490,9 @@ export async function updateBusiness(
     businessType: BusinessType;
     contactName: string;
     contactPhone: string;
+    gstin: string;
+    address: string;
+    stateName: string;
     status: 'active' | 'inactive';
   }>,
 ): Promise<Business> {

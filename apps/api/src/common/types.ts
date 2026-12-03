@@ -81,12 +81,7 @@ export interface Space {
 }
 
 export type BusinessType =
-  | 'retail_fmcg'
-  | 'food_beverage'
-  | 'lodge'
-  | 'dormitory'
-  | 'service'
-  | 'other';
+  'retail_fmcg' | 'food_beverage' | 'lodge' | 'dormitory' | 'service' | 'other';
 
 export interface Business {
   id: string;
@@ -95,6 +90,9 @@ export interface Business {
   businessType: BusinessType;
   contactName?: string | null;
   contactPhone?: string | null;
+  gstin?: string | null;
+  address?: string | null;
+  stateName?: string | null;
   status: 'active' | 'inactive';
   spaceId?: string;
   spaceName?: string;
@@ -207,11 +205,7 @@ export interface BarcodeReference {
 }
 
 export type InventoryTransactionType =
-  | 'STOCK_IN'
-  | 'STOCK_OUT'
-  | 'DAMAGE'
-  | 'WASTAGE'
-  | 'ADJUSTMENT';
+  'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'WASTAGE' | 'ADJUSTMENT';
 
 export interface InventoryTransaction {
   id: string;
@@ -280,6 +274,7 @@ export interface SalesOrder {
   businessId: string;
   organizationId: string;
   orderNumber: string;
+  invoiceNumber?: string | null;
   subtotalPaise: number;
   taxPaise: number;
   discountPaise: number;
@@ -294,6 +289,17 @@ export interface SalesOrder {
   customerNotes?: string;
   createdAt: string;
   items: SalesOrderItem[];
+}
+
+/** One HSN/rate slab of the GST breakdown required on a B2C tax invoice. */
+export interface GstTaxSummaryLine {
+  hsnSacCode: string | null;
+  gstRateBps: number;
+  taxableValueRupees: string;
+  cgstRupees: string;
+  sgstRupees: string;
+  igstRupees: string;
+  totalTaxRupees: string;
 }
 
 export interface PrintableReceipt {
@@ -322,6 +328,16 @@ export interface PrintableReceipt {
   paymentMethod: PaymentMethod;
   cashTenderedRupees?: string;
   changeReturnedRupees?: string;
+  invoiceNumber: string;
+  isTaxInvoice: boolean;
+  sellerGstin: string | null;
+  sellerAddress: string | null;
+  placeOfSupply: string | null;
+  cgstRupees: string;
+  sgstRupees: string;
+  igstRupees: string;
+  taxSummary: GstTaxSummaryLine[];
+  amountInWords: string;
 }
 
 export interface PosDailySummary {
@@ -421,7 +437,8 @@ export interface Tenant {
 
 export type LeaseType = 'residential' | 'commercial';
 export type LeaseBillingFrequency = 'monthly' | 'quarterly' | 'annual';
-export type LeaseStatus = 'draft' | 'active' | 'expired' | 'terminated' | 'renewed';
+export type LeaseStatus =
+  'draft' | 'active' | 'expired' | 'terminated' | 'renewed';
 
 export interface LeaseSpace {
   id: string;
@@ -501,14 +518,10 @@ export interface Lease {
 }
 
 export type RentChargeType =
-  | 'rent'
-  | 'prorated_rent'
-  | 'deposit'
-  | 'late_fee'
-  | 'utility'
-  | 'other';
+  'rent' | 'prorated_rent' | 'deposit' | 'late_fee' | 'utility' | 'other';
 
-export type RentChargeStatus = 'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
+export type RentChargeStatus =
+  'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
 
 export interface RentAdjustment {
   id: string;
@@ -547,12 +560,7 @@ export interface RentCharge {
 }
 
 export type RentPaymentMethod =
-  | 'CASH'
-  | 'UPI'
-  | 'BANK_TRANSFER'
-  | 'CHEQUE'
-  | 'CARD'
-  | 'OTHER';
+  'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
 
 export interface RentPaymentAllocation {
   id: string;
@@ -607,10 +615,12 @@ export interface RentSummary {
 
 // --- Phase 3: Finance ---
 
-export type FinanceAccountType = 'cash' | 'bank' | 'upi' | 'card_terminal' | 'other';
+export type FinanceAccountType =
+  'cash' | 'bank' | 'upi' | 'card_terminal' | 'other';
 export type FinanceAccountStatus = 'active' | 'archived';
 export type FinanceCategoryKind = 'income' | 'expense';
-export type FinanceTransactionType = 'income' | 'expense' | 'transfer' | 'refund';
+export type FinanceTransactionType =
+  'income' | 'expense' | 'transfer' | 'refund';
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -828,15 +838,13 @@ export interface FinanceReconciliationReport {
 
 // --- Phase 4: Lodge / Guesthouse ---
 
-export type LodgeRoomCategory = 'standard' | 'deluxe' | 'suite' | 'family' | 'single' | 'double';
+export type LodgeRoomCategory =
+  'standard' | 'deluxe' | 'suite' | 'family' | 'single' | 'double';
 export type LodgeOperationalStatus = 'available' | 'occupied' | 'maintenance';
-export type LodgeHousekeepingStatus = 'clean' | 'dirty' | 'inspecting' | 'out_of_order';
+export type LodgeHousekeepingStatus =
+  'clean' | 'dirty' | 'inspecting' | 'out_of_order';
 export type LodgeReservationStatus =
-  | 'confirmed'
-  | 'checked_in'
-  | 'checked_out'
-  | 'cancelled'
-  | 'no_show';
+  'confirmed' | 'checked_in' | 'checked_out' | 'cancelled' | 'no_show';
 export type LodgeChargeType =
   | 'room_tariff'
   | 'extra_bed'
@@ -988,11 +996,7 @@ export type DormOperationalStatus = 'available' | 'occupied' | 'maintenance';
 export type DormHousekeepingStatus = 'clean' | 'dirty' | 'out_of_order';
 export type DormBillingCycle = 'monthly' | 'weekly' | 'daily';
 export type DormAllocationStatus =
-  | 'reserved'
-  | 'active'
-  | 'checked_out'
-  | 'transferred'
-  | 'cancelled';
+  'reserved' | 'active' | 'checked_out' | 'transferred' | 'cancelled';
 export type DormFeeChargeType =
   | 'bed_fee'
   | 'prorated_fee'
@@ -1184,9 +1188,11 @@ export const ALL_APP_MODULES: AppModuleKey[] = [
   'pos',
 ];
 
-export type OnboardingPreset = 'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+export type OnboardingPreset =
+  'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
 
-export type MemberRole = 'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
+export type MemberRole =
+  'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
 
 export type ScopeType = 'organization' | 'property' | 'business';
 

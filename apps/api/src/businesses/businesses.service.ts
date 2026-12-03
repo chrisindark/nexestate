@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import { Business } from '../common/types.js';
 import { CreateBusinessDto } from './dto/create-business.dto.js';
@@ -19,6 +23,9 @@ export class BusinessesService {
         b.business_type AS "businessType",
         b.contact_name AS "contactName",
         b.contact_phone AS "contactPhone",
+        b.gstin AS "gstin",
+        b.address AS "address",
+        b.state_name AS "stateName",
         b.status,
         b.created_at AS "createdAt",
         b.updated_at AS "updatedAt",
@@ -64,6 +71,9 @@ export class BusinessesService {
         b.business_type AS "businessType",
         b.contact_name AS "contactName",
         b.contact_phone AS "contactPhone",
+        b.gstin AS "gstin",
+        b.address AS "address",
+        b.state_name AS "stateName",
         b.status,
         b.created_at AS "createdAt",
         b.updated_at AS "updatedAt",
@@ -103,23 +113,44 @@ export class BusinessesService {
     };
   }
 
-  async createBusiness(orgId: string, dto: CreateBusinessDto): Promise<Business> {
+  async createBusiness(
+    orgId: string,
+    dto: CreateBusinessDto,
+  ): Promise<Business> {
     const id = `biz-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'active';
     const contactName = dto.contactName ?? null;
     const contactPhone = dto.contactPhone ?? null;
+    const gstin = dto.gstin?.trim().toUpperCase() || null;
+    const address = dto.address?.trim() || null;
+    const stateName = dto.stateName?.trim() || null;
 
     await this.db.tenantQuery(
       orgId,
-      `INSERT INTO businesses (id, organization_id, name, business_type, contact_name, contact_phone, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7);`,
-      [id, orgId, dto.name, dto.businessType, contactName, contactPhone, status],
+      `INSERT INTO businesses (id, organization_id, name, business_type, contact_name, contact_phone, gstin, address, state_name, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+      [
+        id,
+        orgId,
+        dto.name,
+        dto.businessType,
+        contactName,
+        contactPhone,
+        gstin,
+        address,
+        stateName,
+        status,
+      ],
     );
 
     return this.getBusinessById(orgId, id);
   }
 
-  async updateBusiness(orgId: string, id: string, dto: UpdateBusinessDto): Promise<Business> {
+  async updateBusiness(
+    orgId: string,
+    id: string,
+    dto: UpdateBusinessDto,
+  ): Promise<Business> {
     await this.getBusinessById(orgId, id);
 
     const fields: string[] = [];
@@ -141,6 +172,18 @@ export class BusinessesService {
     if (dto.contactPhone !== undefined) {
       fields.push(`contact_phone = $${idx++}`);
       values.push(dto.contactPhone);
+    }
+    if (dto.gstin !== undefined) {
+      fields.push(`gstin = $${idx++}`);
+      values.push(dto.gstin.trim().toUpperCase() || null);
+    }
+    if (dto.address !== undefined) {
+      fields.push(`address = $${idx++}`);
+      values.push(dto.address.trim() || null);
+    }
+    if (dto.stateName !== undefined) {
+      fields.push(`state_name = $${idx++}`);
+      values.push(dto.stateName.trim() || null);
     }
     if (dto.status !== undefined) {
       fields.push(`status = $${idx++}`);
@@ -202,7 +245,11 @@ export class BusinessesService {
     });
   }
 
-  async assignSpace(orgId: string, businessId: string, dto: AssignSpaceDto): Promise<Business> {
+  async assignSpace(
+    orgId: string,
+    businessId: string,
+    dto: AssignSpaceDto,
+  ): Promise<Business> {
     await this.getBusinessById(orgId, businessId);
 
     // Verify space exists and is available
@@ -223,7 +270,9 @@ export class BusinessesService {
       [orgId, dto.spaceId],
     );
     if (overlapCheck.rows.length > 0) {
-      throw new ConflictException(`Space is already actively assigned to another business`);
+      throw new ConflictException(
+        `Space is already actively assigned to another business`,
+      );
     }
 
     const activeLeaseOverlap = await this.db.tenantQuery(
@@ -236,7 +285,9 @@ export class BusinessesService {
       [orgId, dto.spaceId],
     );
     if (activeLeaseOverlap.rows.length > 0) {
-      throw new ConflictException(`Space is currently occupied by an active lease`);
+      throw new ConflictException(
+        `Space is currently occupied by an active lease`,
+      );
     }
 
     const assignmentId = `bsa-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -248,7 +299,15 @@ export class BusinessesService {
         `INSERT INTO business_space_assignments
          (id, organization_id, business_id, space_id, assignment_type, start_date, end_date, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'active');`,
-        [assignmentId, orgId, businessId, dto.spaceId, assignmentType, dto.startDate, endDate],
+        [
+          assignmentId,
+          orgId,
+          businessId,
+          dto.spaceId,
+          assignmentType,
+          dto.startDate,
+          endDate,
+        ],
       );
 
       await client.query(

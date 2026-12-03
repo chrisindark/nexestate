@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  INestApplication,
+  ValidationPipe,
+  VersioningType,
+} from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
@@ -52,6 +56,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .send({
         name: 'Corner Cafe & Mart',
         businessType: 'food_beverage',
+        gstin: '19AABCU9603R1ZM',
+        address: '12 Park Street, Kolkata 700016',
+        stateName: 'West Bengal',
       })
       .expect(201);
     businessId = biz.body.id;
@@ -76,11 +83,17 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(orgA, 'DELETE FROM barcode_reference WHERE barcode = $1', [
-        testRefBarcode,
+      await db.tenantQuery(
+        orgA,
+        'DELETE FROM barcode_reference WHERE barcode = $1',
+        [testRefBarcode],
+      );
+      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
+        orgA,
       ]);
-      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [orgA]);
-      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [orgB]);
+      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [
+        orgB,
+      ]);
     } catch {
       // ignore cleanup errors
     }
@@ -118,6 +131,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(checkout.body.totalPaise).toBe(21_500);
     expect(checkout.body.items).toHaveLength(2);
     expect(checkout.body.financeTransactionId).toBeTruthy();
+    expect(checkout.body.invoiceNumber).toMatch(/^INV-\d{4}-\d{2}-\d{6}$/);
 
     // Verify stock decremented from 20 -> 18
     const prodAfter = await request(app.getHttpServer())
@@ -144,7 +158,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    const upiAcc = accRes.body.find((a: { accountType: string }) => a.accountType === 'upi');
+    const upiAcc = accRes.body.find(
+      (a: { accountType: string }) => a.accountType === 'upi',
+    );
     expect(upiAcc.currentBalancePaise).toBe(21_500);
 
     // Optional on-demand receipt includes both inventory & custom OTC items
@@ -159,6 +175,16 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     );
     expect(otcReceiptItem).toBeDefined();
     expect(otcReceiptItem.productName).toBe('Masala Chai (OTC)');
+
+    // GST tax invoice fields are derived from the immutable order and supplier
+    expect(receipt.body.isTaxInvoice).toBe(true);
+    expect(receipt.body.invoiceNumber).toBe(checkout.body.invoiceNumber);
+    expect(receipt.body.sellerGstin).toBe('19AABCU9603R1ZM');
+    expect(receipt.body.sellerAddress).toBe('12 Park Street, Kolkata 700016');
+    expect(receipt.body.placeOfSupply).toBe('West Bengal');
+    expect(receipt.body.taxSummary).toBeInstanceOf(Array);
+    expect(receipt.body.amountInWords).toContain('Rupees');
+    expect(receipt.body.orderNumber).toBe(checkout.body.orderNumber);
   });
 
   it('2. voids a POS order, restores inventory stock, and reverses the Finance ledger transaction', async () => {
@@ -169,7 +195,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .expect(201);
 
     expect(voidRes.body.status).toBe('VOIDED');
-    expect(voidRes.body.voidReason).toBe('Customer cancelled order before pickup');
+    expect(voidRes.body.voidReason).toBe(
+      'Customer cancelled order before pickup',
+    );
 
     // Duplicate void rejected
     await request(app.getHttpServer())
@@ -197,7 +225,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    const upiAccAfter = accAfter.body.find((a: { accountType: string }) => a.accountType === 'upi');
+    const upiAccAfter = accAfter.body.find(
+      (a: { accountType: string }) => a.accountType === 'upi',
+    );
     expect(upiAccAfter.currentBalancePaise).toBe(0);
   });
 
@@ -265,7 +295,11 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
         cashTenderedPaise: 30000,
         postToLedger: false,
         items: [
-          { itemType: 'inventory', productId: scanInvRes.body.product.id, quantity: 1 },
+          {
+            itemType: 'inventory',
+            productId: scanInvRes.body.product.id,
+            quantity: 1,
+          },
           { itemType: 'inventory', productId: sandwichId, quantity: 1 },
         ],
       })
@@ -489,9 +523,11 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(syncRes.body.totalReferenceCount).toBeGreaterThanOrEqual(2);
 
     const db = app.get(DatabaseService);
-    await db.tenantQuery(orgA, 'DELETE FROM barcode_reference WHERE barcode = $1', [
-      syncBarcode,
-    ]);
+    await db.tenantQuery(
+      orgA,
+      'DELETE FROM barcode_reference WHERE barcode = $1',
+      [syncBarcode],
+    );
   });
 
   it('7. configures cafe OTC item GST & recipe BOM, deducts ingredients on checkout, blocks insufficient stock, and restores on void', async () => {
@@ -593,12 +629,14 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get(`/api/v1/inventory/${businessId}/products`)
       .set('x-organization-id', orgA)
       .expect(200);
-    expect(invAfterCheckout.body.find((p: { id: string }) => p.id === milkId).currentStock).toBe(
-      100,
-    );
-    expect(invAfterCheckout.body.find((p: { id: string }) => p.id === beansId).currentStock).toBe(
-      22,
-    );
+    expect(
+      invAfterCheckout.body.find((p: { id: string }) => p.id === milkId)
+        .currentStock,
+    ).toBe(100);
+    expect(
+      invAfterCheckout.body.find((p: { id: string }) => p.id === beansId)
+        .currentStock,
+    ).toBe(22);
 
     // Void restores recipe ingredients
     await request(app.getHttpServer())
@@ -611,10 +649,14 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get(`/api/v1/inventory/${businessId}/products`)
       .set('x-organization-id', orgA)
       .expect(200);
-    expect(invAfterVoid.body.find((p: { id: string }) => p.id === milkId).currentStock).toBe(250);
-    expect(invAfterVoid.body.find((p: { id: string }) => p.id === beansId).currentStock).toBe(
-      40,
-    );
+    expect(
+      invAfterVoid.body.find((p: { id: string }) => p.id === milkId)
+        .currentStock,
+    ).toBe(250);
+    expect(
+      invAfterVoid.body.find((p: { id: string }) => p.id === beansId)
+        .currentStock,
+    ).toBe(40);
   });
 
   it('8. tracks supplier purchases, wastage, inventory transactions log, and IST daily sales summary', async () => {
@@ -622,7 +664,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get(`/api/v1/pos/${businessId}/otc-items`)
       .set('x-organization-id', orgA)
       .expect(200);
-    const cap = otcList.body.find((i: { name: string }) => i.name === 'Cappuccino');
+    const cap = otcList.body.find(
+      (i: { name: string }) => i.name === 'Cappuccino',
+    );
     const milkId = cap.recipeIngredients.find(
       (r: { ingredientName: string }) => r.ingredientName === 'Toned Milk',
     ).ingredientProductId;
@@ -667,21 +711,29 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .get(`/api/v1/inventory/${businessId}/transactions?productId=${milkId}`)
       .set('x-organization-id', orgA)
       .expect(200);
-    expect(txRes.body.some((t: { type: string; supplierName?: string; referenceId?: string }) =>
-      t.type === 'STOCK_IN' &&
-      t.supplierName === 'Nandini Dairy' &&
-      t.referenceId === 'INV-ND-101',
-    )).toBe(true);
-    expect(txRes.body.some((t: { type: string; quantity: number }) =>
-      t.type === 'WASTAGE' && t.quantity === -25,
-    )).toBe(true);
+    expect(
+      txRes.body.some(
+        (t: { type: string; supplierName?: string; referenceId?: string }) =>
+          t.type === 'STOCK_IN' &&
+          t.supplierName === 'Nandini Dairy' &&
+          t.referenceId === 'INV-ND-101',
+      ),
+    ).toBe(true);
+    expect(
+      txRes.body.some(
+        (t: { type: string; quantity: number }) =>
+          t.type === 'WASTAGE' && t.quantity === -25,
+      ),
+    ).toBe(true);
 
     const wastageOnly = await request(app.getHttpServer())
       .get(`/api/v1/inventory/${businessId}/transactions?type=WASTAGE`)
       .set('x-organization-id', orgA)
       .expect(200);
     expect(wastageOnly.body.length).toBeGreaterThanOrEqual(1);
-    expect(wastageOnly.body.every((t: { type: string }) => t.type === 'WASTAGE')).toBe(true);
+    expect(
+      wastageOnly.body.every((t: { type: string }) => t.type === 'WASTAGE'),
+    ).toBe(true);
 
     const summaryRes = await request(app.getHttpServer())
       .get(`/api/v1/pos/${businessId}/daily-summary?date=${todayIst}`)
@@ -690,7 +742,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(summaryRes.body.timezone).toBe('Asia/Kolkata');
     expect(summaryRes.body.completedOrdersCount).toBeGreaterThanOrEqual(1);
     expect(summaryRes.body.voidedOrdersCount).toBeGreaterThanOrEqual(1);
-    expect(summaryRes.body.byPaymentMethod.CASH.totalPaise).toBeGreaterThanOrEqual(15750);
+    expect(
+      summaryRes.body.byPaymentMethod.CASH.totalPaise,
+    ).toBeGreaterThanOrEqual(15750);
     expect(
       summaryRes.body.byItem.some(
         (i: { productName: string; quantitySold: number }) =>
