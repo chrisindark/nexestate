@@ -171,8 +171,9 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
   * Compute and snapshot **CGST + SGST** (intra-state, 50/50 split) vs. **IGST** (inter-state) per HSN/tax rate slab at checkout.
   * Add an A4 GST **Tax Invoice** print/PDF layout (seller GSTIN, buyer GSTIN, HSN summary table, CGST/SGST/IGST columns, amount in words) alongside the existing 80mm thermal receipt, plus optional **Estimate / Quote** mode (`sales_order_status = 'quote'`) convertible to a paid order.
 * **Acceptance Criteria:**
-  * [ ] Receipt/Tax Invoice prints an HSN-wise GST slab summary (`Taxable Value`, `CGST`, `SGST`, `IGST`).
-  * [ ] Supports both 80mm thermal receipt and A4 Tax Invoice print views.
+  * [x] Receipt/Tax Invoice prints an HSN-wise GST slab summary (`Taxable Value`, `CGST`, `SGST`, `IGST`).
+  * [x] Supports both 80mm thermal receipt and A4 Tax Invoice print views.
+  * **Implemented (B2C scope):** migration `017` adds supplier GSTIN/address/state, a sequential per-business invoice number per financial year, and an A4 tax-invoice print view. Intra-state B2C supplies always split CGST + SGST (IGST column stays zero). B2B buyer GSTIN capture, GSTR-1 export and quote mode remain open.
 
 ---
 

@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import type pg from 'pg';
 import { getTodayKolkata, parseYmd } from '../common/date.util.js';
-import { formatKolkataTimestamp, paiseToRupees } from '../common/money.util.js';
+import {
+  formatKolkataTimestamp,
+  paiseToRupees,
+  rupeesToPaise,
+} from '../common/money.util.js';
 import type {
   FinanceAccountType,
   OtcItem,
@@ -20,6 +24,11 @@ import type {
   SalesOrderItem,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import {
+  amountInWords,
+  buildGstTaxSummary,
+  indianFinancialYear,
+} from './gst-invoice.util.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 import { CreateOtcItemDto, UpdateOtcItemDto } from './dto/otc-item.dto.js';
 import { SetOtcRecipeDto } from './dto/recipe.dto.js';
@@ -30,6 +39,7 @@ interface SalesOrderRow {
   business_id: string;
   organization_id: string;
   order_number: string;
+  invoice_number: string | null;
   subtotal_paise: number;
   tax_paise: number;
   discount_paise: number;
@@ -67,6 +77,9 @@ interface BusinessReceiptRow {
   name: string;
   business_type: string;
   space_identifier: string | null;
+  gstin: string | null;
+  address: string | null;
+  state_name: string | null;
 }
 
 interface OtcItemRow {
@@ -143,7 +156,10 @@ function mapOrderItem(row: SalesOrderItemRow): SalesOrderItem {
     itemType: row.item_type ?? (row.product_id ? 'inventory' : 'custom_otc'),
     barcode: row.barcode ?? null,
     productName: row.product_name,
-    mrpPaise: row.mrp_paise !== null && row.mrp_paise !== undefined ? Number(row.mrp_paise) : null,
+    mrpPaise:
+      row.mrp_paise !== null && row.mrp_paise !== undefined
+        ? Number(row.mrp_paise)
+        : null,
     hsnSacCode: row.hsn_sac_code ?? null,
     gstRateBps: Number(row.gst_rate_bps ?? 0),
     taxInclusive: row.tax_inclusive ?? true,
@@ -154,12 +170,16 @@ function mapOrderItem(row: SalesOrderItemRow): SalesOrderItem {
   };
 }
 
-function mapOrder(row: SalesOrderRow, items: SalesOrderItem[] = []): SalesOrder {
+function mapOrder(
+  row: SalesOrderRow,
+  items: SalesOrderItem[] = [],
+): SalesOrder {
   return {
     id: row.id,
     businessId: row.business_id,
     organizationId: row.organization_id,
     orderNumber: row.order_number,
+    invoiceNumber: row.invoice_number ?? null,
     subtotalPaise: Number(row.subtotal_paise),
     taxPaise: Number(row.tax_paise),
     discountPaise: Number(row.discount_paise),
@@ -180,17 +200,44 @@ function mapOrder(row: SalesOrderRow, items: SalesOrderItem[] = []): SalesOrder 
 function orderNumberFor(date: Date): string {
   // Invoice dates follow business time (IST), matching day-end reconciliation.
   const datePart = getTodayKolkata(date).replace(/-/g, '');
-  const sequence = `${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000)
+  const sequence = `${Date.now().toString().slice(-6)}${Math.floor(
+    Math.random() * 1000,
+  )
     .toString()
     .padStart(3, '0')}`;
   return `INV-${datePart}-${sequence}`;
 }
 
+/**
+ * Allocate the next sequential invoice number inside the checkout transaction.
+ * Rolling back the checkout also rolls back the counter, so numbers stay gapless
+ * and unique per business per Indian financial year.
+ */
+async function nextInvoiceNumber(
+  client: pg.PoolClient,
+  orgId: string,
+  businessId: string,
+  date: Date,
+): Promise<string> {
+  const financialYear = indianFinancialYear(date);
+  const result = await client.query<{ last_number: string }>(
+    `INSERT INTO pos_invoice_sequences (organization_id, business_id, financial_year, last_number)
+     VALUES ($1, $2, $3, 1)
+     ON CONFLICT (organization_id, business_id, financial_year)
+     DO UPDATE SET last_number = pos_invoice_sequences.last_number + 1,
+                   updated_at = CURRENT_TIMESTAMP
+     RETURNING last_number`,
+    [orgId, businessId, financialYear],
+  );
+  const sequence = Number(result.rows[0].last_number);
+  return `INV-${financialYear}-${String(sequence).padStart(6, '0')}`;
+}
+
 @Injectable()
 export class PosService {
-    constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService) {}
 
-    async listOtcItems(
+  async listOtcItems(
     orgId: string,
     businessId: string,
     includeInactive = false,
@@ -248,7 +295,7 @@ export class PosService {
     const category = dto.category?.trim() || 'General';
     const nowIso = new Date().toISOString();
 
-        return this.db.tenantTransaction(orgId, async (client) => {
+    return this.db.tenantTransaction(orgId, async (client) => {
       const bizRes = await client.query<{ id: string }>(
         'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
         [orgId, businessId],
@@ -283,7 +330,9 @@ export class PosService {
       } catch (err: unknown) {
         const pgErr = err as { code?: string };
         if (pgErr.code === '23505') {
-          throw new ConflictException(`OTC item "${trimmedName}" already exists for this business.`);
+          throw new ConflictException(
+            `OTC item "${trimmedName}" already exists for this business.`,
+          );
         }
         throw err;
       }
@@ -298,35 +347,41 @@ export class PosService {
   ): Promise<OtcItem> {
     const nowIso = new Date().toISOString();
 
-    const updatedRow = await this.db.tenantTransaction(orgId, async (client) => {
-      const existingRes = await client.query(
-        `SELECT id, business_id, organization_id, name, category,
+    const updatedRow = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const existingRes = await client.query(
+          `SELECT id, business_id, organization_id, name, category,
                 default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at
          FROM otc_items
          WHERE organization_id = $1 AND business_id = $2 AND id = $3
          FOR UPDATE`,
-        [orgId, businessId, itemId],
-      );
-      const existing = existingRes.rows[0] as OtcItemRow | undefined;
-      if (!existing) {
-        throw new NotFoundException(`OTC item ${itemId} not found`);
-      }
+          [orgId, businessId, itemId],
+        );
+        const existing = existingRes.rows[0] as OtcItemRow | undefined;
+        if (!existing) {
+          throw new NotFoundException(`OTC item ${itemId} not found`);
+        }
 
-      const nextName = dto.name !== undefined ? dto.name.trim() : existing.name;
-      if (!nextName) {
-        throw new BadRequestException('OTC item name cannot be empty.');
-      }
-      const nextCategory =
-        dto.category !== undefined ? dto.category.trim() || 'General' : existing.category;
-      const nextPrice = dto.defaultPricePaise ?? existing.default_price_paise;
-      const nextGst = dto.gstRateBps ?? Number(existing.gst_rate_bps ?? 0);
-      const nextTaxInclusive = dto.taxInclusive ?? (existing.tax_inclusive ?? true);
-      const nextSortOrder = dto.sortOrder ?? existing.sort_order;
-      const nextActive = dto.isActive ?? existing.is_active;
+        const nextName =
+          dto.name !== undefined ? dto.name.trim() : existing.name;
+        if (!nextName) {
+          throw new BadRequestException('OTC item name cannot be empty.');
+        }
+        const nextCategory =
+          dto.category !== undefined
+            ? dto.category.trim() || 'General'
+            : existing.category;
+        const nextPrice = dto.defaultPricePaise ?? existing.default_price_paise;
+        const nextGst = dto.gstRateBps ?? Number(existing.gst_rate_bps ?? 0);
+        const nextTaxInclusive =
+          dto.taxInclusive ?? existing.tax_inclusive ?? true;
+        const nextSortOrder = dto.sortOrder ?? existing.sort_order;
+        const nextActive = dto.isActive ?? existing.is_active;
 
-      try {
-        const updatedRes = await client.query(
-          `UPDATE otc_items
+        try {
+          const updatedRes = await client.query(
+            `UPDATE otc_items
            SET name = $1,
                category = $2,
                default_price_paise = $3,
@@ -338,29 +393,32 @@ export class PosService {
            WHERE organization_id = $9 AND business_id = $10 AND id = $11
            RETURNING id, business_id, organization_id, name, category,
                      default_price_paise, gst_rate_bps, tax_inclusive, sort_order, is_active, created_at, updated_at`,
-          [
-            nextName,
-            nextCategory,
-            nextPrice,
-            nextGst,
-            nextTaxInclusive,
-            nextSortOrder,
-            nextActive,
-            nowIso,
-            orgId,
-            businessId,
-            itemId,
-          ],
-        );
-        return updatedRes.rows[0] as OtcItemRow;
-      } catch (err: unknown) {
-        const pgErr = err as { code?: string };
-        if (pgErr.code === '23505') {
-          throw new ConflictException(`OTC item "${nextName}" already exists for this business.`);
+            [
+              nextName,
+              nextCategory,
+              nextPrice,
+              nextGst,
+              nextTaxInclusive,
+              nextSortOrder,
+              nextActive,
+              nowIso,
+              orgId,
+              businessId,
+              itemId,
+            ],
+          );
+          return updatedRes.rows[0] as OtcItemRow;
+        } catch (err: unknown) {
+          const pgErr = err as { code?: string };
+          if (pgErr.code === '23505') {
+            throw new ConflictException(
+              `OTC item "${nextName}" already exists for this business.`,
+            );
+          }
+          throw err;
         }
-        throw err;
-      }
-    });
+      },
+    );
 
     const list = await this.listOtcItems(orgId, businessId, true);
     return list.find((i) => i.id === itemId) ?? mapOtcItem(updatedRow);
@@ -413,7 +471,14 @@ export class PosService {
           `INSERT INTO otc_item_recipes (
              id, organization_id, business_id, otc_item_id, ingredient_product_id, quantity_per_unit
            ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [shortId('rec-', 32), orgId, businessId, itemId, ingredientProductId, quantityPerUnit],
+          [
+            shortId('rec-', 32),
+            orgId,
+            businessId,
+            itemId,
+            ingredientProductId,
+            quantityPerUnit,
+          ],
         );
       }
     });
@@ -429,7 +494,7 @@ export class PosService {
     businessId: string,
     itemId: string,
   ): Promise<{ deleted: true; id: string }> {
-        const res = await this.db.tenantQuery(
+    const res = await this.db.tenantQuery(
       orgId,
       `DELETE FROM otc_items
        WHERE organization_id = $1 AND business_id = $2 AND id = $3
@@ -442,14 +507,17 @@ export class PosService {
     return { deleted: true, id: itemId };
   }
 
-  private preferredAccountTypeForPayment(method: PaymentMethod): FinanceAccountType {
+  private preferredAccountTypeForPayment(
+    method: PaymentMethod,
+  ): FinanceAccountType {
     if (method === 'CASH') return 'cash';
     if (method === 'UPI') return 'upi';
     return 'bank';
   }
 
   private toFinancePaymentMethod(method: PaymentMethod): RentPaymentMethod {
-    if (method === 'CASH' || method === 'UPI' || method === 'CARD') return method;
+    if (method === 'CASH' || method === 'UPI' || method === 'CARD')
+      return method;
     return 'OTHER';
   }
 
@@ -502,7 +570,9 @@ export class PosService {
         );
       }
     } else {
-      const preferredType = this.preferredAccountTypeForPayment(params.paymentMethod);
+      const preferredType = this.preferredAccountTypeForPayment(
+        params.paymentMethod,
+      );
       const accLookup = await client.query<{ id: string }>(
         `SELECT id FROM finance_accounts
          WHERE organization_id = $1 AND status = 'active'
@@ -521,7 +591,9 @@ export class PosService {
     );
     const categoryId = catLookup.rows[0]?.id;
     if (!accountId || !categoryId) {
-      throw new BadRequestException('Unable to resolve Finance account or category for POS sale.');
+      throw new BadRequestException(
+        'Unable to resolve Finance account or category for POS sale.',
+      );
     }
 
     const txDate = getTodayKolkata();
@@ -574,7 +646,7 @@ export class PosService {
     dto: CheckoutDto,
     actorId?: string,
   ): Promise<SalesOrder> {
-        try {
+    try {
       return await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query<{ id: string; name: string }>(
           'SELECT id, name FROM businesses WHERE organization_id = $1 AND id = $2',
@@ -588,13 +660,21 @@ export class PosService {
         const now = new Date();
         const orderId = shortId('ord-', 32);
         const orderNumber = orderNumberFor(now);
+        const invoiceNumber = await nextInvoiceNumber(
+          client,
+          orgId,
+          businessId,
+          now,
+        );
         const orderItems: SalesOrderItem[] = [];
         let subtotalPaise = 0;
         let exclusiveItemTaxPaise = 0;
 
         for (const item of dto.items) {
           if (item.quantity <= 0) {
-            throw new BadRequestException(`Invalid item quantity ${item.quantity}`);
+            throw new BadRequestException(
+              `Invalid item quantity ${item.quantity}`,
+            );
           }
 
           const isCustomOtc =
@@ -623,7 +703,9 @@ export class PosService {
 
             const customName = item.customName?.trim() || resolvedOtc?.name;
             if (!customName) {
-              throw new BadRequestException('Custom over-the-counter item requires a name.');
+              throw new BadRequestException(
+                'Custom over-the-counter item requires a name.',
+              );
             }
             const unitPricePaise =
               item.unitPricePaise !== undefined
@@ -640,7 +722,7 @@ export class PosService {
             const gstRateBps =
               item.gstRateBps ?? Number(resolvedOtc?.gst_rate_bps ?? 0);
             const taxInclusive =
-              item.taxInclusive ?? (resolvedOtc?.tax_inclusive ?? true);
+              item.taxInclusive ?? resolvedOtc?.tax_inclusive ?? true;
             const itemTotalPaise = unitPricePaise * item.quantity;
             const itemTaxPaise = computeLineItemTaxPaise(
               itemTotalPaise,
@@ -759,7 +841,9 @@ export class PosService {
             );
           }
           if (product.current_stock < item.quantity) {
-            throw new BadRequestException(`Insufficient stock for ${product.name}`);
+            throw new BadRequestException(
+              `Insufficient stock for ${product.name}`,
+            );
           }
 
           const balanceAfter = Number(product.current_stock) - item.quantity;
@@ -807,7 +891,8 @@ export class PosService {
             itemType: 'inventory',
             barcode: product.barcode ?? null,
             productName: product.name,
-            mrpPaise: product.mrp_paise !== null ? Number(product.mrp_paise) : null,
+            mrpPaise:
+              product.mrp_paise !== null ? Number(product.mrp_paise) : null,
             hsnSacCode: product.hsn_sac_code ?? null,
             gstRateBps,
             taxInclusive,
@@ -820,7 +905,8 @@ export class PosService {
 
         const discountPaise = Math.min(subtotalPaise, dto.discountPaise ?? 0);
         const taxPaise = (dto.taxPaise ?? 0) + exclusiveItemTaxPaise;
-        const totalPaise = Math.max(0, subtotalPaise - discountPaise) + taxPaise;
+        const totalPaise =
+          Math.max(0, subtotalPaise - discountPaise) + taxPaise;
 
         if (
           dto.paymentMethod === 'CASH' &&
@@ -839,15 +925,16 @@ export class PosService {
 
         await client.query(
           `INSERT INTO sales_orders (
-             id, business_id, organization_id, order_number, subtotal_paise,
+             id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
              tax_paise, discount_paise, total_paise, payment_method,
              cash_tendered_paise, change_returned_paise, status, customer_notes, created_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'COMPLETED', $12, $13)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', $13, $14)`,
           [
             orderId,
             businessId,
             orgId,
             orderNumber,
+            invoiceNumber,
             subtotalPaise,
             taxPaise,
             discountPaise,
@@ -888,19 +975,25 @@ export class PosService {
         }
 
         const shouldPostToLedger =
-          dto.postToLedger !== false && dto.paymentMethod !== 'CREDIT' && totalPaise > 0;
+          dto.postToLedger !== false &&
+          dto.paymentMethod !== 'CREDIT' &&
+          totalPaise > 0;
 
         if (shouldPostToLedger) {
-          const financeTxId = await this.postOrderToFinanceLedgerInTx(client, orgId, {
-            orderId,
-            orderNumber,
-            businessId,
-            businessName: business.name,
-            totalPaise,
-            paymentMethod: dto.paymentMethod,
-            financeAccountId: dto.financeAccountId,
-            actorId,
-          });
+          const financeTxId = await this.postOrderToFinanceLedgerInTx(
+            client,
+            orgId,
+            {
+              orderId,
+              orderNumber,
+              businessId,
+              businessName: business.name,
+              totalPaise,
+              paymentMethod: dto.paymentMethod,
+              financeAccountId: dto.financeAccountId,
+              actorId,
+            },
+          );
           await client.query(
             `UPDATE sales_orders SET finance_transaction_id = $1
              WHERE organization_id = $2 AND id = $3`,
@@ -909,7 +1002,7 @@ export class PosService {
         }
 
         const orderResult = await client.query(
-          `SELECT id, business_id, organization_id, order_number, subtotal_paise,
+          `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
                   tax_paise, discount_paise, total_paise, payment_method,
                   cash_tendered_paise, change_returned_paise, status,
                   voided_at, void_reason, finance_transaction_id,
@@ -922,7 +1015,11 @@ export class PosService {
         return mapOrder(orderResult.rows[0] as SalesOrderRow, orderItems);
       });
     } catch (err: unknown) {
-      if (err instanceof BadRequestException || err instanceof ConflictException) throw err;
+      if (
+        err instanceof BadRequestException ||
+        err instanceof ConflictException
+      )
+        throw err;
       const message = err instanceof Error ? err.message : 'Checkout failed';
       throw new BadRequestException(message);
     }
@@ -934,9 +1031,9 @@ export class PosService {
     dto: VoidOrderDto,
     actorId?: string,
   ): Promise<SalesOrder> {
-        await this.db.tenantTransaction(orgId, async (client) => {
+    await this.db.tenantTransaction(orgId, async (client) => {
       const orderRes = await client.query<SalesOrderRow>(
-        `SELECT id, business_id, organization_id, order_number, subtotal_paise,
+        `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
                 tax_paise, discount_paise, total_paise, payment_method,
                 cash_tendered_paise, change_returned_paise, status,
                 voided_at, void_reason, finance_transaction_id,
@@ -951,7 +1048,9 @@ export class PosService {
         throw new NotFoundException(`Order with ID '${orderId}' not found`);
       }
       if (order.status === 'VOIDED') {
-        throw new ConflictException(`Order '${order.order_number}' is already voided.`);
+        throw new ConflictException(
+          `Order '${order.order_number}' is already voided.`,
+        );
       }
 
       const itemsRes = await client.query<SalesOrderItemRow>(
@@ -967,7 +1066,10 @@ export class PosService {
       for (const item of itemsRes.rows) {
         if (!item.product_id) continue;
 
-        const prodRes = await client.query<{ id: string; current_stock: number }>(
+        const prodRes = await client.query<{
+          id: string;
+          current_stock: number;
+        }>(
           `SELECT id, current_stock FROM products
            WHERE organization_id = $1 AND id = $2
            FOR UPDATE`,
@@ -1002,7 +1104,10 @@ export class PosService {
       }
 
       // Restore any recipe-deducted ingredients tied to this order
-      const recipeDedRes = await client.query<{ product_id: string; quantity: number }>(
+      const recipeDedRes = await client.query<{
+        product_id: string;
+        quantity: number;
+      }>(
         `SELECT product_id, quantity
          FROM inventory_transactions
          WHERE business_id = $1
@@ -1014,7 +1119,10 @@ export class PosService {
       for (const tx of recipeDedRes.rows) {
         const restoreQty = Math.abs(Number(tx.quantity));
         if (restoreQty <= 0) continue;
-        const prodRes = await client.query<{ id: string; current_stock: number }>(
+        const prodRes = await client.query<{
+          id: string;
+          current_stock: number;
+        }>(
           `SELECT id, current_stock FROM products
            WHERE organization_id = $1 AND id = $2
            FOR UPDATE`,
@@ -1065,17 +1173,26 @@ export class PosService {
            AND source_type = 'pos_sale'
            AND source_id = $4
            AND status = 'posted'`,
-        [`POS order ${order.order_number} voided: ${dto.reason.trim()}`, actorId ?? null, orgId, orderId],
+        [
+          `POS order ${order.order_number} voided: ${dto.reason.trim()}`,
+          actorId ?? null,
+          orgId,
+          orderId,
+        ],
       );
     });
 
     return this.getOrderById(orgId, orderId);
   }
 
-  async getOrders(orgId: string, businessId: string, limit = 50): Promise<SalesOrder[]> {
-        const ordersResult = await this.db.tenantQuery(
+  async getOrders(
+    orgId: string,
+    businessId: string,
+    limit = 50,
+  ): Promise<SalesOrder[]> {
+    const ordersResult = await this.db.tenantQuery(
       orgId,
-      `SELECT id, business_id, organization_id, order_number, subtotal_paise,
+      `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
               tax_paise, discount_paise, total_paise, payment_method,
               cash_tendered_paise, change_returned_paise, status,
               voided_at, void_reason, finance_transaction_id,
@@ -1110,9 +1227,9 @@ export class PosService {
   }
 
   async getOrderById(orgId: string, id: string): Promise<SalesOrder> {
-        const orderResult = await this.db.tenantQuery(
+    const orderResult = await this.db.tenantQuery(
       orgId,
-      `SELECT id, business_id, organization_id, order_number, subtotal_paise,
+      `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
               tax_paise, discount_paise, total_paise, payment_method,
               cash_tendered_paise, change_returned_paise, status,
               voided_at, void_reason, finance_transaction_id,
@@ -1140,12 +1257,15 @@ export class PosService {
     return mapOrder(row, items);
   }
 
-  async getPrintableReceipt(orgId: string, orderId: string): Promise<PrintableReceipt> {
+  async getPrintableReceipt(
+    orgId: string,
+    orderId: string,
+  ): Promise<PrintableReceipt> {
     const order = await this.getOrderById(orgId, orderId);
 
-        const businessResult = await this.db.tenantQuery(
+    const businessResult = await this.db.tenantQuery(
       orgId,
-      `SELECT b.name, b.business_type,
+      `SELECT b.name, b.business_type, b.gstin, b.address, b.state_name,
               (
                 SELECT s.identifier
                 FROM business_space_assignments a
@@ -1167,12 +1287,22 @@ export class PosService {
       name: business?.name ?? 'Nexestate Shop',
       business_type: business?.business_type ?? 'Retail Store',
       space_identifier: business?.space_identifier ?? 'Shop',
+      gstin: business?.gstin ?? null,
+      address: business?.address ?? null,
+      state_name: business?.state_name ?? null,
     });
   }
 
   private buildReceipt(
     order: SalesOrder,
-    business: { name: string; business_type: string; space_identifier: string },
+    business: {
+      name: string;
+      business_type: string;
+      space_identifier: string;
+      gstin: string | null;
+      address: string | null;
+      state_name: string | null;
+    },
   ): PrintableReceipt {
     const includedTaxPaise = order.items.reduce((sum, item) => {
       if (item.taxInclusive !== false && item.taxPaise && item.taxPaise > 0) {
@@ -1180,6 +1310,21 @@ export class PosService {
       }
       return sum;
     }, 0);
+
+    const exclusiveItemTaxPaise = order.items.reduce(
+      (sum, item) =>
+        sum + (item.taxInclusive === false ? (item.taxPaise ?? 0) : 0),
+      0,
+    );
+    const manualTaxPaise = Math.max(0, order.taxPaise - exclusiveItemTaxPaise);
+    const taxSummary = buildGstTaxSummary(
+      order.items,
+      order.discountPaise,
+      false,
+      manualTaxPaise,
+    );
+    const sumTaxHead = (field: 'cgstRupees' | 'sgstRupees' | 'igstRupees') =>
+      taxSummary.reduce((sum, line) => sum + rupeesToPaise(line[field]), 0);
 
     return {
       shopName: business.name,
@@ -1201,7 +1346,8 @@ export class PosService {
       })),
       subtotalRupees: paiseToRupees(order.subtotalPaise),
       taxRupees: paiseToRupees(order.taxPaise),
-      includedTaxRupees: includedTaxPaise > 0 ? paiseToRupees(includedTaxPaise) : undefined,
+      includedTaxRupees:
+        includedTaxPaise > 0 ? paiseToRupees(includedTaxPaise) : undefined,
       discountRupees: paiseToRupees(order.discountPaise),
       totalRupees: paiseToRupees(order.totalPaise),
       paymentMethod: order.paymentMethod,
@@ -1211,6 +1357,16 @@ export class PosService {
       changeReturnedRupees: order.changeReturnedPaise
         ? paiseToRupees(order.changeReturnedPaise)
         : undefined,
+      invoiceNumber: order.invoiceNumber ?? order.orderNumber,
+      isTaxInvoice: Boolean(order.invoiceNumber),
+      sellerGstin: business.gstin,
+      sellerAddress: business.address,
+      placeOfSupply: business.state_name,
+      cgstRupees: paiseToRupees(sumTaxHead('cgstRupees')),
+      sgstRupees: paiseToRupees(sumTaxHead('sgstRupees')),
+      igstRupees: paiseToRupees(sumTaxHead('igstRupees')),
+      taxSummary,
+      amountInWords: amountInWords(order.totalPaise),
     };
   }
 

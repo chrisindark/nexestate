@@ -123,6 +123,9 @@ function BusinessesPageContent() {
   const [bizStatus, setBizStatus] = useState<'active' | 'inactive'>('active');
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [gstin, setGstin] = useState('');
+  const [address, setAddress] = useState('');
+  const [stateName, setStateName] = useState('');
   const [businessFormError, setBusinessFormError] = useState<string | null>(null);
   const [isSavingBusiness, setIsSavingBusiness] = useState(false);
 
@@ -167,6 +170,9 @@ function BusinessesPageContent() {
     setBizStatus('active');
     setContactName('');
     setContactPhone('');
+    setGstin('');
+    setAddress('');
+    setStateName('');
     setBusinessFormError(null);
     setIsBusinessModalOpen(true);
   }, []);
@@ -178,6 +184,9 @@ function BusinessesPageContent() {
     setBizStatus(biz.status);
     setContactName(biz.contactName ?? '');
     setContactPhone(biz.contactPhone ?? '');
+    setGstin(biz.gstin ?? '');
+    setAddress(biz.address ?? '');
+    setStateName(biz.stateName ?? '');
     setBusinessFormError(null);
     setIsBusinessModalOpen(true);
   }, []);
@@ -288,6 +297,9 @@ function BusinessesPageContent() {
           businessType: bizType,
           contactName: contactName.trim() || undefined,
           contactPhone: contactPhone.trim() || undefined,
+          gstin: gstin.trim() || undefined,
+          address: address.trim() || undefined,
+          stateName: stateName.trim() || undefined,
           status: bizStatus,
         });
         setIsBusinessModalOpen(false);
@@ -300,6 +312,9 @@ function BusinessesPageContent() {
           businessType: bizType,
           contactName: contactName.trim() || undefined,
           contactPhone: contactPhone.trim() || undefined,
+          gstin: gstin.trim() || undefined,
+          address: address.trim() || undefined,
+          stateName: stateName.trim() || undefined,
           status: 'active',
         });
         setIsBusinessModalOpen(false);
@@ -813,7 +828,7 @@ function BusinessesPageContent() {
         title={editingBusiness ? 'Edit business' : 'Register business'}
         description={
           editingBusiness
-            ? 'Update business details, contact information, or active status.'
+            ? 'Update business details, GST invoice details, or active status.'
             : 'Add a retail shop, food outlet, lodge, or service business.'
         }
         size="md"
@@ -938,6 +953,43 @@ function BusinessesPageContent() {
                 className="font-mono tabular-nums"
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="pt-3 border-t border-zinc-800 space-y-3">
+            <div>
+              <p className="text-xs font-semibold text-zinc-200">GST invoice details</p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Printed on POS tax invoices. Add these before issuing GST invoices.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="GSTIN">
+                <Input
+                  name="gstin"
+                  maxLength={15}
+                  placeholder="e.g. 19AAACS1234A1Z5"
+                  className="font-mono uppercase"
+                  value={gstin}
+                  onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                />
+              </Field>
+              <Field label="State">
+                <Input
+                  name="stateName"
+                  placeholder="e.g. West Bengal"
+                  value={stateName}
+                  onChange={(e) => setStateName(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Registered Address">
+              <Input
+                name="address"
+                placeholder="Shop address, city, PIN code"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
               />
             </Field>
           </div>

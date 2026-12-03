@@ -86,6 +86,9 @@ export interface Business {
   businessType: BusinessType;
   contactName?: string | null;
   contactPhone?: string | null;
+  gstin?: string | null;
+  address?: string | null;
+  stateName?: string | null;
   status: 'active' | 'inactive';
   spaceId?: string;
   spaceName?: string;
@@ -314,6 +317,7 @@ export interface SalesOrder {
   id: string;
   businessId: string;
   orderNumber: string;
+  invoiceNumber?: string | null;
   subtotalPaise: number;
   taxPaise: number;
   discountPaise: number;
@@ -328,6 +332,16 @@ export interface SalesOrder {
   customerNotes?: string;
   createdAt: string;
   items: SalesOrderItem[];
+}
+
+export interface GstTaxSummaryLine {
+  hsnSacCode: string | null;
+  gstRateBps: number;
+  taxableValueRupees: string;
+  cgstRupees: string;
+  sgstRupees: string;
+  igstRupees: string;
+  totalTaxRupees: string;
 }
 
 export interface PrintableReceipt {
@@ -357,6 +371,16 @@ export interface PrintableReceipt {
   paymentMethod: PaymentMethod;
   cashTenderedRupees?: string;
   changeReturnedRupees?: string;
+  invoiceNumber: string;
+  isTaxInvoice: boolean;
+  sellerGstin: string | null;
+  sellerAddress: string | null;
+  placeOfSupply: string | null;
+  cgstRupees: string;
+  sgstRupees: string;
+  igstRupees: string;
+  taxSummary: GstTaxSummaryLine[];
+  amountInWords: string;
 }
 
 export interface PosDailySummary {

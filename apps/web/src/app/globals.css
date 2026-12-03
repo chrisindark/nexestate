@@ -287,6 +287,15 @@ html .text-\[11px\] {
     overflow: visible !important;
   }
 
+  /* A4 GST tax invoice uses the full page width, unlike the 80mm thermal bill. */
+  dialog.printable-receipt-dialog.printable-invoice-dialog {
+    max-width: 210mm !important;
+  }
+
+  .printable-invoice-sheet {
+    padding: 0 !important;
+  }
+
   dialog.printable-receipt-dialog::backdrop {
     display: none !important;
   }
