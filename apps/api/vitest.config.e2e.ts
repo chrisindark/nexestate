@@ -14,6 +14,9 @@ export default defineConfig({
     env: {
       SUPABASE_AUTH_ENABLED: 'false',
       DATABASE_POOL_MAX: '1',
+      // Legacy feature specs assume first-call auto-provisioning. The approval
+      // gate has its own spec which opts into `approval_required` explicitly.
+      SIGNUP_GATE_MODE: 'open_with_paywall',
     },
   },
 });

@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import pg from 'pg';
 import { AppConfigService } from '../config/configuration.js';
 
@@ -68,7 +73,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     sql: string,
     params: unknown[] = [],
   ): Promise<pg.QueryResult<T>> {
-    return this.tenantTransaction(orgId, (client) => client.query<T>(sql, params));
+    return this.tenantTransaction(orgId, (client) =>
+      client.query<T>(sql, params),
+    );
   }
 
   /**
@@ -83,7 +90,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query("SELECT set_config('app.current_organization_id', $1, true)", [orgId]);
+      await client.query(
+        "SELECT set_config('app.current_organization_id', $1, true)",
+        [orgId],
+      );
       const result = await fn(client);
       await client.query('COMMIT');
       return result;
@@ -107,11 +117,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       email?: string | null;
       inviteTokenHash?: string | null;
       organizationId?: string | null;
+      platformAdmin?: boolean;
     },
     sql: string,
     params: unknown[] = [],
   ): Promise<pg.QueryResult<T>> {
-    return this.userContextTransaction(ctx, (client) => client.query<T>(sql, params));
+    return this.userContextTransaction(ctx, (client) =>
+      client.query<T>(sql, params),
+    );
   }
 
   async userContextTransaction<T>(
@@ -120,6 +133,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       email?: string | null;
       inviteTokenHash?: string | null;
       organizationId?: string | null;
+      platformAdmin?: boolean;
     },
     fn: (client: pg.PoolClient) => Promise<T>,
   ): Promise<T> {
@@ -131,12 +145,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
            set_config('app.current_user_id', $1, true),
            set_config('app.current_user_email', $2, true),
            set_config('app.invite_token_hash', $3, true),
-           set_config('app.current_organization_id', $4, true)`,
+           set_config('app.current_organization_id', $4, true),
+           set_config('app.is_platform_admin', $5, true)`,
         [
           ctx.userId ?? '',
           ctx.email ?? '',
           ctx.inviteTokenHash ?? '',
           ctx.organizationId ?? '',
+          ctx.platformAdmin ? 'on' : 'off',
         ],
       );
       const result = await fn(client);

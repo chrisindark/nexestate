@@ -78,6 +78,7 @@ import {
   OrganizationInvitation,
   CreateInvitationResponse,
   InvitationPreview,
+  PlatformAccount,
 } from '../types';
 
 import { getSupabaseClient } from './supabase';
@@ -161,6 +162,9 @@ export async function apiFetch(
   return response;
 }
 
+export const ACCOUNT_PENDING_APPROVAL = 'ACCOUNT_PENDING_APPROVAL';
+export const ACCOUNT_REVOKED = 'ACCOUNT_REVOKED';
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -169,6 +173,33 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
   }
+}
+
+// --- Platform admin (signup approval gate) ---
+export async function fetchAdminAccounts(
+  status?: 'pending' | 'approved' | 'revoked',
+): Promise<PlatformAccount[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/accounts${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PlatformAccount[]>(res);
+}
+
+export async function decideAccount(
+  userId: string,
+  action: 'accept' | 'revoke',
+  note?: string,
+): Promise<PlatformAccount> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/accounts/${encodeURIComponent(userId)}/${action}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: note ?? null }),
+    },
+  );
+  return handleResponse<PlatformAccount>(res);
 }
 
 export function dispatchUnauthorized(status = 401): void {

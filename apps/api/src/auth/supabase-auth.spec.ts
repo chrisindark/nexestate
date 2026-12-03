@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import { AppConfigModule } from '../config/config.module.js';
 import { AppConfigService } from '../config/configuration.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
 import { SupabaseAuthGuard } from './supabase-auth.guard.js';
 
@@ -69,7 +70,10 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     const token = await new SignJWT({
       email: 'owner@nexestate.in',
       role: 'authenticated',
-      user_metadata: { full_name: 'Owner User', organization_id: 'attacker-org' },
+      user_metadata: {
+        full_name: 'Owner User',
+        organization_id: 'attacker-org',
+      },
       app_metadata: { organization_id: 'real-org' },
     })
       .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
@@ -93,6 +97,10 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     const mockOrganizations = {
       ensureOwnerMember: vi.fn().mockResolvedValue(undefined),
     } as unknown as OrganizationsService;
+    const mockPlatformAccess = {
+      enforce: vi.fn().mockResolvedValue(undefined),
+      isPlatformAdmin: vi.fn().mockReturnValue(false),
+    } as unknown as PlatformAccessService;
 
     const guardModule = await Test.createTestingModule({
       imports: [AppConfigModule],
@@ -100,6 +108,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
         Reflector,
         SupabaseAuthService,
         { provide: OrganizationsService, useValue: mockOrganizations },
+        { provide: PlatformAccessService, useValue: mockPlatformAccess },
         SupabaseAuthGuard,
       ],
     })
@@ -130,7 +139,9 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     await expect(guard.canActivate(pub.ctx)).resolves.toBe(true);
 
     const unauth = makeContext({}, false);
-    await expect(guard.canActivate(unauth.ctx)).rejects.toThrow(UnauthorizedException);
+    await expect(guard.canActivate(unauth.ctx)).rejects.toThrow(
+      UnauthorizedException,
+    );
 
     const sub = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const token = await new SignJWT({ email: 'tenant@nexestate.in' })
@@ -143,6 +154,8 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
 
     const authed = makeContext({ authorization: `Bearer ${token}` }, false);
     await expect(guard.canActivate(authed.ctx)).resolves.toBe(true);
-    expect((authed.req.user as { organizationId: string }).organizationId).toBe(sub);
+    expect((authed.req.user as { organizationId: string }).organizationId).toBe(
+      sub,
+    );
   });
 });

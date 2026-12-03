@@ -14,6 +14,7 @@ export interface UserProfile {
   onboardingCompleted: boolean;
   scopes: MemberScope[];
   workspaces: WorkspaceMembership[];
+  isPlatformAdmin: boolean;
 }
 
 export async function getUserProfile(

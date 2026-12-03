@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
-import configuration, { type AppConfigService } from '../config/configuration.js';
+import configuration, {
+  type AppConfigService,
+} from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
+import type { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import {
   InvitationsService,
   buildSupabaseAdminHeaders,
@@ -21,7 +24,9 @@ describe('Supabase secret key handling & InvitationsService', () => {
   it('recognizes modern opaque sb_secret_ and sb_publishable_ keys vs legacy JWTs', () => {
     expect(isOpaqueSupabaseApiKey('sb_secret_abc123')).toBe(true);
     expect(isOpaqueSupabaseApiKey('sb_publishable_xyz789')).toBe(true);
-    expect(isOpaqueSupabaseApiKey('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy.sig')).toBe(false);
+    expect(
+      isOpaqueSupabaseApiKey('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.legacy.sig'),
+    ).toBe(false);
   });
 
   it('sends sb_secret_ keys only in apikey (omitting Authorization Bearer)', () => {
@@ -65,7 +70,10 @@ describe('Supabase secret key handling & InvitationsService', () => {
               if (sql.includes('SELECT name FROM organizations')) {
                 return { rows: [{ name: 'Acme Hospitality' }] };
               }
-              if (sql.includes('INSERT INTO organization_invitations') && Array.isArray(params)) {
+              if (
+                sql.includes('INSERT INTO organization_invitations') &&
+                Array.isArray(params)
+              ) {
                 insertedId = String(params[0]);
               }
               return { rows: [] };
@@ -84,7 +92,12 @@ describe('Supabase secret key handling & InvitationsService', () => {
             invitedRole: 'staff',
             roleTemplate: 'pos_cashier',
             scopesJson: [
-              { module: 'pos', scopeType: 'business', scopeId: 'biz-1', accessLevel: 'operate' },
+              {
+                module: 'pos',
+                scopeType: 'business',
+                scopeId: 'biz-1',
+                accessLevel: 'operate',
+              },
             ],
             status: 'pending',
             expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
@@ -105,7 +118,8 @@ describe('Supabase secret key handling & InvitationsService', () => {
             explicitlyDisabled: false,
             supabaseUrl: 'https://demo-project.supabase.co',
             secretKey,
-            jwksUrl: 'https://demo-project.supabase.co/auth/v1/.well-known/jwks.json',
+            jwksUrl:
+              'https://demo-project.supabase.co/auth/v1/.well-known/jwks.json',
             audience: 'authenticated',
             algorithms: ['ES256', 'RS256'],
           };
@@ -117,7 +131,10 @@ describe('Supabase secret key handling & InvitationsService', () => {
       }),
     } as unknown as AppConfigService;
 
-    return new InvitationsService(mockDb, mockConfig);
+    const mockPlatformAccess = {
+      approveInvitedUser: vi.fn().mockResolvedValue(undefined),
+    } as unknown as PlatformAccessService;
+    return new InvitationsService(mockDb, mockConfig, mockPlatformAccess);
   }
 
   const ownerUser: AuthenticatedUser = {
@@ -156,7 +173,9 @@ describe('Supabase secret key handling & InvitationsService', () => {
       'https://demo-project.supabase.co/auth/v1/invite',
     );
     const redirectTo = parsedUrl.searchParams.get('redirect_to');
-    expect(redirectTo).toContain('https://app.example.com/auth/callback?next=%2Finvite%3Ftoken%3D');
+    expect(redirectTo).toContain(
+      'https://app.example.com/auth/callback?next=%2Finvite%3Ftoken%3D',
+    );
 
     const headers = init.headers as Record<string, string>;
     expect(headers.apikey).toBe('sb_secret_live_example');
@@ -165,9 +184,13 @@ describe('Supabase secret key handling & InvitationsService', () => {
 
   it('supports legacy service_role JWT with Authorization Bearer fallback', async () => {
     const legacyJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig';
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ id: 'supabase-user-2' }), { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ id: 'supabase-user-2' }), {
+          status: 200,
+        }),
+      );
     globalThis.fetch = fetchMock as typeof fetch;
 
     const service = createServiceWithSecretKey(legacyJwt);

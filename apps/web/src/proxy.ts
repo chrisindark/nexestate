@@ -14,6 +14,7 @@ const PROTECTED_PREFIXES = [
   '/pos',
   '/settings',
   '/help',
+  '/admin',
 ];
 
 function isProtectedRoute(pathname: string): boolean {

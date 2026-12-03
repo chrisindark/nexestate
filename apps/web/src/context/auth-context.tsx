@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Session, User } from '@supabase/supabase-js';
 import {
@@ -8,7 +8,13 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
 } from '../lib/supabase';
-import { setActiveOrgIdProvider, setAuthTokenProvider } from '../lib/api';
+import {
+  ACCOUNT_PENDING_APPROVAL,
+  ACCOUNT_REVOKED,
+  ApiError,
+  setActiveOrgIdProvider,
+  setAuthTokenProvider,
+} from '../lib/api';
 import { clearApiCache } from '../lib/api-cache';
 import type { WorkspaceMembership } from '../types';
 import { getUserProfile, type UserProfile } from '../lib/user-api';
@@ -50,6 +56,7 @@ interface AuthContextType {
   profileError: boolean;
   isLoading: boolean;
   isConfigured: boolean;
+  accountStatus: 'pending' | 'revoked' | null;
   oauthProviders: ('github' | 'google')[];
   signInWithEmail: (
     email: string,
@@ -83,7 +90,7 @@ function getOrigin(): string {
   return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '') || '';
 }
 
-const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/invite'];
+const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/invite', '/pending-approval'];
 
 function isPublicOrAuthPath(pathname: string): boolean {
   if (pathname === '/') return true;
@@ -99,12 +106,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(() => readStoredOrgId());
   const [profileError, setProfileError] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<'pending' | 'revoked' | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => isSupabaseConfigured);
   const handlingUnauthorizedRef = useRef(false);
 
   const supabase = getSupabaseClient();
 
-  const fetchProfile = async (token: string, requestedOrgId?: string | null) => {
+  const fetchProfile = useCallback(async (token: string, requestedOrgId?: string | null) => {
     const targetOrg = requestedOrgId !== undefined ? requestedOrgId : readStoredOrgId();
     try {
       const p = await getUserProfile(token, targetOrg);
@@ -112,7 +120,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSelectedOrgId(p.organizationId);
       writeStoredOrgId(p.organizationId);
       setProfileError(false);
-    } catch {
+      setAccountStatus(null);
+    } catch (err: unknown) {
+      const code = err instanceof ApiError ? err.message : '';
+      if (code === ACCOUNT_PENDING_APPROVAL || code === ACCOUNT_REVOKED) {
+        setProfile(null);
+        setProfileError(false);
+        setAccountStatus(code === ACCOUNT_REVOKED ? 'revoked' : 'pending');
+        if (
+          typeof window !== 'undefined' &&
+          window.location.pathname !== '/pending-approval'
+        ) {
+          router.replace('/pending-approval');
+        }
+        return;
+      }
       if (targetOrg) {
         // Fallback cleanly if stored workspace is no longer accessible
         writeStoredOrgId(null);
@@ -131,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       setProfileError(true);
     }
-  };
+  }, [router]);
 
   useEffect(() => {
     setAuthTokenProvider(() => session?.access_token ?? null);
@@ -221,7 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, [supabase, fetchProfile]);
 
   const signInWithEmail = async (email: string, password: string) => {
     if (!supabase) {
@@ -363,6 +385,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setSession(null);
     setProfile(null);
+    setAccountStatus(null);
   };
 
   const refreshProfile = async (overrideOrgId?: string | null) => {
@@ -395,6 +418,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profileError,
         isLoading,
         isConfigured: isSupabaseConfigured,
+        accountStatus,
         oauthProviders: configuredOAuthProviders,
         signInWithEmail,
         signUpWithEmail,

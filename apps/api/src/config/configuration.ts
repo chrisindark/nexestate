@@ -50,7 +50,15 @@ export interface AppConfiguration {
     audience: string | undefined;
     algorithms: string[];
   };
+  platform: {
+    signupGateMode: SignupGateMode;
+    adminUserIds: string[];
+    adminEmails: string[];
+  };
 }
+
+export type SignupGateMode =
+  'approval_required' | 'invite_only' | 'open_with_paywall';
 
 /**
  * Typed ConfigService: `get('database.url', { infer: true })` returns a string.
@@ -99,6 +107,13 @@ function readList(key: string, fallback: string[]): string[] {
     .map((entry) => entry.trim())
     .filter(Boolean);
   return entries.length > 0 ? entries : fallback;
+}
+
+function readSignupGateMode(): SignupGateMode {
+  const raw = readString('SIGNUP_GATE_MODE', 'approval_required').toLowerCase();
+  return raw === 'invite_only' || raw === 'open_with_paywall'
+    ? raw
+    : 'approval_required';
 }
 
 /** Resolve the JWKS URL once, from an explicit override or SUPABASE_URL. */
@@ -249,6 +264,13 @@ export default function configuration(): AppConfiguration {
       jwksUrl,
       audience: readOptionalString('SUPABASE_JWT_AUDIENCE') ?? 'authenticated',
       algorithms: readList('SUPABASE_JWT_ALGORITHMS', ['ES256', 'RS256']),
+    },
+    platform: {
+      signupGateMode: readSignupGateMode(),
+      adminUserIds: readList('PLATFORM_ADMIN_USER_IDS', []),
+      adminEmails: readList('PLATFORM_ADMIN_EMAILS', []).map((email) =>
+        email.toLowerCase(),
+      ),
     },
   };
 }
