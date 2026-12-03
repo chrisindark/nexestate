@@ -20,6 +20,8 @@ export interface ModalProps {
   description?: string;
   size?: ModalSize;
   closeOnBackdrop?: boolean;
+  hideCloseButton?: boolean;
+  blockClose?: boolean;
   dialogClassName?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -42,6 +44,8 @@ export function Modal({
   description,
   size = 'md',
   closeOnBackdrop = true,
+  hideCloseButton = false,
+  blockClose = false,
   dialogClassName = '',
   children,
   footer,
@@ -65,6 +69,14 @@ export function Modal({
       dialog.close();
     }
   }, [open]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || !blockClose) return;
+    const handleCancel = (event: Event) => event.preventDefault();
+    dialog.addEventListener('cancel', handleCancel);
+    return () => dialog.removeEventListener('cancel', handleCancel);
+  }, [blockClose]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -136,13 +148,15 @@ export function Modal({
             </p>
           )}
         </div>
-        <IconButton
-          aria-label="Close dialog"
-          onClick={() => dialogRef.current?.close()}
-          className="shrink-0 -mr-1.5 -mt-1"
-        >
-          <X className="w-4 h-4" aria-hidden="true" />
-        </IconButton>
+        {!hideCloseButton && (
+          <IconButton
+            aria-label="Close dialog"
+            onClick={() => dialogRef.current?.close()}
+            className="shrink-0 -mr-1.5 -mt-1"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </IconButton>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">

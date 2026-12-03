@@ -28,6 +28,7 @@ import {
 } from '@/lib/theme';
 import { WorkspaceSettingsSection } from '@/components/settings/WorkspaceSettingsSection';
 import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSection';
+import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import {
   Badge,
   Button,
@@ -339,6 +340,9 @@ export default function SettingsPage() {
               Open guide
             </LinkButton>
           </Card>
+
+          {/* Account security */}
+          <TwoFactorSection />
 
           {/* Workspace Modules */}
           <WorkspaceSettingsSection />

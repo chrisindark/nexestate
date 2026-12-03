@@ -12,6 +12,7 @@ import {
   ACCOUNT_PENDING_APPROVAL,
   ACCOUNT_REVOKED,
   ApiError,
+  TWO_FACTOR_REQUIRED,
   setActiveOrgIdProvider,
   setAuthTokenProvider,
 } from '../lib/api';
@@ -19,6 +20,14 @@ import { clearApiCache } from '../lib/api-cache';
 import type { WorkspaceMembership } from '../types';
 import { getUserProfile, type UserProfile } from '../lib/user-api';
 import { formatAuthError } from '../lib/auth-errors';
+import {
+  getTwoFactorStatus,
+  type TwoFactorStatus,
+} from '../lib/two-factor-api';
+import {
+  clearTwoFactorGrant,
+  setTwoFactorGrant,
+} from '../lib/two-factor-grant';
 
 const ACTIVE_ORG_STORAGE_KEY = 'nexestate.active-org-id';
 
@@ -57,6 +66,9 @@ interface AuthContextType {
   isLoading: boolean;
   isConfigured: boolean;
   accountStatus: 'pending' | 'revoked' | null;
+  twoFactor: TwoFactorStatus | null;
+  refreshTwoFactor: () => Promise<TwoFactorStatus | null>;
+  completeTwoFactorChallenge: (token: string) => Promise<void>;
   oauthProviders: ('github' | 'google')[];
   signInWithEmail: (
     email: string,
@@ -90,7 +102,7 @@ function getOrigin(): string {
   return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '') || '';
 }
 
-const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/invite', '/pending-approval'];
+const PUBLIC_OR_AUTH_PATHS = ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/invite', '/pending-approval', '/two-factor'];
 
 function isPublicOrAuthPath(pathname: string): boolean {
   if (pathname === '/') return true;
@@ -107,10 +119,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(() => readStoredOrgId());
   const [profileError, setProfileError] = useState(false);
   const [accountStatus, setAccountStatus] = useState<'pending' | 'revoked' | null>(null);
+  const [twoFactor, setTwoFactor] = useState<TwoFactorStatus | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => isSupabaseConfigured);
   const handlingUnauthorizedRef = useRef(false);
 
   const supabase = getSupabaseClient();
+
+  const refreshTwoFactor = useCallback(async () => {
+    try {
+      const status = await getTwoFactorStatus();
+      setTwoFactor(status);
+      return status;
+    } catch {
+      setTwoFactor(null);
+      return null;
+    }
+  }, []);
 
   const fetchProfile = useCallback(async (token: string, requestedOrgId?: string | null) => {
     const targetOrg = requestedOrgId !== undefined ? requestedOrgId : readStoredOrgId();
@@ -121,6 +145,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       writeStoredOrgId(p.organizationId);
       setProfileError(false);
       setAccountStatus(null);
+      void refreshTwoFactor();
     } catch (err: unknown) {
       const code = err instanceof ApiError ? err.message : '';
       if (code === ACCOUNT_PENDING_APPROVAL || code === ACCOUNT_REVOKED) {
@@ -152,8 +177,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setProfile(null);
       setProfileError(true);
+      setTwoFactor(null);
     }
-  }, [router]);
+  }, [router, refreshTwoFactor]);
 
   useEffect(() => {
     setAuthTokenProvider(() => session?.access_token ?? null);
@@ -200,6 +226,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
   }, [router, supabase]);
+
+  useEffect(() => {
+    if (!twoFactor?.enabled || twoFactor.verified) return;
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname === '/two-factor') return;
+    router.replace('/two-factor');
+  }, [twoFactor, router]);
+
+  useEffect(() => {
+    const handleRequired = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === TWO_FACTOR_REQUIRED) {
+        router.replace('/two-factor');
+      }
+    };
+    window.addEventListener('two-factor:required', handleRequired);
+    return () =>
+      window.removeEventListener('two-factor:required', handleRequired);
+  }, [router]);
 
   useEffect(() => {
     if (!supabase) {
@@ -375,8 +419,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: null };
   };
 
+  const completeTwoFactorChallenge = async (token: string) => {
+    setTwoFactorGrant(token);
+    await refreshTwoFactor();
+    await refreshProfile();
+  };
+
   const signOut = async () => {
     clearApiCache();
+    clearTwoFactorGrant();
+    setTwoFactor(null);
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -419,6 +471,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         isConfigured: isSupabaseConfigured,
         accountStatus,
+        twoFactor,
+        refreshTwoFactor,
+        completeTwoFactorChallenge,
         oauthProviders: configuredOAuthProviders,
         signInWithEmail,
         signUpWithEmail,

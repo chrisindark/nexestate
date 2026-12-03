@@ -55,6 +55,11 @@ export interface AppConfiguration {
     adminUserIds: string[];
     adminEmails: string[];
   };
+  twoFactor: {
+    secret: string;
+    issuer: string;
+    grantTtlSeconds: number;
+  };
 }
 
 export type SignupGateMode =
@@ -270,6 +275,19 @@ export default function configuration(): AppConfiguration {
       adminUserIds: readList('PLATFORM_ADMIN_USER_IDS', []),
       adminEmails: readList('PLATFORM_ADMIN_EMAILS', []).map((email) =>
         email.toLowerCase(),
+      ),
+    },
+    twoFactor: {
+      secret: readString(
+        'TWO_FACTOR_SECRET',
+        'nexestate-dev-only-totp-secret-change-me',
+      ),
+      issuer: readString('TWO_FACTOR_ISSUER', 'Nexestate'),
+      grantTtlSeconds: readInteger(
+        'TWO_FACTOR_GRANT_TTL_SECONDS',
+        12 * 60 * 60,
+        300,
+        7 * 24 * 60 * 60,
       ),
     },
   };

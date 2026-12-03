@@ -83,6 +83,7 @@ import {
 
 import { getSupabaseClient } from './supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
+import { getTwoFactorGrant } from './two-factor-grant';
 
 function normalizeApiBase(rawUrl: string | undefined): string {
   const trimmed = (rawUrl || 'http://localhost:4000').trim().replace(/\/+$/, '');
@@ -146,6 +147,10 @@ export async function apiFetch(
       headers.set('x-organization-id', orgId);
     }
   }
+  const twoFactorGrant = getTwoFactorGrant();
+  if (twoFactorGrant && !headers.has('x-2fa-token')) {
+    headers.set('x-2fa-token', twoFactorGrant);
+  }
 
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isRead = method === 'GET' || method === 'HEAD';
@@ -164,6 +169,9 @@ export async function apiFetch(
 
 export const ACCOUNT_PENDING_APPROVAL = 'ACCOUNT_PENDING_APPROVAL';
 export const ACCOUNT_REVOKED = 'ACCOUNT_REVOKED';
+export const TWO_FACTOR_REQUIRED = 'TWO_FACTOR_REQUIRED';
+export const TWO_FACTOR_INVALID_CODE = 'TWO_FACTOR_INVALID_CODE';
+export const TWO_FACTOR_LOCKED = 'TWO_FACTOR_LOCKED';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -211,14 +219,26 @@ export function dispatchUnauthorized(status = 401): void {
   }
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
+export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const errorBody = await res.json().catch(() => ({}));
     const rawMessage = errorBody.message || `Request failed with status ${res.status}`;
     const message = Array.isArray(rawMessage) ? rawMessage.join(', ') : rawMessage;
 
-    if (res.status === 401) {
+    if (
+      res.status === 401 &&
+      message !== TWO_FACTOR_INVALID_CODE &&
+      message !== TWO_FACTOR_LOCKED
+    ) {
       dispatchUnauthorized(res.status);
+    }
+    if (
+      message === TWO_FACTOR_REQUIRED &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('two-factor:required', { detail: message }),
+      );
     }
 
     throw new ApiError(message, res.status);

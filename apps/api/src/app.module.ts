@@ -24,6 +24,8 @@ import { InventoryModule } from './inventory/inventory.module.js';
 import { PosModule } from './pos/pos.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { TenantsModule } from './tenants/tenants.module.js';
+import { TwoFactorModule } from './two-factor/two-factor.module.js';
+import { TwoFactorGuard } from './two-factor/two-factor.guard.js';
 import { LeasesModule } from './leases/leases.module.js';
 import { RentModule } from './rent/rent.module.js';
 import { FinanceModule } from './finance/finance.module.js';
@@ -48,6 +50,7 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     BusinessesModule,
     DashboardModule,
     TenantsModule,
+    TwoFactorModule,
     LeasesModule,
     RentModule,
     FinanceModule,
@@ -67,6 +70,10 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     {
       provide: APP_GUARD,
       useClass: SupabaseAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: TwoFactorGuard,
     },
     {
       provide: APP_GUARD,
