@@ -10,6 +10,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { AppConfigService } from '../config/configuration.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import {
   IS_PUBLIC_KEY,
   REQUIRE_AUTH_KEY,
@@ -32,6 +33,7 @@ export class SupabaseAuthGuard implements CanActivate {
     private readonly authService: SupabaseAuthService,
     private readonly organizations: OrganizationsService,
     private readonly config: AppConfigService,
+    private readonly platformAccess: PlatformAccessService,
   ) {}
 
   private extractBearerToken(request: RequestWithAuth): string | null {
@@ -107,8 +109,12 @@ export class SupabaseAuthGuard implements CanActivate {
       // Fail closed: a request that cannot establish its tenant boundary must
       // not fall through to queries that silently return no data.
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Organization resolution failed for ${user.userId}: ${message}`);
-      throw new ServiceUnavailableException('Unable to resolve workspace membership.');
+      this.logger.error(
+        `Organization resolution failed for ${user.userId}: ${message}`,
+      );
+      throw new ServiceUnavailableException(
+        'Unable to resolve workspace membership.',
+      );
     }
   }
 
@@ -119,10 +125,10 @@ export class SupabaseAuthGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    const requireAuth = this.reflector.getAllAndOverride<boolean>(REQUIRE_AUTH_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const requireAuth = this.reflector.getAllAndOverride<boolean>(
+      REQUIRE_AUTH_KEY,
+      [context.getHandler(), context.getClass()],
+    );
     const skipProvision =
       this.reflector.getAllAndOverride<boolean>(SKIP_ORG_PROVISION_KEY, [
         context.getHandler(),
@@ -135,14 +141,20 @@ export class SupabaseAuthGuard implements CanActivate {
 
     if (!authEnabled && !requireAuth) {
       const isProduction = this.config.get('app.isProduction', { infer: true });
-      const explicitlyDisabled = this.config.get('auth.explicitlyDisabled', { infer: true });
+      const explicitlyDisabled = this.config.get('auth.explicitlyDisabled', {
+        infer: true,
+      });
       if (isProduction && !explicitlyDisabled) {
         throw new UnauthorizedException(
           'Authentication is required in production (configure SUPABASE_URL or SUPABASE_JWKS_URL).',
         );
       }
 
-      if (token && token.split('.').length === 3 && this.authService.resolveJwksUrl()) {
+      if (
+        token &&
+        token.split('.').length === 3 &&
+        this.authService.resolveJwksUrl()
+      ) {
         try {
           const user = await this.authService.verifyToken(token);
           await this.resolveWorkspaceForRequest(request, user, skipProvision);
@@ -158,10 +170,13 @@ export class SupabaseAuthGuard implements CanActivate {
     }
 
     if (!token) {
-      throw new UnauthorizedException('Authorization Bearer token is required.');
+      throw new UnauthorizedException(
+        'Authorization Bearer token is required.',
+      );
     }
 
     const user = await this.authService.verifyToken(token);
+    await this.platformAccess.enforce(user, skipProvision);
     await this.resolveWorkspaceForRequest(request, user, skipProvision);
     request.user = user;
     return true;

@@ -12,6 +12,7 @@ import { HealthModule } from './health/health.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { MembersModule } from './members/members.module.js';
 import { OrganizationsModule } from './organizations/organizations.module.js';
+import { PlatformAccessModule } from './platform-access/platform-access.module.js';
 import { UserModule } from './user/user.module.js';
 import { PropertiesModule } from './properties/properties.module.js';
 import { BuildingsModule } from './buildings/buildings.module.js';
@@ -35,6 +36,7 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     DatabaseModule,
     AuthModule,
     OrganizationsModule,
+    PlatformAccessModule,
     MembersModule,
     InvitationsModule,
     HealthModule,

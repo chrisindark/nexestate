@@ -146,6 +146,19 @@ export interface DashboardOverview {
   dormitory?: DormitorySummary;
 }
 
+export interface PlatformAccount {
+  userId: string;
+  preferredOrganizationId: string | null;
+  email: string | null;
+  fullName: string | null;
+  status: 'pending' | 'approved' | 'revoked';
+  createdAt: string;
+  updatedAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
 
 export interface Product {

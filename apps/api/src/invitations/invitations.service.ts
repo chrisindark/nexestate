@@ -18,6 +18,7 @@ import type {
 } from '../common/types.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import type {
   AcceptInvitationDto,
   CreateInvitationDto,
@@ -54,7 +55,8 @@ function hashInviteToken(rawToken: string): string {
 function maskEmail(email: string): string {
   const [local, domain] = email.split('@');
   if (!local || !domain) return '***';
-  const visible = local.length <= 2 ? local[0] ?? '*' : `${local.slice(0, 2)}***`;
+  const visible =
+    local.length <= 2 ? (local[0] ?? '*') : `${local.slice(0, 2)}***`;
   return `${visible}@${domain}`;
 }
 
@@ -62,7 +64,9 @@ export function isOpaqueSupabaseApiKey(key: string): boolean {
   return key.startsWith('sb_secret_') || key.startsWith('sb_publishable_');
 }
 
-export function buildSupabaseAdminHeaders(secretKey: string): Record<string, string> {
+export function buildSupabaseAdminHeaders(
+  secretKey: string,
+): Record<string, string> {
   const headers: Record<string, string> = {
     apikey: secretKey,
     'Content-Type': 'application/json',
@@ -82,6 +86,7 @@ export class InvitationsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
+    private readonly platformAccess: PlatformAccessService,
   ) {}
 
   private mapRow(row: InvitationRow): OrganizationInvitation {
@@ -95,7 +100,9 @@ export class InvitationsService {
       scopes: Array.isArray(row.scopesJson) ? row.scopesJson : [],
       status: row.status,
       expiresAt:
-        row.expiresAt instanceof Date ? row.expiresAt.toISOString() : String(row.expiresAt),
+        row.expiresAt instanceof Date
+          ? row.expiresAt.toISOString()
+          : String(row.expiresAt),
       invitedBy: row.invitedBy,
       acceptedBy: row.acceptedBy,
       acceptedAt:
@@ -105,7 +112,9 @@ export class InvitationsService {
             ? String(row.acceptedAt)
             : null,
       createdAt:
-        row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : String(row.createdAt),
     };
   }
 
@@ -141,7 +150,11 @@ export class InvitationsService {
 
     switch (template) {
       case 'co_owner':
-        return { role: dto.invitedRole ?? 'owner', roleTemplate: template, scopes: [] };
+        return {
+          role: dto.invitedRole ?? 'owner',
+          roleTemplate: template,
+          scopes: [],
+        };
 
       case 'business_partner': {
         if (businessIds.length === 0 && propertyIds.length === 0) {
@@ -152,25 +165,66 @@ export class InvitationsService {
         const scopes: ScopeInput[] = [];
         for (const bizId of businessIds) {
           scopes.push(
-            { module: 'pos', scopeType: 'business', scopeId: bizId, accessLevel: 'manage' },
-            { module: 'lodge', scopeType: 'business', scopeId: bizId, accessLevel: 'manage' },
-            { module: 'dormitory', scopeType: 'business', scopeId: bizId, accessLevel: 'manage' },
-            { module: 'finance', scopeType: 'business', scopeId: bizId, accessLevel: 'manage' },
+            {
+              module: 'pos',
+              scopeType: 'business',
+              scopeId: bizId,
+              accessLevel: 'manage',
+            },
+            {
+              module: 'lodge',
+              scopeType: 'business',
+              scopeId: bizId,
+              accessLevel: 'manage',
+            },
+            {
+              module: 'dormitory',
+              scopeType: 'business',
+              scopeId: bizId,
+              accessLevel: 'manage',
+            },
+            {
+              module: 'finance',
+              scopeType: 'business',
+              scopeId: bizId,
+              accessLevel: 'manage',
+            },
           );
         }
         for (const propId of propertyIds) {
           scopes.push(
-            { module: 'properties', scopeType: 'property', scopeId: propId, accessLevel: 'manage' },
-            { module: 'tenancy', scopeType: 'property', scopeId: propId, accessLevel: 'manage' },
-            { module: 'finance', scopeType: 'property', scopeId: propId, accessLevel: 'manage' },
+            {
+              module: 'properties',
+              scopeType: 'property',
+              scopeId: propId,
+              accessLevel: 'manage',
+            },
+            {
+              module: 'tenancy',
+              scopeType: 'property',
+              scopeId: propId,
+              accessLevel: 'manage',
+            },
+            {
+              module: 'finance',
+              scopeType: 'property',
+              scopeId: propId,
+              accessLevel: 'manage',
+            },
           );
         }
-        return { role: dto.invitedRole ?? 'partner', roleTemplate: template, scopes };
+        return {
+          role: dto.invitedRole ?? 'partner',
+          roleTemplate: template,
+          scopes,
+        };
       }
 
       case 'pos_cashier': {
         if (businessIds.length === 0) {
-          throw new BadRequestException('Select at least one business for a POS Cashier.');
+          throw new BadRequestException(
+            'Select at least one business for a POS Cashier.',
+          );
         }
         return {
           role: dto.invitedRole ?? 'staff',
@@ -200,8 +254,19 @@ export class InvitationsService {
                   scopeId: id,
                   accessLevel: 'operate',
                 }))
-              : [{ module: 'lodge', scopeType: 'organization', scopeId: null, accessLevel: 'operate' }];
-        return { role: dto.invitedRole ?? 'staff', roleTemplate: template, scopes };
+              : [
+                  {
+                    module: 'lodge',
+                    scopeType: 'organization',
+                    scopeId: null,
+                    accessLevel: 'operate',
+                  },
+                ];
+        return {
+          role: dto.invitedRole ?? 'staff',
+          roleTemplate: template,
+          scopes,
+        };
       }
 
       case 'dorm_desk': {
@@ -228,7 +293,11 @@ export class InvitationsService {
                     accessLevel: 'operate',
                   },
                 ];
-        return { role: dto.invitedRole ?? 'staff', roleTemplate: template, scopes };
+        return {
+          role: dto.invitedRole ?? 'staff',
+          roleTemplate: template,
+          scopes,
+        };
       }
 
       case 'rental_manager': {
@@ -262,7 +331,11 @@ export class InvitationsService {
                   accessLevel: 'manage',
                 },
               ];
-        return { role: dto.invitedRole ?? 'manager', roleTemplate: template, scopes };
+        return {
+          role: dto.invitedRole ?? 'manager',
+          roleTemplate: template,
+          scopes,
+        };
       }
 
       case 'accountant':
@@ -270,11 +343,36 @@ export class InvitationsService {
           role: dto.invitedRole ?? 'accountant',
           roleTemplate: template,
           scopes: [
-            { module: 'finance', scopeType: 'organization', scopeId: null, accessLevel: 'read' },
-            { module: 'tenancy', scopeType: 'organization', scopeId: null, accessLevel: 'read' },
-            { module: 'pos', scopeType: 'organization', scopeId: null, accessLevel: 'read' },
-            { module: 'lodge', scopeType: 'organization', scopeId: null, accessLevel: 'read' },
-            { module: 'dormitory', scopeType: 'organization', scopeId: null, accessLevel: 'read' },
+            {
+              module: 'finance',
+              scopeType: 'organization',
+              scopeId: null,
+              accessLevel: 'read',
+            },
+            {
+              module: 'tenancy',
+              scopeType: 'organization',
+              scopeId: null,
+              accessLevel: 'read',
+            },
+            {
+              module: 'pos',
+              scopeType: 'organization',
+              scopeId: null,
+              accessLevel: 'read',
+            },
+            {
+              module: 'lodge',
+              scopeType: 'organization',
+              scopeId: null,
+              accessLevel: 'read',
+            },
+            {
+              module: 'dormitory',
+              scopeType: 'organization',
+              scopeId: null,
+              accessLevel: 'read',
+            },
           ],
         };
 
@@ -299,20 +397,30 @@ export class InvitationsService {
       return;
     }
     if (user.memberRole !== 'partner') {
-      throw new ForbiddenException('Only organization owners or entity partners can invite users.');
+      throw new ForbiddenException(
+        'Only organization owners or entity partners can invite users.',
+      );
     }
     if (role === 'owner') {
-      throw new ForbiddenException('Only organization owners can invite co-owners.');
+      throw new ForbiddenException(
+        'Only organization owners can invite co-owners.',
+      );
     }
     if (scopes.length === 0) {
-      throw new ForbiddenException('Partners must specify scoped entity permissions.');
+      throw new ForbiddenException(
+        'Partners must specify scoped entity permissions.',
+      );
     }
     for (const s of scopes) {
       if (s.scopeType === 'organization' || !s.scopeId) {
-        throw new ForbiddenException('Partners cannot grant organization-wide scopes.');
+        throw new ForbiddenException(
+          'Partners cannot grant organization-wide scopes.',
+        );
       }
       const target =
-        s.scopeType === 'business' ? { businessId: s.scopeId } : { propertyId: s.scopeId };
+        s.scopeType === 'business'
+          ? { businessId: s.scopeId }
+          : { propertyId: s.scopeId };
       if (!hasScopeAccess(user, s.module, 'manage', target)) {
         throw new ForbiddenException(
           `You cannot grant '${s.module}' access to an entity you do not manage.`,
@@ -336,7 +444,9 @@ export class InvitationsService {
       };
     }
 
-    const appUrl = this.config.get('app.appUrl', { infer: true }).replace(/\/+$/, '');
+    const appUrl = this.config
+      .get('app.appUrl', { infer: true })
+      .replace(/\/+$/, '');
     const parsedInvite = new URL(inviteUrl);
     const redirectTo = `${appUrl}/auth/callback?next=${encodeURIComponent(
       parsedInvite.pathname + parsedInvite.search,
@@ -359,10 +469,16 @@ export class InvitationsService {
       });
 
       if (response.ok) {
-        return { emailSent: true, emailNote: `Invite email dispatched to ${email} via Supabase.` };
+        return {
+          emailSent: true,
+          emailNote: `Invite email dispatched to ${email} via Supabase.`,
+        };
       }
 
-      const body = (await response.json().catch(() => ({}))) as { msg?: string; message?: string };
+      const body = (await response.json().catch(() => ({}))) as {
+        msg?: string;
+        message?: string;
+      };
       const msg = body.msg || body.message || `HTTP ${response.status}`;
       return {
         emailSent: false,
@@ -373,7 +489,8 @@ export class InvitationsService {
       this.logger.warn(`Supabase invite email request failed: ${msg}`);
       return {
         emailSent: false,
-        emailNote: 'Email service unavailable; share the copyable invite link directly.',
+        emailNote:
+          'Email service unavailable; share the copyable invite link directly.',
       };
     }
   }
@@ -412,10 +529,14 @@ export class InvitationsService {
 
     for (const s of scopes) {
       if (s.scopeType === 'organization' && s.scopeId) {
-        throw new BadRequestException('organization scopeType must not specify scopeId.');
+        throw new BadRequestException(
+          'organization scopeType must not specify scopeId.',
+        );
       }
       if (s.scopeType !== 'organization' && !s.scopeId) {
-        throw new BadRequestException(`${s.scopeType} scopeType requires a scopeId.`);
+        throw new BadRequestException(
+          `${s.scopeType} scopeType requires a scopeId.`,
+        );
       }
     }
 
@@ -423,7 +544,9 @@ export class InvitationsService {
     const rawToken = crypto.randomBytes(24).toString('base64url');
     const tokenHash = hashInviteToken(rawToken);
     const expiresDays = dto.expiresInDays ?? 7;
-    const expiresAt = new Date(Date.now() + expiresDays * 86_400_000).toISOString();
+    const expiresAt = new Date(
+      Date.now() + expiresDays * 86_400_000,
+    ).toISOString();
     const id = `inv-${crypto.randomUUID().slice(0, 12)}`;
 
     let organizationName = 'Nexestate Workspace';
@@ -472,8 +595,16 @@ export class InvitationsService {
 
     const emailResult =
       dto.sendEmail !== false
-        ? await this.trySendSupabaseInviteEmail(email, inviteUrl, organizationName, role)
-        : { emailSent: false, emailNote: 'Email sending skipped; share the invite link directly.' };
+        ? await this.trySendSupabaseInviteEmail(
+            email,
+            inviteUrl,
+            organizationName,
+            role,
+          )
+        : {
+            emailSent: false,
+            emailNote: 'Email sending skipped; share the invite link directly.',
+          };
 
     const list = await this.listInvitations(orgId);
     const invitation = list.find((i) => i.id === id);
@@ -496,7 +627,9 @@ export class InvitationsService {
       [orgId, invitationId],
     );
     if (res.rows.length === 0) {
-      throw new NotFoundException(`Pending invitation '${invitationId}' not found.`);
+      throw new NotFoundException(
+        `Pending invitation '${invitationId}' not found.`,
+      );
     }
   }
 
@@ -537,7 +670,9 @@ export class InvitationsService {
       [inv.organizationId],
     );
     const expiresAtIso =
-      inv.expiresAt instanceof Date ? inv.expiresAt.toISOString() : String(inv.expiresAt);
+      inv.expiresAt instanceof Date
+        ? inv.expiresAt.toISOString()
+        : String(inv.expiresAt);
     const expired = new Date(expiresAtIso).getTime() <= Date.now();
 
     return {
@@ -552,7 +687,9 @@ export class InvitationsService {
     };
   }
 
-  async listPendingForUser(user: AuthenticatedUser): Promise<OrganizationInvitation[]> {
+  async listPendingForUser(
+    user: AuthenticatedUser,
+  ): Promise<OrganizationInvitation[]> {
     if (!user.email) return [];
     const res = await this.db.userContextQuery<InvitationRow>(
       { userId: user.userId, email: user.email },
@@ -577,7 +714,9 @@ export class InvitationsService {
       [user.email],
     );
     const orgNames = new Map<string, string>();
-    const uniqueOrgIds = Array.from(new Set(res.rows.map((r) => r.organizationId)));
+    const uniqueOrgIds = Array.from(
+      new Set(res.rows.map((r) => r.organizationId)),
+    );
     await Promise.all(
       uniqueOrgIds.map(async (orgId) => {
         const orgRes = await this.db.tenantQuery<{ name: string }>(
@@ -593,7 +732,8 @@ export class InvitationsService {
     return res.rows.map((r) =>
       this.mapRow({
         ...r,
-        organizationName: orgNames.get(r.organizationId) ?? 'Nexestate Workspace',
+        organizationName:
+          orgNames.get(r.organizationId) ?? 'Nexestate Workspace',
       }),
     );
   }
@@ -602,7 +742,9 @@ export class InvitationsService {
     const rawToken = dto.token?.trim();
     const invitationId = dto.invitationId?.trim();
     if (!rawToken && !invitationId) {
-      throw new BadRequestException('Provide either an invitation token or invitationId.');
+      throw new BadRequestException(
+        'Provide either an invitation token or invitationId.',
+      );
     }
 
     const tokenHash = rawToken ? hashInviteToken(rawToken) : null;
@@ -647,116 +789,134 @@ export class InvitationsService {
     const invite = lookupRes.rows[0];
 
     if (invite.status !== 'pending') {
-      throw new ConflictException(`Invitation has already been ${invite.status}.`);
+      throw new ConflictException(
+        `Invitation has already been ${invite.status}.`,
+      );
     }
     const expiresMs =
       invite.expiresAt instanceof Date
         ? invite.expiresAt.getTime()
         : new Date(String(invite.expiresAt)).getTime();
     if (expiresMs <= Date.now()) {
-      throw new ConflictException('Invitation has expired. Ask the owner to send a new invite.');
+      throw new ConflictException(
+        'Invitation has expired. Ask the owner to send a new invite.',
+      );
     }
 
-    if (user.email && user.email.trim().toLowerCase() !== invite.email.toLowerCase()) {
+    if (
+      user.email &&
+      user.email.trim().toLowerCase() !== invite.email.toLowerCase()
+    ) {
       throw new ForbiddenException(
         `This invitation was issued for ${maskEmail(invite.email)}. Sign in with that email to accept.`,
       );
     }
 
-    const memberId = await this.db.tenantTransaction(invite.organizationId, async (client) => {
-      // Lock invitation row inside transaction to avoid double-accept race
-      const lockedInv = await client.query<{ status: string }>(
-        `SELECT status FROM organization_invitations
+    const memberId = await this.db.tenantTransaction(
+      invite.organizationId,
+      async (client) => {
+        // Lock invitation row inside transaction to avoid double-accept race
+        const lockedInv = await client.query<{ status: string }>(
+          `SELECT status FROM organization_invitations
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
-        [invite.organizationId, invite.id],
-      );
-      if (lockedInv.rows[0]?.status !== 'pending') {
-        throw new ConflictException('Invitation is no longer pending.');
-      }
+          [invite.organizationId, invite.id],
+        );
+        if (lockedInv.rows[0]?.status !== 'pending') {
+          throw new ConflictException('Invitation is no longer pending.');
+        }
 
-      const existingMember = await client.query<{ id: string; is_primary_owner: boolean }>(
-        `SELECT id, is_primary_owner FROM organization_members
+        const existingMember = await client.query<{
+          id: string;
+          is_primary_owner: boolean;
+        }>(
+          `SELECT id, is_primary_owner FROM organization_members
          WHERE organization_id = $1 AND user_id = $2
          FOR UPDATE;`,
-        [invite.organizationId, user.userId],
-      );
+          [invite.organizationId, user.userId],
+        );
 
-      let resolvedMemberId: string;
-      if (existingMember.rows.length > 0) {
-        resolvedMemberId = existingMember.rows[0].id;
-        if (!existingMember.rows[0].is_primary_owner) {
-          await client.query(
-            `UPDATE organization_members
+        let resolvedMemberId: string;
+        if (existingMember.rows.length > 0) {
+          resolvedMemberId = existingMember.rows[0].id;
+          if (!existingMember.rows[0].is_primary_owner) {
+            await client.query(
+              `UPDATE organization_members
              SET role = $1,
                  status = 'active',
                  email = COALESCE($2, email),
                  full_name = COALESCE($3, full_name),
                  updated_at = CURRENT_TIMESTAMP
              WHERE organization_id = $4 AND id = $5;`,
-            [
-              invite.invitedRole,
-              user.email,
-              user.fullName,
-              invite.organizationId,
-              resolvedMemberId,
-            ],
-          );
-        }
-      } else {
-        resolvedMemberId = `mem-${crypto.randomUUID().slice(0, 12)}`;
-        await client.query(
-          `INSERT INTO organization_members (
+              [
+                invite.invitedRole,
+                user.email,
+                user.fullName,
+                invite.organizationId,
+                resolvedMemberId,
+              ],
+            );
+          }
+        } else {
+          resolvedMemberId = `mem-${crypto.randomUUID().slice(0, 12)}`;
+          await client.query(
+            `INSERT INTO organization_members (
             id, organization_id, user_id, email, full_name, role, is_primary_owner, status
           ) VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'active');`,
-          [
-            resolvedMemberId,
-            invite.organizationId,
-            user.userId,
-            user.email ?? invite.email,
-            user.fullName ?? null,
-            invite.invitedRole,
-          ],
-        );
-      }
-
-      await client.query(
-        `DELETE FROM member_scopes WHERE organization_id = $1 AND member_id = $2;`,
-        [invite.organizationId, resolvedMemberId],
-      );
-
-      const scopes = Array.isArray(invite.scopesJson) ? invite.scopesJson : [];
-      if (invite.invitedRole !== 'owner') {
-        for (const s of scopes) {
-          await client.query(
-            `INSERT INTO member_scopes (
-              id, organization_id, member_id, module, scope_type, scope_id, access_level
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
             [
-              `msc-${crypto.randomUUID().slice(0, 12)}`,
-              invite.organizationId,
               resolvedMemberId,
-              s.module,
-              s.scopeType,
-              s.scopeType === 'organization' ? null : (s.scopeId ?? null),
-              s.accessLevel,
+              invite.organizationId,
+              user.userId,
+              user.email ?? invite.email,
+              user.fullName ?? null,
+              invite.invitedRole,
             ],
           );
         }
-      }
 
-      await client.query(
-        `UPDATE organization_invitations
+        await client.query(
+          `DELETE FROM member_scopes WHERE organization_id = $1 AND member_id = $2;`,
+          [invite.organizationId, resolvedMemberId],
+        );
+
+        const scopes = Array.isArray(invite.scopesJson)
+          ? invite.scopesJson
+          : [];
+        if (invite.invitedRole !== 'owner') {
+          for (const s of scopes) {
+            await client.query(
+              `INSERT INTO member_scopes (
+              id, organization_id, member_id, module, scope_type, scope_id, access_level
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+              [
+                `msc-${crypto.randomUUID().slice(0, 12)}`,
+                invite.organizationId,
+                resolvedMemberId,
+                s.module,
+                s.scopeType,
+                s.scopeType === 'organization' ? null : (s.scopeId ?? null),
+                s.accessLevel,
+              ],
+            );
+          }
+        }
+
+        await client.query(
+          `UPDATE organization_invitations
          SET status = 'accepted',
              accepted_by = $1,
              accepted_at = CURRENT_TIMESTAMP,
              updated_at = CURRENT_TIMESTAMP
          WHERE organization_id = $2 AND id = $3;`,
-        [user.userId, invite.organizationId, invite.id],
-      );
+          [user.userId, invite.organizationId, invite.id],
+        );
 
-      return resolvedMemberId;
-    });
+        return resolvedMemberId;
+      },
+    );
+
+    // An accepted invitation vouches for the user at the platform gate too.
+    await this.platformAccess.approveInvitedUser(user);
 
     return {
       accepted: true,

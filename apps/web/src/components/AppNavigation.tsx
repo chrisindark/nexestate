@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Settings,
+  ShieldCheck,
   ShoppingBag,
   Users,
   type LucideIcon,
@@ -89,7 +90,17 @@ export function AppNavigation() {
   const mobileMoreModuleItems = visibleNavItems.filter(
     (item) => !mobilePrimaryHrefs.has(item.href),
   );
-  const allMoreItems = [...mobileMoreModuleItems, ...STATIC_MORE_ITEMS];
+  const adminItems = activeProfile?.isPlatformAdmin
+    ? [
+        {
+          label: 'Account approvals',
+          href: '/admin/accounts',
+          icon: ShieldCheck,
+          description: 'Vouch for new owners',
+        },
+      ]
+    : [];
+  const allMoreItems = [...mobileMoreModuleItems, ...STATIC_MORE_ITEMS, ...adminItems];
 
   const moreIsActive =
     !mobilePrimaryItems.some((item) => isRouteActive(pathname, item.href)) &&

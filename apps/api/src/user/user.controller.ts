@@ -3,19 +3,26 @@ import { CurrentUser, RequireAuth } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { ALL_APP_MODULES, type WorkspaceMembership } from '../common/types.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 
 @Controller('user')
 @RequireAuth()
 export class UserController {
   private readonly logger = new Logger(UserController.name);
 
-  constructor(private readonly organizations: OrganizationsService) {}
+  constructor(
+    private readonly organizations: OrganizationsService,
+    private readonly platformAccess: PlatformAccessService,
+  ) {}
 
   @Get('me')
   async getProfile(@CurrentUser() user: AuthenticatedUser) {
     let workspaces: WorkspaceMembership[] = [];
     try {
-      workspaces = await this.organizations.listUserWorkspaces(user.userId, user.email);
+      workspaces = await this.organizations.listUserWorkspaces(
+        user.userId,
+        user.email,
+      );
     } catch (error) {
       this.logger.warn(
         `Could not load workspaces for ${user.userId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -23,10 +30,12 @@ export class UserController {
     }
 
     const active =
-      workspaces.find((w) => w.organizationId === user.organizationId) ?? workspaces[0];
+      workspaces.find((w) => w.organizationId === user.organizationId) ??
+      workspaces[0];
 
     let organizationName = active?.organizationName ?? 'My Property Portfolio';
-    let memberRole: string = active?.role ?? user.memberRole ?? user.role ?? 'owner';
+    let memberRole: string =
+      active?.role ?? user.memberRole ?? user.role ?? 'owner';
 
     if (!active) {
       try {
@@ -34,7 +43,8 @@ export class UserController {
           user.organizationId,
           user.userId,
         );
-        if (profile?.organizationName) organizationName = profile.organizationName;
+        if (profile?.organizationName)
+          organizationName = profile.organizationName;
         if (profile?.memberRole) memberRole = profile.memberRole;
       } catch (error) {
         this.logger.warn(
@@ -51,11 +61,13 @@ export class UserController {
       fullName: user.fullName,
       role: memberRole,
       isPrimaryOwner: active?.isPrimaryOwner ?? user.isPrimaryOwner ?? true,
-      enabledModules: active?.enabledModules ?? user.enabledModules ?? [...ALL_APP_MODULES],
+      enabledModules: active?.enabledModules ??
+        user.enabledModules ?? [...ALL_APP_MODULES],
       onboardingPreset: active?.onboardingPreset ?? null,
       onboardingCompleted: active?.onboardingCompleted ?? false,
       scopes: active?.scopes ?? user.scopes ?? [],
       workspaces,
+      isPlatformAdmin: this.platformAccess.isPlatformAdmin(user),
     };
   }
 }
