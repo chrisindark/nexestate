@@ -1,5 +1,9 @@
 import { Controller, Get, Logger } from '@nestjs/common';
-import { CurrentUser, RequireAuth } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAuth,
+  SkipTwoFactor,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { ALL_APP_MODULES, type WorkspaceMembership } from '../common/types.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
@@ -7,6 +11,7 @@ import { PlatformAccessService } from '../platform-access/platform-access.servic
 
 @Controller('user')
 @RequireAuth()
+@SkipTwoFactor()
 export class UserController {
   private readonly logger = new Logger(UserController.name);
 

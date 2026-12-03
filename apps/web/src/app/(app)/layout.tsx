@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { AppNavigation } from '@/components/AppNavigation';
 import { ProfileStatusBanner } from '@/components/ProfileStatusBanner';
+import { TwoFactorNudge } from '@/components/TwoFactorNudge';
 
 export default function AppLayout({
   children,
@@ -19,6 +20,7 @@ export default function AppLayout({
         <AppNavigation />
       </Suspense>
       <ProfileStatusBanner />
+      <TwoFactorNudge />
       <div className="flex-1 flex flex-col">{children}</div>
       <footer className="hidden lg:block border-t border-zinc-900 bg-zinc-950/60 px-6 py-4 text-center text-xs text-zinc-500 print:hidden">
         © 2026 Nexestate · INR ₹ · Asia/Kolkata

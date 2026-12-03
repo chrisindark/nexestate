@@ -76,6 +76,9 @@ must set the database and auth values.
 | `SUPABASE_JWT_ALGORITHMS` | `ES256,RS256` | keep |
 | `SUPABASE_JWKS_URL` | derived | leave unset |
 | `SUPABASE_SECRET_KEY` | empty | optional server-side `sb_secret_...` key for invite emails |
+| `TWO_FACTOR_SECRET` | dev fallback | required in production: long random value used to encrypt TOTP secrets and sign 2FA grants |
+| `TWO_FACTOR_ISSUER` | `Nexestate` | label shown in authenticator apps |
+| `TWO_FACTOR_GRANT_TTL_SECONDS` | `43200` | lifetime of the signed post-2FA grant (12 hours) |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.

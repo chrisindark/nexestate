@@ -9,6 +9,7 @@ import type { AuthenticatedUser } from './auth.types.js';
 export const IS_PUBLIC_KEY = 'isPublic';
 export const REQUIRE_AUTH_KEY = 'requireAuth';
 export const SKIP_ORG_PROVISION_KEY = 'skipOrgProvision';
+export const SKIP_TWO_FACTOR_KEY = 'skipTwoFactor';
 export const REQUIRED_MODULE_KEY = 'requiredModule';
 export const REQUIRED_ACCESS_KEY = 'requiredAccess';
 
@@ -29,6 +30,12 @@ export const RequireAuth = () => SetMetadata(REQUIRE_AUTH_KEY, true);
  */
 export const SkipOrgProvision = () => SetMetadata(SKIP_ORG_PROVISION_KEY, true);
 
+/**
+ * Allows an authenticated but not-yet-2FA-verified user through, for the TOTP
+ * setup/challenge endpoints themselves. Never apply to data routes.
+ */
+export const SkipTwoFactor = () => SetMetadata(SKIP_TWO_FACTOR_KEY, true);
+
 /** Requires the active organization to have the given module enabled. */
 export const RequiresModule = (module: AppModuleKey) =>
   SetMetadata(REQUIRED_MODULE_KEY, module);
@@ -37,12 +44,20 @@ export const RequiresModule = (module: AppModuleKey) =>
  * Requires both the module to be enabled on the active organization AND the
  * authenticated member to hold at least `level` access for that module.
  */
-export const RequireAccess = (module: AppModuleKey, level: AccessLevel = 'read') =>
-  SetMetadata(REQUIRED_ACCESS_KEY, { module, level } satisfies RequiredAccessMetadata);
+export const RequireAccess = (
+  module: AppModuleKey,
+  level: AccessLevel = 'read',
+) =>
+  SetMetadata(REQUIRED_ACCESS_KEY, {
+    module,
+    level,
+  } satisfies RequiredAccessMetadata);
 
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthenticatedUser | undefined => {
-    const request = ctx.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
+    const request = ctx
+      .switchToHttp()
+      .getRequest<{ user?: AuthenticatedUser }>();
     return request.user;
   },
 );
