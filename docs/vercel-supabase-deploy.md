@@ -90,6 +90,10 @@ never from user-editable `user_metadata`.
 2. Enable **Include source files outside of the Root Directory in the Build Step**
    for the pnpm workspace.
 3. Add the environment variables above, then deploy.
+   The API build runs `scripts/check-runtime-boot.mjs`, which imports the real
+   serverless entry with `require(esm)` disabled. A failure here means the
+   installed dependency tree cannot start on the Vercel Node runtime and the
+   build stops before deployment.
 4. Verify `https://<api-domain>/api/v1/health` returns
    `{"status":"ok","details":{"database":{"status":"up"}}}`. A dead database
    returns HTTP 503.
