@@ -15,24 +15,10 @@ import type { AppConfigService } from './config/configuration.js';
 
 const factoryLogger = new Logger('AppFactory');
 const SAFE_CORRELATION_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
-const VERCEL_PREVIEW_PATTERN_RE = /^https:\/\/([a-z0-9-]+-)?\*\.vercel\.app$/i;
 
-export function isOriginAllowed(origin: string, entries: string[]): boolean {
-  return entries.some((entry) => {
-    if (entry === '*') return true;
-    if (entry === origin) return true;
-    const vercelMatch = VERCEL_PREVIEW_PATTERN_RE.exec(entry);
-    if (vercelMatch) {
-      const prefix = vercelMatch[1] ?? '';
-      const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return new RegExp(
-        `^https://${escapedPrefix}[a-z0-9-]+\\.vercel\\.app$`,
-        'i',
-      ).test(origin);
-    }
-    return false;
-  });
-}
+import { isOriginAllowed } from './common/origin.util.js';
+
+export { isOriginAllowed };
 
 export function buildCorsOriginOption(entries: string[]) {
   if (entries.length <= 1 && !entries[0]?.includes('*')) {

@@ -89,7 +89,6 @@ function LoginFormContent() {
   const [error, setError] = useState<string | null>(
     callbackError ? formatAuthError(callbackError) : null,
   );
-  const [needsResend, setNeedsResend] = useState(false);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -122,7 +121,6 @@ function LoginFormContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setNeedsResend(false);
     setResendMessage(null);
 
     if (!isConfigured) {
@@ -140,11 +138,7 @@ function LoginFormContent() {
     try {
       const { error: signInError } = await signInWithEmail(email.trim(), password);
       if (signInError) {
-        const msg = formatAuthError(signInError);
-        setError(msg);
-        if (msg.toLowerCase().includes('not confirmed')) {
-          setNeedsResend(true);
-        }
+        setError(formatAuthError(signInError));
       } else {
         router.push(nextPath);
       }
@@ -156,7 +150,11 @@ function LoginFormContent() {
   };
 
   const handleResendConfirmation = async () => {
-    if (!email.trim()) return;
+    if (!email.trim()) {
+      setError('Enter your email address above, then resend the confirmation.');
+      return;
+    }
+    setError(null);
     setIsResending(true);
     setResendMessage(null);
     try {
@@ -278,17 +276,6 @@ function LoginFormContent() {
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
-                {needsResend && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={isResending}
-                    onClick={handleResendConfirmation}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Resend confirmation email</span>
-                  </Button>
-                )}
               </div>
             )}
 
@@ -312,7 +299,6 @@ function LoginFormContent() {
                 onChange={(e) => {
                   setEmail(e.target.value);
                   if (error) setError(null);
-                  if (needsResend) setNeedsResend(false);
                 }}
                 placeholder="owner@nexestate.in"
                 autoComplete="username"
@@ -380,6 +366,22 @@ function LoginFormContent() {
             >
               {isSubmitting ? 'Signing in...' : 'Sign in'}
             </Button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+              <p className="text-xs text-zinc-400">
+                Didn&apos;t get a confirmation email?
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                loading={isResending}
+                onClick={handleResendConfirmation}
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Resend confirmation email</span>
+              </Button>
+            </div>
 
             <p className="pt-1 text-center text-xs text-zinc-400">
               Don&apos;t have an account?{' '}

@@ -56,6 +56,7 @@ must set the database and auth values.
 | `PROJECT_NAME` | `nexestate` | optional |
 | `API_PREFIX` | `api` | keep |
 | `BODY_LIMIT` | `10mb` | keep for CSV imports |
+| `APP_URL` | `http://localhost:3000` | exact public web origin, e.g. `https://nexestate.example.com`; used for invite/confirmation links when a request has no allowed `Origin` |
 | `CORS_ORIGINS` | `http://localhost:3000` | exact web origin(s), comma-separated |
 | `CORS_ALLOW_CREDENTIALS` | `true` | `true` (auth uses Bearer tokens) |
 | `DATABASE_URL` | local OrbStack URL | transaction pooler URL, `sslmode=require`, user `nexestate_app.<REF>` |

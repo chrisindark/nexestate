@@ -9,6 +9,7 @@ import {
 import crypto from 'node:crypto';
 import { hasScopeAccess } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { resolveTrustedAppUrl } from '../common/origin.util.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -432,6 +433,7 @@ export class InvitationsService {
   private async trySendSupabaseInviteEmail(
     email: string,
     inviteUrl: string,
+    appUrl: string,
     organizationName: string,
     invitedRole: MemberRole,
   ): Promise<{ emailSent: boolean; emailNote: string }> {
@@ -444,9 +446,6 @@ export class InvitationsService {
       };
     }
 
-    const appUrl = this.config
-      .get('app.appUrl', { infer: true })
-      .replace(/\/+$/, '');
     const parsedInvite = new URL(inviteUrl);
     const redirectTo = `${appUrl}/auth/callback?next=${encodeURIComponent(
       parsedInvite.pathname + parsedInvite.search,
@@ -523,6 +522,7 @@ export class InvitationsService {
     orgId: string,
     user: AuthenticatedUser | undefined,
     dto: CreateInvitationDto,
+    originHeader?: string | string[],
   ) {
     const { role, roleTemplate, scopes } = this.resolveTemplate(dto);
     this.assertInviterAllowed(user, role, scopes);
@@ -588,7 +588,22 @@ export class InvitationsService {
       );
     });
 
-    const appUrl = this.config.get('app.appUrl', { infer: true });
+    const configuredAppUrl = this.config.get('app.appUrl', { infer: true });
+    const allowedOrigins = this.config.get('cors.origins', { infer: true });
+    const appUrl = resolveTrustedAppUrl(
+      originHeader,
+      allowedOrigins,
+      configuredAppUrl,
+    );
+    if (
+      this.config.get('app.isProduction', { infer: true }) &&
+      appUrl === configuredAppUrl &&
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(appUrl)
+    ) {
+      this.logger.warn(
+        'APP_URL is still localhost in production; set it to the public web origin so emails sent without a browser Origin header are correct.',
+      );
+    }
     const inviteUrl = `${appUrl}/invite?token=${encodeURIComponent(rawToken)}`;
     const whatsappText = `You've been invited to ${organizationName} on Nexestate (${roleTemplate.replace('_', ' ')}). Open this link to join: ${inviteUrl}`;
     const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
@@ -598,6 +613,7 @@ export class InvitationsService {
         ? await this.trySendSupabaseInviteEmail(
             email,
             inviteUrl,
+            appUrl,
             organizationName,
             role,
           )
