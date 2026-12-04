@@ -7,6 +7,7 @@ import {
   configuredOAuthProviders,
   getSupabaseClient,
   isSupabaseConfigured,
+  logWebEvent,
 } from '@nexestate/supabase';
 import {
   ACCOUNT_PENDING_APPROVAL,
@@ -272,7 +273,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      logWebEvent({
+        kind: 'supabase',
+        runtime: 'browser',
+        level: 'info',
+        operation: `auth.stateChange.${event}`,
+        method: 'EVENT',
+        url: typeof window !== 'undefined' ? window.location.pathname : '/',
+        ok: true,
+        userId: currentSession?.user?.id ?? null,
+        responseSummary: {
+          event,
+          hasSession: Boolean(currentSession),
+        },
+      });
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
       if (currentSession?.access_token) {
@@ -293,9 +308,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: new Error('Supabase is not configured.') };
     }
-    const { error } = await supabase.auth.signInWithPassword({
+    const startedAt = Date.now();
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
+    });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.signInWithPassword',
+      method: 'AUTH',
+      url: '/login',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      requestSummary: { email },
+      responseSummary: { hasSession: Boolean(data.session) },
+      errorMessage: error?.message,
+      userId: data.user?.id ?? null,
     });
     return { error: error ? new Error(formatAuthError(error)) : null };
   };
@@ -317,6 +347,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       nextPath.startsWith('/') && !nextPath.startsWith('//')
         ? nextPath
         : '/dashboard';
+    const startedAt = Date.now();
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -327,6 +358,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         data: fullName?.trim() ? { full_name: fullName.trim() } : undefined,
       },
     });
+    const needsEmailConfirmation = Boolean(data.user && !data.session);
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.signUp',
+      method: 'AUTH',
+      url: '/signup',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      requestSummary: { email, nextPath: safeNext },
+      responseSummary: {
+        hasSession: Boolean(data.session),
+        needsEmailConfirmation,
+      },
+      errorMessage: error?.message,
+      userId: data.user?.id ?? null,
+    });
     if (error) {
       return {
         error: new Error(formatAuthError(error)),
@@ -335,7 +384,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     return {
       error: null,
-      needsEmailConfirmation: Boolean(data.user && !data.session),
+      needsEmailConfirmation,
     };
   };
 
@@ -351,6 +400,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       nextPath.startsWith('/') && !nextPath.startsWith('//')
         ? nextPath
         : '/dashboard';
+    const startedAt = Date.now();
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
@@ -358,6 +408,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ? `${origin}/auth/callback?next=${encodeURIComponent(safeNext)}`
           : undefined,
       },
+    });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.signInWithOAuth',
+      method: 'AUTH',
+      url: '/login',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      requestSummary: { provider, nextPath: safeNext },
+      errorMessage: error?.message,
     });
     return { error: error ? new Error(formatAuthError(error)) : null };
   };
@@ -367,6 +429,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error: new Error('Supabase is not configured.') };
     }
     const origin = getOrigin();
+    const startedAt = Date.now();
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email,
@@ -376,6 +439,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           : undefined,
       },
     });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.resend',
+      method: 'AUTH',
+      url: '/login',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      requestSummary: { email, type: 'signup' },
+      errorMessage: error?.message,
+    });
     return { error: error ? new Error(formatAuthError(error)) : null };
   };
 
@@ -384,10 +459,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error: new Error('Supabase is not configured.') };
     }
     const origin = getOrigin();
+    const startedAt = Date.now();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: origin
         ? `${origin}/auth/callback?next=/reset-password`
         : undefined,
+    });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.resetPasswordForEmail',
+      method: 'AUTH',
+      url: '/forgot-password',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      requestSummary: { email },
+      errorMessage: error?.message,
     });
     return { error: error ? new Error(formatAuthError(error)) : null };
   };
@@ -396,7 +484,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: new Error('Supabase is not configured.') };
     }
+    const startedAt = Date.now();
     const { error } = await supabase.auth.updateUser({ password });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.updatePassword',
+      method: 'AUTH',
+      url: '/settings',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      errorMessage: error?.message,
+      userId: user?.id ?? null,
+    });
     return { error: error ? new Error(formatAuthError(error)) : null };
   };
 
@@ -404,8 +505,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: new Error('Supabase is not configured.') };
     }
+    const startedAt = Date.now();
     const { data, error } = await supabase.auth.updateUser({
       data: { full_name: fullName.trim() },
+    });
+    logWebEvent({
+      kind: 'supabase',
+      runtime: 'browser',
+      level: error ? 'warn' : 'info',
+      operation: 'auth.updateFullName',
+      method: 'AUTH',
+      url: '/settings',
+      ok: !error,
+      durationMs: Date.now() - startedAt,
+      errorMessage: error?.message,
+      userId: data.user?.id ?? user?.id ?? null,
     });
     if (error) {
       return { error: new Error(formatAuthError(error)) };

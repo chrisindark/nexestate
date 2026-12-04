@@ -1,15 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import request from 'supertest';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 
 describe('Supabase Auth & Tenant Isolation (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
   const prevAuthEnabled = process.env.SUPABASE_AUTH_ENABLED;
@@ -63,7 +66,9 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -77,13 +82,18 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(userA, 'DELETE FROM organizations WHERE id = $1', [userA]);
-      await db.tenantQuery(userB, 'DELETE FROM organizations WHERE id = $1', [userB]);
+      await db.tenantQuery(userA, 'DELETE FROM organizations WHERE id = $1', [
+        userA,
+      ]);
+      await db.tenantQuery(userB, 'DELETE FROM organizations WHERE id = $1', [
+        userB,
+      ]);
     } catch {
       // ignore cleanup error
     }
@@ -147,7 +157,9 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
       .get('/api/v1/properties')
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(200);
-    expect(listA.body.some((p: { id: string }) => p.id === createdProp.body.id)).toBe(true);
+    expect(
+      listA.body.some((p: { id: string }) => p.id === createdProp.body.id),
+    ).toBe(true);
 
     // User B must not see User A's property
     const listB = await request(app.getHttpServer())
@@ -179,7 +191,11 @@ describe('Supabase Auth & Tenant Isolation (e2e)', () => {
       );
     });
 
-    const staffToken = await signUserJwt(staffUser, 'cashier@nexestate.in', 'Cafe Cashier');
+    const staffToken = await signUserJwt(
+      staffUser,
+      'cashier@nexestate.in',
+      'Cafe Cashier',
+    );
     const staffProfile = await request(app.getHttpServer())
       .get('/api/v1/user/me')
       .set('Authorization', `Bearer ${staffToken}`)

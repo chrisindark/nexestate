@@ -6,7 +6,6 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import {
   CurrentUser,
   RequireAuth,
@@ -24,6 +23,10 @@ import {
 } from './two-factor.constants.js';
 import { TwoFactorService } from './two-factor.service.js';
 
+interface RequestWithHeaders {
+  headers: Record<string, string | string[] | undefined>;
+}
+
 @Controller('auth/totp')
 @RequireAuth()
 @SkipTwoFactor()
@@ -32,7 +35,7 @@ export class TwoFactorController {
 
   private async isVerified(
     user: AuthenticatedUser,
-    request: Request,
+    request: RequestWithHeaders,
   ): Promise<boolean> {
     const raw = request.headers[TWO_FACTOR_GRANT_HEADER];
     const token = Array.isArray(raw) ? raw[0] : raw;
@@ -42,7 +45,7 @@ export class TwoFactorController {
   @Get('status')
   async status(
     @CurrentUser() user: AuthenticatedUser,
-    @Req() request: Request,
+    @Req() request: RequestWithHeaders,
   ): Promise<TwoFactorState> {
     return this.twoFactor.getState(
       user.userId,

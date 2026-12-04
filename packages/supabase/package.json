@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./server": "./src/supabase-server.ts"
+    "./server": "./src/supabase-server.ts",
+    "./logger": "./src/logger.ts"
   },
   "dependencies": {
     "@supabase/ssr": "0.12.7",

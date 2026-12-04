@@ -1,13 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const orgA = `org-p3-a-${Date.now()}`;
   const orgB = `org-p3-b-${Date.now()}`;
 
@@ -36,7 +39,9 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -50,9 +55,14 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
-    await app.get(OrganizationsService).ensureOrganization(orgA, 'Phase 3 Org A');
-    await app.get(OrganizationsService).ensureOrganization(orgB, 'Phase 3 Org B');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgA, 'Phase 3 Org A');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgB, 'Phase 3 Org B');
 
     // Seed property -> building -> floor -> space, business, tenant, lease, rent payment
     const prop = await request(app.getHttpServer())
@@ -142,8 +152,12 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [orgA]);
-      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [orgB]);
+      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
+        orgA,
+      ]);
+      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [
+        orgB,
+      ]);
     } catch {
       // ignore cleanup error
     }
@@ -157,8 +171,12 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       .expect(200);
 
     expect(accRes.body.length).toBeGreaterThanOrEqual(3);
-    bankAccountId = accRes.body.find((a: { accountType: string }) => a.accountType === 'bank').id;
-    cashAccountId = accRes.body.find((a: { accountType: string }) => a.accountType === 'cash').id;
+    bankAccountId = accRes.body.find(
+      (a: { accountType: string }) => a.accountType === 'bank',
+    ).id;
+    cashAccountId = accRes.body.find(
+      (a: { accountType: string }) => a.accountType === 'cash',
+    ).id;
 
     const customAcc = await request(app.getHttpServer())
       .post('/api/v1/finance/accounts')
@@ -177,7 +195,8 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       .expect(200);
 
     incomeCategoryId = catRes.body.find(
-      (c: { kind: string; name: string }) => c.kind === 'income' && c.name === 'Other Income',
+      (c: { kind: string; name: string }) =>
+        c.kind === 'income' && c.name === 'Other Income',
     ).id;
     expenseCategoryId = catRes.body.find(
       (c: { kind: string; name: string }) =>
@@ -266,7 +285,9 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
 
   it('3. reconciles rent payment to an account without double-counting and blocks duplicate linking', async () => {
     const recBefore = await request(app.getHttpServer())
-      .get(`/api/v1/finance/reconciliation?fromDate=${todayIst}&toDate=${todayIst}`)
+      .get(
+        `/api/v1/finance/reconciliation?fromDate=${todayIst}&toDate=${todayIst}`,
+      )
       .set('x-organization-id', orgA)
       .expect(200);
     expect(recBefore.body.rentPayments.unlinkedCount).toBe(1);
@@ -299,7 +320,9 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    const bankAcc = accAfter.body.find((a: { id: string }) => a.id === bankAccountId);
+    const bankAcc = accAfter.body.find(
+      (a: { id: string }) => a.id === bankAccountId,
+    );
     expect(bankAcc.currentBalancePaise).toBe(2_300_000);
   });
 
@@ -394,14 +417,18 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
     );
     expect(linkedRentTx).toBeDefined();
     expect(linkedRentTx.status).toBe('reversed');
-    expect(linkedRentTx.reversalReason).toContain('Cheque / UPI bounced after reconciliation');
+    expect(linkedRentTx.reversalReason).toContain(
+      'Cheque / UPI bounced after reconciliation',
+    );
 
     // Bank account balance drops by 2,000,000 (500,000 income - 200,000 transfer - 100,000 refund = 200,000)
     const accRes = await request(app.getHttpServer())
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    const bankAcc = accRes.body.find((a: { id: string }) => a.id === bankAccountId);
+    const bankAcc = accRes.body.find(
+      (a: { id: string }) => a.id === bankAccountId,
+    );
     expect(bankAcc.currentBalancePaise).toBe(200_000);
 
     // Summary excludes reversed rent payment

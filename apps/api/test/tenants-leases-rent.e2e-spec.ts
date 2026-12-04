@@ -1,13 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const orgA = `org-p2-a-${Date.now()}`;
   const orgB = `org-p2-b-${Date.now()}`;
 
@@ -26,7 +29,9 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -40,9 +45,14 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
-    await app.get(OrganizationsService).ensureOrganization(orgA, 'Phase 2 Org A');
-    await app.get(OrganizationsService).ensureOrganization(orgB, 'Phase 2 Org B');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgA, 'Phase 2 Org A');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgB, 'Phase 2 Org B');
 
     // Create property -> building -> floor -> 2 spaces for Org A
     const prop = await request(app.getHttpServer())
@@ -96,8 +106,12 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [orgA]);
-      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [orgB]);
+      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
+        orgA,
+      ]);
+      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [
+        orgB,
+      ]);
     } catch {
       // ignore cleanup error
     }
@@ -276,7 +290,8 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
       .get(`/api/v1/rent/charges/${charge2Id}`)
       .set('x-organization-id', orgA)
       .expect(200);
-    const totalRemaining = ch1AfterPartial.body.balancePaise + charge2Res.body.balancePaise;
+    const totalRemaining =
+      ch1AfterPartial.body.balancePaise + charge2Res.body.balancePaise;
     const extraAdvance = 250_000;
 
     const pay2 = await request(app.getHttpServer())

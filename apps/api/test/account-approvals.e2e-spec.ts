@@ -1,14 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
 import {
-  INestApplication,
-  ValidationPipe,
-  VersioningType,
-} from '@nestjs/common';
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import request from 'supertest';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import {
@@ -17,7 +16,7 @@ import {
 } from '../src/platform-access/platform-access.constants.js';
 
 describe('Account approval gate (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 
@@ -69,7 +68,9 @@ describe('Account approval gate (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     app.useGlobalPipes(
@@ -80,6 +81,7 @@ describe('Account approval gate (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {

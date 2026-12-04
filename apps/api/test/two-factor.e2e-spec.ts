@@ -1,21 +1,20 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
 import {
-  INestApplication,
-  ValidationPipe,
-  VersioningType,
-} from '@nestjs/common';
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { generateSync } from 'otplib';
-import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { TWO_FACTOR_REQUIRED } from '../src/two-factor/two-factor.constants.js';
 
 describe('TOTP two-factor authentication (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
   const ownerId = crypto.randomUUID();
@@ -61,7 +60,9 @@ describe('TOTP two-factor authentication (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     app.useGlobalPipes(
@@ -72,6 +73,7 @@ describe('TOTP two-factor authentication (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {

@@ -10,6 +10,10 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, 'src'),
       '@nexestate/types': packageSrc('types'),
       '@nexestate/supabase': packageSrc('supabase'),
+      '@nexestate/supabase/logger': path.resolve(
+        import.meta.dirname,
+        '../../packages/supabase/src/logger.ts',
+      ),
       '@nexestate/supabase/server': path.resolve(
         import.meta.dirname,
         '../../packages/supabase/src/supabase-server.ts',

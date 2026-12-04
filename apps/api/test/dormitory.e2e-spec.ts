@@ -1,13 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const orgA = `org-p5-a-${Date.now()}`;
   const orgB = `org-p5-b-${Date.now()}`;
 
@@ -28,7 +31,9 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -42,9 +47,14 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
-    await app.get(OrganizationsService).ensureOrganization(orgA, 'Phase 5 Org A');
-    await app.get(OrganizationsService).ensureOrganization(orgB, 'Phase 5 Org B');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgA, 'Phase 5 Org A');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgB, 'Phase 5 Org B');
 
     const prop = await request(app.getHttpServer())
       .post('/api/v1/properties')
@@ -73,21 +83,33 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
     const sp1 = await request(app.getHttpServer())
       .post(`/api/v1/floors/${flr.body.id}/spaces`)
       .set('x-organization-id', orgA)
-      .send({ identifier: 'Bed B-01', displayName: 'Dorm Bed 1', spaceType: 'dorm_bed' })
+      .send({
+        identifier: 'Bed B-01',
+        displayName: 'Dorm Bed 1',
+        spaceType: 'dorm_bed',
+      })
       .expect(201);
     bed1SpaceId = sp1.body.id;
 
     const sp2 = await request(app.getHttpServer())
       .post(`/api/v1/floors/${flr.body.id}/spaces`)
       .set('x-organization-id', orgA)
-      .send({ identifier: 'Bed B-02', displayName: 'Dorm Bed 2', spaceType: 'dorm_bed' })
+      .send({
+        identifier: 'Bed B-02',
+        displayName: 'Dorm Bed 2',
+        spaceType: 'dorm_bed',
+      })
       .expect(201);
     bed2SpaceId = sp2.body.id;
 
     const spShop = await request(app.getHttpServer())
       .post(`/api/v1/floors/${flr.body.id}/spaces`)
       .set('x-organization-id', orgA)
-      .send({ identifier: 'Shop G-1', displayName: 'Bookstall', spaceType: 'commercial_retail' })
+      .send({
+        identifier: 'Shop G-1',
+        displayName: 'Bookstall',
+        spaceType: 'commercial_retail',
+      })
       .expect(201);
     shopSpaceId = spShop.body.id;
 
@@ -95,14 +117,20 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    bankAccountId = accRes.body.find((a: { accountType: string }) => a.accountType === 'bank').id;
+    bankAccountId = accRes.body.find(
+      (a: { accountType: string }) => a.accountType === 'bank',
+    ).id;
   });
 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [orgA]);
-      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [orgB]);
+      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
+        orgA,
+      ]);
+      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [
+        orgB,
+      ]);
     } catch {
       // ignore cleanup error
     }

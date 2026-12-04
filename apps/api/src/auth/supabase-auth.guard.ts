@@ -20,8 +20,12 @@ import {
 } from './auth.decorators.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
+import {
+  updateRequestContext,
+  type RequestWithContext,
+} from '../common/request-context.js';
 
-interface RequestWithAuth {
+interface RequestWithAuth extends RequestWithContext {
   headers: Record<string, string | string[] | undefined>;
   user?: AuthenticatedUser;
 }
@@ -212,6 +216,15 @@ export class SupabaseAuthGuard implements CanActivate {
           const user = await this.authService.verifyToken(token);
           await this.resolveWorkspaceForRequest(request, user, skipProvision);
           request.user = user;
+          updateRequestContext(
+            {
+              userId: user.userId,
+              organizationId: user.organizationId,
+              memberRole: user.memberRole,
+              actorUserId: user.impersonation?.actorUserId,
+            },
+            request,
+          );
         } catch (error) {
           if (error instanceof ForbiddenException) throw error;
           this.logger.debug(
@@ -235,6 +248,15 @@ export class SupabaseAuthGuard implements CanActivate {
       await this.resolveWorkspaceForRequest(request, user, skipProvision);
     }
     request.user = user;
+    updateRequestContext(
+      {
+        userId: user.userId,
+        organizationId: user.organizationId,
+        memberRole: user.memberRole,
+        actorUserId: user.impersonation?.actorUserId,
+      },
+      request,
+    );
     return true;
   }
 }
