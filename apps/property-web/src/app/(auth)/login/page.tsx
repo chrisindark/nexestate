@@ -14,11 +14,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { formatAuthError } from '@/lib/auth-errors';
+import { getDefaultLandingRoute } from '@/lib/workspace-access';
 import { Button, Card, Field, Input, LinkButton } from '@/components/ui';
 
-function getSafeNext(nextParam: string | null): string {
+function getSafeNext(nextParam: string | null, fallback = '/dashboard'): string {
   if (!nextParam || !nextParam.startsWith('/') || nextParam.startsWith('//')) {
-    return '/dashboard';
+    return fallback;
   }
   return nextParam;
 }
@@ -57,7 +58,6 @@ function GitHubIcon() {
 function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = getSafeNext(searchParams.get('next'));
   const callbackError = searchParams.get('error');
   const reason = searchParams.get('reason');
   const isReauth = searchParams.get('reauth') === '1';
@@ -71,7 +71,13 @@ function LoginFormContent() {
     isConfigured,
     oauthProviders,
     user,
+    profile,
   } = useAuth();
+
+  const nextPath = getSafeNext(
+    searchParams.get('next'),
+    getDefaultLandingRoute(profile),
+  );
 
   const emailId = useId();
   const passwordId = useId();
