@@ -5,6 +5,9 @@ allowBuilds:
   '@scarf/scarf': false
   sharp: false
   unrs-resolver: false
+peerDependencyRules:
+  allowedVersions:
+    "@nestjs/platform-fastify>@fastify/static": "10.1.3"
 
 # @fastify/middie 9.3.7 is CommonJS but requires path-to-regexp, whose v9 is
 # ESM-only -> ERR_REQUIRE_ESM on Node runtimes without require(esm). v8 has the
