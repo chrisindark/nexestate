@@ -107,13 +107,83 @@ export function canInviteTeamMembers(profile: UserProfile | null | undefined): b
   return profile.role === 'owner' || profile.role === 'partner';
 }
 
+/** Modules whose home is the cross-module dashboard rather than a standalone app. */
+const DASHBOARD_MODULES: AppModuleKey[] = [
+  'properties',
+  'tenancy',
+  'finance',
+  'businesses',
+  'lodge',
+  'dormitory',
+];
+
+const SINGLE_MODULE_ROUTES: Partial<Record<AppModuleKey, string>> = {
+  properties: '/properties',
+  tenancy: '/tenants',
+  businesses: '/businesses',
+  finance: '/finance',
+  pos: '/pos',
+  lodge: '/lodge',
+  dormitory: '/dormitory',
+};
+
+const MODULE_ROUTES: Array<{ prefix: string; module: AppModuleKey }> = [
+  { prefix: '/pos', module: 'pos' },
+  { prefix: '/properties', module: 'properties' },
+  { prefix: '/tenants', module: 'tenancy' },
+  { prefix: '/leases', module: 'tenancy' },
+  { prefix: '/rent', module: 'tenancy' },
+  { prefix: '/finance', module: 'finance' },
+  { prefix: '/lodge', module: 'lodge' },
+  { prefix: '/dormitory', module: 'dormitory' },
+];
+
+/**
+ * UX-only module check for navigation and route redirects. The API's
+ * ModuleAccessGuard remains the authoritative enforcement boundary.
+ */
+export function isRouteEnabled(
+  profile: UserProfile | null | undefined,
+  pathname: string,
+): boolean {
+  if (!profile) return true;
+  if (pathname.startsWith('/admin')) return true;
+  if (pathname === '/help' || pathname.startsWith('/settings')) return true;
+
+  if (pathname === '/dashboard') {
+    // Keep the wizard reachable until onboarding is finished.
+    if (!profile.onboardingCompleted) return true;
+    return DASHBOARD_MODULES.some((module) => isModuleEnabled(profile, module));
+  }
+
+  if (pathname === '/businesses' || pathname.startsWith('/businesses/')) {
+    return canViewBusinessesNav(profile);
+  }
+
+  const match = MODULE_ROUTES.find(
+    ({ prefix }) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+  if (!match) return true;
+  return hasModuleAccess(profile, match.module, 'read');
+}
+
 export function getDefaultLandingRoute(profile: UserProfile | null | undefined): string {
-  if (!profile) return '/dashboard';
-  const mods = profile.enabledModules ?? [];
-  if (mods.length === 1 && mods[0] === 'pos') return '/pos';
-  if (mods.length === 1 && mods[0] === 'lodge') return '/lodge';
-  if (mods.length === 1 && mods[0] === 'dormitory') return '/dormitory';
-  return '/dashboard';
+  if (!profile || !profile.onboardingCompleted) return '/dashboard';
+
+  const modules = profile.enabledModules ?? [];
+  if (modules.length === 1 && SINGLE_MODULE_ROUTES[modules[0]]) {
+    return SINGLE_MODULE_ROUTES[modules[0]] as string;
+  }
+
+  if (DASHBOARD_MODULES.some((module) => isModuleEnabled(profile, module))) {
+    return '/dashboard';
+  }
+
+  // A custom workspace with no dashboard modules still needs a valid home.
+  const fallback = [...DASHBOARD_MODULES, 'pos' as AppModuleKey].find((module) =>
+    isModuleEnabled(profile, module),
+  );
+  return fallback ? (SINGLE_MODULE_ROUTES[fallback] as string) : '/dashboard';
 }
 
 export const MODULE_CATALOG: Array<{

@@ -21,11 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
-import {
-  canViewBusinessesNav,
-  hasModuleAccess,
-} from '@/lib/workspace-access';
-import type { AppModuleKey } from '@/types';
+import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
 import { CreateMenu } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
@@ -36,21 +32,19 @@ interface NavEntry {
   href: string;
   icon: LucideIcon;
   description: string;
-  module?: AppModuleKey;
-  checkFn?: 'businesses';
 }
 
 const NAV_ITEMS: NavEntry[] = [
   { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, description: 'Your at-a-glance overview' },
-  { label: 'Properties', href: '/properties', icon: Building2, description: 'Buildings, floors, and spaces', module: 'properties' },
-  { label: 'Businesses', href: '/businesses', icon: Briefcase, description: 'Shops you operate', checkFn: 'businesses' },
-  { label: 'Tenants', href: '/tenants', icon: Users, description: 'People who rent from you', module: 'tenancy' },
-  { label: 'Leases', href: '/leases', icon: FileText, description: 'Rental agreements', module: 'tenancy' },
-  { label: 'Rent', href: '/rent', icon: IndianRupee, description: 'Rent bills and payments', module: 'tenancy' },
-  { label: 'Finance', href: '/finance', icon: Landmark, description: 'Income, expenses, and accounts', module: 'finance' },
-  { label: 'Lodge', href: '/lodge', icon: BedDouble, description: 'Room stays, guests, and folios', module: 'lodge' },
-  { label: 'Dormitory', href: '/dormitory', icon: Bed, description: 'Bed allocations, residents, and fees', module: 'dormitory' },
-  { label: 'POS', href: '/pos', icon: ShoppingBag, description: 'Shop billing and inventory', module: 'pos' },
+  { label: 'Properties', href: '/properties', icon: Building2, description: 'Buildings, floors, and spaces' },
+  { label: 'Businesses', href: '/businesses', icon: Briefcase, description: 'Shops you operate' },
+  { label: 'Tenants', href: '/tenants', icon: Users, description: 'People who rent from you' },
+  { label: 'Leases', href: '/leases', icon: FileText, description: 'Rental agreements' },
+  { label: 'Rent', href: '/rent', icon: IndianRupee, description: 'Rent bills and payments' },
+  { label: 'Finance', href: '/finance', icon: Landmark, description: 'Income, expenses, and accounts' },
+  { label: 'Lodge', href: '/lodge', icon: BedDouble, description: 'Room stays, guests, and folios' },
+  { label: 'Dormitory', href: '/dormitory', icon: Bed, description: 'Bed allocations, residents, and fees' },
+  { label: 'POS', href: '/pos', icon: ShoppingBag, description: 'Shop billing and inventory' },
 ];
 
 const STATIC_MORE_ITEMS = [
@@ -78,12 +72,9 @@ export function AppNavigation() {
   }, [pathname]);
 
   const activeProfile = mounted ? profile : null;
-  const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (!activeProfile) return true;
-    if (item.checkFn === 'businesses') return canViewBusinessesNav(activeProfile);
-    if (item.module) return hasModuleAccess(activeProfile, item.module, 'read');
-    return true;
-  });
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    isRouteEnabled(activeProfile, item.href),
+  );
 
   const mobilePrimaryItems = visibleNavItems.slice(0, 4);
   const mobilePrimaryHrefs = new Set(mobilePrimaryItems.map((i) => i.href));
@@ -112,7 +103,10 @@ export function AppNavigation() {
         <div className="mx-auto max-w-[1600px] px-3 sm:px-6 lg:px-8">
           <div className="flex h-14 items-center justify-between gap-2 sm:h-16 sm:gap-4">
             <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-              <Link href="/dashboard" className="group flex shrink-0 items-center gap-2.5">
+              <Link
+                href={getDefaultLandingRoute(activeProfile)}
+                className="group flex shrink-0 items-center gap-2.5"
+              >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-sm font-bold text-white sm:h-9 sm:w-9">
                   N
                 </span>
