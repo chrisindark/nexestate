@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Reflector } from '@nestjs/core';
 import { AppConfigModule } from '../config/config.module.js';
 import { AppConfigService } from '../config/configuration.js';
+import { ImpersonationService } from '../impersonation/impersonation.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
@@ -109,6 +110,10 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
         SupabaseAuthService,
         { provide: OrganizationsService, useValue: mockOrganizations },
         { provide: PlatformAccessService, useValue: mockPlatformAccess },
+        {
+          provide: ImpersonationService,
+          useValue: { resolveActive: vi.fn().mockResolvedValue(null) },
+        },
         SupabaseAuthGuard,
       ],
     })

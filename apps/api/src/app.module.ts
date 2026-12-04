@@ -25,6 +25,7 @@ import { PosModule } from './pos/pos.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { TenantsModule } from './tenants/tenants.module.js';
 import { TwoFactorModule } from './two-factor/two-factor.module.js';
+import { ImpersonationModule } from './impersonation/impersonation.module.js';
 import { TwoFactorGuard } from './two-factor/two-factor.guard.js';
 import { LeasesModule } from './leases/leases.module.js';
 import { RentModule } from './rent/rent.module.js';
@@ -39,6 +40,7 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     AuthModule,
     OrganizationsModule,
     PlatformAccessModule,
+    ImpersonationModule,
     MembersModule,
     InvitationsModule,
     HealthModule,

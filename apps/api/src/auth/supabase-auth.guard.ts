@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AppConfigService } from '../config/configuration.js';
+import { ImpersonationService } from '../impersonation/impersonation.service.js';
+import { IMPERSONATION_HEADER } from '../impersonation/impersonation.constants.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import { PlatformAccessService } from '../platform-access/platform-access.service.js';
 import {
@@ -34,6 +36,7 @@ export class SupabaseAuthGuard implements CanActivate {
     private readonly organizations: OrganizationsService,
     private readonly config: AppConfigService,
     private readonly platformAccess: PlatformAccessService,
+    private readonly impersonation: ImpersonationService,
   ) {}
 
   private extractBearerToken(request: RequestWithAuth): string | null {
@@ -118,6 +121,56 @@ export class SupabaseAuthGuard implements CanActivate {
     }
   }
 
+  private extractImpersonationId(request: RequestWithAuth): string | null {
+    const raw = request.headers[IMPERSONATION_HEADER];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, 64) : null;
+  }
+
+  /**
+   * Scoped view-as: the admin's JWT stays authoritative, but the effective
+   * identity and workspace for this request become the customer's. No new
+   * credentials are minted and workspace provisioning is never triggered.
+   */
+  private async applyImpersonation(
+    request: RequestWithAuth,
+    admin: AuthenticatedUser,
+  ): Promise<AuthenticatedUser> {
+    const id = this.extractImpersonationId(request);
+    if (!id) return admin;
+
+    const session = await this.impersonation.resolveActive(id, admin.userId);
+    if (!session) {
+      throw new ForbiddenException(
+        'Impersonation session is invalid or expired.',
+      );
+    }
+
+    const effective: AuthenticatedUser = {
+      userId: session.subject_user_id,
+      organizationId:
+        session.subject_organization_id ?? session.subject_user_id.slice(0, 36),
+      email: session.subject_email,
+      fullName: session.subject_full_name,
+      role: null,
+      impersonation: {
+        id: session.id,
+        actorUserId: admin.userId,
+        subjectUserId: session.subject_user_id,
+      },
+    };
+
+    await this.resolveWorkspaceForRequest(request, effective, true);
+    if (!effective.memberRole) {
+      throw new ForbiddenException(
+        'Impersonated workspace membership not found.',
+      );
+    }
+    return effective;
+  }
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
@@ -175,9 +228,12 @@ export class SupabaseAuthGuard implements CanActivate {
       );
     }
 
-    const user = await this.authService.verifyToken(token);
-    await this.platformAccess.enforce(user, skipProvision);
-    await this.resolveWorkspaceForRequest(request, user, skipProvision);
+    const admin = await this.authService.verifyToken(token);
+    await this.platformAccess.enforce(admin, skipProvision);
+    const user = await this.applyImpersonation(request, admin);
+    if (user === admin) {
+      await this.resolveWorkspaceForRequest(request, user, skipProvision);
+    }
     request.user = user;
     return true;
   }

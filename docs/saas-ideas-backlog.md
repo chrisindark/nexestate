@@ -119,6 +119,8 @@ Each item below is intended to be picked up and implemented independently, one b
 
 **Goal:** Allow the platform owner / super-admin to sign in as any user (across any role) without knowing their password to reproduce and debug issues raised via support tickets.
 
+**Implemented (scoped view-as):** migration `018` adds `impersonation_sessions`; `POST /api/v1/admin/impersonations` starts a 30-minute session behind `PlatformAdminGuard`, and `x-impersonation-id` makes the auth guard resolve the request under the customer's workspace without minting a second auth session. The acting admin's TOTP grant still applies, a persistent banner offers one-click exit, and both actor and subject are recorded. Current scope is full access (not read-only) and no customer consent toggle; platform admins, pending/revoked accounts and self-impersonation are rejected.
+
 ### Scope & Considerations
 - **Strict Access Control & Boundaries:**
   - Restrict impersonation strictly to verified platform super-admin/founder accounts (separate from ordinary organization owners), enforced server-side in `apps/api`—never available to normal tenant users.

@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { useAuth } from '@/context/auth-context';
+import { useAuth, useImpersonation } from '@/context/auth-context';
 import { decideAccount, fetchAdminAccounts } from '@/lib/api';
 import type { PlatformAccount } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, useToast } from '@/components/ui';
 
 export default function AdminAccountsPage() {
   const { profile } = useAuth();
+  const { start: startImpersonation } = useImpersonation();
+  const toast = useToast();
   const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -34,6 +36,27 @@ export default function AdminAccountsPage() {
       await load();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not update this account.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const viewAs = async (account: PlatformAccount) => {
+    const reason = window.prompt(
+      `Why are you viewing ${account.email || account.userId}'s workspace?`,
+      'Support request',
+    );
+    if (!reason?.trim()) return;
+
+    setBusyId(account.userId);
+    try {
+      await startImpersonation(account.userId, reason.trim());
+      toast.success('Viewing customer workspace', 'Use the banner to exit view-as mode.');
+    } catch (err: unknown) {
+      toast.error(
+        'Could not start view-as',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
     } finally {
       setBusyId(null);
     }
@@ -89,6 +112,16 @@ export default function AdminAccountsPage() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-2">
+                    {account.status === 'approved' && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={busyId === account.userId}
+                        onClick={() => void viewAs(account)}
+                      >
+                        View as
+                      </Button>
+                    )}
                     {account.status !== 'approved' && (
                       <Button
                         size="sm"

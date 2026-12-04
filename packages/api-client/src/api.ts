@@ -99,6 +99,7 @@ export const API_BASE =
 
 let tokenGetter: () => string | null = () => null;
 let activeOrgGetter: () => string | null = () => null;
+let impersonationGetter: () => string | null = () => null;
 
 export function setAuthTokenProvider(getter: () => string | null) {
   tokenGetter = getter;
@@ -106,6 +107,10 @@ export function setAuthTokenProvider(getter: () => string | null) {
 
 export function setActiveOrgIdProvider(getter: () => string | null) {
   activeOrgGetter = getter;
+}
+
+export function setImpersonationProvider(getter: () => string | null) {
+  impersonationGetter = getter;
 }
 
 async function resolveAccessToken(): Promise<string | null> {
@@ -150,6 +155,12 @@ export async function apiFetch(
   const twoFactorGrant = getTwoFactorGrant();
   if (twoFactorGrant && !headers.has('x-2fa-token')) {
     headers.set('x-2fa-token', twoFactorGrant);
+  }
+  if (!headers.has('x-impersonation-id')) {
+    const impersonationId = impersonationGetter();
+    if (impersonationId) {
+      headers.set('x-impersonation-id', impersonationId);
+    }
   }
 
   const method = (fetchInit.method ?? 'GET').toUpperCase();
@@ -2266,4 +2277,38 @@ export async function acceptInvitation(data: {
     body: JSON.stringify(data),
   });
   return handleResponse<{ organizationId: string; memberId: string; role: MemberRole }>(res);
+}
+
+export interface ActiveImpersonation {
+  id: string;
+  subjectUserId: string;
+  subjectEmail: string | null;
+  expiresAt: string;
+  reason: string;
+}
+
+export async function startImpersonation(
+  subjectUserId: string,
+  reason: string,
+): Promise<ActiveImpersonation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/impersonations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectUserId, reason }),
+  });
+  return handleResponse<ActiveImpersonation>(res);
+}
+
+export async function endImpersonation(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/impersonations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  await handleResponse<{ revoked: boolean }>(res);
+}
+
+export async function fetchActiveImpersonation(): Promise<ActiveImpersonation | null> {
+  const res = await apiFetch(`${API_BASE}/api/v1/user/impersonation`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ActiveImpersonation | null>(res);
 }

@@ -43,13 +43,15 @@ export class TwoFactorGuard implements CanActivate {
     const user = request.user;
     if (!user) return true;
 
+    // During view-as, 2FA belongs to the acting admin, not the customer.
+    const actorId = user.impersonation?.actorUserId ?? user.userId;
     const rawToken = request.headers[TWO_FACTOR_GRANT_HEADER];
     const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
-    if (token && (await this.twoFactor.isGrantValid(token, user.userId))) {
+    if (token && (await this.twoFactor.isGrantValid(token, actorId))) {
       return true;
     }
 
-    const state = await this.twoFactor.getState(user.userId, false);
+    const state = await this.twoFactor.getState(actorId, false);
     if (state.enabled) {
       throw new ForbiddenException(TWO_FACTOR_REQUIRED);
     }
