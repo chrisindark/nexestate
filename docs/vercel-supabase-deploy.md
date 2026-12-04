@@ -97,7 +97,11 @@ never from user-editable `user_metadata`.
 ## 5. Deploy frontend
 
 Vercel project root: `apps/property-web`, framework **Next.js**, same "include outside
-root" setting.
+root" setting. The root directory is a **remote project setting** — it cannot be set in
+`vercel.json`. If the folder is renamed, update **Settings → Build and Deployment → Root
+Directory** in the Vercel dashboard and redeploy, or the build will look for a path that
+no longer exists. The "Include source files outside of the Root Directory in the Build
+Step" option must stay enabled so the `packages/*` workspace dependencies are available.
 
 | Variable | Value |
 | --- | --- |
