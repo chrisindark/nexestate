@@ -162,7 +162,9 @@ function LoginFormContent() {
       if (resendErr) {
         setError(formatAuthError(resendErr));
       } else {
-        setResendMessage('Confirmation link sent. Check your inbox and spam folder.');
+        setResendMessage(
+          'If that email is awaiting confirmation, a new link is on its way. Check your inbox and spam folder.',
+        );
       }
     } finally {
       setIsResending(false);

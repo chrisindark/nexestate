@@ -151,7 +151,9 @@ function SignUpFormContent() {
         if (resendErr) {
           setError(formatAuthError(resendErr));
         } else {
-          setResendMessage('A fresh confirmation link has been sent to your inbox.');
+          setResendMessage(
+            'If that email is awaiting confirmation, a fresh link is on its way. Check your inbox and spam folder.',
+          );
         }
       } finally {
         setIsResending(false);
