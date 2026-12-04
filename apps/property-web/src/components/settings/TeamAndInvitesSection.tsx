@@ -7,6 +7,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  RefreshCw,
   Shield,
   Trash2,
   UserPlus,
@@ -42,6 +43,7 @@ import type {
   Property,
   ScopeType,
 } from '@/types';
+import { buildResendInvitationPayload } from '@/lib/invite-resend';
 import {
   Badge,
   Button,
@@ -93,6 +95,7 @@ export function TeamAndInvitesSection() {
     null,
   );
   const [copiedLink, setCopiedLink] = useState(false);
+  const [resendingInviteId, setResendingInviteId] = useState<string | null>(null);
 
   // Edit member modal state
   const [editingMember, setEditingMember] = useState<OrganizationMember | null>(null);
@@ -222,6 +225,22 @@ export function TeamAndInvitesSection() {
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       toast.error('Copy failed', 'Select and copy the link manually.');
+    }
+  };
+
+  const handleResendInvite = async (inv: OrganizationInvitation) => {
+    setResendingInviteId(inv.id);
+    try {
+      const result = await createInvitation(buildResendInvitationPayload(inv));
+      toast.success('Invitation resent', result.emailNote);
+      await loadTeam();
+    } catch (err: unknown) {
+      toast.error(
+        'Could not resend invitation',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setResendingInviteId(null);
     }
   };
 
@@ -490,15 +509,29 @@ export function TeamAndInvitesSection() {
                       )}
                     </div>
                   </div>
-                  {isOwner && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleRevokeInvite(inv)}
-                    >
-                      Revoke
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {canInvite && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        loading={resendingInviteId === inv.id}
+                        disabled={resendingInviteId !== null}
+                        onClick={() => handleResendInvite(inv)}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Resend email
+                      </Button>
+                    )}
+                    {isOwner && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleRevokeInvite(inv)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
