@@ -1,11 +1,11 @@
 ---
 name: vercel-deploy
-description: Reference SOP for deploying Nexestate's two Vercel projects (apps/api and apps/web) with Supabase Free tier pooling and CORS/TLS settings.
+description: Reference SOP for deploying Nexestate's two Vercel projects (apps/api and apps/property-web) with Supabase Free tier pooling and CORS/TLS settings.
 ---
 
 # Vercel + Supabase Deployment SOP
 
-Nexestate deploys as two Vercel projects (`apps/api` and `apps/web`) against one Supabase project. Full details live in `docs/vercel-supabase-deploy.md`.
+Nexestate deploys as two Vercel projects (`apps/api` and `apps/property-web`) against one Supabase project. Full details live in `docs/vercel-supabase-deploy.md`.
 
 ## 1. Critical Configuration Invariants
 - **Two DB URLs**:
@@ -13,7 +13,7 @@ Nexestate deploys as two Vercel projects (`apps/api` and `apps/web`) against one
   - Migrations `MIGRATION_DATABASE_URL`: Supabase **Session pooler** (port `5432`) or Direct URL as `postgres.<PROJECT-REF>`.
 - **Vercel Serverless Entrypoint**: `apps/api/vercel.json` routes all paths to `api/index.mjs`, which caches the initialized Express adapter from `dist/app.factory.js`.
 - **CORS & Rate Limiting**: `trust proxy` is enabled automatically when `VERCEL=1` or `NODE_ENV=production`. Prefer exact `CORS_ORIGINS` (or `https://<project>-*.vercel.app`) rather than `https://*.vercel.app`.
-- **Frontend Config**: `apps/web/vercel.json` sets `"framework": "nextjs"`. Remember `NEXT_PUBLIC_*` variables are baked at build time.
+- **Frontend Config**: `apps/property-web/vercel.json` sets `"framework": "nextjs"`. Remember `NEXT_PUBLIC_*` variables are baked at build time.
 
 ## 2. Post-Migration & Smoke Check
 ```bash

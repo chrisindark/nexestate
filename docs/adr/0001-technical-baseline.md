@@ -15,7 +15,7 @@ Per the product roadmap (Phase 0 - Repository and Technical Baseline), the found
 ### 1. Monorepo Layout & Package Management
 - **Monorepo Layout:** Two distinct applications within `apps/`:
   - `apps/api`: NestJS v12 modular monolith backend.
-  - `apps/web`: Next.js frontend application (App Router).
+  - `apps/property-web`: Next.js frontend application (App Router).
 - **Package Manager:** `pnpm` (v11.22.0) with workspaces configured via `pnpm-workspace.yaml` and root `package.json`.
 - **Scripts:** Unified scripts at repository root (`pnpm dev`, `pnpm build`, `pnpm lint`, `pnpm test`).
 

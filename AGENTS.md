@@ -3,8 +3,8 @@
 ## Non-Negotiable Invariants
 1. **Tenant & RLS Isolation**: Runtime API connects as the non-superuser `APP_DB_ROLE` (`nexestate_app`), never `postgres`. Every tenant query executes inside a transaction setting `set_config('app.current_organization_id', ..., true)` via `DatabaseService` (`apps/api/src/database/database.service.ts`) so Supabase transaction pooling works safely.
 2. **Server-Side Identity Only**: Derive user/organization identity strictly from verified Supabase JWT `app_metadata` (`SupabaseAuthService`) and DB workspace membership (`SupabaseAuthGuard` / `ModuleAccessGuard`) — never from user-editable `user_metadata`.
-3. **Strict Version Pinning**: All dependencies in `package.json`, `apps/api/package.json`, and `apps/web/package.json` must stay pinned to exact versions (no `^` or `~`).
-4. **ESM & Next.js 16 Conventions**: `apps/api` is pure ESM (relative imports end in `.js`, use `import.meta.dirname`, Vitest mocks use `vi.fn()`). `apps/web` runs Next.js 16 (`src/proxy.ts` instead of `middleware.ts`, `Permissions-Policy` preserves `camera=(self)` for POS barcode scanning).
+3. **Strict Version Pinning**: All dependencies in `package.json`, `apps/api/package.json`, and `apps/property-web/package.json` must stay pinned to exact versions (no `^` or `~`).
+4. **ESM & Next.js 16 Conventions**: `apps/api` is pure ESM (relative imports end in `.js`, use `import.meta.dirname`, Vitest mocks use `vi.fn()`). `apps/property-web` runs Next.js 16 (`src/proxy.ts` instead of `middleware.ts`, `Permissions-Policy` preserves `camera=(self)` for POS barcode scanning).
 
 ## Skills & Progressive Disclosure
 Load only the skill matching your task instead of reading all docs upfront:
@@ -17,12 +17,12 @@ Load only the skill matching your task instead of reading all docs upfront:
 - Backend Bootstrap & Security: `apps/api/src/app.factory.ts`, `apps/api/src/app.module.ts`, `apps/api/src/config/configuration.ts`
 - Auth & Tenant Guards: `apps/api/src/auth/` (`supabase-auth.guard.ts`, `module-access.guard.ts`)
 - Database & Migrations: `apps/api/src/database/database.service.ts`, `apps/api/migrations/`, `apps/api/scripts/migrate.mjs`
-- Frontend UI: `apps/web/src/` (`proxy.ts`, `app/`, `components/`, `lib/`, `context/`)
+- Frontend UI: `apps/property-web/src/` (`proxy.ts`, `app/`, `components/`, `lib/`, `context/`)
 - Roadmap & Deploy Guide: `ROADMAP.md`, `docs/vercel-supabase-deploy.md`
 
 ## Verification Cheatsheet
 - Lint all: `pnpm run lint`
-- Unit tests: `pnpm --filter api run test && pnpm --filter web run test`
+- Unit tests: `pnpm --filter api run test && pnpm --filter property-web run test`
 - Build all: `pnpm run build`
 - Dependency audit: `pnpm run audit`
 

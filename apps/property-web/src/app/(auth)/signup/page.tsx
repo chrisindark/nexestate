@@ -337,7 +337,7 @@ function SignUpFormContent() {
             <p className="text-amber-200/85 leading-relaxed">
               Provide <code className="bg-black/30 px-1 py-0.5 rounded">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
               <code className="bg-black/30 px-1 py-0.5 rounded">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> in{' '}
-              <code className="bg-black/30 px-1 py-0.5 rounded">apps/web/.env</code>.
+              <code className="bg-black/30 px-1 py-0.5 rounded">apps/property-web/.env</code>.
             </p>
           </div>
         )}

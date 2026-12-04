@@ -6,13 +6,13 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 
 # Copy workspace manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/web/package.json apps/web/pnpm-workspace.yaml ./apps/web/
+COPY apps/property-web/package.json apps/property-web/pnpm-workspace.yaml ./apps/property-web/
 
-RUN pnpm install --filter web... --frozen-lockfile
+RUN pnpm install --filter property-web... --frozen-lockfile
 
-COPY apps/web ./apps/web
+COPY apps/property-web ./apps/property-web
 
-WORKDIR /app/apps/web
+WORKDIR /app/apps/property-web
 
 EXPOSE 3000
 

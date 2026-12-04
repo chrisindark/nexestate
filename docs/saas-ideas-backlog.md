@@ -37,7 +37,7 @@ Each item below is intended to be picked up and implemented independently, one b
 
 ### Scope & Considerations
 - **Subscription & Paywall Model:**
-  - Server-side entitlement check in `apps/api` (NestJS guards/interceptors) as the authoritative paywall boundary; `apps/web` (Next.js) mirrors entitlement state for UX/upgrade prompts only.
+  - Server-side entitlement check in `apps/api` (NestJS guards/interceptors) as the authoritative paywall boundary; `apps/property-web` (Next.js) mirrors entitlement state for UX/upgrade prompts only.
   - Support plan tiers, trial periods, subscription lifecycle states (`trialing`, `active`, `past_due`, `canceled`, `paused`), and webhook-driven state synchronization from the payment provider (idempotent webhook handling).
   - Align currency/tax handling with Nexestate's defaults (INR / paise integer storage, GST invoicing considerations if selling in India, or multi-currency if global).
 - **Owner & Co-Owner Paywall Bypass:**
@@ -74,13 +74,13 @@ Each item below is intended to be picked up and implemented independently, one b
 
 ## 4. Sentry Error Tracking & Full-Stack Observability
 
-**Goal:** Integrate Sentry across both the NestJS API (`apps/api`) and Next.js web app (`apps/web`) for error tracking, performance tracing, and overall operational observability.
+**Goal:** Integrate Sentry across both the NestJS API (`apps/api`) and Next.js web app (`apps/property-web`) for error tracking, performance tracing, and overall operational observability.
 
 ### Scope & Considerations
 - **Backend (`apps/api` — NestJS):**
   - Integrate `@sentry/nestjs` (and profiling/tracing if needed) with global exception filtering so unhandled 5xx exceptions and relevant operational failures are captured with request correlation IDs and `organization_id` / `user_id` tags (non-PII).
   - Filter out expected client validation errors (4xx like `400`/`401`/`403`/`404`) from noisy error alerts unless explicitly desired.
-- **Frontend (`apps/web` — Next.js App Router):**
+- **Frontend (`apps/property-web` — Next.js App Router):**
   - Integrate `@sentry/nextjs` covering client-side errors, React Error Boundaries, Server Components, Route Handlers, and middleware/proxy instrumentation.
   - Configure source map uploads in CI/build (while keeping source maps private from end users).
 - **Security & Privacy Alignment (per ROADMAP §6):**
@@ -106,7 +106,7 @@ Each item below is intended to be picked up and implemented independently, one b
   - **Change / Forgot Password:** Password reset links via Supabase Auth plus optional security notification email when a user's password or 2FA settings change.
   - **Invite User:** Organization/staff invitation emails with role assignment and expiring invite tokens.
   - **App Notifications:** Reusable, template-based transactional notification emails (e.g., billing/invoice events, rent/operational alerts if enabled, critical account notices) with rate limiting/deduplication.
-  - **In-App Support Issue Submission:** A dedicated Support page in `apps/web` where customers can submit bug reports/issues (auto-attaching safe diagnostic context such as `organization_id`, `user_id`, app version, current route, and optional screenshot/description), persisting the ticket in the database and sending an email notification to the founder/support inbox (and confirmation to the customer).
+  - **In-App Support Issue Submission:** A dedicated Support page in `apps/property-web` where customers can submit bug reports/issues (auto-attaching safe diagnostic context such as `organization_id`, `user_id`, app version, current route, and optional screenshot/description), persisting the ticket in the database and sending an email notification to the founder/support inbox (and confirmation to the customer).
 
 ### Decisions to Confirm Before Building
 - **Email provider:** Resend / Postmark / AWS SES / Brevo (free tier vs. expected monthly volume)?
@@ -125,7 +125,7 @@ Each item below is intended to be picked up and implemented independently, one b
   - Prevent privilege escalation or tampering with sensitive security credentials while impersonating (e.g., optionally block password changes, 2FA removal, or portfolio hard-delete while in an impersonation session unless explicitly allowed).
 - **Session Mechanics & UX:**
   - Generate a short-lived, explicit impersonation session/token (e.g., via Supabase Admin API / backend-issued scoped session or custom claim `impersonated_by`) without mutating the target user's password.
-  - Display a prominent, persistent top banner in `apps/web` (`"Impersonating <user> (<role>) — Exit Impersonation"`) with a one-click return to the admin's original session.
+  - Display a prominent, persistent top banner in `apps/property-web` (`"Impersonating <user> (<role>) — Exit Impersonation"`) with a one-click return to the admin's original session.
 - **Auditability & Customer Trust (per ROADMAP §6):**
   - Record immutable audit log entries whenever an impersonation session starts and ends (`admin_user_id`, `target_user_id`, `organization_id`, timestamp, reason/linked support ticket ID, and any mutations performed).
   - Consider requiring a reason or support ticket reference before starting impersonation, and optionally supporting an explicit customer consent toggle ("Allow support access for this ticket") before SaaS launch.
@@ -147,7 +147,7 @@ Each item below is intended to be picked up and implemented independently, one b
   - Replace/gate that auto-provisioning path with an explicit approval/enrollment check so an unapproved Supabase Auth user cannot create an organization or write any domain records.
 - **Superadmin Accept / Revoke Lifecycle:**
   - Introduce a platform-level access gate (e.g., an `account_approvals` / `platform_allowlist` table or `organizations.approval_status` + `organization_members.status` with states `pending`, `approved`/`active`, `revoked`/`suspended`).
-  - **Pre-approval (Waitlist / Pending):** New signups (email or OAuth) land on a "Pending Approval" screen (`apps/web`) with zero workspace provisioning; API requests return `403 Forbidden` (`ACCOUNT_PENDING_APPROVAL`).
+  - **Pre-approval (Waitlist / Pending):** New signups (email or OAuth) land on a "Pending Approval" screen (`apps/property-web`) with zero workspace provisioning; API requests return `403 Forbidden` (`ACCOUNT_PENDING_APPROVAL`).
   - **Superadmin Accept:** Superadmin reviews pending requests in an internal admin view (or CLI/admin endpoint) and approves the user (optionally assigning a complimentary/bypass flag from Idea #2 or a trial plan), which provisions their organization and sends an approval email (Idea #5).
   - **Superadmin Revoke:** Superadmin can revoke access at any time (`revoked` / `suspended` status, optionally revoking Supabase refresh sessions via Admin API), immediately blocking all API reads/writes and file uploads without deleting audit history—or pairing with Idea #1 for full cleanup.
   - **Staff Invites Compatibility:** Users invited into an already-approved organization via `organization_invitations` should still be able to accept their invite without needing separate owner-level approval (or follow org-owner invite rules).

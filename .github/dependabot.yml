@@ -28,7 +28,7 @@ updates:
       - "docker"
 
   - package-ecosystem: "docker"
-    directory: "/apps/web"
+    directory: "/apps/property-web"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

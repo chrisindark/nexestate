@@ -2,7 +2,7 @@
 
 > **Status:** Active Backlog (Reference repository reviewed and removed)
 > **Source Evaluated:** `opensourcepos` (`3.4.3` / `3.4.4-dev`, CodeIgniter 4 + MySQL)
-> **Target System:** Nexestate (`apps/api` NestJS v12 + `apps/web` Next.js 16 + PostgreSQL/Supabase)
+> **Target System:** Nexestate (`apps/api` NestJS v12 + `apps/property-web` Next.js 16 + PostgreSQL/Supabase)
 > **Last Updated:** 29 November 2026
 
 ---
@@ -63,7 +63,7 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
     * `stock_receivings` (`id`, `organization_id`, `business_id`, `supplier_id`, `reference_number`, `received_date`, `payment_method`, `total_paise`, `finance_transaction_id`, `notes`, `created_by`, `created_at`).
     * `stock_receiving_items` (`id`, `receiving_id`, `product_id`, `quantity_packs`, `pack_multiplier`, `base_units_added`, `unit_cost_paise`, `line_total_paise`).
   * **Backend (`apps/api`):** Transactional receiving endpoint that locks products, increments `current_stock`, writes `STOCK_IN` `inventory_transactions` linked via `reference_id`, optionally updates `cost_price_paise` / `selling_price_paise`, and optionally posts a reconciled `Supplies & Inventory` expense to `finance_transactions`.
-  * **Frontend (`apps/web`):** "Receive Stock" workspace using `useBarcodeScanner` + `CameraBarcodeModal` so staff can scan a whole supplier delivery carton-by-carton, enter pack qty & cost, and submit in one batch.
+  * **Frontend (`apps/property-web`):** "Receive Stock" workspace using `useBarcodeScanner` + `CameraBarcodeModal` so staff can scan a whole supplier delivery carton-by-carton, enter pack qty & cost, and submit in one batch.
 * **Acceptance Criteria:**
   * [ ] Suppliers CRUD with optional GSTIN and type (`goods` / `service`).
   * [ ] Barcode scan adds/increments items in a draft receiving cart.
@@ -76,7 +76,7 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 * **Gap in Nexestate:** Nexestate can scan barcodes and look up `barcode_reference`, but cannot generate or print barcode labels for unlabelled goods (loose snacks, homemade cafe packs, local items).
 * **Proposed Nexestate Implementation:**
   * **Auto-Barcode Helper:** Deterministic/unique internal barcode generator (e.g., EAN-13 with internal prefix `200...` + check digit, or Code 128 SKU code) when creating a product without a manufacturer barcode.
-  * **Frontend Print Sheet (`apps/web`):** Label sheet modal/route using a lightweight client SVG barcode renderer (`jsbarcode` or `bwip-js`) with configurable label fields (shop name, product name, MRP/selling price in ₹, SKU/barcode) and print grid presets (e.g., A4 3×8 / 4×10 sticker sheets or thermal 50×25mm single labels).
+  * **Frontend Print Sheet (`apps/property-web`):** Label sheet modal/route using a lightweight client SVG barcode renderer (`jsbarcode` or `bwip-js`) with configurable label fields (shop name, product name, MRP/selling price in ₹, SKU/barcode) and print grid presets (e.g., A4 3×8 / 4×10 sticker sheets or thermal 50×25mm single labels).
 * **Acceptance Criteria:**
   * [ ] Generate valid internal barcode on demand for products missing one.
   * [ ] Select one or multiple products + copy counts and print clean SVG barcode stickers via `@media print`.
@@ -91,7 +91,7 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
   * **DB Migration:**
     * `pos_service_slots` (or `dining_tables`) per business (`id`, `organization_id`, `business_id`, `name` e.g. `Counter`, `Take Away`, `Table 1`, `slot_type`, `status` `available|occupied`, `sort_order`, `is_active`).
     * Extend `sales_orders.status` (or add `pos_draft_orders`) to support `'open' | 'parked'` drafts with persisted line items, slot assignment, and `updated_at`—without deducting inventory or posting to Finance until checkout completes.
-  * **Frontend (`apps/web`):** "Hold / Park Order" button, "Open Orders" drawer/badge showing parked bills & occupied tables, and one-click resume/merge/discard.
+  * **Frontend (`apps/property-web`):** "Hold / Park Order" button, "Open Orders" drawer/badge showing parked bills & occupied tables, and one-click resume/merge/discard.
 * **Acceptance Criteria:**
   * [ ] Cashier can park an in-progress order (optionally linked to a table/takeaway slot) and start a new bill immediately.
   * [ ] Parked orders do **not** deduct `current_stock` or create `finance_transactions`.

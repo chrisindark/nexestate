@@ -87,18 +87,18 @@ services:
     profiles: ["full"]
     build:
       context: .
-      dockerfile: apps/web/Dockerfile.dev
-    working_dir: /app/apps/web
+      dockerfile: apps/property-web/Dockerfile.dev
+    working_dir: /app/apps/property-web
     expose:
       - "3000"
     environment:
       NODE_ENV: development
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.nexestate.orb.local:4000}
     volumes:
-      - ./apps/web:/app/apps/web
+      - ./apps/property-web:/app/apps/property-web
       - /app/node_modules
-      - /app/apps/web/node_modules
-      - /app/apps/web/.next
+      - /app/apps/property-web/node_modules
+      - /app/apps/property-web/.next
     depends_on:
       api:
         condition: service_started

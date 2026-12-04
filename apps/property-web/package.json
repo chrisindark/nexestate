@@ -1,7 +1,7 @@
 {
-  "name": "web",
+  "name": "property-web",
   "version": "0.1.0",
-  "description": "Nexestate Frontend Application (Next.js)",
+  "description": "Nexestate Property Management Frontend (Next.js)",
   "private": true,
   "scripts": {
     "dev": "next dev",

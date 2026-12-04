@@ -78,7 +78,7 @@ Key pinned versions:
 * **Port Allocation:** Runs on port `4000` (`PORT=4000`) to prevent port conflicts with Next.js (`3000`).
 * **Testing:** Powered by **Vitest** for fast native ESM unit and e2e integration tests.
 
-### 3.2 Frontend: Next.js 16 (`apps/web`)
+### 3.2 Frontend: Next.js 16 (`apps/property-web`)
 * **Router:** Next.js App Router (`src/app`).
 * **React:** React 19.3.1 with Server & Client Component separation.
 * **Styling:** Tailwind CSS 4 with `@tailwindcss/turbopack`.
@@ -116,7 +116,7 @@ Key pinned versions:
 * **Environment Secrets:**
   * `.gitignore` explicitly excludes `.env`, `.env*.local`, `.env.development`, `.env.test`, `.env.production`.
   * Verified that no sensitive credentials or keys are committed to the git repository.
-  * `.env.example` templates provided for both `apps/api` and `apps/web`.
+  * `.env.example` templates provided for both `apps/api` and `apps/property-web`.
 
 ---
 
@@ -148,7 +148,7 @@ pnpm install
 
 # 3. Configure local environment
 cp apps/api/.env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env
+cp apps/property-web/.env.example apps/property-web/.env
 
 # 4. Start local Postgres 16 & Redis 7
 docker compose up -d
