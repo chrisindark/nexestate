@@ -1,13 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const orgA = `org-p4-a-${Date.now()}`;
   const orgB = `org-p4-b-${Date.now()}`;
 
@@ -28,7 +31,9 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -42,9 +47,14 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
-    await app.get(OrganizationsService).ensureOrganization(orgA, 'Phase 4 Org A');
-    await app.get(OrganizationsService).ensureOrganization(orgB, 'Phase 4 Org B');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgA, 'Phase 4 Org A');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(orgB, 'Phase 4 Org B');
 
     const prop = await request(app.getHttpServer())
       .post('/api/v1/properties')
@@ -107,14 +117,20 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    bankAccountId = accRes.body.find((a: { accountType: string }) => a.accountType === 'bank').id;
+    bankAccountId = accRes.body.find(
+      (a: { accountType: string }) => a.accountType === 'bank',
+    ).id;
   });
 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [orgA]);
-      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [orgB]);
+      await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
+        orgA,
+      ]);
+      await db.tenantQuery(orgB, 'DELETE FROM organizations WHERE id = $1', [
+        orgB,
+      ]);
     } catch {
       // ignore cleanup error
     }
@@ -164,10 +180,14 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
     lodgeRoom102Id = rm102.body.id;
 
     const avail = await request(app.getHttpServer())
-      .get('/api/v1/lodge/rooms/available?checkInDate=2026-12-10&checkOutDate=2026-12-12')
+      .get(
+        '/api/v1/lodge/rooms/available?checkInDate=2026-12-10&checkOutDate=2026-12-12',
+      )
       .set('x-organization-id', orgA)
       .expect(200);
-    expect(avail.body.map((r: { id: string }) => r.id)).toEqual([lodgeRoom101Id]);
+    expect(avail.body.map((r: { id: string }) => r.id)).toEqual([
+      lodgeRoom101Id,
+    ]);
   });
 
   it('2. creates guests and prevents overlapping bookings while allowing same-day turnover', async () => {
@@ -326,7 +346,9 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       .get('/api/v1/lodge/rooms')
       .set('x-organization-id', orgA)
       .expect(200);
-    const rm101 = roomsAfterOut.body.find((r: { id: string }) => r.id === lodgeRoom101Id);
+    const rm101 = roomsAfterOut.body.find(
+      (r: { id: string }) => r.id === lodgeRoom101Id,
+    );
     expect(rm101.operationalStatus).toBe('available');
     expect(rm101.housekeepingStatus).toBe('dirty');
 
@@ -366,7 +388,9 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       .get('/api/v1/finance/accounts')
       .set('x-organization-id', orgA)
       .expect(200);
-    const bankAcc = accAfterRev.body.find((a: { id: string }) => a.id === bankAccountId);
+    const bankAcc = accAfterRev.body.find(
+      (a: { id: string }) => a.id === bankAccountId,
+    );
     expect(bankAcc.currentBalancePaise).toBe(0);
 
     // Cancel reservation 2 and verify room becomes available for Dec 13..15
@@ -379,9 +403,13 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
     expect(cancelled.body.totalChargesPaise).toBe(0);
 
     const availAgain = await request(app.getHttpServer())
-      .get('/api/v1/lodge/rooms/available?checkInDate=2026-12-13&checkOutDate=2026-12-15')
+      .get(
+        '/api/v1/lodge/rooms/available?checkInDate=2026-12-13&checkOutDate=2026-12-15',
+      )
       .set('x-organization-id', orgA)
       .expect(200);
-    expect(availAgain.body.map((r: { id: string }) => r.id)).toContain(lodgeRoom101Id);
+    expect(availAgain.body.map((r: { id: string }) => r.id)).toContain(
+      lodgeRoom101Id,
+    );
   });
 });

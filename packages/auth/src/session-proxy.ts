@@ -1,4 +1,5 @@
 import { createServerClient } from '@supabase/ssr';
+import { createLoggingSupabaseFetch, logWebEvent } from '@nexestate/supabase';
 import { NextResponse, type NextRequest } from 'next/server';
 
 function isProtectedRoute(pathname: string, protectedPrefixes: string[]): boolean {
@@ -27,6 +28,9 @@ export function createSessionProxy(protectedPrefixes: string[], loginPath = '/lo
     let response = NextResponse.next({ request });
 
     const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        fetch: createLoggingSupabaseFetch('proxy'),
+      },
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -43,14 +47,42 @@ export function createSessionProxy(protectedPrefixes: string[], loginPath = '/lo
       },
     });
 
+    const startedAt = Date.now();
     const {
       data: { user },
+      error,
     } = await supabase.auth.getUser();
+
+    if (error) {
+      logWebEvent({
+        kind: 'supabase',
+        runtime: 'proxy',
+        level: 'warn',
+        operation: 'proxy.auth.getUser',
+        method: request.method,
+        url: request.nextUrl.pathname,
+        ok: false,
+        durationMs: Date.now() - startedAt,
+        errorMessage: error.message,
+      });
+    }
 
     if (!user && isProtectedRoute(request.nextUrl.pathname, protectedPrefixes)) {
       const loginUrl = new URL(loginPath, request.url);
       const nextPath = `${request.nextUrl.pathname}${request.nextUrl.search}`;
       loginUrl.searchParams.set('next', nextPath);
+      logWebEvent({
+        kind: 'supabase',
+        runtime: 'proxy',
+        level: 'info',
+        operation: 'proxy.auth.redirectToLogin',
+        method: request.method,
+        url: request.nextUrl.pathname,
+        status: 307,
+        ok: true,
+        durationMs: Date.now() - startedAt,
+        requestSummary: { protectedRoute: request.nextUrl.pathname },
+      });
       return NextResponse.redirect(loginUrl);
     }
 

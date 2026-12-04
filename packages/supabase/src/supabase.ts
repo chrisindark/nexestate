@@ -1,5 +1,6 @@
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createLoggingSupabaseFetch } from './logger';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || '';
 const supabaseAnonKey =
@@ -23,7 +24,11 @@ export function getSupabaseClient(): SupabaseClient | null {
     return null;
   }
   if (!supabaseInstance) {
-    supabaseInstance = createBrowserClient(supabaseUrl, supabaseAnonKey);
+    supabaseInstance = createBrowserClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        fetch: createLoggingSupabaseFetch('browser'),
+      },
+    });
   }
   return supabaseInstance;
 }

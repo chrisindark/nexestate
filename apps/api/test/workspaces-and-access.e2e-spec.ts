@@ -1,15 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import request from 'supertest';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 
 describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
   const prevAuthEnabled = process.env.SUPABASE_AUTH_ENABLED;
@@ -72,7 +75,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -86,6 +91,7 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {
@@ -104,7 +110,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
         dormDeskId,
         rentalManagerId,
       ]) {
-        await db.tenantQuery(id, 'DELETE FROM organizations WHERE id = $1', [id]);
+        await db.tenantQuery(id, 'DELETE FROM organizations WHERE id = $1', [
+          id,
+        ]);
       }
     } catch {
       // ignore cleanup error
@@ -124,7 +132,11 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
   });
 
   it('supports pos_only onboarding and blocks disabled modules with 403', async () => {
-    const token = await signUserJwt(posOwnerId, 'pos-owner@example.com', 'POS Owner');
+    const token = await signUserJwt(
+      posOwnerId,
+      'pos-owner@example.com',
+      'POS Owner',
+    );
 
     const onboardRes = await request(app.getHttpServer())
       .post('/api/v1/organizations/current/onboarding')
@@ -161,7 +173,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .set('Authorization', `Bearer ${token}`)
       .expect(200);
     expect(Array.isArray(bizRes.body)).toBe(true);
-    expect(bizRes.body.some((b: { name: string }) => b.name === 'Corner Mart')).toBe(true);
+    expect(
+      bizRes.body.some((b: { name: string }) => b.name === 'Corner Mart'),
+    ).toBe(true);
   });
 
   it('supports standalone lodge and dormitory operations without properties or spaces', async () => {
@@ -193,7 +207,11 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ enabledModules: ['lodge', 'dormitory', 'finance'] })
       .expect(200);
-    expect(modRes.body.enabledModules).toEqual(['lodge', 'dormitory', 'finance']);
+    expect(modRes.body.enabledModules).toEqual([
+      'lodge',
+      'dormitory',
+      'finance',
+    ]);
 
     // Create standalone lodge room (no spaceId)
     const roomRes = await request(app.getHttpServer())
@@ -264,10 +282,26 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
   });
 
   it('enforces co-owner, cashier, and entity-partner invitations, scopes, and primary-owner protection', async () => {
-    const ownerToken = await signUserJwt(estateOwnerId, 'owner-main@example.com', 'Primary Owner');
-    const coOwnerToken = await signUserJwt(coOwnerId, 'coowner@example.com', 'Co Owner');
-    const cashierToken = await signUserJwt(cashierId, 'cashier@example.com', 'Store Cashier');
-    const partnerToken = await signUserJwt(partnerId, 'partner@example.com', 'Business Partner');
+    const ownerToken = await signUserJwt(
+      estateOwnerId,
+      'owner-main@example.com',
+      'Primary Owner',
+    );
+    const coOwnerToken = await signUserJwt(
+      coOwnerId,
+      'coowner@example.com',
+      'Co Owner',
+    );
+    const cashierToken = await signUserJwt(
+      cashierId,
+      'cashier@example.com',
+      'Store Cashier',
+    );
+    const partnerToken = await signUserJwt(
+      partnerId,
+      'partner@example.com',
+      'Business Partner',
+    );
 
     // Ensure primary owner org is initialized and has businesses, properties, pos, finance enabled
     await request(app.getHttpServer())
@@ -371,7 +405,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       })
       .expect(201);
 
-    const coInviteToken = new URL(coInviteRes.body.inviteUrl as string).searchParams.get('token');
+    const coInviteToken = new URL(
+      coInviteRes.body.inviteUrl as string,
+    ).searchParams.get('token');
     expect(coInviteToken).toBeTruthy();
     expect(coInviteRes.body.whatsappShareUrl).toContain('https://wa.me/');
 
@@ -428,9 +464,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       })
       .expect(201);
 
-    const cashierTokenStr = new URL(cashierInviteRes.body.inviteUrl as string).searchParams.get(
-      'token',
-    );
+    const cashierTokenStr = new URL(
+      cashierInviteRes.body.inviteUrl as string,
+    ).searchParams.get('token');
     await request(app.getHttpServer())
       .post('/api/v1/invitations/accept')
       .set('Authorization', `Bearer ${cashierToken}`)
@@ -443,7 +479,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .set('Authorization', `Bearer ${cashierToken}`)
       .set('x-organization-id', estateOwnerId)
       .expect(200);
-    expect(cashierBizList.body.map((b: { id: string }) => b.id)).toEqual([bizAId]);
+    expect(cashierBizList.body.map((b: { id: string }) => b.id)).toEqual([
+      bizAId,
+    ]);
 
     // Cashier can checkout in bizA
     await request(app.getHttpServer())
@@ -521,9 +559,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       })
       .expect(201);
 
-    const partnerTokenStr = new URL(partnerInviteRes.body.inviteUrl as string).searchParams.get(
-      'token',
-    );
+    const partnerTokenStr = new URL(
+      partnerInviteRes.body.inviteUrl as string,
+    ).searchParams.get('token');
     await request(app.getHttpServer())
       .post('/api/v1/invitations/accept')
       .set('Authorization', `Bearer ${partnerToken}`)
@@ -538,9 +576,11 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .expect(200);
     expect(partnerFinance.body.posSalesIncomePaise).toBe(10000);
     expect(partnerFinance.body.totalAccountBalancePaise).toBe(0);
-    expect(partnerFinance.body.byBusiness.map((b: { entityId: string }) => b.entityId)).toEqual([
-      bizAId,
-    ]);
+    expect(
+      partnerFinance.body.byBusiness.map(
+        (b: { entityId: string }) => b.entityId,
+      ),
+    ).toEqual([bizAId]);
 
     // Partner CANNOT see org-wide reconciliation
     await request(app.getHttpServer())
@@ -587,9 +627,17 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
   }, 120_000);
 
   it('does not auto-provision a personal workspace for a user waiting on an invitation', async () => {
-    const ownerToken = await signUserJwt(estateOwnerId, 'owner-main@example.com', 'Primary Owner');
+    const ownerToken = await signUserJwt(
+      estateOwnerId,
+      'owner-main@example.com',
+      'Primary Owner',
+    );
     const inviteeEmail = 'fresh-invitee@example.com';
-    const inviteeToken = await signUserJwt(freshInviteeId, inviteeEmail, 'Fresh Invitee');
+    const inviteeToken = await signUserJwt(
+      freshInviteeId,
+      inviteeEmail,
+      'Fresh Invitee',
+    );
     const db = app.get(DatabaseService);
 
     const bizRes = await request(app.getHttpServer())
@@ -607,7 +655,9 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
         businessIds: [bizRes.body.id],
       })
       .expect(201);
-    const inviteToken = new URL(inviteRes.body.inviteUrl as string).searchParams.get('token');
+    const inviteToken = new URL(
+      inviteRes.body.inviteUrl as string,
+    ).searchParams.get('token');
 
     const beforeAccept = await request(app.getHttpServer())
       .get('/api/v1/user/me')
@@ -655,8 +705,13 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .send({ preset: 'full', organizationName: 'Scoped Portfolio' })
       .expect(201);
 
-    const http = (method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string) =>
-      request(app.getHttpServer())[method](path).set('Authorization', `Bearer ${ownerToken}`);
+    const http = (
+      method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+      path: string,
+    ) =>
+      request(app.getHttpServer())
+        [method](path)
+        .set('Authorization', `Bearer ${ownerToken}`);
 
     const bizARes = await http('post', '/api/v1/businesses')
       .send({ name: 'Lodge A', businessType: 'lodge' })
@@ -667,19 +722,40 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
     const bizAId = bizARes.body.id as string;
     const bizBId = bizBRes.body.id as string;
 
-    const createPropertyWithSpace = async (name: string): Promise<{ id: string; spaceId: string }> => {
+    const createPropertyWithSpace = async (
+      name: string,
+    ): Promise<{ id: string; spaceId: string }> => {
       const propRes = await http('post', '/api/v1/properties')
-        .send({ name, addressLine1: '1 Main Rd', city: 'Bengaluru', state: 'KA', pincode: '560001' })
+        .send({
+          name,
+          addressLine1: '1 Main Rd',
+          city: 'Bengaluru',
+          state: 'KA',
+          pincode: '560001',
+        })
         .expect(201);
       const propId = propRes.body.id as string;
-      const buildingRes = await http('post', `/api/v1/properties/${propId}/buildings`)
+      const buildingRes = await http(
+        'post',
+        `/api/v1/properties/${propId}/buildings`,
+      )
         .send({ name: `${name} Building` })
         .expect(201);
-      const floorRes = await http('post', `/api/v1/buildings/${buildingRes.body.id}/floors`)
+      const floorRes = await http(
+        'post',
+        `/api/v1/buildings/${buildingRes.body.id}/floors`,
+      )
         .send({ floorNumber: 0, name: 'Ground' })
         .expect(201);
-      const spaceRes = await http('post', `/api/v1/floors/${floorRes.body.id}/spaces`)
-        .send({ identifier: `${name}-01`, displayName: `${name} Unit`, spaceType: 'residential' })
+      const spaceRes = await http(
+        'post',
+        `/api/v1/floors/${floorRes.body.id}/spaces`,
+      )
+        .send({
+          identifier: `${name}-01`,
+          displayName: `${name} Unit`,
+          spaceType: 'residential',
+        })
         .expect(201);
       return { id: propId, spaceId: spaceRes.body.id as string };
     };
@@ -688,17 +764,30 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
     const propB = await createPropertyWithSpace('Property B');
 
     const tenantA = await http('post', '/api/v1/tenants')
-      .send({ tenantType: 'individual', name: 'Tenant Alpha', phone: '9000000001' })
+      .send({
+        tenantType: 'individual',
+        name: 'Tenant Alpha',
+        phone: '9000000001',
+      })
       .expect(201);
     const tenantB = await http('post', '/api/v1/tenants')
-      .send({ tenantType: 'individual', name: 'Tenant Beta', phone: '9000000002' })
+      .send({
+        tenantType: 'individual',
+        name: 'Tenant Beta',
+        phone: '9000000002',
+      })
       .expect(201);
     for (const [tenantId, spaceId] of [
       [tenantA.body.id, propA.spaceId],
       [tenantB.body.id, propB.spaceId],
     ]) {
       await http('post', '/api/v1/leases')
-        .send({ tenantId, spaceIds: [spaceId], startDate: '2026-12-01', monthlyRentPaise: 100000 })
+        .send({
+          tenantId,
+          spaceIds: [spaceId],
+          startDate: '2026-12-01',
+          monthlyRentPaise: 100000,
+        })
         .expect(201);
     }
 
@@ -794,10 +883,20 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .send({ name: 'Resident Beta', phone: '9000000022' })
       .expect(201);
     await http('post', '/api/v1/dormitory/allocations')
-      .send({ bedId: bedA.body.id, residentId: residentA.body.id, startDate: '2026-12-01', billingCycle: 'monthly' })
+      .send({
+        bedId: bedA.body.id,
+        residentId: residentA.body.id,
+        startDate: '2026-12-01',
+        billingCycle: 'monthly',
+      })
       .expect(201);
     await http('post', '/api/v1/dormitory/allocations')
-      .send({ bedId: bedB.body.id, residentId: residentB.body.id, startDate: '2026-12-01', billingCycle: 'monthly' })
+      .send({
+        bedId: bedB.body.id,
+        residentId: residentB.body.id,
+        startDate: '2026-12-01',
+        billingCycle: 'monthly',
+      })
       .expect(201);
 
     const acceptScopedInvite = async (
@@ -805,8 +904,12 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       userId: string,
       body: Record<string, unknown>,
     ): Promise<string> => {
-      const inviteRes = await http('post', '/api/v1/invitations').send({ email, ...body }).expect(201);
-      const token = new URL(inviteRes.body.inviteUrl as string).searchParams.get('token');
+      const inviteRes = await http('post', '/api/v1/invitations')
+        .send({ email, ...body })
+        .expect(201);
+      const token = new URL(
+        inviteRes.body.inviteUrl as string,
+      ).searchParams.get('token');
       const userJwt = await signUserJwt(userId, email, email.split('@')[0]);
       await request(app.getHttpServer())
         .post('/api/v1/invitations/accept')
@@ -816,37 +919,61 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       return userJwt;
     };
 
-    const lodgeJwt = await acceptScopedInvite('lodge-desk@example.com', lodgeDeskId, {
-      roleTemplate: 'lodge_desk',
-      businessIds: [bizAId],
-    });
-    const dormJwt = await acceptScopedInvite('dorm-desk@example.com', dormDeskId, {
-      roleTemplate: 'dorm_desk',
-      businessIds: [bizAId],
-    });
-    const managerJwt = await acceptScopedInvite('rental-manager@example.com', rentalManagerId, {
-      roleTemplate: 'rental_manager',
-      propertyIds: [propA.id],
-    });
+    const lodgeJwt = await acceptScopedInvite(
+      'lodge-desk@example.com',
+      lodgeDeskId,
+      {
+        roleTemplate: 'lodge_desk',
+        businessIds: [bizAId],
+      },
+    );
+    const dormJwt = await acceptScopedInvite(
+      'dorm-desk@example.com',
+      dormDeskId,
+      {
+        roleTemplate: 'dorm_desk',
+        businessIds: [bizAId],
+      },
+    );
+    const managerJwt = await acceptScopedInvite(
+      'rental-manager@example.com',
+      rentalManagerId,
+      {
+        roleTemplate: 'rental_manager',
+        propertyIds: [propA.id],
+      },
+    );
 
     const scopedGet = (path: string, token: string) =>
       request(app.getHttpServer())
         .get(path)
         .set('Authorization', `Bearer ${token}`)
         .set('x-organization-id', scopedOwnerId);
-    const scopedPatch = (path: string, token: string, body: Record<string, unknown>) =>
+    const scopedPatch = (
+      path: string,
+      token: string,
+      body: Record<string, unknown>,
+    ) =>
       request(app.getHttpServer())
         .patch(path)
         .set('Authorization', `Bearer ${token}`)
         .set('x-organization-id', scopedOwnerId)
         .send(body);
-    const scopedPost = (path: string, token: string, body: Record<string, unknown>) =>
+    const scopedPost = (
+      path: string,
+      token: string,
+      body: Record<string, unknown>,
+    ) =>
       request(app.getHttpServer())
         .post(path)
         .set('Authorization', `Bearer ${token}`)
         .set('x-organization-id', scopedOwnerId)
         .send(body);
-    const scopedPut = (path: string, token: string, body: Record<string, unknown>) =>
+    const scopedPut = (
+      path: string,
+      token: string,
+      body: Record<string, unknown>,
+    ) =>
       request(app.getHttpServer())
         .put(path)
         .set('Authorization', `Bearer ${token}`)
@@ -858,16 +985,29 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
         .set('Authorization', `Bearer ${token}`)
         .set('x-organization-id', scopedOwnerId);
 
-    const lodgeGuests = await scopedGet('/api/v1/lodge/guests', lodgeJwt).expect(200);
-    expect(lodgeGuests.body.map((g: { name: string }) => g.name)).toEqual(['Guest Alpha']);
-    await scopedPatch(`/api/v1/lodge/guests/${guestB.body.id}`, lodgeJwt, { phone: '9999999999' }).expect(403);
+    const lodgeGuests = await scopedGet(
+      '/api/v1/lodge/guests',
+      lodgeJwt,
+    ).expect(200);
+    expect(lodgeGuests.body.map((g: { name: string }) => g.name)).toEqual([
+      'Guest Alpha',
+    ]);
+    await scopedPatch(`/api/v1/lodge/guests/${guestB.body.id}`, lodgeJwt, {
+      phone: '9999999999',
+    }).expect(403);
 
-    const lodgeRooms = await scopedGet('/api/v1/lodge/rooms', lodgeJwt).expect(200);
+    const lodgeRooms = await scopedGet('/api/v1/lodge/rooms', lodgeJwt).expect(
+      200,
+    );
     const visibleRoomIds = lodgeRooms.body.map((r: { id: string }) => r.id);
     expect(visibleRoomIds).toContain(roomA.body.id);
     expect(visibleRoomIds).not.toContain(roomB.body.id);
     expect(visibleRoomIds).not.toContain(orgRoom.body.id);
-    await scopedPost(`/api/v1/lodge/reservations/${orgReservation.body.id}/check-in`, lodgeJwt, {}).expect(403);
+    await scopedPost(
+      `/api/v1/lodge/reservations/${orgReservation.body.id}/check-in`,
+      lodgeJwt,
+      {},
+    ).expect(403);
     await request(app.getHttpServer())
       .post('/api/v1/lodge/rooms')
       .set('Authorization', `Bearer ${lodgeJwt}`)
@@ -875,15 +1015,36 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .send({ roomNumber: 'DESK-1', baseNightlyRatePaise: 100000 })
       .expect(403);
 
-    const residentList = await scopedGet('/api/v1/dormitory/residents', dormJwt).expect(200);
-    expect(residentList.body.map((r: { name: string }) => r.name)).toEqual(['Resident Alpha']);
-    await scopedPatch(`/api/v1/dormitory/residents/${residentB.body.id}`, dormJwt, { phone: '9999999999' }).expect(403);
+    const residentList = await scopedGet(
+      '/api/v1/dormitory/residents',
+      dormJwt,
+    ).expect(200);
+    expect(residentList.body.map((r: { name: string }) => r.name)).toEqual([
+      'Resident Alpha',
+    ]);
+    await scopedPatch(
+      `/api/v1/dormitory/residents/${residentB.body.id}`,
+      dormJwt,
+      { phone: '9999999999' },
+    ).expect(403);
 
-    const tenantList = await scopedGet('/api/v1/tenants', managerJwt).expect(200);
-    expect(tenantList.body.map((t: { name: string }) => t.name)).toEqual(['Tenant Alpha']);
-    await scopedGet(`/api/v1/tenants/${tenantB.body.id}`, managerJwt).expect(403);
-    await scopedPut(`/api/v1/tenants/${tenantB.body.id}`, managerJwt, { name: 'Hijacked' }).expect(403);
-    await scopedDelete(`/api/v1/tenants/${tenantB.body.id}`, managerJwt).expect(403);
-    await scopedGet(`/api/v1/tenants/${tenantA.body.id}`, managerJwt).expect(200);
+    const tenantList = await scopedGet('/api/v1/tenants', managerJwt).expect(
+      200,
+    );
+    expect(tenantList.body.map((t: { name: string }) => t.name)).toEqual([
+      'Tenant Alpha',
+    ]);
+    await scopedGet(`/api/v1/tenants/${tenantB.body.id}`, managerJwt).expect(
+      403,
+    );
+    await scopedPut(`/api/v1/tenants/${tenantB.body.id}`, managerJwt, {
+      name: 'Hijacked',
+    }).expect(403);
+    await scopedDelete(`/api/v1/tenants/${tenantB.body.id}`, managerJwt).expect(
+      403,
+    );
+    await scopedGet(`/api/v1/tenants/${tenantA.body.id}`, managerJwt).expect(
+      200,
+    );
   }, 180_000);
 });

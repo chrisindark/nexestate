@@ -81,7 +81,11 @@ import {
   PlatformAccount,
 } from '@nexestate/types';
 
-import { getSupabaseClient } from '@nexestate/supabase';
+import {
+  createCorrelationId,
+  getSupabaseClient,
+  logWebEvent,
+} from '@nexestate/supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
 import { getTwoFactorGrant } from './two-factor-grant';
 
@@ -162,15 +166,80 @@ export async function apiFetch(
       headers.set('x-impersonation-id', impersonationId);
     }
   }
+  const correlationId =
+    headers.get('X-Correlation-ID') ?? createCorrelationId();
+  if (!headers.has('X-Correlation-ID')) {
+    headers.set('X-Correlation-ID', correlationId);
+  }
 
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isRead = method === 'GET' || method === 'HEAD';
   const key = isRead ? buildApiCacheKey(input, headers) : null;
-  const response = await cachedFetch(
-    key,
-    () => fetch(input, { ...fetchInit, headers }),
-    { bypassCache },
-  );
+  const orgIdForLog = headers.get('x-organization-id');
+  const runtime = typeof window === 'undefined' ? 'server' : 'browser';
+
+  const executeFetch = async (): Promise<Response> => {
+    const startedAt = Date.now();
+    try {
+      const res = await fetch(input, { ...fetchInit, headers });
+      const durationMs = Date.now() - startedAt;
+      const serverCid = res.headers.get('X-Correlation-ID') ?? correlationId;
+
+      let errorMessage: string | undefined;
+      if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          try {
+            const errBody = (await res.clone().json()) as {
+              message?: string | string[];
+            };
+            if (errBody?.message) {
+              errorMessage = Array.isArray(errBody.message)
+                ? errBody.message.join(', ')
+                : errBody.message;
+            }
+          } catch {
+            // ignore non-JSON error bodies
+          }
+        }
+        errorMessage ??= res.statusText || `HTTP ${res.status}`;
+      }
+
+      logWebEvent({
+        kind: 'api',
+        runtime,
+        operation: `api.${method}`,
+        method,
+        url: input,
+        status: res.status,
+        statusText: res.statusText || undefined,
+        ok: res.ok,
+        durationMs,
+        errorMessage,
+        organizationId: orgIdForLog,
+        correlationId: serverCid,
+      });
+      return res;
+    } catch (error) {
+      logWebEvent({
+        kind: 'api',
+        runtime,
+        level: 'error',
+        operation: `api.${method}`,
+        method,
+        url: input,
+        status: null,
+        ok: false,
+        durationMs: Date.now() - startedAt,
+        errorMessage: error instanceof Error ? error.message : String(error),
+        organizationId: orgIdForLog,
+        correlationId,
+      });
+      throw error;
+    }
+  };
+
+  const response = await cachedFetch(key, executeFetch, { bypassCache });
 
   if (!isRead && response.ok) {
     clearApiCache();

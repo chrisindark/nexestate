@@ -1,17 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
 import {
-  INestApplication,
-  ValidationPipe,
-  VersioningType,
-} from '@nestjs/common';
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const orgA = `org-pos-a-${Date.now()}`;
   const orgB = `org-pos-b-${Date.now()}`;
   const testRefBarcode = `890999${Date.now().toString().slice(-7)}`;
@@ -32,7 +31,9 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -46,6 +47,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
     await app.get(OrganizationsService).ensureOrganization(orgA, 'POS Org A');
     await app.get(OrganizationsService).ensureOrganization(orgB, 'POS Org B');

@@ -1,18 +1,20 @@
 import { createConfiguredApp } from '../dist/app.factory.js';
 
-let cachedExpressApp = null;
+let cachedFastifyApp = null;
 let initPromise = null;
 
 async function getHandler() {
-  if (cachedExpressApp) {
-    return cachedExpressApp;
+  if (cachedFastifyApp) {
+    return cachedFastifyApp;
   }
   if (!initPromise) {
     initPromise = createConfiguredApp()
       .then(async (app) => {
         await app.init();
-        cachedExpressApp = app.getHttpAdapter().getInstance();
-        return cachedExpressApp;
+        const fastifyApp = app.getHttpAdapter().getInstance();
+        await fastifyApp.ready();
+        cachedFastifyApp = fastifyApp;
+        return cachedFastifyApp;
       })
       .catch((err) => {
         initPromise = null;
@@ -23,6 +25,6 @@ async function getHandler() {
 }
 
 export default async function handler(req, res) {
-  const expressApp = await getHandler();
-  return expressApp(req, res);
+  const fastifyApp = await getHandler();
+  fastifyApp.server.emit('request', req, res);
 }

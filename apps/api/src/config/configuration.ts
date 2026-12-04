@@ -17,7 +17,12 @@ export interface AppConfiguration {
     projectName: string;
     apiPrefix: string;
     bodyLimit: string;
+    cookieSecret: string;
     appUrl: string;
+  };
+  swagger: {
+    enabled: boolean;
+    path: string;
   };
   cors: {
     origins: string[];
@@ -217,10 +222,18 @@ export default function configuration(): AppConfiguration {
       projectName: readString('PROJECT_NAME', 'nexestate'),
       apiPrefix: readString('API_PREFIX', 'api'),
       bodyLimit: readString('BODY_LIMIT', '10mb'),
+      cookieSecret: readString(
+        'COOKIE_SECRET',
+        'nexestate-dev-only-cookie-secret-change-me',
+      ),
       appUrl: readString(
         'APP_URL',
         readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'),
       ).replace(/\/+$/, ''),
+    },
+    swagger: {
+      enabled: readBoolean('SWAGGER_ENABLED', !isProduction),
+      path: readString('SWAGGER_PATH', 'docs').replace(/^\/+|\/+$/g, ''),
     },
     cors: {
       origins: readList('CORS_ORIGINS', ['http://localhost:3000']),

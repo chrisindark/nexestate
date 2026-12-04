@@ -1,24 +1,52 @@
-import crypto from 'node:crypto';
-import {
-  INestApplication,
-  Logger,
-  ValidationPipe,
-  VersioningType,
-} from '@nestjs/common';
+import fastifyCookie from '@fastify/cookie';
+import fastifyHelmet from '@fastify/helmet';
+import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { NestFactory } from '@nestjs/core';
-import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { NextFunction, Request, Response } from 'express';
-import helmet from 'helmet';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
-import type { AppConfigService } from './config/configuration.js';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import {
+  CORRELATION_ID_HEADER,
+  correlationIdMiddleware,
+  requestLoggingMiddleware,
+  userTenantContextMiddleware,
+} from './common/middlewares.js';
+import { isOriginAllowed } from './common/origin.util.js';
+import { registerProcessListeners } from './common/process-listeners.js';
+import configuration, {
+  type AppConfigService,
+} from './config/configuration.js';
 
 const factoryLogger = new Logger('AppFactory');
-const SAFE_CORRELATION_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
-
-import { isOriginAllowed } from './common/origin.util.js';
+const DEFAULT_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 
 export { isOriginAllowed };
+
+export function parseBodyLimitBytes(rawLimit: string): number {
+  const trimmed = rawLimit.trim().toLowerCase();
+  const match = /^(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?$/.exec(trimmed);
+  if (!match) {
+    return DEFAULT_BODY_LIMIT_BYTES;
+  }
+  const value = Number.parseFloat(match[1]);
+  if (!Number.isFinite(value) || value <= 0) {
+    return DEFAULT_BODY_LIMIT_BYTES;
+  }
+  const unit = match[2] ?? 'b';
+  const multipliers: Record<string, number> = {
+    b: 1,
+    kb: 1024,
+    mb: 1024 * 1024,
+    gb: 1024 * 1024 * 1024,
+  };
+  return Math.floor(value * (multipliers[unit] ?? 1));
+}
 
 export function buildCorsOriginOption(entries: string[]) {
   if (entries.length <= 1 && !entries[0]?.includes('*')) {
@@ -27,7 +55,7 @@ export function buildCorsOriginOption(entries: string[]) {
 
   return (
     origin: string | undefined,
-    callback: (error: Error | null, allow?: boolean) => void,
+    callback: (error: Error | null, allow: boolean) => void,
   ) => {
     if (!origin) {
       callback(null, true);
@@ -51,50 +79,46 @@ export function resolveCorsCredentials(
   return requestedCredentials;
 }
 
-function correlationIdMiddleware(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): void {
-  const rawIncoming =
-    req.headers['x-correlation-id'] ?? req.headers['x-request-id'];
-  const candidate = Array.isArray(rawIncoming) ? rawIncoming[0] : rawIncoming;
-  const correlationId =
-    typeof candidate === 'string' &&
-    SAFE_CORRELATION_ID_RE.test(candidate.trim())
-      ? candidate.trim()
-      : crypto.randomUUID();
-  res.setHeader('X-Correlation-ID', correlationId);
-  next();
-}
+export async function createConfiguredApp(): Promise<NestFastifyApplication> {
+  const bootstrapConfig = configuration();
+  const adapter = new FastifyAdapter({
+    bodyLimit: parseBodyLimitBytes(bootstrapConfig.app.bodyLimit),
+    trustProxy:
+      bootstrapConfig.app.isProduction || bootstrapConfig.app.isVercel,
+  });
 
-export async function createConfiguredApp(): Promise<INestApplication> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    adapter,
+  );
   // Cast is safe: AppConfigModule registers a ConfigService with normalized config.
   const config = app.get(ConfigService) as AppConfigService;
   const isProduction = config.get('app.isProduction', { infer: true });
+  const isTest = config.get('app.isTest', { infer: true });
   const isVercel = config.get('app.isVercel', { infer: true });
+  const apiPrefix = config.get('app.apiPrefix', { infer: true });
 
-  app.disable('x-powered-by');
-  if (isProduction || isVercel) {
-    app.set('trust proxy', 1);
-  }
-
-  app.use(correlationIdMiddleware);
-  app.use(
-    helmet({
-      // API may be called cross-origin when NEXT_PUBLIC_API_PROXY=false.
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
-      contentSecurityPolicy: false,
-      referrerPolicy: { policy: 'no-referrer' },
-    }),
-  );
-
-  app.useBodyParser('json', {
-    limit: config.get('app.bodyLimit', { infer: true }),
+  app.enableShutdownHooks();
+  registerProcessListeners(app, {
+    exitOnUncaught: !isTest && !isVercel,
   });
 
-  app.setGlobalPrefix(config.get('app.apiPrefix', { infer: true }));
+  app.use(correlationIdMiddleware);
+  app.use(userTenantContextMiddleware);
+  app.use(requestLoggingMiddleware);
+
+  await app.register(fastifyCookie, {
+    secret: config.get('app.cookieSecret', { infer: true }),
+  });
+
+  await app.register(fastifyHelmet, {
+    // API may be called cross-origin when NEXT_PUBLIC_API_PROXY=false.
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+    referrerPolicy: { policy: 'no-referrer' },
+  });
+
+  app.setGlobalPrefix(apiPrefix);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
 
   const corsOrigins = config.get('cors.origins', { infer: true });
@@ -113,7 +137,7 @@ export async function createConfiguredApp(): Promise<INestApplication> {
       corsOrigins,
       config.get('cors.credentials', { infer: true }),
     ),
-    exposedHeaders: ['X-Correlation-ID'],
+    exposedHeaders: [CORRELATION_ID_HEADER],
   });
 
   app.useGlobalPipes(
@@ -123,6 +147,42 @@ export async function createConfiguredApp(): Promise<INestApplication> {
       forbidNonWhitelisted: true,
     }),
   );
+
+  const httpAdapterHost = app.get(HttpAdapterHost);
+  app.useGlobalFilters(
+    new AllExceptionsFilter(httpAdapterHost, isProduction),
+    new HttpExceptionFilter(httpAdapterHost),
+  );
+
+  const swaggerConfig = config.get('swagger', { infer: true });
+  if (swaggerConfig.enabled) {
+    const documentConfig = new DocumentBuilder()
+      .setTitle('Nexestate API')
+      .setDescription(
+        'Nexestate property, workspace, hospitality, inventory, POS, and finance API.',
+      )
+      .setVersion('1.0')
+      .addBearerAuth(
+        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        'bearer',
+      )
+      .addApiKey(
+        { type: 'apiKey', in: 'header', name: 'x-organization-id' },
+        'organization-id',
+      )
+      .addApiKey(
+        { type: 'apiKey', in: 'header', name: 'x-2fa-token' },
+        'two-factor-grant',
+      )
+      .build();
+    const document = SwaggerModule.createDocument(app, documentConfig);
+    SwaggerModule.setup(swaggerConfig.path, app, document, {
+      useGlobalPrefix: true,
+      swaggerOptions: {
+        persistAuthorization: true,
+      },
+    });
+  }
 
   return app;
 }

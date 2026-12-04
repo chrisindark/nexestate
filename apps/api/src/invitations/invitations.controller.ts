@@ -11,7 +11,6 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import { isOrganizationOwner } from '../auth/access-control.util.js';
 import {
   CurrentUser,
@@ -72,7 +71,7 @@ export class InvitationsController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: CreateInvitationDto,
-    @Req() request: Request,
+    @Req() request: { headers: Record<string, string | string[] | undefined> },
   ) {
     return this.invitationsService.createInvitation(
       orgId,

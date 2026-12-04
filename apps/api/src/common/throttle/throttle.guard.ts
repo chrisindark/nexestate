@@ -27,7 +27,20 @@ interface HttpRequestLike {
 }
 
 interface HttpResponseLike {
+  header?: (name: string, value: number | string) => unknown;
   setHeader?: (name: string, value: number | string) => void;
+}
+
+function setResponseHeader(
+  res: HttpResponseLike,
+  name: string,
+  value: number | string,
+): void {
+  if (typeof res.header === 'function') {
+    res.header(name, value);
+    return;
+  }
+  res.setHeader?.(name, value);
 }
 
 const MAX_BUCKETS = 10_000;
@@ -104,12 +117,12 @@ export class ThrottlerGuard implements CanActivate, OnModuleDestroy {
     );
     const remaining = Math.max(0, throttle.limit - bucket.count);
 
-    res.setHeader?.('X-RateLimit-Limit', throttle.limit);
-    res.setHeader?.('X-RateLimit-Remaining', remaining);
-    res.setHeader?.('X-RateLimit-Reset', resetSeconds);
+    setResponseHeader(res, 'X-RateLimit-Limit', throttle.limit);
+    setResponseHeader(res, 'X-RateLimit-Remaining', remaining);
+    setResponseHeader(res, 'X-RateLimit-Reset', resetSeconds);
 
     if (bucket.count > throttle.limit) {
-      res.setHeader?.('Retry-After', resetSeconds);
+      setResponseHeader(res, 'Retry-After', resetSeconds);
       throw new HttpException(
         'ThrottlerException: Too Many Requests',
         HttpStatus.TOO_MANY_REQUESTS,

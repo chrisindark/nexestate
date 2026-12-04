@@ -1,12 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
+import {
+  FastifyAdapter,
+  type NestFastifyApplication,
+} from '@nestjs/platform-fastify';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestFastifyApplication;
   const testOrgId = `org-test-${Date.now()}`;
 
   beforeAll(async () => {
@@ -14,7 +17,9 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+    );
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.URI,
@@ -28,9 +33,12 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
       }),
     );
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
 
     // Ensure test organization exists in organizations table
-    await app.get(OrganizationsService).ensureOrganization(testOrgId, 'Test Portfolio');
+    await app
+      .get(OrganizationsService)
+      .ensureOrganization(testOrgId, 'Test Portfolio');
   });
 
   afterAll(async () => {
@@ -262,7 +270,9 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
 
   it('10. POST /api/v1/businesses/:id/assignments/:assignmentId/terminate - returns space to available', async () => {
     const res = await request(app.getHttpServer())
-      .post(`/api/v1/businesses/${businessId}/assignments/${assignmentId}/terminate`)
+      .post(
+        `/api/v1/businesses/${businessId}/assignments/${assignmentId}/terminate`,
+      )
       .set('x-organization-id', testOrgId)
       .expect(201);
 

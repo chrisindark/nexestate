@@ -29,6 +29,7 @@ import {
 import { WorkspaceSettingsSection } from '@/components/settings/WorkspaceSettingsSection';
 import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSection';
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
+import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
 import {
   Badge,
   Button,
@@ -349,6 +350,9 @@ export default function SettingsPage() {
 
           {/* Team, Partners, Co-owners & Invitations */}
           <TeamAndInvitesSection />
+
+          {/* Web & Supabase Request Activity */}
+          <WebDiagnosticsSection />
 
           {/* Organization */}
           <Card padding="lg" className="space-y-4">
