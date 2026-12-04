@@ -18,8 +18,7 @@ import {
 import { useAuth } from '@/context/auth-context';
 import { hasModuleAccess } from '@/lib/workspace-access';
 import type { AccessLevel, AppModuleKey } from '@/types';
-import { Button } from './ui/Button';
-import { Menu, MenuDivider, MenuLink, MenuSectionLabel } from './ui/Menu';
+import { Button, Menu, MenuDivider, MenuLink, MenuSectionLabel } from '@/components/ui';
 
 interface QuickCreateAction {
   prefix: string;

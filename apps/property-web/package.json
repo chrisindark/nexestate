@@ -11,6 +11,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@nexestate/api-client": "workspace:*",
+    "@nexestate/auth": "workspace:*",
+    "@nexestate/supabase": "workspace:*",
+    "@nexestate/types": "workspace:*",
+    "@nexestate/ui": "workspace:*",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.119.2",
     "@zxing/browser": "0.2.1",

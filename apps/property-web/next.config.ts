@@ -9,6 +9,13 @@ const nextConfig: NextConfig = {
   /* config options here */
   output: "standalone",
   poweredByHeader: false,
+  transpilePackages: [
+    "@nexestate/types",
+    "@nexestate/supabase",
+    "@nexestate/api-client",
+    "@nexestate/auth",
+    "@nexestate/ui",
+  ],
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.NEXT_PUBLIC_API_CACHE_TTL_MS = '50';
 
-type ApiCache = typeof import('./api-cache');
+type ApiCache = typeof import('@/lib/api-cache');
 let cache: ApiCache;
 
 function jsonResponse(body: string): Response {
@@ -24,7 +24,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe('api-cache', () => {
   beforeEach(async () => {
     vi.resetModules();
-    cache = await import('./api-cache');
+    cache = await import('@/lib/api-cache');
   });
 
   it('serves fresh reads from cache with an independent body per caller', async () => {
