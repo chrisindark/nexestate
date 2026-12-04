@@ -29,6 +29,7 @@ import {
   userTenantContextMiddleware,
 } from './common/middlewares.js';
 import { getCorrelationId } from './common/request-context.js';
+import { resolveSwaggerUiAvailability } from './common/swagger.js';
 
 @Controller('probe')
 class ProbeController {
@@ -206,6 +207,16 @@ describe('app.factory security & Fastify bootstrap', () => {
         parseCookie?: unknown;
       };
       expect(typeof fastify.parseCookie).toBe('function');
+
+      const swaggerUi = resolveSwaggerUiAvailability();
+      expect(swaggerUi.available).toBe(true);
+
+      const docsUiRes = await app.inject({
+        method: 'GET',
+        url: '/api/docs',
+      });
+      expect(docsUiRes.statusCode).toBe(200);
+      expect(docsUiRes.headers['content-type']).toContain('text/html');
 
       const swaggerRes = await app.inject({
         method: 'GET',

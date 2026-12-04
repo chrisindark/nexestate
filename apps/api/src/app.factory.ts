@@ -7,7 +7,6 @@ import {
   FastifyAdapter,
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
@@ -19,6 +18,7 @@ import {
 } from './common/middlewares.js';
 import { isOriginAllowed } from './common/origin.util.js';
 import { registerProcessListeners } from './common/process-listeners.js';
+import { setupSwagger } from './common/swagger.js';
 import configuration, {
   type AppConfigService,
 } from './config/configuration.js';
@@ -156,32 +156,7 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
 
   const swaggerConfig = config.get('swagger', { infer: true });
   if (swaggerConfig.enabled) {
-    const documentConfig = new DocumentBuilder()
-      .setTitle('Nexestate API')
-      .setDescription(
-        'Nexestate property, workspace, hospitality, inventory, POS, and finance API.',
-      )
-      .setVersion('1.0')
-      .addBearerAuth(
-        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-        'bearer',
-      )
-      .addApiKey(
-        { type: 'apiKey', in: 'header', name: 'x-organization-id' },
-        'organization-id',
-      )
-      .addApiKey(
-        { type: 'apiKey', in: 'header', name: 'x-2fa-token' },
-        'two-factor-grant',
-      )
-      .build();
-    const document = SwaggerModule.createDocument(app, documentConfig);
-    SwaggerModule.setup(swaggerConfig.path, app, document, {
-      useGlobalPrefix: true,
-      swaggerOptions: {
-        persistAuthorization: true,
-      },
-    });
+    setupSwagger(app, swaggerConfig.path);
   }
 
   return app;
