@@ -6,7 +6,7 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 
 # Copy workspace manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/property-web/package.json apps/property-web/pnpm-workspace.yaml ./apps/property-web/
+COPY apps/property-web/package.json ./apps/property-web/
 
 RUN pnpm install --filter property-web... --frozen-lockfile
 
