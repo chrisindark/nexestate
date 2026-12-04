@@ -25,7 +25,7 @@ import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
 import { CreateMenu } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
-import { Menu, MenuLink, MenuSectionLabel } from './ui/Menu';
+import { Menu, MenuLink, MenuSectionLabel } from '@/components/ui';
 
 interface NavEntry {
   label: string;

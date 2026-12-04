@@ -6,8 +6,14 @@ import { useRouter } from 'next/navigation';
 import { Building2, Check, ChevronDown, CircleHelp, LogOut, Settings } from 'lucide-react';
 import { useAuth } from '../context/auth-context';
 import { ROLE_LABELS } from '@/lib/workspace-access';
-import { Button } from './ui/Button';
-import { Menu, MenuAction, MenuDivider, MenuLink, MenuSectionLabel } from './ui/Menu';
+import {
+  Button,
+  Menu,
+  MenuAction,
+  MenuDivider,
+  MenuLink,
+  MenuSectionLabel,
+} from '@/components/ui';
 
 function getInitials(fullName?: string | null, email?: string | null): string {
   const name = fullName?.trim();

@@ -9,7 +9,9 @@ import {
   Param,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { isOrganizationOwner } from '../auth/access-control.util.js';
 import {
   CurrentUser,
@@ -19,7 +21,10 @@ import {
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import { AcceptInvitationDto, CreateInvitationDto } from './dto/create-invitation.dto.js';
+import {
+  AcceptInvitationDto,
+  CreateInvitationDto,
+} from './dto/create-invitation.dto.js';
 import { InvitationsService } from './invitations.service.js';
 
 @Controller('invitations')
@@ -55,7 +60,9 @@ export class InvitationsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     if (!isOrganizationOwner(user) && user?.memberRole !== 'partner') {
-      throw new ForbiddenException('Only owners or partners can view workspace invitations.');
+      throw new ForbiddenException(
+        'Only owners or partners can view workspace invitations.',
+      );
     }
     return this.invitationsService.listInvitations(orgId);
   }
@@ -65,8 +72,14 @@ export class InvitationsController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: CreateInvitationDto,
+    @Req() request: Request,
   ) {
-    return this.invitationsService.createInvitation(orgId, user, dto);
+    return this.invitationsService.createInvitation(
+      orgId,
+      user,
+      dto,
+      request.headers.origin,
+    );
   }
 
   @Delete(':id')
@@ -77,7 +90,9 @@ export class InvitationsController {
     @Param('id') id: string,
   ) {
     if (!isOrganizationOwner(user)) {
-      throw new ForbiddenException('Only organization owners can revoke invitations.');
+      throw new ForbiddenException(
+        'Only organization owners can revoke invitations.',
+      );
     }
     return this.invitationsService.revokeInvitation(orgId, id);
   }

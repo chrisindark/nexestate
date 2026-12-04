@@ -17,7 +17,8 @@ Load only the skill matching your task instead of reading all docs upfront:
 - Backend Bootstrap & Security: `apps/api/src/app.factory.ts`, `apps/api/src/app.module.ts`, `apps/api/src/config/configuration.ts`
 - Auth & Tenant Guards: `apps/api/src/auth/` (`supabase-auth.guard.ts`, `module-access.guard.ts`)
 - Database & Migrations: `apps/api/src/database/database.service.ts`, `apps/api/migrations/`, `apps/api/scripts/migrate.mjs`
-- Frontend UI: `apps/property-web/src/` (`proxy.ts`, `app/`, `components/`, `lib/`, `context/`)
+- Frontend UI: `apps/property-web/src/` (`proxy.ts`, `app/`, `components/`, `lib/`, `context/`); specs in `src/tests/`
+- Shared web packages: `packages/{types,supabase,api-client,auth,ui}/src/` (edit here, not in app re-export barrels)
 - Roadmap & Deploy Guide: `ROADMAP.md`, `docs/vercel-supabase-deploy.md`
 
 ## Verification Cheatsheet

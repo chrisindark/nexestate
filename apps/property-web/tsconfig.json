@@ -19,7 +19,14 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@nexestate/types": ["../../packages/types/src/index.ts"],
+      "@nexestate/supabase": ["../../packages/supabase/src/index.ts"],
+      "@nexestate/supabase/server": ["../../packages/supabase/src/supabase-server.ts"],
+      "@nexestate/api-client": ["../../packages/api-client/src/index.ts"],
+      "@nexestate/auth": ["../../packages/auth/src/index.ts"],
+      "@nexestate/auth/session-proxy": ["../../packages/auth/src/session-proxy.ts"],
+      "@nexestate/ui": ["../../packages/ui/src/index.ts"]
     }
   },
   "include": [

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppModuleKey, MemberScope } from '@/types';
-import type { UserProfile } from './user-api';
-import { getDefaultLandingRoute, isRouteEnabled } from './workspace-access';
+import type { UserProfile } from '@/lib/user-api';
+import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
 
 function makeProfile(
   enabledModules: AppModuleKey[],

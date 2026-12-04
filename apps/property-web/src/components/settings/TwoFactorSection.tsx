@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import {
@@ -8,7 +9,6 @@ import {
   type TwoFactorStatus,
 } from '@/lib/two-factor-api';
 import { clearTwoFactorGrant } from '@/lib/two-factor-grant';
-import { TwoFactorSetupModal } from '../TwoFactorSetupModal';
 import { Badge, Button, Card, Field, Input, useToast } from '../ui';
 
 function describe(status: TwoFactorStatus | null): string {
@@ -22,7 +22,6 @@ function describe(status: TwoFactorStatus | null): string {
 export function TwoFactorSection() {
   const { twoFactor, refreshTwoFactor } = useAuth();
   const toast = useToast();
-  const [setupOpen, setSetupOpen] = useState(false);
   const [disableCode, setDisableCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,19 +90,14 @@ export function TwoFactorSection() {
             {error && <p className="text-xs text-rose-300">{error}</p>}
           </form>
         ) : (
-          <Button variant="primary" onClick={() => setSetupOpen(true)}>
+          <Link
+            href="/settings/two-factor"
+            className="inline-flex min-h-10 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500"
+          >
             {twoFactor?.pending ? 'Finish setup' : 'Set up 2FA'}
-          </Button>
+          </Link>
         )}
       </Card>
-
-      <TwoFactorSetupModal
-        open={setupOpen}
-        onClose={() => setSetupOpen(false)}
-        onCompleted={async () => {
-          await refreshTwoFactor();
-        }}
-      />
     </>
   );
 }

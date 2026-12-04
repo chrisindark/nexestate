@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OtcItem, Product, SalesOrder } from '@/types';
-import { derivePosQuickPicks } from './pos-quick-picks';
+import { derivePosQuickPicks } from '@/lib/pos-quick-picks';
 
 function makeProduct(id: string, name: string, stock = 10): Product {
   return {

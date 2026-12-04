@@ -13,6 +13,11 @@ const MANIFESTS = [
   'package.json',
   'apps/api/package.json',
   'apps/property-web/package.json',
+  'packages/types/package.json',
+  'packages/supabase/package.json',
+  'packages/api-client/package.json',
+  'packages/auth/package.json',
+  'packages/ui/package.json',
 ];
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 const UNPINNED_RE = /(^[\^~*<>=]|^\s*latest\s*$|\|\||\s+x(\.|$)|\.x(\.|$))/i;

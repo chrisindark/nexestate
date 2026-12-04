@@ -1,8 +1,26 @@
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
+const packageSrc = (name: string) =>
+  path.resolve(import.meta.dirname, '../../packages', name, 'src/index.ts');
+
 export default defineConfig({
   resolve: {
-    alias: { '@': path.resolve(import.meta.dirname, 'src') },
+    alias: {
+      '@': path.resolve(import.meta.dirname, 'src'),
+      '@nexestate/types': packageSrc('types'),
+      '@nexestate/supabase': packageSrc('supabase'),
+      '@nexestate/supabase/server': path.resolve(
+        import.meta.dirname,
+        '../../packages/supabase/src/supabase-server.ts',
+      ),
+      '@nexestate/api-client': packageSrc('api-client'),
+      '@nexestate/auth': packageSrc('auth'),
+      '@nexestate/auth/session-proxy': path.resolve(
+        import.meta.dirname,
+        '../../packages/auth/src/session-proxy.ts',
+      ),
+      '@nexestate/ui': packageSrc('ui'),
+    },
   },
 });

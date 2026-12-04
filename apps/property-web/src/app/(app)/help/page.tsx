@@ -8,7 +8,9 @@ import {
   CircleDollarSign,
   FileText,
   IndianRupee,
+  KeyRound,
   Landmark,
+  ShieldCheck,
   ShoppingBag,
   Users,
 } from 'lucide-react';
@@ -142,6 +144,83 @@ export default function HelpPage() {
           })}
         </div>
       </div>
+
+      <Card id="two-factor-authentication" padding="lg" className="space-y-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">
+              Two-factor authentication (2FA)
+            </h2>
+            <p className="text-sm text-zinc-400">
+              A second step at sign-in that keeps your workspace safe even if a
+              password is stolen. We use an authenticator app, not SMS.
+            </p>
+          </div>
+        </div>
+
+        <GuideSteps
+          title="How to set it up"
+          description="About two minutes"
+          steps={[
+            { label: 'Install an authenticator app' },
+            { label: 'Scan the QR code' },
+            { label: 'Enter the 6-digit code' },
+            { label: 'Save your recovery codes', href: '/settings/two-factor' },
+          ]}
+        />
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-zinc-100">At every sign-in</h3>
+            </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              After your password, open the authenticator app and enter the
+              current six-digit code. Codes change every 30 seconds.
+            </p>
+          </div>
+          <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-zinc-100">Lost your device?</h3>
+            </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              On the two-factor screen choose <strong>Recovery code</strong> and
+              enter one unused code. Each code works once. Store them in a
+              password manager or on paper, never in the same place as your phone.
+            </p>
+          </div>
+          <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-zinc-100">Manage or turn it off</h3>
+            </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              Settings → Two-factor authentication shows your status and lets
+              you disable 2FA with a current code. Disabling clears your old
+              recovery codes; set it up again to get a fresh set of eight.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+          <p className="text-xs text-zinc-300">
+            No code and no recovery codes? Ask a workspace owner to help you
+            regain access.
+          </p>
+          <Link
+            href="/settings/two-factor"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+          >
+            Open 2FA setup
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      </Card>
 
       <Card padding="md" className="flex flex-wrap items-center justify-between gap-3">
         <div>

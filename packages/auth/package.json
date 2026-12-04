@@ -1,0 +1,24 @@
+{
+  "name": "@nexestate/auth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./session-proxy": "./src/session-proxy.ts"
+  },
+  "dependencies": {
+    "@nexestate/api-client": "workspace:*",
+    "@nexestate/supabase": "workspace:*",
+    "@nexestate/types": "workspace:*",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.119.2",
+    "next": "16.4.6",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}
