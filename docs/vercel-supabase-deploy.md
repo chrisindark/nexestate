@@ -1,6 +1,6 @@
 # Deploying Nexestate to Vercel + Supabase (Free tier)
 
-Two Vercel projects (`apps/api`, `apps/web`) backed by one Supabase project.
+Two Vercel projects (`apps/api`, `apps/property-web`) backed by one Supabase project.
 
 ## 1. Supabase Free tier settings
 
@@ -95,7 +95,7 @@ never from user-editable `user_metadata`.
 
 ## 5. Deploy frontend
 
-Vercel project root: `apps/web`, framework **Next.js**, same "include outside
+Vercel project root: `apps/property-web`, framework **Next.js**, same "include outside
 root" setting.
 
 | Variable | Value |

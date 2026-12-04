@@ -2,7 +2,7 @@
 
 > **Status:** Active Backlog (Reference repository reviewed and removed)
 > **Source Evaluated:** `Posnic/POS` (`v1.9.2`, `develop` @ `09f5a63e`, Electron + Express 5 + MongoDB/Mongoose)
-> **Target System:** Nexestate (`apps/api` NestJS v12 + `apps/web` Next.js 16 + PostgreSQL/Supabase)
+> **Target System:** Nexestate (`apps/api` NestJS v12 + `apps/property-web` Next.js 16 + PostgreSQL/Supabase)
 > **Companion Tracker:** [`docs/opensourcepos-feature-adoption.md`](./opensourcepos-feature-adoption.md)
 > **Last Updated:** 29 November 2026
 
@@ -65,7 +65,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
     * `pos_register_shifts` (`id`, `organization_id`, `business_id`, `status` `open|closed`, `opened_at`, `closed_at`, `opened_by`, `closed_by`, `opening_float_paise`, `closing_expected_cash_paise`, `closing_counted_cash_paise`, `over_short_paise`, `expected_upi_paise`, `expected_card_paise`, `denomination_breakdown_jsonb`, `notes`).
     * `pos_cash_movements` (`id`, `organization_id`, `shift_id`, `direction` `in|out`, `amount_paise`, `reason`, `created_by`, `created_at`).
   * **Backend (`apps/api`):** Open shift guard (optional per business), cash-in/cash-out drawer endpoints, and an atomic `closeShift` transaction that snapshots expected vs. counted totals in `pos_register_shifts` so future order edits/voids never alter historical shift Z-reports.
-  * **Frontend (`apps/web`):** Shift open/close drawer in `PosToolbar` / `ExpensesView` with an Indian Rupee denomination calculator (`₹500`, `₹200`, `₹100`, `₹50`, `₹20`, `₹10`, `₹5`, `₹2`, `₹1` coins).
+  * **Frontend (`apps/property-web`):** Shift open/close drawer in `PosToolbar` / `ExpensesView` with an Indian Rupee denomination calculator (`₹500`, `₹200`, `₹100`, `₹50`, `₹20`, `₹10`, `₹5`, `₹2`, `₹1` coins).
 * **Acceptance Criteria:**
   * [ ] Denomination input computes `closing_counted_cash_paise` deterministically in paise.
   * [ ] Mid-shift cash in/out entries adjust `closing_expected_cash_paise` and appear in the shift audit log.
@@ -81,7 +81,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
   * **DB Migration:**
     * Extend `products` (or `cafe_menu_metadata` linked to `products`/`otc_items`) with: `diet` (`veg|non_veg|egg|vegan|unspecified`), `prep_note`, `prep_minutes`, `show_on_menu` (`BOOLEAN DEFAULT TRUE`), `spice_choice_enabled` (`BOOLEAN DEFAULT FALSE`), `daypart_ids` (`TEXT[]`), and `food_tags` (`TEXT[]`).
     * `business_dayparts` (`id`, `organization_id`, `business_id`, `name`, `start_time`, `end_time`, `is_active`).
-  * **Frontend (`apps/web`):** Veg/Non-Veg/Egg dot indicator badges on `PosView` tiles, `otc_items`, and public/QR menus; filter by daypart or dietary tag.
+  * **Frontend (`apps/property-web`):** Veg/Non-Veg/Egg dot indicator badges on `PosView` tiles, `otc_items`, and public/QR menus; filter by daypart or dietary tag.
 * **Acceptance Criteria:**
   * [ ] Menu items and OTC items can optionally declare `diet`, `prep_note`, `prep_minutes`, and `daypart_ids`.
   * [ ] Items outside their active daypart or marked `show_on_menu = false` can be filtered/hidden on customer-facing menus while staying manageable in Inventory.
@@ -97,7 +97,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
     * `kitchen_tickets` (`id`, `organization_id`, `business_id`, `sales_order_id`, `kot_number`, `token_number`, `service_type` `dine_in|takeaway|room_service`, `slot_label`, `status` `queued|preparing|ready|served|cancelled`, `created_at`, `ready_at`, `served_at`).
     * `kitchen_ticket_items` (`id`, `ticket_id`, `item_name`, `quantity`, `prep_note`, `spice_level`, `customer_note`, `status`).
   * **Backend (`apps/api`):** Auto-generate daily sequential `kot_number` (in `Asia/Kolkata` trading day) when firing an order (or parked order delta!) to kitchen; endpoints to list active tickets and transition ticket/item status.
-  * **Frontend (`apps/web`):** Dedicated `/pos/[businessId]/kitchen` KDS board route (auto-refreshing/polling or SSE) with large touch cards, elapsed-time color cues vs. `prep_minutes`, and printable KOT slip view.
+  * **Frontend (`apps/property-web`):** Dedicated `/pos/[businessId]/kitchen` KDS board route (auto-refreshing/polling or SSE) with large touch cards, elapsed-time color cues vs. `prep_minutes`, and printable KOT slip view.
 * **Acceptance Criteria:**
   * [ ] Submitting or holding a café order can fire a KOT with sequential daily KOT/token number.
   * [ ] Adding extra items to an open/parked table order fires an incremental KOT for only the newly added items.
@@ -114,7 +114,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
     * `inventory_audit_sessions` (`id`, `organization_id`, `business_id`, `status` `draft|completed|cancelled`, `notes`, `created_by`, `confirmed_by`, `created_at`, `confirmed_at`).
     * `inventory_audit_lines` (`id`, `session_id`, `product_id`, `expected_stock`, `counted_stock`, `variance`, `cost_impact_paise`).
     * Extend wastage/spoilage entries with reason codes (`expired`, `damaged`, `kitchen_waste`, `spillage`) and optional reversal linkage.
-  * **Frontend (`apps/web`):** "Stock Count" tab/modal inside `InventoryView` where staff can scan barcodes sequentially (`useBarcodeScanner` / `CameraBarcodeModal`) to increment counted quantities, view variance & ₹ cost impact, and post adjustments in one atomic batch.
+  * **Frontend (`apps/property-web`):** "Stock Count" tab/modal inside `InventoryView` where staff can scan barcodes sequentially (`useBarcodeScanner` / `CameraBarcodeModal`) to increment counted quantities, view variance & ₹ cost impact, and post adjustments in one atomic batch.
 * **Acceptance Criteria:**
   * [ ] Cycle count records expected vs. physical count and computes variance + ₹ cost impact.
   * [ ] Confirming an audit writes `ADJUSTMENT` `inventory_transactions` with `reference_id = audit_session_id`.
@@ -209,7 +209,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 * **Posnic Reference:** `docs/UNIVERSAL_SEARCH.md`, `api/src/routes/search.routes.js`.
 * **Why Adopt:** Nexestate spans multiple domains (Properties, Buildings, Spaces, Tenants, Leases, Rent, Finance, Businesses, POS, Inventory, Settings). A keyboard-first `Cmd/Ctrl+K` command palette lets the owner jump straight to any page, entity record (e.g., tenant phone, space code `G-101`, invoice `INV-...`, product barcode/SKU), or quick-create dialog (`New Sale`, `Add Expense`, `Record Rent Payment`).
 * **Proposed Nexestate Implementation:**
-  * Global `CommandPalette` modal in `apps/web` (`Cmd/Ctrl+K`) combining static navigation/actions + debounced `GET /api/v1/search?q=...` scoped to `organization_id`.
+  * Global `CommandPalette` modal in `apps/property-web` (`Cmd/Ctrl+K`) combining static navigation/actions + debounced `GET /api/v1/search?q=...` scoped to `organization_id`.
   * Selecting a create action opens the target form/modal without ever auto-submitting mutations.
 * **Acceptance Criteria:**
   * [ ] `Cmd/Ctrl+K` navigates across properties, spaces, tenants, businesses, products, and orders.

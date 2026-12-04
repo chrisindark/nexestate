@@ -6,11 +6,11 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 
 FROM base AS builder
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/web/package.json apps/web/pnpm-workspace.yaml ./apps/web/
+COPY apps/property-web/package.json apps/property-web/pnpm-workspace.yaml ./apps/property-web/
 
-RUN pnpm install --filter web... --frozen-lockfile
+RUN pnpm install --filter property-web... --frozen-lockfile
 
-COPY apps/web ./apps/web
+COPY apps/property-web ./apps/property-web
 
 # Next.js inlines NEXT_PUBLIC_* variables at build time.
 # Pass these as build args on Render/Railway or CI.
@@ -34,7 +34,7 @@ ENV NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY
 ENV NEXT_PUBLIC_SUPABASE_OAUTH_PROVIDERS=$NEXT_PUBLIC_SUPABASE_OAUTH_PROVIDERS
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN pnpm --filter web run build
+RUN pnpm --filter property-web run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -44,9 +44,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
-COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=node:node /app/apps/property-web/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/property-web/.next/static ./apps/property-web/.next/static
+COPY --from=builder --chown=node:node /app/apps/property-web/public ./apps/property-web/public
 
 USER node
 EXPOSE 3000
@@ -54,4 +54,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["node", "apps/web/server.js"]
+CMD ["node", "apps/property-web/server.js"]

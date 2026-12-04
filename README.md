@@ -11,7 +11,7 @@
 Nexestate is structured as a monorepo containing:
 
 - **`apps/api`**: NestJS v12 backend modular monolith (ESM, Vitest, API scoped to `/api/v1`, running on port `4000`).
-- **`apps/web`**: Next.js frontend application (App Router, React 19, Tailwind CSS 4, running on port `3000`).
+- **`apps/property-web`**: Next.js frontend application (App Router, React 19, Tailwind CSS 4, running on port `3000`).
 - **`docs/`**: Architecture Decision Records (ADRs) and technical notes.
 - **`roadmap.md`**: Complete product and engineering roadmap from Phase 0 baseline through operational modules.
 
@@ -46,7 +46,7 @@ Copy example environment files:
 cp apps/api/.env.example apps/api/.env
 
 # Frontend configuration
-cp apps/web/.env.example apps/web/.env
+cp apps/property-web/.env.example apps/property-web/.env
 ```
 
 ### 3. Running Development Servers
@@ -75,12 +75,12 @@ Or run them individually:
 pnpm dev:api
 
 # Frontend only (next dev on http://localhost:3000)
-pnpm dev:web
+pnpm dev:property-web
 ```
 
 #### Option B: Full Containerized Development (All 4 Services)
 
-Spin up separate `postgres`, `redis`, `migrate`, `api` (`apps/api/Dockerfile.dev`), and `web` (`apps/web/Dockerfile.dev`) containers:
+Spin up separate `postgres`, `redis`, `migrate`, `api` (`apps/api/Dockerfile.dev`), and `web` (`apps/property-web/Dockerfile.dev`) containers:
 
 ```bash
 docker compose --profile full up --build
@@ -111,8 +111,8 @@ For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-trans
 
 ## Production Deployment
 
-- **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
-- **Containers (Render / Railway)** → Deploy `apps/api/Dockerfile` and `apps/web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
+- **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/property-web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
+- **Containers (Render / Railway)** → Deploy `apps/api/Dockerfile` and `apps/property-web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
 - **PostgreSQL** → Managed on **Supabase**.
 
 ---

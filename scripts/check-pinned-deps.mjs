@@ -12,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFESTS = [
   'package.json',
   'apps/api/package.json',
-  'apps/web/package.json',
+  'apps/property-web/package.json',
 ];
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 const UNPINNED_RE = /(^[\^~*<>=]|^\s*latest\s*$|\|\||\s+x(\.|$)|\.x(\.|$))/i;

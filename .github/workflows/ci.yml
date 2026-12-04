@@ -75,13 +75,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint (eslint)
-        run: pnpm --filter web run lint
+        run: pnpm --filter property-web run lint
 
       - name: Unit tests (vitest)
-        run: pnpm --filter web run test
+        run: pnpm --filter property-web run test
 
       - name: Build (next build)
-        run: pnpm --filter web run build
+        run: pnpm --filter property-web run build
 
   dependency-audit:
     name: Dependency vulnerability audit (pnpm)

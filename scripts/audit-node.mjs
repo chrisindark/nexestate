@@ -20,7 +20,7 @@ const GATING_SEVERITIES = new Set(['high', 'critical']);
 // release or without affecting shipped runtime code. Remove an entry once fixed upstream.
 const EXEMPT_ADVISORIES = {
   'GHSA-ghv9-86vm-4v8m':
-    'cross-spawn command injection on Windows; reached only through apps/web eslint dev toolchain, never bundled or executed in runtime.',
+    'cross-spawn command injection on Windows; reached only through apps/property-web eslint dev toolchain, never bundled or executed in runtime.',
   'GHSA-f269-vfmq-vjvj':
     'undici WebSocket 64-bit length overflow; reached only through dev-only @nestjs/mau dependency in apps/api.',
   'GHSA-vrm6-8vpv-qv8q':

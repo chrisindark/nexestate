@@ -27,7 +27,7 @@ jobs:
             dockerfile: apps/api/Dockerfile
             image: ghcr.io/chrisindark/nexestate-api
           - service: web
-            dockerfile: apps/web/Dockerfile
+            dockerfile: apps/property-web/Dockerfile
             image: ghcr.io/chrisindark/nexestate-web
     permissions:
       contents: read
