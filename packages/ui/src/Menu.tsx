@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import { X, type LucideIcon } from 'lucide-react';
 import { IconButton } from './IconButton';
@@ -47,12 +48,29 @@ export function Menu({
   const generatedId = useId();
   const menuId = id ?? generatedId;
   const panelRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [position, setPosition] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    maxHeight?: number;
+  } | null>(null);
   const closeRef = useRef(onClose);
+  const pathname = usePathname();
+  const prevPathnameRef = useRef(pathname);
 
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
+
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (open) {
+        closeRef.current();
+      }
+    }
+  }, [pathname, open]);
 
   const dismiss = useCallback(() => {
     closeRef.current();
@@ -71,7 +89,23 @@ export function Menu({
         align === 'end'
           ? Math.min(Math.max(rect.right - panelWidth, 8), window.innerWidth - panelWidth - 8)
           : Math.min(Math.max(rect.left, 8), window.innerWidth - panelWidth - 8);
-      setPosition({ top: rect.bottom + 8, left, width: panelWidth });
+      const spaceBelow = window.innerHeight - rect.bottom - 16;
+      const spaceAbove = rect.top - 16;
+      if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+        setPosition({
+          bottom: window.innerHeight - rect.top + 8,
+          left,
+          width: panelWidth,
+          maxHeight: Math.max(140, spaceAbove),
+        });
+      } else {
+        setPosition({
+          top: rect.bottom + 8,
+          left,
+          width: panelWidth,
+          maxHeight: Math.max(140, spaceBelow),
+        });
+      }
     };
 
     updatePosition();
@@ -133,8 +167,18 @@ export function Menu({
         aria-label={title}
         aria-modal={isPortraitSheet() || undefined}
         tabIndex={-1}
-        className={`nx-menu-panel fixed z-[70] max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-2xl border border-zinc-800 bg-surface-1 p-1.5 shadow-2xl outline-none ${className}`}
-        style={position ? { top: position.top, left: position.left, width: position.width } : undefined}
+        className={`nx-menu-panel fixed z-[70] max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain rounded-2xl border border-zinc-800 bg-surface-1 p-1.5 shadow-2xl outline-none ${className}`}
+        style={
+          position
+            ? {
+                top: position.top,
+                bottom: position.bottom,
+                left: position.left,
+                width: position.width,
+                maxHeight: position.maxHeight,
+              }
+            : undefined
+        }
       >
         <div className="nx-menu-sheet-header hidden items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
           <span className="min-w-0 truncate text-sm font-semibold text-zinc-100">{title}</span>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { LegalLinks } from '@/components/LegalLinks';
 import { MarketingHeader } from '@/components/MarketingHeader';
 
 export default function MarketingLayout({
@@ -16,8 +17,9 @@ export default function MarketingLayout({
       </a>
       <MarketingHeader />
       <main id="main-content" className="flex-1 flex flex-col">{children}</main>
-      <footer className="border-t border-zinc-900 bg-zinc-950/60 px-6 py-5 text-center text-xs text-zinc-500">
-        © 2026 Nexestate · INR ₹ · Asia/Kolkata
+      <footer className="space-y-3 border-t border-zinc-900 bg-zinc-950/60 px-6 py-5 text-center text-xs text-zinc-500">
+        <LegalLinks />
+        <p>© 2026 Nexestate · INR ₹ · Asia/Kolkata</p>
       </footer>
     </div>
   );

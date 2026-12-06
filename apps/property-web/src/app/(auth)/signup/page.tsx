@@ -522,6 +522,18 @@ function SignUpFormContent() {
               {isSubmitting ? 'Creating account...' : 'Create account'}
             </Button>
 
+            <p className="pt-1 text-center text-xs text-zinc-500">
+              Review our{' '}
+              <Link href="/terms" className="text-emerald-400 hover:underline">
+                Terms of Service
+              </Link>{' '}
+              and{' '}
+              <Link href="/privacy" className="text-emerald-400 hover:underline">
+                Privacy Policy
+              </Link>{' '}
+              before signing up.
+            </p>
+
             <p className="pt-1 text-center text-xs text-zinc-400">
               Already have an account?{' '}
               <Link
