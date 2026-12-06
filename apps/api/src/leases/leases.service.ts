@@ -7,10 +7,18 @@ import {
 } from '@nestjs/common';
 import type pg from 'pg';
 import { runSequentially } from '../common/async.util.js';
-import { addDaysYmd, getTodayKolkata, toYmdString } from '../common/date.util.js';
+import {
+  addDaysYmd,
+  getTodayKolkata,
+  toYmdString,
+} from '../common/date.util.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type {
   DepositTransaction,
   Lease,
+  LeaseAuditAction,
+  LeaseAuditDiffValue,
+  LeaseAuditLog,
   LeaseBillingFrequency,
   LeaseSpace,
   LeaseStatus,
@@ -25,6 +33,9 @@ import { RecordDepositDto } from './dto/record-deposit.dto.js';
 import { RenewLeaseDto } from './dto/renew-lease.dto.js';
 import { TerminateLeaseDto } from './dto/terminate-lease.dto.js';
 import { UpdateLeaseDto } from './dto/update-lease.dto.js';
+import { VoidLeaseDto } from './dto/void-lease.dto.js';
+
+type LeaseActor = string | AuthenticatedUser | undefined;
 
 @Injectable()
 export class LeasesService {
@@ -34,7 +45,133 @@ export class LeasesService {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
   }
 
+  private asOptionalTimestamp(value: unknown): string | null {
+    if (value instanceof Date) return value.toISOString();
+    if (typeof value === 'string' && value.length > 0) return value;
+    return null;
+  }
+
+  private normalizeActor(actor?: LeaseActor): {
+    userId: string | null;
+    fullName: string | null;
+    email: string | null;
+  } {
+    if (!actor) {
+      return { userId: null, fullName: null, email: null };
+    }
+    if (typeof actor === 'string') {
+      return { userId: actor, fullName: null, email: null };
+    }
+    return {
+      userId: actor.userId ?? null,
+      fullName: actor.fullName ?? null,
+      email: actor.email ?? null,
+    };
+  }
+
+  private async recordAuditLogInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    leaseId: string,
+    action: LeaseAuditAction,
+    actor: LeaseActor,
+    reason: string | null,
+    changes: Record<string, LeaseAuditDiffValue>,
+  ): Promise<void> {
+    const normalized = this.normalizeActor(actor);
+    let actorName = normalized.fullName;
+    let actorEmail = normalized.email;
+
+    if (normalized.userId && (!actorName || !actorEmail)) {
+      const memberRes = await client.query<{
+        full_name: string | null;
+        email: string | null;
+      }>(
+        `SELECT full_name, email
+         FROM organization_members
+         WHERE organization_id = $1 AND user_id = $2
+         LIMIT 1;`,
+        [orgId, normalized.userId],
+      );
+      if (memberRes.rows.length > 0) {
+        actorName = actorName ?? memberRes.rows[0].full_name ?? null;
+        actorEmail = actorEmail ?? memberRes.rows[0].email ?? null;
+      }
+    }
+
+    await client.query(
+      `INSERT INTO lease_audit_logs (
+        id, organization_id, lease_id, action, actor_user_id, actor_name, actor_email, reason, changes
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb);`,
+      [
+        `lal-${crypto.randomUUID().slice(0, 12)}`,
+        orgId,
+        leaseId,
+        action,
+        normalized.userId,
+        actorName,
+        actorEmail,
+        reason?.trim() || null,
+        JSON.stringify(changes),
+      ],
+    );
+  }
+
+  private async hasFinancialActivityInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    leaseId: string,
+  ): Promise<boolean> {
+    const res = await client.query(
+      `SELECT 1 FROM rent_charges WHERE organization_id = $1 AND lease_id = $2
+       UNION ALL
+       SELECT 1 FROM rent_payments WHERE organization_id = $1 AND lease_id = $2
+       UNION ALL
+       SELECT 1 FROM deposit_transactions WHERE organization_id = $1 AND lease_id = $2
+       UNION ALL
+       SELECT 1 FROM finance_transactions WHERE organization_id = $1 AND lease_id = $2
+       LIMIT 1;`,
+      [orgId, leaseId],
+    );
+    return res.rows.length > 0;
+  }
+
+  private async validateSpacesExistInOrg(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceIds: string[],
+  ): Promise<void> {
+    const uniqueSpaceIds = Array.from(new Set(spaceIds));
+    const spaceRes = await client.query<{
+      id: string;
+      identifier: string;
+      status: string;
+    }>(
+      `SELECT id, identifier, status
+       FROM spaces
+       WHERE organization_id = $1 AND id = ANY($2::varchar[]);`,
+      [orgId, uniqueSpaceIds],
+    );
+
+    if (spaceRes.rows.length !== uniqueSpaceIds.length) {
+      throw new NotFoundException(
+        'One or more selected spaces do not exist in this organization.',
+      );
+    }
+
+    for (const s of spaceRes.rows) {
+      if (s.status === 'inactive') {
+        throw new ConflictException(
+          `Space '${s.identifier}' is inactive and cannot be leased.`,
+        );
+      }
+    }
+  }
+
   private mapLeaseRow(row: Record<string, unknown>): Lease {
+    const status = row.status as LeaseStatus;
+    const hasNoFinancialActivity = Boolean(row.hasNoFinancialActivity);
     return {
       id: String(row.id),
       organizationId: String(row.organizationId),
@@ -54,10 +191,18 @@ export class LeasesService {
       dueDay: Number(row.dueDay ?? 5),
       gracePeriodDays: Number(row.gracePeriodDays ?? 0),
       escalationPercentBps: Number(row.escalationPercentBps ?? 0),
-      status: row.status as LeaseStatus,
+      status,
       terminationDate: toYmdString(row.terminationDate as string | Date | null),
       terminationReason: (row.terminationReason as string | null) ?? null,
+      voidedAt: this.asOptionalTimestamp(row.voidedAt),
+      voidedBy: (row.voidedBy as string | null) ?? null,
+      voidReason: (row.voidReason as string | null) ?? null,
       notes: (row.notes as string | null) ?? null,
+      canEditIdentity:
+        (status === 'draft' || status === 'active' || status === 'expired') &&
+        hasNoFinancialActivity,
+      canVoid:
+        status !== 'void' && status !== 'renewed' && hasNoFinancialActivity,
       spaces: Array.isArray(row.spaces)
         ? (row.spaces as Record<string, unknown>[]).map((s) => ({
             id: String(s.id),
@@ -70,7 +215,8 @@ export class LeasesService {
             buildingName: this.asOptionalString(s.buildingName),
             floorName: this.asOptionalString(s.floorName),
             allocatedRentPaise:
-              s.allocatedRentPaise !== null && s.allocatedRentPaise !== undefined
+              s.allocatedRentPaise !== null &&
+              s.allocatedRentPaise !== undefined
                 ? Number(s.allocatedRentPaise)
                 : null,
             startDate: toYmdString(s.startDate as string | Date) ?? '',
@@ -84,7 +230,10 @@ export class LeasesService {
     };
   }
 
-  private async generateLeaseNumber(client: pg.PoolClient, orgId: string): Promise<string> {
+  private async generateLeaseNumber(
+    client: pg.PoolClient,
+    orgId: string,
+  ): Promise<string> {
     const today = getTodayKolkata();
     const year = today.slice(0, 4);
     const countRes = await client.query<{ cnt: number }>(
@@ -103,7 +252,11 @@ export class LeasesService {
     excludeLeaseId?: string,
   ): Promise<void> {
     const uniqueSpaceIds = Array.from(new Set(spaceIds));
-    const spaceRes = await client.query<{ id: string; identifier: string; status: string }>(
+    const spaceRes = await client.query<{
+      id: string;
+      identifier: string;
+      status: string;
+    }>(
       `SELECT id, identifier, status
        FROM spaces
        WHERE organization_id = $1 AND id = ANY($2::varchar[]);`,
@@ -111,12 +264,16 @@ export class LeasesService {
     );
 
     if (spaceRes.rows.length !== uniqueSpaceIds.length) {
-      throw new NotFoundException('One or more selected spaces do not exist in this organization.');
+      throw new NotFoundException(
+        'One or more selected spaces do not exist in this organization.',
+      );
     }
 
     for (const s of spaceRes.rows) {
       if (s.status === 'inactive') {
-        throw new ConflictException(`Space '${s.identifier}' is inactive and cannot be leased.`);
+        throw new ConflictException(
+          `Space '${s.identifier}' is inactive and cannot be leased.`,
+        );
       }
     }
 
@@ -132,7 +289,9 @@ export class LeasesService {
          AND l.status = 'active'
          ${excludeLeaseId ? 'AND l.id != $3' : ''}
        LIMIT 1;`,
-      excludeLeaseId ? [orgId, uniqueSpaceIds, excludeLeaseId] : [orgId, uniqueSpaceIds],
+      excludeLeaseId
+        ? [orgId, uniqueSpaceIds, excludeLeaseId]
+        : [orgId, uniqueSpaceIds],
     );
     if (activeLeaseRes.rows.length > 0) {
       throw new ConflictException(
@@ -140,7 +299,7 @@ export class LeasesService {
       );
     }
 
-    // Check overlapping active business_space_assignments
+    // Lodge/dormitory spaces assigned to an operating business cannot also take a tenancy lease
     const activeBizRes = await client.query<{ identifier: string }>(
       `SELECT sp.identifier
        FROM business_space_assignments bsa
@@ -148,12 +307,13 @@ export class LeasesService {
        WHERE bsa.organization_id = $1
          AND bsa.space_id = ANY($2::varchar[])
          AND bsa.status = 'active'
+         AND sp.space_type IN ('lodge_room', 'dorm_bed')
        LIMIT 1;`,
       [orgId, uniqueSpaceIds],
     );
     if (activeBizRes.rows.length > 0) {
       throw new ConflictException(
-        `Space '${activeBizRes.rows[0].identifier}' is already assigned to an active business.`,
+        `Lodge or dormitory space '${activeBizRes.rows[0].identifier}' is already assigned to an active business.`,
       );
     }
   }
@@ -165,6 +325,7 @@ export class LeasesService {
       tenantId?: string;
       spaceId?: string;
       expiringWithinDays?: number;
+      includeVoid?: boolean;
     },
   ): Promise<Lease[]> {
     const where: string[] = ['l.organization_id = $1'];
@@ -174,6 +335,8 @@ export class LeasesService {
     if (filters?.status) {
       where.push(`l.status = $${idx++}`);
       params.push(filters.status);
+    } else if (!filters?.includeVoid) {
+      where.push(`l.status != 'void'`);
     }
     if (filters?.tenantId) {
       where.push(`l.tenant_id = $${idx++}`);
@@ -192,7 +355,9 @@ export class LeasesService {
     ) {
       const today = getTodayKolkata();
       const horizon = addDaysYmd(today, filters.expiringWithinDays);
-      where.push(`l.status = 'active' AND l.end_date IS NOT NULL AND l.end_date BETWEEN $${idx++} AND $${idx++}`);
+      where.push(
+        `l.status = 'active' AND l.end_date IS NOT NULL AND l.end_date BETWEEN $${idx++} AND $${idx++}`,
+      );
       params.push(today, horizon);
     }
 
@@ -220,9 +385,21 @@ export class LeasesService {
         l.status,
         l.termination_date AS "terminationDate",
         l.termination_reason AS "terminationReason",
+        l.voided_at AS "voidedAt",
+        l.voided_by AS "voidedBy",
+        l.void_reason AS "voidReason",
         l.notes,
         l.created_at AS "createdAt",
         l.updated_at AS "updatedAt",
+        NOT EXISTS (
+          SELECT 1 FROM rent_charges rc WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM rent_payments rp WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM deposit_transactions dt WHERE dt.organization_id = l.organization_id AND dt.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM finance_transactions ft WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id
+        ) AS "hasNoFinancialActivity",
         COALESCE(
           json_agg(
             json_build_object(
@@ -291,9 +468,21 @@ export class LeasesService {
         l.status,
         l.termination_date AS "terminationDate",
         l.termination_reason AS "terminationReason",
+        l.voided_at AS "voidedAt",
+        l.voided_by AS "voidedBy",
+        l.void_reason AS "voidReason",
         l.notes,
         l.created_at AS "createdAt",
         l.updated_at AS "updatedAt",
+        NOT EXISTS (
+          SELECT 1 FROM rent_charges rc WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM rent_payments rp WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM deposit_transactions dt WHERE dt.organization_id = l.organization_id AND dt.lease_id = l.id
+          UNION ALL
+          SELECT 1 FROM finance_transactions ft WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id
+        ) AS "hasNoFinancialActivity",
         COALESCE(
           json_agg(
             json_build_object(
@@ -339,28 +528,35 @@ export class LeasesService {
 
     const lease = this.mapLeaseRow(res.rows[0]);
 
-    const [historyRes, depositRes] = await this.db.tenantTransaction(orgId, async (client) =>
-      runSequentially([
-      () => client.query(
-        `SELECT
-          id,
-          lease_id AS "leaseId",
-          effective_from AS "effectiveFrom",
-          effective_to AS "effectiveTo",
-          monthly_rent_paise AS "monthlyRentPaise",
-          security_deposit_paise AS "securityDepositPaise",
-          billing_frequency AS "billingFrequency",
-          due_day AS "dueDay",
-          change_reason AS "changeReason",
-          changed_by AS "changedBy",
-          created_at AS "createdAt"
-        FROM lease_term_history
-        WHERE organization_id = $1 AND lease_id = $2
-        ORDER BY effective_from ASC, created_at ASC;`,
-        [orgId, id],
-      ),
-      () => client.query(
-        `SELECT
+    const [historyRes, depositRes, auditRes] = await this.db.tenantTransaction(
+      orgId,
+      async (client) =>
+        runSequentially([
+          () =>
+            client.query(
+              `SELECT
+          lth.id,
+          lth.lease_id AS "leaseId",
+          lth.effective_from AS "effectiveFrom",
+          lth.effective_to AS "effectiveTo",
+          lth.monthly_rent_paise AS "monthlyRentPaise",
+          lth.security_deposit_paise AS "securityDepositPaise",
+          lth.billing_frequency AS "billingFrequency",
+          lth.due_day AS "dueDay",
+          lth.change_reason AS "changeReason",
+          lth.changed_by AS "changedBy",
+          COALESCE(om.full_name, om.email) AS "changedByName",
+          lth.created_at AS "createdAt"
+        FROM lease_term_history lth
+        LEFT JOIN organization_members om
+          ON om.organization_id = lth.organization_id AND om.user_id = lth.changed_by
+        WHERE lth.organization_id = $1 AND lth.lease_id = $2
+        ORDER BY lth.effective_from ASC, lth.created_at ASC;`,
+              [orgId, id],
+            ),
+          () =>
+            client.query(
+              `SELECT
           id,
           organization_id AS "organizationId",
           lease_id AS "leaseId",
@@ -376,12 +572,29 @@ export class LeasesService {
         FROM deposit_transactions
         WHERE organization_id = $1 AND lease_id = $2
         ORDER BY transaction_date DESC, created_at DESC;`,
-        [orgId, id],
-      ),
-      ]),
+              [orgId, id],
+            ),
+          () =>
+            client.query(
+              `SELECT
+          lal.id,
+          lal.lease_id AS "leaseId",
+          lal.action,
+          lal.actor_user_id AS "actorUserId",
+          COALESCE(lal.actor_name, om.full_name) AS "actorName",
+          COALESCE(lal.actor_email, om.email) AS "actorEmail",
+          lal.reason,
+          lal.changes,
+          lal.created_at AS "createdAt"
+        FROM lease_audit_logs lal
+        LEFT JOIN organization_members om
+          ON om.organization_id = lal.organization_id AND om.user_id = lal.actor_user_id
+        WHERE lal.organization_id = $1 AND lal.lease_id = $2
+        ORDER BY lal.created_at DESC, lal.id DESC;`,
+              [orgId, id],
+            ),
+        ]),
     );
-
-
 
     lease.termHistory = historyRes.rows.map((h): LeaseTermHistory => ({
       id: String(h.id),
@@ -394,32 +607,58 @@ export class LeasesService {
       dueDay: Number(h.dueDay),
       changeReason: (h.changeReason as string | null) ?? null,
       changedBy: (h.changedBy as string | null) ?? null,
+      changedByName: (h.changedByName as string | null) ?? null,
       createdAt: String(h.createdAt),
     }));
 
-    lease.depositTransactions = depositRes.rows.map((d): DepositTransaction => ({
-      id: String(d.id),
-      organizationId: String(d.organizationId),
-      leaseId: String(d.leaseId),
-      tenantId: String(d.tenantId),
-      transactionType: d.transactionType as DepositTransaction['transactionType'],
-      amountPaise: Number(d.amountPaise),
-      transactionDate: toYmdString(d.transactionDate as string | Date) ?? '',
-      paymentMethod: d.paymentMethod as RentPaymentMethod,
-      referenceNumber: (d.referenceNumber as string | null) ?? null,
-      notes: (d.notes as string | null) ?? null,
-      createdBy: (d.createdBy as string | null) ?? null,
-      createdAt: String(d.createdAt),
+    lease.depositTransactions = depositRes.rows.map(
+      (d): DepositTransaction => ({
+        id: String(d.id),
+        organizationId: String(d.organizationId),
+        leaseId: String(d.leaseId),
+        tenantId: String(d.tenantId),
+        transactionType:
+          d.transactionType as DepositTransaction['transactionType'],
+        amountPaise: Number(d.amountPaise),
+        transactionDate: toYmdString(d.transactionDate as string | Date) ?? '',
+        paymentMethod: d.paymentMethod as RentPaymentMethod,
+        referenceNumber: (d.referenceNumber as string | null) ?? null,
+        notes: (d.notes as string | null) ?? null,
+        createdBy: (d.createdBy as string | null) ?? null,
+        createdAt: String(d.createdAt),
+      }),
+    );
+
+    lease.auditLogs = auditRes.rows.map((a): LeaseAuditLog => ({
+      id: String(a.id),
+      leaseId: String(a.leaseId),
+      action: a.action as LeaseAuditAction,
+      actorUserId: (a.actorUserId as string | null) ?? null,
+      actorName: (a.actorName as string | null) ?? null,
+      actorEmail: (a.actorEmail as string | null) ?? null,
+      reason: (a.reason as string | null) ?? null,
+      changes:
+        a.changes && typeof a.changes === 'object'
+          ? (a.changes as Record<string, LeaseAuditDiffValue>)
+          : {},
+      createdAt: String(a.createdAt),
     }));
 
     return lease;
   }
 
-  async createLease(orgId: string, dto: CreateLeaseDto, actorId?: string): Promise<Lease> {
+  async createLease(
+    orgId: string,
+    dto: CreateLeaseDto,
+    actor?: LeaseActor,
+  ): Promise<Lease> {
     if (dto.endDate && dto.endDate < dto.startDate) {
-      throw new BadRequestException('endDate cannot be earlier than startDate.');
+      throw new BadRequestException(
+        'endDate cannot be earlier than startDate.',
+      );
     }
 
+    const actorInfo = this.normalizeActor(actor);
     const uniqueSpaceIds = Array.from(new Set(dto.spaceIds));
     const allocationMap = new Map<string, number>();
     for (const alloc of dto.spaceAllocations ?? []) {
@@ -444,17 +683,25 @@ export class LeasesService {
         [orgId, dto.tenantId],
       );
       if (tenantCheck.rows.length === 0) {
-        throw new NotFoundException(`Tenant with ID '${dto.tenantId}' not found`);
+        throw new NotFoundException(
+          `Tenant with ID '${dto.tenantId}' not found`,
+        );
       }
       if (tenantCheck.rows[0].status !== 'active') {
-        throw new ConflictException('Cannot create a lease for an inactive tenant.');
+        throw new ConflictException(
+          'Cannot create a lease for an inactive tenant.',
+        );
       }
 
       if (status === 'active') {
         await this.validateSpacesAvailable(client, orgId, uniqueSpaceIds);
+      } else {
+        await this.validateSpacesExistInOrg(client, orgId, uniqueSpaceIds);
       }
 
-      const leaseNumber = dto.leaseNumber?.trim() || (await this.generateLeaseNumber(client, orgId));
+      const leaseNumber =
+        dto.leaseNumber?.trim() ||
+        (await this.generateLeaseNumber(client, orgId));
 
       await client.query(
         `INSERT INTO leases (
@@ -529,7 +776,7 @@ export class LeasesService {
           billingFrequency,
           dueDay,
           'Initial lease terms',
-          actorId ?? null,
+          actorInfo.userId,
         ],
       );
 
@@ -547,10 +794,32 @@ export class LeasesService {
             dto.tenantId,
             depositPaidPaise,
             dto.startDate,
-            actorId ?? null,
+            actorInfo.userId,
           ],
         );
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        leaseId,
+        'created',
+        actor,
+        'Lease created',
+        {
+          tenantId: { from: null, to: dto.tenantId },
+          leaseType: { from: null, to: leaseType },
+          status: { from: null, to: status },
+          startDate: { from: null, to: dto.startDate },
+          endDate: { from: null, to: dto.endDate ?? null },
+          spaceIds: { from: [], to: uniqueSpaceIds },
+          monthlyRentPaise: { from: null, to: dto.monthlyRentPaise },
+          securityDepositPaise: { from: null, to: securityDepositPaise },
+          depositPaidPaise: { from: null, to: depositPaidPaise },
+          billingFrequency: { from: null, to: billingFrequency },
+          dueDay: { from: null, to: dueDay },
+        },
+      );
     });
 
     return this.getLeaseById(orgId, leaseId);
@@ -560,22 +829,60 @@ export class LeasesService {
     orgId: string,
     id: string,
     dto: UpdateLeaseDto,
-    actorId?: string,
+    actor?: LeaseActor,
   ): Promise<Lease> {
     const existing = await this.getLeaseById(orgId, id);
-    if (existing.status === 'terminated' || existing.status === 'renewed') {
-      throw new ConflictException(`Cannot modify terms of a ${existing.status} lease.`);
+    if (
+      existing.status === 'terminated' ||
+      existing.status === 'renewed' ||
+      existing.status === 'void'
+    ) {
+      throw new ConflictException(`Cannot modify a ${existing.status} lease.`);
     }
 
-    const nextEndDate = dto.endDate !== undefined ? dto.endDate : existing.endDate;
-    if (nextEndDate && nextEndDate < existing.startDate) {
-      throw new BadRequestException('endDate cannot be earlier than startDate.');
+    const actorInfo = this.normalizeActor(actor);
+    const nextTenantId = dto.tenantId ?? existing.tenantId;
+    const nextLeaseType = dto.leaseType ?? existing.leaseType;
+    const nextStartDate = dto.startDate ?? existing.startDate;
+    const nextEndDate =
+      dto.endDate !== undefined ? dto.endDate : (existing.endDate ?? null);
+    if (nextEndDate && nextEndDate < nextStartDate) {
+      throw new BadRequestException(
+        'endDate cannot be earlier than startDate.',
+      );
     }
+
+    const existingSpaceIds = (existing.spaces ?? [])
+      .filter((s) => s.status === 'active')
+      .map((s) => s.spaceId);
+    const nextSpaceIds =
+      dto.spaceIds !== undefined
+        ? Array.from(new Set(dto.spaceIds))
+        : existingSpaceIds;
+
+    const sortedExistingSpaces = [...existingSpaceIds].sort();
+    const sortedNextSpaces = [...nextSpaceIds].sort();
+    const spacesChanged =
+      dto.spaceIds !== undefined &&
+      (sortedNextSpaces.length !== sortedExistingSpaces.length ||
+        sortedNextSpaces.some((s, i) => s !== sortedExistingSpaces[i]));
+
+    const tenantChanged = nextTenantId !== existing.tenantId;
+    const startDateChanged = nextStartDate !== existing.startDate;
+    const endDateChanged = (nextEndDate ?? null) !== (existing.endDate ?? null);
 
     const nextMonthlyRent = dto.monthlyRentPaise ?? existing.monthlyRentPaise;
-    const nextDeposit = dto.securityDepositPaise ?? existing.securityDepositPaise;
+    const nextDeposit =
+      dto.securityDepositPaise ?? existing.securityDepositPaise;
     const nextFreq = dto.billingFrequency ?? existing.billingFrequency;
     const nextDueDay = dto.dueDay ?? existing.dueDay;
+    const nextGracePeriod = dto.gracePeriodDays ?? existing.gracePeriodDays;
+    const nextEscalationBps =
+      dto.escalationPercentBps ?? existing.escalationPercentBps;
+    const nextNotes =
+      dto.notes !== undefined
+        ? dto.notes?.trim() || null
+        : (existing.notes ?? null);
 
     const termsChanged =
       nextMonthlyRent !== existing.monthlyRentPaise ||
@@ -584,38 +891,176 @@ export class LeasesService {
       nextDueDay !== existing.dueDay;
 
     const effectiveFrom = dto.effectiveFrom ?? getTodayKolkata();
+    const allocationMap = new Map<string, number>();
+    for (const alloc of dto.spaceAllocations ?? []) {
+      if (alloc.allocatedRentPaise !== undefined) {
+        allocationMap.set(alloc.spaceId, alloc.allocatedRentPaise);
+      }
+    }
 
     await this.db.tenantTransaction(orgId, async (client) => {
+      const hasFinancialActivity = await this.hasFinancialActivityInTx(
+        client,
+        orgId,
+        id,
+      );
+      if (
+        (tenantChanged || startDateChanged || spacesChanged) &&
+        hasFinancialActivity
+      ) {
+        throw new ConflictException(
+          'Cannot change tenant, start date, or spaces on a lease that already has rent charges, payments, or deposit transactions. Terminate this lease and create a new one instead.',
+        );
+      }
+
+      if (tenantChanged) {
+        const tenantCheck = await client.query(
+          `SELECT id, status FROM tenants WHERE organization_id = $1 AND id = $2;`,
+          [orgId, nextTenantId],
+        );
+        if (tenantCheck.rows.length === 0) {
+          throw new NotFoundException(
+            `Tenant with ID '${nextTenantId}' not found`,
+          );
+        }
+        if (tenantCheck.rows[0].status !== 'active') {
+          throw new ConflictException(
+            'Cannot assign a lease to an inactive tenant.',
+          );
+        }
+      }
+
+      if (spacesChanged) {
+        if (existing.status === 'active') {
+          await this.validateSpacesAvailable(client, orgId, nextSpaceIds, id);
+        } else {
+          await this.validateSpacesExistInOrg(client, orgId, nextSpaceIds);
+        }
+
+        const removedSpaceIds = existingSpaceIds.filter(
+          (spId) => !nextSpaceIds.includes(spId),
+        );
+        const addedSpaceIds = nextSpaceIds.filter(
+          (spId) => !existingSpaceIds.includes(spId),
+        );
+
+        if (removedSpaceIds.length > 0) {
+          await client.query(
+            `DELETE FROM lease_spaces
+             WHERE organization_id = $1 AND lease_id = $2 AND space_id = ANY($3::varchar[]);`,
+            [orgId, id, removedSpaceIds],
+          );
+          if (existing.status === 'active') {
+            await this.releaseUnleasedSpacesInTx(
+              client,
+              orgId,
+              removedSpaceIds,
+            );
+          }
+        }
+
+        for (const spaceId of addedSpaceIds) {
+          await client.query(
+            `INSERT INTO lease_spaces (
+              id, organization_id, lease_id, space_id, allocated_rent_paise, start_date, end_date, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'active');`,
+            [
+              `lsp-${crypto.randomUUID().slice(0, 12)}`,
+              orgId,
+              id,
+              spaceId,
+              allocationMap.get(spaceId) ?? null,
+              nextStartDate,
+              nextEndDate ?? null,
+            ],
+          );
+
+          if (existing.status === 'active') {
+            await client.query(
+              `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+               WHERE organization_id = $1 AND id = $2;`,
+              [orgId, spaceId],
+            );
+          }
+        }
+      }
+
+      if (!hasFinancialActivity && (startDateChanged || endDateChanged)) {
+        await client.query(
+          `UPDATE lease_spaces
+           SET start_date = $1, end_date = $2
+           WHERE organization_id = $3 AND lease_id = $4 AND status = 'active';`,
+          [nextStartDate, nextEndDate ?? null, orgId, id],
+        );
+      }
+
       await client.query(
         `UPDATE leases
          SET
-           lease_type = $1,
-           end_date = $2,
-           monthly_rent_paise = $3,
-           security_deposit_paise = $4,
-           billing_frequency = $5,
-           due_day = $6,
-           grace_period_days = $7,
-           escalation_percent_bps = $8,
-           notes = $9,
+           tenant_id = $1,
+           lease_type = $2,
+           start_date = $3,
+           end_date = $4,
+           monthly_rent_paise = $5,
+           security_deposit_paise = $6,
+           billing_frequency = $7,
+           due_day = $8,
+           grace_period_days = $9,
+           escalation_percent_bps = $10,
+           notes = $11,
            updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $10 AND id = $11;`,
+         WHERE organization_id = $12 AND id = $13;`,
         [
-          dto.leaseType ?? existing.leaseType,
+          nextTenantId,
+          nextLeaseType,
+          nextStartDate,
           nextEndDate ?? null,
           nextMonthlyRent,
           nextDeposit,
           nextFreq,
           nextDueDay,
-          dto.gracePeriodDays ?? existing.gracePeriodDays,
-          dto.escalationPercentBps ?? existing.escalationPercentBps,
-          dto.notes !== undefined ? dto.notes?.trim() || null : existing.notes ?? null,
+          nextGracePeriod,
+          nextEscalationBps,
+          nextNotes,
           orgId,
           id,
         ],
       );
 
-      if (termsChanged) {
+      if (existing.status === 'draft' && (termsChanged || startDateChanged)) {
+        const draftHistoryRes = await client.query<{ id: string }>(
+          `SELECT id FROM lease_term_history
+           WHERE organization_id = $1 AND lease_id = $2
+           ORDER BY created_at DESC LIMIT 1;`,
+          [orgId, id],
+        );
+        if (draftHistoryRes.rows.length > 0) {
+          await client.query(
+            `UPDATE lease_term_history
+             SET
+               effective_from = $1,
+               monthly_rent_paise = $2,
+               security_deposit_paise = $3,
+               billing_frequency = $4,
+               due_day = $5,
+               change_reason = $6,
+               changed_by = $7
+             WHERE organization_id = $8 AND id = $9;`,
+            [
+              nextStartDate,
+              nextMonthlyRent,
+              nextDeposit,
+              nextFreq,
+              nextDueDay,
+              dto.changeReason?.trim() || 'Draft lease updated',
+              actorInfo.userId,
+              orgId,
+              draftHistoryRes.rows[0].id,
+            ],
+          );
+        }
+      } else if (termsChanged) {
         // Close previous open term history row without overwriting historical terms
         await client.query(
           `UPDATE lease_term_history
@@ -641,8 +1086,72 @@ export class LeasesService {
             nextFreq,
             nextDueDay,
             dto.changeReason?.trim() || 'Lease terms updated',
-            actorId ?? null,
+            actorInfo.userId,
           ],
+        );
+      }
+
+      const changes: Record<string, LeaseAuditDiffValue> = {};
+      if (tenantChanged)
+        changes.tenantId = { from: existing.tenantId, to: nextTenantId };
+      if (nextLeaseType !== existing.leaseType) {
+        changes.leaseType = { from: existing.leaseType, to: nextLeaseType };
+      }
+      if (startDateChanged)
+        changes.startDate = { from: existing.startDate, to: nextStartDate };
+      if (endDateChanged) {
+        changes.endDate = {
+          from: existing.endDate ?? null,
+          to: nextEndDate ?? null,
+        };
+      }
+      if (spacesChanged)
+        changes.spaceIds = { from: existingSpaceIds, to: nextSpaceIds };
+      if (nextMonthlyRent !== existing.monthlyRentPaise) {
+        changes.monthlyRentPaise = {
+          from: existing.monthlyRentPaise,
+          to: nextMonthlyRent,
+        };
+      }
+      if (nextDeposit !== existing.securityDepositPaise) {
+        changes.securityDepositPaise = {
+          from: existing.securityDepositPaise,
+          to: nextDeposit,
+        };
+      }
+      if (nextFreq !== existing.billingFrequency) {
+        changes.billingFrequency = {
+          from: existing.billingFrequency,
+          to: nextFreq,
+        };
+      }
+      if (nextDueDay !== existing.dueDay)
+        changes.dueDay = { from: existing.dueDay, to: nextDueDay };
+      if (nextGracePeriod !== existing.gracePeriodDays) {
+        changes.gracePeriodDays = {
+          from: existing.gracePeriodDays,
+          to: nextGracePeriod,
+        };
+      }
+      if (nextEscalationBps !== existing.escalationPercentBps) {
+        changes.escalationPercentBps = {
+          from: existing.escalationPercentBps,
+          to: nextEscalationBps,
+        };
+      }
+      if (nextNotes !== (existing.notes ?? null)) {
+        changes.notes = { from: existing.notes ?? null, to: nextNotes };
+      }
+
+      if (Object.keys(changes).length > 0) {
+        await this.recordAuditLogInTx(
+          client,
+          orgId,
+          id,
+          'updated',
+          actor,
+          dto.changeReason?.trim() || 'Lease updated',
+          changes,
         );
       }
     });
@@ -654,30 +1163,42 @@ export class LeasesService {
     orgId: string,
     id: string,
     dto: RenewLeaseDto,
-    actorId?: string,
+    actor?: LeaseActor,
   ): Promise<Lease> {
     const existing = await this.getLeaseById(orgId, id);
     if (existing.status !== 'active' && existing.status !== 'expired') {
-      throw new ConflictException(`Only active or expired leases can be renewed (current: ${existing.status}).`);
+      throw new ConflictException(
+        `Only active or expired leases can be renewed (current: ${existing.status}).`,
+      );
     }
     if (dto.endDate && dto.endDate < dto.startDate) {
-      throw new BadRequestException('Renewal endDate cannot be earlier than startDate.');
+      throw new BadRequestException(
+        'Renewal endDate cannot be earlier than startDate.',
+      );
     }
 
+    const actorInfo = this.normalizeActor(actor);
     const targetSpaceIds =
       dto.spaceIds && dto.spaceIds.length > 0
         ? Array.from(new Set(dto.spaceIds))
         : (existing.spaces ?? []).map((s) => s.spaceId);
 
     if (targetSpaceIds.length === 0) {
-      throw new BadRequestException('Renewed lease must allocate at least one space.');
+      throw new BadRequestException(
+        'Renewed lease must allocate at least one space.',
+      );
     }
 
     const newLeaseId = `lse-${crypto.randomUUID().slice(0, 12)}`;
 
     await this.db.tenantTransaction(orgId, async (client) => {
       // Check spaces available excluding the lease being renewed
-      await this.validateSpacesAvailable(client, orgId, targetSpaceIds, existing.id);
+      await this.validateSpacesAvailable(
+        client,
+        orgId,
+        targetSpaceIds,
+        existing.id,
+      );
 
       // Release old spaces & mark old lease as renewed (preserving all its terms/charges/payments)
       await client.query(
@@ -705,11 +1226,14 @@ export class LeasesService {
       );
 
       const leaseNumber = await this.generateLeaseNumber(client, orgId);
-      const securityDepositPaise = dto.securityDepositPaise ?? existing.securityDepositPaise;
-      const billingFrequency = dto.billingFrequency ?? existing.billingFrequency;
+      const securityDepositPaise =
+        dto.securityDepositPaise ?? existing.securityDepositPaise;
+      const billingFrequency =
+        dto.billingFrequency ?? existing.billingFrequency;
       const dueDay = dto.dueDay ?? existing.dueDay;
       const gracePeriodDays = dto.gracePeriodDays ?? existing.gracePeriodDays;
-      const escalationPercentBps = dto.escalationPercentBps ?? existing.escalationPercentBps;
+      const escalationPercentBps =
+        dto.escalationPercentBps ?? existing.escalationPercentBps;
 
       await client.query(
         `INSERT INTO leases (
@@ -779,12 +1303,68 @@ export class LeasesService {
           billingFrequency,
           dueDay,
           `Renewed from lease ${existing.leaseNumber}`,
-          actorId ?? null,
+          actorInfo.userId,
         ],
+      );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        existing.id,
+        'renewed',
+        actor,
+        `Renewed into lease ${leaseNumber}`,
+        {
+          status: { from: existing.status, to: 'renewed' },
+          renewedToLeaseId: { from: null, to: newLeaseId },
+        },
+      );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        newLeaseId,
+        'created',
+        actor,
+        `Renewed from lease ${existing.leaseNumber}`,
+        {
+          previousLeaseId: { from: null, to: existing.id },
+          startDate: { from: null, to: dto.startDate },
+          endDate: { from: null, to: dto.endDate ?? null },
+          monthlyRentPaise: { from: null, to: dto.monthlyRentPaise },
+          spaceIds: { from: [], to: targetSpaceIds },
+        },
       );
     });
 
     return this.getLeaseById(orgId, newLeaseId);
+  }
+
+  private async releaseUnleasedSpacesInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceIds: string[],
+  ): Promise<void> {
+    for (const spaceId of spaceIds) {
+      const stillOccupied = await client.query(
+        `SELECT 1 FROM lease_spaces ls
+         JOIN leases l ON l.id = ls.lease_id
+         WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
+         UNION ALL
+         SELECT 1 FROM business_space_assignments bsa
+         WHERE bsa.organization_id = $1 AND bsa.space_id = $2 AND bsa.status = 'active'
+         LIMIT 1;`,
+        [orgId, spaceId],
+      );
+
+      if (stillOccupied.rows.length === 0) {
+        await client.query(
+          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2 AND status = 'occupied';`,
+          [orgId, spaceId],
+        );
+      }
+    }
   }
 
   private async releaseLeaseSpacesInTx(
@@ -801,29 +1381,18 @@ export class LeasesService {
       [releaseDate, orgId, leaseId],
     );
 
-    for (const row of releasedRes.rows) {
-      const stillOccupied = await client.query(
-        `SELECT 1 FROM lease_spaces ls
-         JOIN leases l ON l.id = ls.lease_id
-         WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
-         UNION ALL
-         SELECT 1 FROM business_space_assignments bsa
-         WHERE bsa.organization_id = $1 AND bsa.space_id = $2 AND bsa.status = 'active'
-         LIMIT 1;`,
-        [orgId, row.space_id],
-      );
-
-      if (stillOccupied.rows.length === 0) {
-        await client.query(
-          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2 AND status = 'occupied';`,
-          [orgId, row.space_id],
-        );
-      }
-    }
+    await this.releaseUnleasedSpacesInTx(
+      client,
+      orgId,
+      releasedRes.rows.map((r) => r.space_id),
+    );
   }
 
-  async activateLease(orgId: string, id: string): Promise<Lease> {
+  async activateLease(
+    orgId: string,
+    id: string,
+    actor?: LeaseActor,
+  ): Promise<Lease> {
     const existing = await this.getLeaseById(orgId, id);
     if (existing.status !== 'draft') {
       throw new ConflictException(
@@ -835,7 +1404,9 @@ export class LeasesService {
       .filter((s) => s.status === 'active')
       .map((s) => s.spaceId);
     if (spaceIds.length === 0) {
-      throw new BadRequestException('Cannot activate a lease with no allocated spaces.');
+      throw new BadRequestException(
+        'Cannot activate a lease with no allocated spaces.',
+      );
     }
 
     await this.db.tenantTransaction(orgId, async (client) => {
@@ -855,12 +1426,26 @@ export class LeasesService {
           [orgId, spaceId],
         );
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'activated',
+        actor,
+        'Draft lease activated',
+        { status: { from: 'draft', to: 'active' } },
+      );
     });
 
     return this.getLeaseById(orgId, id);
   }
 
-  async expireLease(orgId: string, id: string): Promise<Lease> {
+  async expireLease(
+    orgId: string,
+    id: string,
+    actor?: LeaseActor,
+  ): Promise<Lease> {
     const existing = await this.getLeaseById(orgId, id);
     if (existing.status !== 'active') {
       throw new ConflictException(
@@ -879,14 +1464,33 @@ export class LeasesService {
          WHERE organization_id = $1 AND id = $2;`,
         [orgId, id],
       );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'expired',
+        actor,
+        'Lease marked expired',
+        { status: { from: 'active', to: 'expired' } },
+      );
     });
 
     return this.getLeaseById(orgId, id);
   }
 
-  async terminateLease(orgId: string, id: string, dto: TerminateLeaseDto): Promise<Lease> {
+  async terminateLease(
+    orgId: string,
+    id: string,
+    dto: TerminateLeaseDto,
+    actor?: LeaseActor,
+  ): Promise<Lease> {
     const existing = await this.getLeaseById(orgId, id);
-    if (existing.status === 'terminated' || existing.status === 'renewed') {
+    if (
+      existing.status === 'terminated' ||
+      existing.status === 'renewed' ||
+      existing.status === 'void'
+    ) {
       throw new ConflictException(`Lease is already ${existing.status}.`);
     }
 
@@ -905,6 +1509,81 @@ export class LeasesService {
          WHERE organization_id = $3 AND id = $4;`,
         [terminationDate, dto.terminationReason.trim(), orgId, id],
       );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'terminated',
+        actor,
+        dto.terminationReason.trim(),
+        {
+          status: { from: existing.status, to: 'terminated' },
+          terminationDate: {
+            from: existing.terminationDate ?? null,
+            to: terminationDate,
+          },
+        },
+      );
+    });
+
+    return this.getLeaseById(orgId, id);
+  }
+
+  async voidLease(
+    orgId: string,
+    id: string,
+    dto: VoidLeaseDto,
+    actor?: LeaseActor,
+  ): Promise<Lease> {
+    const existing = await this.getLeaseById(orgId, id);
+    if (existing.status === 'void') {
+      throw new ConflictException('Lease is already voided.');
+    }
+    if (existing.status === 'renewed') {
+      throw new ConflictException('Cannot void a renewed lease.');
+    }
+
+    const actorInfo = this.normalizeActor(actor);
+    const reason = dto.reason.trim();
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const hasFinancialActivity = await this.hasFinancialActivityInTx(
+        client,
+        orgId,
+        id,
+      );
+      if (hasFinancialActivity) {
+        throw new ConflictException(
+          'Cannot void a lease that already has rent charges, payments, or deposit transactions. Void or reverse those financial records first, or terminate the lease instead.',
+        );
+      }
+
+      await this.releaseLeaseSpacesInTx(client, orgId, id, getTodayKolkata());
+
+      await client.query(
+        `UPDATE leases
+         SET
+           status = 'void',
+           voided_at = CURRENT_TIMESTAMP,
+           voided_by = $1,
+           void_reason = $2,
+           updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $3 AND id = $4;`,
+        [actorInfo.userId, reason, orgId, id],
+      );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'voided',
+        actor,
+        reason,
+        {
+          status: { from: existing.status, to: 'void' },
+        },
+      );
     });
 
     return this.getLeaseById(orgId, id);
@@ -914,9 +1593,16 @@ export class LeasesService {
     orgId: string,
     leaseId: string,
     dto: RecordDepositDto,
-    actorId?: string,
+    actor?: LeaseActor,
   ): Promise<Lease> {
     const lease = await this.getLeaseById(orgId, leaseId);
+    if (lease.status === 'void') {
+      throw new ConflictException(
+        'Cannot record deposit transactions on a voided lease.',
+      );
+    }
+
+    const actorInfo = this.normalizeActor(actor);
     const txDate = dto.transactionDate ?? getTodayKolkata();
     const method = dto.paymentMethod ?? 'UPI';
 
@@ -947,7 +1633,7 @@ export class LeasesService {
           method,
           dto.referenceNumber?.trim() || null,
           dto.notes?.trim() || null,
-          actorId ?? null,
+          actorInfo.userId,
         ],
       );
 
@@ -957,12 +1643,32 @@ export class LeasesService {
          WHERE organization_id = $2 AND id = $3;`,
         [nextDepositPaid, orgId, leaseId],
       );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        leaseId,
+        'deposit_recorded',
+        actor,
+        dto.notes?.trim() || `Deposit ${dto.transactionType}`,
+        {
+          depositPaidPaise: {
+            from: lease.depositPaidPaise,
+            to: nextDepositPaid,
+          },
+          depositTransactionType: { from: null, to: dto.transactionType },
+          depositTransactionAmountPaise: { from: null, to: dto.amountPaise },
+        },
+      );
     });
 
     return this.getLeaseById(orgId, leaseId);
   }
 
-  async getPropertyIdsForLease(orgId: string, leaseId: string): Promise<string[]> {
+  async getPropertyIdsForLease(
+    orgId: string,
+    leaseId: string,
+  ): Promise<string[]> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT DISTINCT b.property_id
@@ -976,7 +1682,10 @@ export class LeasesService {
     return res.rows.map((r) => r.property_id);
   }
 
-  async getPropertyIdsForSpaceIds(orgId: string, spaceIds: string[]): Promise<string[]> {
+  async getPropertyIdsForSpaceIds(
+    orgId: string,
+    spaceIds: string[],
+  ): Promise<string[]> {
     if (spaceIds.length === 0) return [];
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,

@@ -497,4 +497,214 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
       .expect(201);
     expect(renewedFromExpired.body.status).toBe('active');
   });
+
+  it('9. supports full edits on unbilled leases, soft-delete voiding, and append-only audit logs', async () => {
+    // Create a second tenant to verify tenant reassignment before billing
+    const tenant2Res = await request(app.getHttpServer())
+      .post('/api/v1/tenants')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantType: 'individual',
+        name: 'Meera Nair',
+        phone: '+91 98450 99001',
+      })
+      .expect(201);
+    const tenant2Id = tenant2Res.body.id;
+
+    // Create a draft lease on space2Id (which is available after test 7)
+    const draftRes = await request(app.getHttpServer())
+      .post('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseType: 'residential',
+        status: 'draft',
+        spaceIds: [space2Id],
+        startDate: '2026-12-01',
+        endDate: '2027-11-30',
+        monthlyRentPaise: 400_000,
+        notes: 'Initial draft note',
+      })
+      .expect(201);
+    const editLeaseId = draftRes.body.id;
+    expect(draftRes.body.canEditIdentity).toBe(true);
+    expect(draftRes.body.canVoid).toBe(true);
+    expect(draftRes.body.auditLogs).toHaveLength(1);
+    expect(draftRes.body.auditLogs[0].action).toBe('created');
+
+    // Edit tenant, startDate, rent, and notes on the draft lease
+    const updatedDraft = await request(app.getHttpServer())
+      .put(`/api/v1/leases/${editLeaseId}`)
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId: tenant2Id,
+        startDate: '2026-12-05',
+        monthlyRentPaise: 450_000,
+        notes: 'Corrected tenant and start date',
+        changeReason: 'Typo fix before activation',
+      })
+      .expect(200);
+
+    expect(updatedDraft.body.tenantId).toBe(tenant2Id);
+    expect(updatedDraft.body.startDate).toBe('2026-12-05');
+    expect(updatedDraft.body.monthlyRentPaise).toBe(450_000);
+    expect(updatedDraft.body.termHistory).toHaveLength(1);
+    expect(updatedDraft.body.auditLogs[0].action).toBe('updated');
+    expect(updatedDraft.body.auditLogs[0].reason).toBe(
+      'Typo fix before activation',
+    );
+    expect(updatedDraft.body.auditLogs[0].changes.tenantId).toEqual({
+      from: tenantId,
+      to: tenant2Id,
+    });
+
+    // Activate, then void (soft-delete) before any billing -> space returns to available
+    await request(app.getHttpServer())
+      .post(`/api/v1/leases/${editLeaseId}/activate`)
+      .set('x-organization-id', orgA)
+      .expect(201);
+
+    const voided = await request(app.getHttpServer())
+      .post(`/api/v1/leases/${editLeaseId}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Created in error during onboarding' })
+      .expect(201);
+
+    expect(voided.body.status).toBe('void');
+    expect(voided.body.voidReason).toBe('Created in error during onboarding');
+    expect(voided.body.canVoid).toBe(false);
+    expect(voided.body.auditLogs[0].action).toBe('voided');
+
+    const space2AfterVoid = await request(app.getHttpServer())
+      .get(`/api/v1/spaces/${space2Id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(space2AfterVoid.body.status).toBe('available');
+
+    // Excluded from default list, visible when filtering status=void
+    const defaultList = await request(app.getHttpServer())
+      .get('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(
+      defaultList.body.some((l: { id: string }) => l.id === editLeaseId),
+    ).toBe(false);
+
+    const voidList = await request(app.getHttpServer())
+      .get('/api/v1/leases?status=void')
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(
+      voidList.body.some((l: { id: string }) => l.id === editLeaseId),
+    ).toBe(true);
+
+    // Billed lease cannot be voided or have tenant/spaces rewritten
+    await request(app.getHttpServer())
+      .post(`/api/v1/leases/${leaseId}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Should fail because billed' })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .put(`/api/v1/leases/${renewedLeaseId}`)
+      .set('x-organization-id', orgA)
+      .send({ notes: 'Should fail on terminated lease' })
+      .expect(409);
+  });
+
+  it('10. allows 1 active business and 1 active lease to coexist on the same non-lodge space and keeps status occupied until both end', async () => {
+    // Create a business and assign it to space2Id (currently available)
+    const bizRes = await request(app.getHttpServer())
+      .post('/api/v1/businesses')
+      .set('x-organization-id', orgA)
+      .send({
+        name: 'Co-Owned Retail Mart',
+        businessType: 'retail_fmcg',
+        contactName: 'Co-owner Partner',
+      })
+      .expect(201);
+    const bizId = bizRes.body.id;
+
+    const assignRes = await request(app.getHttpServer())
+      .post(`/api/v1/businesses/${bizId}/assignments`)
+      .set('x-organization-id', orgA)
+      .send({
+        spaceId: space2Id,
+        startDate: '2026-12-01',
+        assignmentType: 'internal_operation',
+      })
+      .expect(201);
+    const assignmentId = assignRes.body.assignedSpaces[0].assignmentId;
+
+    // Now create an active commercial lease on the same space2Id for the co-owner
+    const coLeaseRes = await request(app.getHttpServer())
+      .post('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseType: 'commercial',
+        spaceIds: [space2Id],
+        startDate: '2026-12-01',
+        monthlyRentPaise: 1_500_000,
+      })
+      .expect(201);
+    const coLeaseId = coLeaseRes.body.id;
+    expect(coLeaseRes.body.status).toBe('active');
+
+    // Space GET returns both assignedBusiness and activeLease
+    const spaceCheck = await request(app.getHttpServer())
+      .get(`/api/v1/spaces/${space2Id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(spaceCheck.body.status).toBe('occupied');
+    expect(spaceCheck.body.assignedBusiness.id).toBe(bizId);
+    expect(spaceCheck.body.activeLease.id).toBe(coLeaseId);
+
+    // Assigning a second business or second lease still fails with 409
+    await request(app.getHttpServer())
+      .post(`/api/v1/businesses/${bizId}/assignments`)
+      .set('x-organization-id', orgA)
+      .send({ spaceId: space2Id, startDate: '2026-12-01' })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseType: 'commercial',
+        spaceIds: [space2Id],
+        startDate: '2026-12-01',
+        monthlyRentPaise: 1_000_000,
+      })
+      .expect(409);
+
+    // Terminating business assignment while lease is still active keeps space occupied
+    await request(app.getHttpServer())
+      .post(`/api/v1/businesses/${bizId}/assignments/${assignmentId}/terminate`)
+      .set('x-organization-id', orgA)
+      .expect(201);
+
+    const spaceAfterBizTerm = await request(app.getHttpServer())
+      .get(`/api/v1/spaces/${space2Id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(spaceAfterBizTerm.body.status).toBe('occupied');
+    expect(spaceAfterBizTerm.body.assignedBusiness).toBeNull();
+    expect(spaceAfterBizTerm.body.activeLease.id).toBe(coLeaseId);
+
+    // Terminating the remaining lease returns space to available
+    await request(app.getHttpServer())
+      .post(`/api/v1/leases/${coLeaseId}/terminate`)
+      .set('x-organization-id', orgA)
+      .send({ terminationReason: 'Partnership ended' })
+      .expect(201);
+
+    const spaceAfterBoth = await request(app.getHttpServer())
+      .get(`/api/v1/spaces/${space2Id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(spaceAfterBoth.body.status).toBe('available');
+    expect(spaceAfterBoth.body.activeLease).toBeNull();
+  });
 });

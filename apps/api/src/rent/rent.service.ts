@@ -37,7 +37,10 @@ import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
 import { CreateChargeDto } from './dto/create-charge.dto.js';
 import { GenerateChargesDto } from './dto/generate-charges.dto.js';
-import { PaymentAllocationItemDto, RecordPaymentDto } from './dto/record-payment.dto.js';
+import {
+  PaymentAllocationItemDto,
+  RecordPaymentDto,
+} from './dto/record-payment.dto.js';
 import { ReversePaymentDto } from './dto/reverse-payment.dto.js';
 
 @Injectable()
@@ -54,15 +57,28 @@ export class RentService {
     return typeof value === 'string' ? value : null;
   }
 
-  private mapChargeRow(row: Record<string, unknown>, todayKolkata: string): RentCharge {
+  private mapChargeRow(
+    row: Record<string, unknown>,
+    todayKolkata: string,
+  ): RentCharge {
     const netAmountPaise = Number(row.netAmountPaise ?? 0);
     const paidAmountPaise = Number(row.paidAmountPaise ?? 0);
     const dueDate = toYmdString(row.dueDate as string | Date) ?? '';
     const gracePeriodDays = Number(row.gracePeriodDays ?? 0);
     const status = row.status as RentChargeStatus;
     const balancePaise = Math.max(0, netAmountPaise - paidAmountPaise);
-    const overdue = isChargeOverdue(dueDate, gracePeriodDays, status, todayKolkata);
-    const overdueDays = daysOverdue(dueDate, gracePeriodDays, status, todayKolkata);
+    const overdue = isChargeOverdue(
+      dueDate,
+      gracePeriodDays,
+      status,
+      todayKolkata,
+    );
+    const overdueDays = daysOverdue(
+      dueDate,
+      gracePeriodDays,
+      status,
+      todayKolkata,
+    );
 
     return {
       id: String(row.id),
@@ -118,8 +134,10 @@ export class RentService {
               paymentId: String(row.id),
               chargeId: String(a.chargeId),
               chargeNumber: this.asOptionalString(a.chargeNumber),
-              periodStart: toYmdString(a.periodStart as string | Date | null) ?? undefined,
-              periodEnd: toYmdString(a.periodEnd as string | Date | null) ?? undefined,
+              periodStart:
+                toYmdString(a.periodStart as string | Date | null) ?? undefined,
+              periodEnd:
+                toYmdString(a.periodEnd as string | Date | null) ?? undefined,
               amountPaise: Number(a.amountPaise),
               status: a.status as 'active' | 'reversed',
               createdAt: String(a.createdAt),
@@ -152,7 +170,10 @@ export class RentService {
       allowedPropertyIds?: string[];
     },
   ): Promise<RentCharge[]> {
-    if (filters?.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
+    if (
+      filters?.allowedPropertyIds &&
+      filters.allowedPropertyIds.length === 0
+    ) {
       return [];
     }
     const today = getTodayKolkata();
@@ -321,7 +342,9 @@ export class RentService {
       );
 
       if (dto.leaseId && leaseRes.rows.length === 0) {
-        throw new NotFoundException(`Active lease with ID '${dto.leaseId}' not found`);
+        throw new NotFoundException(
+          `Active lease with ID '${dto.leaseId}' not found`,
+        );
       }
 
       const countRes = await client.query<{ cnt: number }>(
@@ -388,7 +411,8 @@ export class RentService {
 
           const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
           const chargeNumber = this.makeChargeNumber(p.periodStart, seq++);
-          const initialStatus: RentChargeStatus = p.baseAmountPaise === 0 ? 'paid' : 'pending';
+          const initialStatus: RentChargeStatus =
+            p.baseAmountPaise === 0 ? 'paid' : 'pending';
 
           await client.query(
             `INSERT INTO rent_charges (
@@ -420,7 +444,10 @@ export class RentService {
       return { createdCount: 0, charges: [] };
     }
 
-    const allCharges = await this.getCharges(orgId, dto.leaseId ? { leaseId: dto.leaseId } : undefined);
+    const allCharges = await this.getCharges(
+      orgId,
+      dto.leaseId ? { leaseId: dto.leaseId } : undefined,
+    );
     const createdSet = new Set(createdIds);
     return {
       createdCount: createdIds.length,
@@ -428,20 +455,32 @@ export class RentService {
     };
   }
 
-  async createManualCharge(orgId: string, dto: CreateChargeDto): Promise<RentCharge> {
+  async createManualCharge(
+    orgId: string,
+    dto: CreateChargeDto,
+  ): Promise<RentCharge> {
     if (dto.periodEnd < dto.periodStart) {
-      throw new BadRequestException('periodEnd cannot be earlier than periodStart.');
+      throw new BadRequestException(
+        'periodEnd cannot be earlier than periodStart.',
+      );
     }
 
     const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
 
     await this.db.tenantTransaction(orgId, async (client) => {
-      const leaseRes = await client.query<{ id: string; tenant_id: string }>(
-        `SELECT id, tenant_id FROM leases WHERE organization_id = $1 AND id = $2;`,
+      const leaseRes = await client.query<{
+        id: string;
+        tenant_id: string;
+        status: string;
+      }>(
+        `SELECT id, tenant_id, status FROM leases WHERE organization_id = $1 AND id = $2;`,
         [orgId, dto.leaseId],
       );
       if (leaseRes.rows.length === 0) {
         throw new NotFoundException(`Lease with ID '${dto.leaseId}' not found`);
+      }
+      if (leaseRes.rows[0].status === 'void') {
+        throw new ConflictException('Cannot add a charge to a voided lease.');
       }
 
       const countRes = await client.query<{ cnt: number }>(
@@ -485,11 +524,18 @@ export class RentService {
     if (dto.amountPaise === 0) {
       throw new BadRequestException('Adjustment amountPaise cannot be 0.');
     }
-    if ((dto.adjustmentType === 'waiver' || dto.adjustmentType === 'discount') && dto.amountPaise > 0) {
-      throw new BadRequestException(`${dto.adjustmentType} amountPaise must be negative.`);
+    if (
+      (dto.adjustmentType === 'waiver' || dto.adjustmentType === 'discount') &&
+      dto.amountPaise > 0
+    ) {
+      throw new BadRequestException(
+        `${dto.adjustmentType} amountPaise must be negative.`,
+      );
     }
     if (dto.adjustmentType === 'late_fee' && dto.amountPaise < 0) {
-      throw new BadRequestException('late_fee adjustment amountPaise must be positive.');
+      throw new BadRequestException(
+        'late_fee adjustment amountPaise must be positive.',
+      );
     }
 
     await this.db.tenantTransaction(orgId, async (client) => {
@@ -502,7 +548,9 @@ export class RentService {
       );
 
       if (chargeRes.rows.length === 0) {
-        throw new NotFoundException(`Rent charge with ID '${chargeId}' not found`);
+        throw new NotFoundException(
+          `Rent charge with ID '${chargeId}' not found`,
+        );
       }
 
       const row = chargeRes.rows[0];
@@ -597,7 +645,9 @@ export class RentService {
           [orgId, item.chargeId],
         );
         if (chRes.rows.length === 0) {
-          throw new NotFoundException(`Rent charge '${item.chargeId}' not found.`);
+          throw new NotFoundException(
+            `Rent charge '${item.chargeId}' not found.`,
+          );
         }
         const ch = chRes.rows[0];
         if (ch.tenant_id !== tenantId) {
@@ -605,8 +655,14 @@ export class RentService {
             `Charge '${item.chargeId}' does not belong to tenant '${tenantId}'.`,
           );
         }
-        if (ch.status === 'void' || ch.status === 'waived' || ch.status === 'paid') {
-          throw new ConflictException(`Charge '${item.chargeId}' is already ${ch.status}.`);
+        if (
+          ch.status === 'void' ||
+          ch.status === 'waived' ||
+          ch.status === 'paid'
+        ) {
+          throw new ConflictException(
+            `Charge '${item.chargeId}' is already ${ch.status}.`,
+          );
         }
 
         const net = Number(ch.net_amount_paise);
@@ -619,14 +675,24 @@ export class RentService {
         }
 
         const nextPaid = paid + item.amountPaise;
-        const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+        const nextStatus = deriveChargeStatus(
+          net,
+          nextPaid,
+          ch.status as RentChargeStatus,
+        );
 
         await client.query(
           `INSERT INTO rent_payment_allocations (
             id, organization_id, payment_id, charge_id, amount_paise, status
           )
           VALUES ($1, $2, $3, $4, $5, 'active');`,
-          [`pal-${crypto.randomUUID().slice(0, 12)}`, orgId, paymentId, item.chargeId, item.amountPaise],
+          [
+            `pal-${crypto.randomUUID().slice(0, 12)}`,
+            orgId,
+            paymentId,
+            item.chargeId,
+            item.amountPaise,
+          ],
         );
 
         await client.query(
@@ -646,7 +712,9 @@ export class RentService {
       const openWhere = leaseId
         ? `organization_id = $1 AND tenant_id = $2 AND lease_id = $3 AND status IN ('pending', 'partially_paid')`
         : `organization_id = $1 AND tenant_id = $2 AND status IN ('pending', 'partially_paid')`;
-      const openParams = leaseId ? [orgId, tenantId, leaseId] : [orgId, tenantId];
+      const openParams = leaseId
+        ? [orgId, tenantId, leaseId]
+        : [orgId, tenantId];
 
       const openCharges = await client.query(
         `SELECT id, net_amount_paise, paid_amount_paise, status
@@ -667,14 +735,24 @@ export class RentService {
 
         const allocAmount = Math.min(remainingPayment, balance);
         const nextPaid = paid + allocAmount;
-        const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+        const nextStatus = deriveChargeStatus(
+          net,
+          nextPaid,
+          ch.status as RentChargeStatus,
+        );
 
         await client.query(
           `INSERT INTO rent_payment_allocations (
             id, organization_id, payment_id, charge_id, amount_paise, status
           )
           VALUES ($1, $2, $3, $4, $5, 'active');`,
-          [`pal-${crypto.randomUUID().slice(0, 12)}`, orgId, paymentId, ch.id, allocAmount],
+          [
+            `pal-${crypto.randomUUID().slice(0, 12)}`,
+            orgId,
+            paymentId,
+            ch.id,
+            allocAmount,
+          ],
         );
 
         await client.query(
@@ -701,7 +779,10 @@ export class RentService {
       allowedPropertyIds?: string[];
     },
   ): Promise<RentPayment[]> {
-    if (filters?.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
+    if (
+      filters?.allowedPropertyIds &&
+      filters.allowedPropertyIds.length === 0
+    ) {
       return [];
     }
     const where: string[] = ['rp.organization_id = $1'];
@@ -857,19 +938,34 @@ export class RentService {
         [orgId, dto.tenantId],
       );
       if (tenantCheck.rows.length === 0) {
-        throw new NotFoundException(`Tenant with ID '${dto.tenantId}' not found`);
+        throw new NotFoundException(
+          `Tenant with ID '${dto.tenantId}' not found`,
+        );
       }
 
       if (dto.leaseId) {
-        const leaseCheck = await client.query(
-          `SELECT id, tenant_id FROM leases WHERE organization_id = $1 AND id = $2;`,
+        const leaseCheck = await client.query<{
+          id: string;
+          tenant_id: string;
+          status: string;
+        }>(
+          `SELECT id, tenant_id, status FROM leases WHERE organization_id = $1 AND id = $2;`,
           [orgId, dto.leaseId],
         );
         if (leaseCheck.rows.length === 0) {
-          throw new NotFoundException(`Lease with ID '${dto.leaseId}' not found`);
+          throw new NotFoundException(
+            `Lease with ID '${dto.leaseId}' not found`,
+          );
+        }
+        if (leaseCheck.rows[0].status === 'void') {
+          throw new ConflictException(
+            'Cannot record a payment against a voided lease.',
+          );
         }
         if (leaseCheck.rows[0].tenant_id !== dto.tenantId) {
-          throw new BadRequestException('Selected lease does not belong to the specified tenant.');
+          throw new BadRequestException(
+            'Selected lease does not belong to the specified tenant.',
+          );
         }
       }
 
@@ -942,7 +1038,9 @@ export class RentService {
         [orgId, paymentId],
       );
       if (pRes.rows.length === 0) {
-        throw new NotFoundException(`Rent payment with ID '${paymentId}' not found`);
+        throw new NotFoundException(
+          `Rent payment with ID '${paymentId}' not found`,
+        );
       }
 
       const p = pRes.rows[0];
@@ -952,7 +1050,9 @@ export class RentService {
 
       const unallocated = Number(p.unallocated_paise);
       if (unallocated <= 0) {
-        throw new ConflictException('Payment has no unallocated balance remaining.');
+        throw new ConflictException(
+          'Payment has no unallocated balance remaining.',
+        );
       }
 
       const { newlyAllocatedPaise } = await this.applyAllocationsInTx(
@@ -987,7 +1087,11 @@ export class RentService {
     actorId?: string,
   ): Promise<RentPayment> {
     await this.db.tenantTransaction(orgId, async (client) => {
-      const pRes = await client.query<{ id: string; receipt_number: string; status: string }>(
+      const pRes = await client.query<{
+        id: string;
+        receipt_number: string;
+        status: string;
+      }>(
         `SELECT id, receipt_number, status
          FROM rent_payments
          WHERE organization_id = $1 AND id = $2
@@ -996,13 +1100,21 @@ export class RentService {
       );
 
       if (pRes.rows.length === 0) {
-        throw new NotFoundException(`Rent payment with ID '${paymentId}' not found`);
+        throw new NotFoundException(
+          `Rent payment with ID '${paymentId}' not found`,
+        );
       }
       if (pRes.rows[0].status === 'reversed') {
-        throw new ConflictException('Payment receipt has already been reversed.');
+        throw new ConflictException(
+          'Payment receipt has already been reversed.',
+        );
       }
 
-      const allocsRes = await client.query<{ id: string; charge_id: string; amount_paise: string }>(
+      const allocsRes = await client.query<{
+        id: string;
+        charge_id: string;
+        amount_paise: string;
+      }>(
         `SELECT id, charge_id, amount_paise
          FROM rent_payment_allocations
          WHERE organization_id = $1 AND payment_id = $2 AND status = 'active'
@@ -1022,9 +1134,16 @@ export class RentService {
 
         if (chRes.rows.length > 0) {
           const ch = chRes.rows[0];
-          const nextPaid = Math.max(0, Number(ch.paid_amount_paise) - allocAmount);
+          const nextPaid = Math.max(
+            0,
+            Number(ch.paid_amount_paise) - allocAmount,
+          );
           const net = Number(ch.net_amount_paise);
-          const nextStatus = deriveChargeStatus(net, nextPaid, ch.status as RentChargeStatus);
+          const nextStatus = deriveChargeStatus(
+            net,
+            nextPaid,
+            ch.status as RentChargeStatus,
+          );
 
           await client.query(
             `UPDATE rent_charges
@@ -1086,7 +1205,11 @@ export class RentService {
     const expiryHorizon = addDaysYmd(today, 30);
     const monthStart = `${today.slice(0, 7)}-01`;
     const parts = parseYmd(today);
-    const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+    const monthEnd = formatYmd(
+      parts.year,
+      parts.month,
+      daysInMonth(parts.year, parts.month),
+    );
 
     if (allowedPropertyIds && allowedPropertyIds.length === 0) {
       return {
@@ -1134,7 +1257,10 @@ export class RentService {
       : [orgId, monthStart, monthEnd, today, expiryHorizon];
 
     const [charges, countsRes] = await Promise.all([
-      this.getCharges(orgId, allowedPropertyIds ? { allowedPropertyIds } : undefined),
+      this.getCharges(
+        orgId,
+        allowedPropertyIds ? { allowedPropertyIds } : undefined,
+      ),
       this.db.tenantQuery(
         orgId,
         `SELECT
@@ -1149,7 +1275,6 @@ export class RentService {
         countParams,
       ),
     ]);
-
 
     let totalOutstandingPaise = 0;
     let totalOverduePaise = 0;
@@ -1186,7 +1311,10 @@ export class RentService {
     };
   }
 
-  async getPropertyIdsForLease(orgId: string, leaseId: string): Promise<string[]> {
+  async getPropertyIdsForLease(
+    orgId: string,
+    leaseId: string,
+  ): Promise<string[]> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT DISTINCT b.property_id
@@ -1200,7 +1328,10 @@ export class RentService {
     return res.rows.map((r) => r.property_id);
   }
 
-  async getPropertyIdsForCharge(orgId: string, chargeId: string): Promise<string[]> {
+  async getPropertyIdsForCharge(
+    orgId: string,
+    chargeId: string,
+  ): Promise<string[]> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT DISTINCT b.property_id
@@ -1215,7 +1346,10 @@ export class RentService {
     return res.rows.map((r) => r.property_id);
   }
 
-  async getPropertyIdsForPayment(orgId: string, paymentId: string): Promise<string[]> {
+  async getPropertyIdsForPayment(
+    orgId: string,
+    paymentId: string,
+  ): Promise<string[]> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT DISTINCT b.property_id

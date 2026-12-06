@@ -1141,6 +1141,7 @@ export async function fetchLeases(query?: {
   tenantId?: string;
   spaceId?: string;
   expiringWithinDays?: number;
+  includeVoid?: boolean;
 }): Promise<Lease[]> {
   const params = new URLSearchParams();
   if (query?.status) params.set('status', query.status);
@@ -1149,6 +1150,7 @@ export async function fetchLeases(query?: {
   if (query?.expiringWithinDays !== undefined) {
     params.set('expiringWithinDays', String(query.expiringWithinDays));
   }
+  if (query?.includeVoid) params.set('includeVoid', 'true');
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/leases${qs}`, { cache: 'no-store' });
   return handleResponse<Lease[]>(res);
@@ -1185,13 +1187,17 @@ export async function createLease(data: {
 export async function updateLease(
   id: string,
   data: Partial<{
+    tenantId: string;
     leaseType: LeaseType;
+    startDate: string;
     endDate: string | null;
+    spaceIds: string[];
     monthlyRentPaise: number;
     securityDepositPaise: number;
     billingFrequency: LeaseBillingFrequency;
     dueDay: number;
     gracePeriodDays: number;
+    escalationPercentBps: number;
     effectiveFrom: string;
     changeReason: string;
     notes: string | null;
@@ -1245,6 +1251,18 @@ export async function terminateLease(
   data: { terminationDate?: string; terminationReason: string },
 ): Promise<Lease> {
   const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/terminate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Lease>(res);
+}
+
+export async function voidLease(
+  id: string,
+  data: { reason: string },
+): Promise<Lease> {
+  const res = await apiFetch(`${API_BASE}/api/v1/leases/${id}/void`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
