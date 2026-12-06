@@ -16,6 +16,7 @@
     "@nexestate/supabase": "workspace:*",
     "@nexestate/types": "workspace:*",
     "@nexestate/ui": "workspace:*",
+    "@sentry/nextjs": "11.23.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.119.2",
     "@zxing/browser": "0.2.1",

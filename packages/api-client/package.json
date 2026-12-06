@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@nexestate/supabase": "workspace:*",
-    "@nexestate/types": "workspace:*"
+    "@nexestate/types": "workspace:*",
+    "@sentry/browser": "11.23.0"
   }
 }

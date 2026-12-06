@@ -80,6 +80,11 @@ must set the database and auth values.
 | `TWO_FACTOR_SECRET` | dev fallback | required in production: long random value used to encrypt TOTP secrets and sign 2FA grants |
 | `TWO_FACTOR_ISSUER` | `Nexestate` | label shown in authenticator apps |
 | `TWO_FACTOR_GRANT_TTL_SECONDS` | `43200` | lifetime of the signed post-2FA grant (12 hours) |
+| `SENTRY_DSN` | empty | optional Sentry DSN (SaaS or self-hosted); empty disables reporting |
+| `SENTRY_ENABLED` | `true` | `false` disables reporting even with a DSN |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` APM sample rate |
+| `SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` error sample rate; `1.0` reports every exception |
+| `SENTRY_ENVIRONMENT` | auto | set explicitly for `staging` when Vercel env detection is not enough |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.
@@ -113,8 +118,18 @@ Step" option must stay enabled so the `packages/*` workspace dependencies are av
 | `NEXT_PUBLIC_APP_URL` | `https://<web-domain>` |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<REF>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable/anon key (never `sb_secret_...` or `service_role`) |
+| `NEXT_PUBLIC_SENTRY_DSN` | empty | optional browser SDK DSN; empty disables browser reporting |
+| `NEXT_PUBLIC_SENTRY_ENABLED` | `true` | `false` disables the browser SDK even with a DSN |
+| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` browser APM sample rate |
+| `NEXT_PUBLIC_SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` browser error sample rate |
+| `SENTRY_DSN` | empty | optional server/edge DSN for Server Components, Route Handlers and `proxy.ts` |
+| `SENTRY_ENABLED` | `true` | `false` disables the server/edge SDK even with a DSN |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` server/edge APM sample rate |
+| `SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` server/edge error sample rate |
 
 `NEXT_PUBLIC_*` values are baked into the browser bundle at build time.
+Source-map upload is intentionally not part of this increment; no
+`SENTRY_AUTH_TOKEN` is required for deployment.
 
 ## 6. Post-deploy
 

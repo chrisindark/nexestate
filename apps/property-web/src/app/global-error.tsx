@@ -1,13 +1,22 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
+import * as Sentry from '@sentry/nextjs';
+import { isSentryClientEnabled } from '@/lib/sentry';
 
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    if (isSentryClientEnabled()) {
+      Sentry.captureException(error);
+    }
+  }, [error]);
+
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex items-center justify-center bg-zinc-950 text-zinc-100 font-sans p-6">

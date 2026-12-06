@@ -1,165 +1,194 @@
 # SaaS & Platform Ideas Backlog
 
-> **Status:** Recorded for future consideration (no development started)  
-> **Captured:** 2026-12-02  
+> **Purpose:** Prioritized SaaS commercialization and product-readiness backlog for Nexestate.  
+> **Last Updated:** 2026-12-04  
 > **Related Roadmap Section:** [ROADMAP.md — Phase 8: Commercialization](../ROADMAP.md#phase-8-----commercialization-only-after-internal-use)
 
-## Overview
-
-Goal: Transition Nexestate into a multi-tenant SaaS product behind a subscription paywall while preserving complimentary/unrestricted access for the founder (owner) and designated co-owners.
-
-Each item below is intended to be picked up and implemented independently, one by one.
-
----
-
-## 1. Portfolio Hard Delete with Downloadable Posterity Backup
-
-**Goal:** Allow an owner to permanently hard-delete their entire portfolio/organization from the system, paired with generating and downloading a complete backup archive beforehand for posterity.
-
-### Scope & Considerations
-- **Export / Backup Package (Pre-delete):**
-  - Generate a self-contained, human- and machine-readable archive (e.g., `.zip` containing structured JSON/CSV exports of properties, buildings, floors, spaces, businesses, tenants, leases, financial/ledger records, and audit metadata, plus any uploaded documents/attachments if applicable).
-  - Ensure export generation enforces strict organization-boundary authorization (`organization_id`) so only the authenticated owner can export and delete their own portfolio.
-- **Hard Delete Execution:**
-  - Bypass or follow through past soft-deletes to permanently purge organization-scoped records from PostgreSQL (respecting foreign-key order or `ON DELETE CASCADE` within a transaction, plus cleaning up Supabase Storage objects and any external references).
-  - Require strong confirmation (e.g., re-authentication / 2FA challenge + typing the portfolio/organization name) and verify the backup download step has completed or been explicitly acknowledged before irreversible deletion.
-  - Consider what happens to active billing subscriptions (auto-cancel on deletion) and minimal non-PII billing/tax invoice retention if legally required once SaaS billing is active.
-
-### Decisions to Confirm Before Building
-- Should the archive be generated synchronously (small datasets) or asynchronously as a background job with a time-limited signed download link?
-- Should deleting the portfolio also delete the user's Supabase Auth account if they belong to no other organizations, or leave the user account intact?
+## Status Legend
+- `[x] Done` — Implemented and merged in the repository.
+- `[~] Partial` — Core foundation implemented; remaining SaaS scope noted below.
+- `[ ] Not Started` — Queued for future pickup.
 
 ---
 
-## 2. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
+## Quick Priority & Status Index
 
-**Goal:** Monetize Nexestate via a billing and subscription module that gates SaaS usage behind a paywall, while providing a clean mechanism for the owner and co-owners to bypass the paywall.
-
-### Scope & Considerations
-- **Subscription & Paywall Model:**
-  - Server-side entitlement check in `apps/api` (NestJS guards/interceptors) as the authoritative paywall boundary; `apps/property-web` (Next.js) mirrors entitlement state for UX/upgrade prompts only.
-  - Support plan tiers, trial periods, subscription lifecycle states (`trialing`, `active`, `past_due`, `canceled`, `paused`), and webhook-driven state synchronization from the payment provider (idempotent webhook handling).
-  - Align currency/tax handling with Nexestate's defaults (INR / paise integer storage, GST invoicing considerations if selling in India, or multi-currency if global).
-- **Owner & Co-Owner Paywall Bypass:**
-  - Support an explicit, server-enforced entitlement override (e.g., `billing_exempt` / `complimentary` plan flag or internal allowlist/entitlement table at the organization or owner-account level) checked before external subscription status.
-  - Ensure bypass privileges are never controllable by client-side requests or regular signup flows—managed strictly via admin/migration/seed or secured internal configuration.
-  - Co-owners invited into an exempt organization (or explicitly flagged co-owner accounts) inherit full access without hitting payment prompts.
-
-### Decisions to Confirm Before Building
-- **Payment provider:** Razorpay (India/INR subscriptions, UPI/cards, GST) vs. Stripe vs. Lemon Squeezy / Paddle (Merchant of Record).
-- **Billing unit:** Per-organization flat subscription, tiered by property/unit count, or per-seat?
-- **Grace period / read-only mode:** Should expired subscriptions lock writes (read-only export access) before full lockout?
-
----
-
-## 3. Two-Factor Authentication (2FA) — TOTP Authenticator & Phone OTP
-
-**Goal:** Add 2FA to protect user accounts using TOTP authenticator apps (e.g., Google Authenticator, 1Password, Authy) and optionally phone/SMS OTP if a free-tier or zero-cost option is viable.
-
-### Scope & Considerations
-- **TOTP / Authenticator App (Primary, Free & Reliable):**
-  - Supabase Auth natively supports MFA (`TOTP` factor enrollment, QR code/secret provisioning, verification, and AAL2 assurance level enforcement in JWTs).
-  - `apps/api` can enforce `aal2` in auth guards for sensitive operations (login policy if enforced, portfolio hard delete, billing changes, security settings).
-  - Include recovery/backup codes or documented recovery flow in case a user loses their authenticator device.
-- **Phone / SMS OTP (Conditional on Free Service):**
-  - Note: Reliable global/India SMS OTP services (Twilio, MSG91, Vonage, AWS SNS) are generally paid per-SMS; free tiers (e.g., limited trial credits or Firebase Auth's limited free phone auth quota) usually have strict caps, sandbox restrictions, or DLT registration requirements in India.
-  - Because TOTP is completely free with no per-message cost or carrier dependency, TOTP should be the primary 2FA method, with phone OTP evaluated separately only if a genuinely free/acceptable provider is selected.
-
-### Decisions to Confirm Before Building
-- Should 2FA be optional per user, or mandatory for organization owners and co-owners?
-- Do we want step-up 2FA specifically on destructive actions (like Idea #1 hard delete) even during an active session?
-- Confirm whether to skip SMS OTP in favor of TOTP + backup codes (or WebAuthn/passkeys, which are also free) given SMS provider costs/DLT rules.
+| Priority | Status | Item | Existing Repo Anchor / Notes |
+| --- | --- | --- | --- |
+| **Shipped** | `[x] Done` | Vouch-Only Signup Approval & Superadmin Accept/Revoke | `apps/api/src/platform-access/`, `015_account_approvals.sql`, `/admin/accounts` |
+| **Shipped** | `[x] Done` | Two-Factor Authentication (TOTP + Backup Codes + Forced Nudge) | `apps/api/src/two-factor/`, `016_two_factor_totp.sql`, `/settings/two-factor` |
+| **Shipped** | `[x] Done` | Passwordless Scoped User Impersonation (Audited) | `apps/api/src/impersonation/`, `018_impersonation_sessions.sql`, `/admin/accounts` |
+| **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
+| **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | Correlated logging, filters and SDK wiring shipped; alerts/source maps pending |
+| **P0** | `[ ] Not Started` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Required before live Razorpay/Stripe approval |
+| **P0** | `[ ] Not Started` | Per-Org Usage Quotas & Tier Resource Limits | Protects shared Supabase DB & Storage limits |
+| **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
+| **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override |
+| **P1** | `[ ] Not Started` | Portfolio Hard Delete with Downloadable Posterity Backup | Pre-delete export archive + irreversible purge |
+| **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
+| **P1** | `[ ] Not Started` | Superadmin Platform Health, Usage & MRR Dashboard | Extends `/admin` beyond `platform-access` |
+| **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding |
+| **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
+| **P2** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" | Pairs with `two-factor` account security |
+| **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
+| **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
+| **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
+| **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
+| **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
+| **P3** | `[ ] Not Started` | Maintenance & Housekeeping Tickets (Linked to Expenses) | Track repairs/cleaning and post costs to P&L |
+| **P3** | `[ ] Not Started` | Utility Sub-Metering (Electricity / Water) | Meter readings & auto-billed monthly utility charges |
+| **P3** | `[ ] Not Started` | Scheduled Automated Owner Digest Reports | Weekly/monthly email summary of collections & occupancy |
+| **P3** | `[ ] Not Started` | Org-Level Currency & Timezone Settings | Configurable beyond `INR` / `Asia/Kolkata` for global expansion |
+| **P3** | `[ ] Not Started` | Phone / SMS OTP 2FA Evaluation | Optional follow-up to TOTP only if a viable free/low-cost provider exists |
 
 ---
 
-## 4. Sentry Error Tracking & Full-Stack Observability
+## Shipped Foundations (Done)
 
-**Goal:** Integrate Sentry across both the NestJS API (`apps/api`) and Next.js web app (`apps/property-web`) for error tracking, performance tracing, and overall operational observability.
+### [x] S1. Vouch-Only Signup Approval & Superadmin Accept / Revoke Gate
+- **Implemented:** `apps/api/migrations/015_account_approvals.sql`, `apps/api/src/platform-access/`, `PlatformAdminGuard`, `/admin/accounts`, and `/pending-approval`.
+- **What's Live:** Blocks unapproved signups from auto-provisioning organizations and gives superadmins accept/revoke controls (compatible with org invitations).
+- **Future Tie-In:** Connects directly with **P1 Billing** (assigning `billing_exempt` / trial on approval) and **P0 Transactional Email** (approval/revocation emails).
 
-### Scope & Considerations
-- **Backend (`apps/api` — NestJS):**
-  - Integrate `@sentry/nestjs` (and profiling/tracing if needed) with global exception filtering so unhandled 5xx exceptions and relevant operational failures are captured with request correlation IDs and `organization_id` / `user_id` tags (non-PII).
-  - Filter out expected client validation errors (4xx like `400`/`401`/`403`/`404`) from noisy error alerts unless explicitly desired.
-- **Frontend (`apps/property-web` — Next.js App Router):**
-  - Integrate `@sentry/nextjs` covering client-side errors, React Error Boundaries, Server Components, Route Handlers, and middleware/proxy instrumentation.
-  - Configure source map uploads in CI/build (while keeping source maps private from end users).
-- **Security & Privacy Alignment (per ROADMAP §6):**
-  - Scrub sensitive fields (`Authorization` headers, cookies, tokens, passwords, payment secrets, and unnecessary tenant/financial PII) via `beforeSend` / `sendDefaultPii: false`.
-  - Respect the repository's exact-version pinning policy (`package.json` without `^` or `~`) when adding Sentry packages.
+### [x] S2. Two-Factor Authentication (TOTP + Backup Codes)
+- **Implemented:** `apps/api/migrations/016_two_factor_totp.sql`, `apps/api/src/two-factor/`, `TwoFactorGuard`, `/settings/two-factor`, `/two-factor` challenge, and forced enrollment nudge (`TwoFactorNudge`).
+- **What's Live:** Free, carrier-independent TOTP authenticator enrollment, verification, and exportable backup codes.
+- **Future Tie-In:** Can be required as a step-up challenge before **P1 Portfolio Hard Delete** or **P1 Billing** ownership changes. (Optional SMS OTP deferred to **P3**.)
 
-### Decisions to Confirm Before Building
-- Sentry SaaS (free Developer tier vs. Team tier) or self-hosted Sentry?
-- Which environments should report to Sentry (`production` + `staging` only, or optional `development` opt-in via DSN)?
-- Desired alert routing (email, Slack, Discord) and whether Sentry Session Replay should be enabled or disabled for privacy.
+### [x] S3. Passwordless Scoped User Impersonation ("Login As User")
+- **Implemented:** `apps/api/migrations/018_impersonation_sessions.sql`, `apps/api/src/impersonation/`, `packages/auth/src/impersonation.tsx`, integrated with `SupabaseAuthGuard`, `TwoFactorGuard`, and `/admin/accounts`.
+- **What's Live:** Audited, time-bounded platform-admin impersonation across roles for reproducing customer issues without passwords.
+- **Future Tie-In:** Pairs with **P0 In-App Customer Support Tickets** (linking an impersonation reason directly to a ticket ID and optional customer consent toggle).
 
----
-
-## 5. Transactional Email Support & In-App Customer Support Tickets
-
-**Goal:** Add reliable email delivery across auth, onboarding, app notifications, and an in-app customer support page where users can raise issues.
-
-### Scope & Considerations
-- **Email Provider & Deliverability:**
-  - Configure a transactional email provider (e.g., Resend, Postmark, Amazon SES, or Brevo) with custom domain DNS records (SPF, DKIM, DMARC) so emails do not land in spam.
-  - Wire Supabase Auth custom SMTP for auth-originated emails (`forgot password`, password-change security alerts, user invitations, email verification) and a clean backend mail module in `apps/api` for app-driven emails.
-- **Core Email Flows:**
-  - **Change / Forgot Password:** Password reset links via Supabase Auth plus optional security notification email when a user's password or 2FA settings change.
-  - **Invite User:** Organization/staff invitation emails with role assignment and expiring invite tokens.
-  - **App Notifications:** Reusable, template-based transactional notification emails (e.g., billing/invoice events, rent/operational alerts if enabled, critical account notices) with rate limiting/deduplication.
-  - **In-App Support Issue Submission:** A dedicated Support page in `apps/property-web` where customers can submit bug reports/issues (auto-attaching safe diagnostic context such as `organization_id`, `user_id`, app version, current route, and optional screenshot/description), persisting the ticket in the database and sending an email notification to the founder/support inbox (and confirmation to the customer).
-
-### Decisions to Confirm Before Building
-- **Email provider:** Resend / Postmark / AWS SES / Brevo (free tier vs. expected monthly volume)?
-- **Support intake destination:** Email-only forwarding to a support inbox, or a lightweight `support_tickets` table in PostgreSQL (which also pairs cleanly with Idea #6 impersonation)?
-- **Reply-to / threading:** Should replying to a support notification email reply directly to the customer (`Reply-To: customer@email`)?
+### [x] S4. Global API Rate Limiting
+- **Implemented:** `apps/api/src/common/throttle/throttle.guard.ts` registered globally via `APP_GUARD` in `apps/api/src/app.module.ts`.
+- **What's Live:** ESM-compatible request throttling protecting the NestJS API on Vercel/Node.
 
 ---
 
-## 6. Passwordless User Impersonation ("Login As User") for Support Debugging
+## P0 — Pre-Launch Guardrails & Observability (Before Inviting External Users)
 
-**Goal:** Allow the platform owner / super-admin to sign in as any user (across any role) without knowing their password to reproduce and debug issues raised via support tickets.
+### [~] P0.1. Sentry Error Tracking & Full-Stack Observability
+**Current State:** Correlated request & auth event logging, filters and `WebDiagnosticsSection` shipped (`ecfd81b`). Sentry SDKs are wired in both apps: API 5xx capture plus service-level capture for locally handled failures, shared API-client capture for browser/server request failures, and browser, server, edge and error-boundary capture in the web app. Reporting is DSN-gated, PII collection is disabled, error events sample at `1.0` by default, traces at `0.1`, and versions are pinned. Alert configuration and source maps remain.
+- **Remaining Scope:**
+  - **Provider & Alerts:** Choose Sentry SaaS or self-hosted, set `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`, and configure alert channels in Sentry (email/Slack/Discord). No DSNs or tokens are committed.
+  - **Source Maps:** Add private source-map upload in CI (requires `SENTRY_AUTH_TOKEN` and `org`/`project` config).
+  - **Environments:** Set `SENTRY_ENVIRONMENT` for `staging`/`production` if Vercel auto-detection is insufficient. Session Replay stays disabled by default for privacy.
+- **Decisions to Confirm:** Provider tier, alert channels, and whether Session Replay should ever be enabled.
 
-**Implemented (scoped view-as):** migration `018` adds `impersonation_sessions`; `POST /api/v1/admin/impersonations` starts a 30-minute session behind `PlatformAdminGuard`, and `x-impersonation-id` makes the auth guard resolve the request under the customer's workspace without minting a second auth session. The acting admin's TOTP grant still applies, a persistent banner offers one-click exit, and both actor and subject are recorded. Current scope is full access (not read-only) and no customer consent toggle; platform admins, pending/revoked accounts and self-impersonation are rejected.
+### [ ] P0.2. Legal & Compliance Pages (`(marketing)` & `(auth)`)
+**Goal:** Publish legal pages required for SaaS trust and payment-gateway (Razorpay/Stripe) onboarding approval.
+- **Scope:**
+  - Public routes under `apps/property-web/src/app/(marketing)/`: Terms of Service, Privacy Policy, Refund & Cancellation Policy, and Data Retention/Security summary.
+  - Link from marketing footer, signup page, and checkout/billing screens.
+- **Decisions to Confirm:** Jurisdiction/entity details (India business entity, grievance officer contact, refund window policy).
 
-### Scope & Considerations
-- **Strict Access Control & Boundaries:**
-  - Restrict impersonation strictly to verified platform super-admin/founder accounts (separate from ordinary organization owners), enforced server-side in `apps/api`—never available to normal tenant users.
-  - Prevent privilege escalation or tampering with sensitive security credentials while impersonating (e.g., optionally block password changes, 2FA removal, or portfolio hard-delete while in an impersonation session unless explicitly allowed).
-- **Session Mechanics & UX:**
-  - Generate a short-lived, explicit impersonation session/token (e.g., via Supabase Admin API / backend-issued scoped session or custom claim `impersonated_by`) without mutating the target user's password.
-  - Display a prominent, persistent top banner in `apps/property-web` (`"Impersonating <user> (<role>) — Exit Impersonation"`) with a one-click return to the admin's original session.
-- **Auditability & Customer Trust (per ROADMAP §6):**
-  - Record immutable audit log entries whenever an impersonation session starts and ends (`admin_user_id`, `target_user_id`, `organization_id`, timestamp, reason/linked support ticket ID, and any mutations performed).
-  - Consider requiring a reason or support ticket reference before starting impersonation, and optionally supporting an explicit customer consent toggle ("Allow support access for this ticket") before SaaS launch.
+### [ ] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
+**Goal:** Prevent any single workspace from exhausting shared PostgreSQL rows or Supabase Storage before/after billing launches.
+- **Scope:**
+  - Server-side quota enforcement in `apps/api` (properties, spaces/units, staff seats, monthly invoices/POS bills, and document storage MB) keyed by organization plan/tier.
+  - Clear `402`/`403` structured errors (`QUOTA_EXCEEDED`) and usage meters in `/settings`.
+- **Decisions to Confirm:** Default quotas for Free/Vouched/Starter/Pro tiers and whether `billing_exempt` owner orgs have unlimited quotas.
 
-### Decisions to Confirm Before Building
-- **Read-only vs. full access during impersonation:** Should impersonation start in read-only debug mode or allow full role actions to reproduce write-path bugs?
-- **Consent & visibility:** Should customers see a toggle on the Support ticket form ("Grant temporary support access") or be notified when support accesses their account?
-- **Session TTL:** How long should an impersonation session remain valid before auto-expiring (e.g., 15–30 minutes)?
+### [~] P0.4. Transactional Email Support & In-App Customer Support Tickets
+**Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. Dedicated app-mail delivery and customer support ticketing are not yet built.
+- **Remaining Scope:**
+  - **Transactional Mail Module:** Configure Resend / Postmark / Amazon SES / Brevo with SPF, DKIM, and DMARC, plus custom SMTP for Supabase Auth and an `apps/api` mail module for app notifications (security changes, approval emails, billing receipts, alerts).
+  - **In-App Support Ticket Submission:** Add a Support form (in `/help` or `/support`) that saves tickets to a `support_tickets` table, auto-attaches safe diagnostics (`organization_id`, `user_id`, route, app version, correlation ID), emails the support inbox (`Reply-To` customer), and links cleanly with **S3 Impersonation**.
+- **Decisions to Confirm:** Email provider choice; whether tickets include screenshot upload; optional customer toggle ("Grant temporary support access for this ticket").
 
 ---
 
-## 7. Vouch-Only Signup Approval & Superadmin Accept / Revoke Gate
+## P1 — Monetization, Data Lifecycle & Launch Readiness
 
-**Goal:** Prevent unauthorized signups from provisioning organizations or consuming database/storage quota (especially on the Supabase Free tier) by requiring explicit superadmin approval (`accept` / `revoke`) before and even after the SaaS paywall launches.
+### [ ] P1.1. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
+**Goal:** Put Nexestate behind a paid subscription paywall while preserving complimentary, unrestricted access for the founder and designated co-owners.
+- **Scope:**
+  - **Server-Side Paywall:** NestJS entitlement guard/service as the authoritative boundary (`trialing`, `active`, `past_due`, `canceled`, `paused`), with idempotent webhook sync and `apps/property-web` upgrade/billing UI.
+  - **Owner & Co-Owner Paywall Bypass:** Server-enforced `billing_exempt` / `complimentary` flag (at organization and/or internal allowlist level) checked before external subscription checks, never mutable from client signup flows. Co-owners in exempt orgs inherit full access automatically.
+  - **Money & Tax:** Store amounts as integer paise (`INR`) and handle GST invoice fields if billing Indian customers.
+- **Decisions to Confirm:** Payment provider (Razorpay vs. Stripe vs. Lemon Squeezy/Paddle); pricing model (flat per-org vs. tiered by properties/units vs. per-seat); grace-period read-only mode on expired subscriptions.
 
-### Scope & Considerations
-- **Stop Auto-Provisioning on Signup (Critical Gap Today):**
-  - Currently, `OrganizationsService.resolveUserWorkspace` (`apps/api/src/organizations/organizations.service.ts`) automatically calls `ensureOwnerMember` on a new user's first authenticated API call if they have no workspace or pending org invitation, creating a live `organizations` row and `active` owner membership.
-  - Replace/gate that auto-provisioning path with an explicit approval/enrollment check so an unapproved Supabase Auth user cannot create an organization or write any domain records.
-- **Superadmin Accept / Revoke Lifecycle:**
-  - Introduce a platform-level access gate (e.g., an `account_approvals` / `platform_allowlist` table or `organizations.approval_status` + `organization_members.status` with states `pending`, `approved`/`active`, `revoked`/`suspended`).
-  - **Pre-approval (Waitlist / Pending):** New signups (email or OAuth) land on a "Pending Approval" screen (`apps/property-web`) with zero workspace provisioning; API requests return `403 Forbidden` (`ACCOUNT_PENDING_APPROVAL`).
-  - **Superadmin Accept:** Superadmin reviews pending requests in an internal admin view (or CLI/admin endpoint) and approves the user (optionally assigning a complimentary/bypass flag from Idea #2 or a trial plan), which provisions their organization and sends an approval email (Idea #5).
-  - **Superadmin Revoke:** Superadmin can revoke access at any time (`revoked` / `suspended` status, optionally revoking Supabase refresh sessions via Admin API), immediately blocking all API reads/writes and file uploads without deleting audit history—or pairing with Idea #1 for full cleanup.
-  - **Staff Invites Compatibility:** Users invited into an already-approved organization via `organization_invitations` should still be able to accept their invite without needing separate owner-level approval (or follow org-owner invite rules).
-- **Supabase Auth Hardening (Defense in Depth):**
-  - Optionally disable open public signups in Supabase Auth (`Enable email signup` off / invite-only via `supabase.auth.admin.inviteUserByEmail`) or use a Supabase Auth Before-User-Created Hook / Postgres trigger to reject un-vouched signups before rows even hit `auth.users`.
-  - Keep a lightweight public "Request Access / Waitlist" form if you want people to apply without creating `auth.users` or `organizations` records upfront.
-- **Post-Paywall Continuity:**
-  - Keep a configurable mode flag (e.g., `SIGNUP_GATE_MODE = 'approval_required' | 'invite_only' | 'open_with_paywall'`) so the same superadmin revoke capability remains active after paid self-serve SaaS opens (useful for abuse prevention, manual enterprise onboarding, and complimentary vouching).
+### [ ] P1.2. Portfolio Hard Delete with Downloadable Posterity Backup
+**Goal:** Allow an organization owner to permanently purge their portfolio after generating and downloading a complete backup archive.
+- **Scope:**
+  - **Pre-Delete Export:** Generate a `.zip` archive (JSON + CSV tables for properties, buildings, floors, spaces, businesses, tenants, leases, rent, finance, lodge, dormitory, POS, and audit logs, plus uploaded files) strictly scoped to `organization_id`.
+  - **Irreversible Purge:** Require step-up 2FA + typed confirmation + backup download acknowledgement; delete all org-scoped DB rows in a transaction, purge Storage objects, cancel any active SaaS subscription, and retain only minimal legal/tax billing records if required.
+- **Decisions to Confirm:** Sync download vs. async background job with signed URL; whether to also delete the Supabase Auth user if they have no other organizations.
 
-### Decisions to Confirm Before Building
-- **Waitlist vs. Auth-first:** Do you want unknown users blocked *before* `auth.users` creation (waitlist form + superadmin sends invite), or allowed to create a Supabase Auth account that stays locked in `pending` until you click Accept?
-- **Auto-cleanup of rejected/unapproved users:** Should rejected or stale `pending` requests be purged automatically after N days to keep `auth.users` clean?
-- **Co-owners & staff:** Should superadmin approval apply only to new organization owners, while approved owners can still invite their own staff?
+### [ ] P1.3. Bulk CSV / Excel Onboarding Importer
+**Goal:** Remove onboarding friction for owners migrating from spreadsheets, Tally, or legacy property registers.
+- **Scope:**
+  - Guided import flow with downloadable CSV/XLSX templates, dry-run validation preview, row-level error reporting, and transactional batch insert for properties/spaces, tenants, active leases, and POS products.
+- **Decisions to Confirm:** Initial entity priority (Properties/Spaces + Tenants/Leases + POS catalog first).
+
+### [ ] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
+**Goal:** Give the founder operational visibility across all tenant organizations inside `/admin`.
+- **Scope:**
+  - Extend `apps/property-web/src/app/(app)/admin/` with per-org metrics: approval status, billing/exempt status, DB record counts & storage footprint, last active timestamp, module adoption (Rentals/Lodge/Dormitory/POS), and MRR/trial conversion summary.
+- **Decisions to Confirm:** Which metrics need real-time queries vs. cached daily snapshots.
+
+### [ ] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
+**Goal:** Help new trial signups experience Dashboard, Rentals, Lodge, Dormitory, and POS value within 2 minutes.
+- **Scope:**
+  - One-click "Load Sample Portfolio" (clearly tagged/resettable) or sandbox preview, plus an in-app setup checklist and "What's New" changelog indicator.
+- **Decisions to Confirm:** Separate demo org vs. tagged sample records inside the user's trial org.
+
+---
+
+## P2 — Trust, Governance & Customer Retention Multipliers
+
+### [ ] P2.1. User-Facing Audit Log Viewer
+**Goal:** Build owner confidence when delegating operations to managers, accountants, and cashiers.
+- **Scope:**
+  - Record and surface an immutable, filterable Activity & Audit Log in `/settings` (rent payment edits, POS voids/refunds, lease changes, member/scope changes, data exports, impersonation events).
+
+### [ ] P2.2. Active Sessions & "Sign Out All Devices"
+**Goal:** Let users view active sessions and revoke compromised or forgotten devices.
+- **Scope:**
+  - Session list & "Revoke other sessions" action in `/settings/two-factor` or security settings using Supabase Auth session management.
+
+### [ ] P2.3. Automated Tenant & Guest Notifications (WhatsApp + Email)
+**Goal:** Improve rent collection speed and guest professionalism.
+- **Scope:**
+  - Automated/scheduled triggers for rent due reminders, overdue nudges, PDF rent receipts, lease expiry alerts, and lodge/dormitory booking confirmations.
+  - Phased rollout: Email + one-click pre-filled WhatsApp (`wa.me`) links first, followed by WhatsApp Business API integration.
+
+### [ ] P2.4. Document Vault (KYC, Signed Leases, Lodge Guest IDs & Bills)
+**Goal:** Centralize physical-world paperwork alongside Nexestate records.
+- **Scope:**
+  - Private Supabase Storage buckets partitioned by `organization_id` with signed URLs for tenant KYC docs, signed lease PDFs, lodge guest IDs (supporting police/Form-C register exports), and expense receipts—enforced against **P0.3** storage quotas.
+
+### [~] P2.5. GST & Accountant Export Pack
+**Current State:** B2C GST-compliant tax invoices for POS are shipped (`4e55ac4` / `017_gst_tax_invoices.sql`).
+- **Remaining Scope:**
+  - Extend GST invoicing (CGST/SGST/IGST, HSN/SAC codes) to commercial leases and lodge/dormitory stays, add TDS tracking on commercial rent, and provide one-click CA/Tally-ready export packs (GSTR-1 summary + ledger CSV/XLSX).
+
+### [ ] P2.6. Tenant / Guest Payment Collection Links (UPI / Payment Gateway)
+**Goal:** Let Nexestate customers collect rent and booking advances directly from their tenants/guests with automatic ledger reconciliation.
+- **Scope:**
+  - Generate UPI QR / Razorpay / Cashfree payment links per rent bill or stay folio; webhook updates payment status and posts into `rent` and `finance` automatically.
+
+### [ ] P2.7. Tenant & Guest Self-Service Portal (Magic-Link)
+**Goal:** Reduce owner/staff support overhead without requiring paid workspace seats for tenants.
+- **Scope:**
+  - Lightweight magic-link portal where tenants can view active lease details, check payment history, download GST/rent receipts, and submit maintenance requests.
+
+---
+
+## P3 — Operational Differentiators & Higher-Tier Upsells
+
+### [ ] P3.1. Maintenance & Housekeeping Tickets
+- Track unit/room repair requests, room-cleaning status, vendor assignment, and post repair costs directly into `expenses` for accurate per-property P&L.
+
+### [ ] P3.2. Utility Sub-Metering (Electricity / Water)
+- Capture opening/closing meter readings per space, room, or dormitory bed and auto-calculate monthly utility charges onto rent or stay bills.
+
+### [ ] P3.3. Scheduled Automated Owner Digest Reports
+- Weekly/monthly email summary with total collections, pending dues, occupancy %, POS/cafe revenue, and top expenses.
+
+### [ ] P3.4. Organization-Level Currency & Timezone Settings
+- Move `INR` and `Asia/Kolkata` from hardcoded defaults into per-organization configuration to support international property owners later.
+
+### [ ] P3.5. Phone / SMS OTP 2FA Evaluation
+- Re-evaluate SMS OTP as a secondary 2FA option only if a viable zero/low-cost provider (accounting for Indian DLT rules and per-SMS cost) is justified beyond **S2 TOTP**.
