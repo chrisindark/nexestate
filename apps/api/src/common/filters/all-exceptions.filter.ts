@@ -12,6 +12,7 @@ import {
   getRequestContext,
   type RequestWithContext,
 } from '../request-context.js';
+import { captureServerException } from '../sentry.js';
 
 interface RequestLike extends RequestWithContext {
   method?: string;
@@ -82,6 +83,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       `Unhandled exception on ${method} ${path} -> ${status}: ${rawMessage}${meta ? ` (${meta})` : ''}`,
       exception instanceof Error ? exception.stack : undefined,
     );
+    captureServerException(exception, status);
 
     const body = {
       statusCode: status,

@@ -23,6 +23,7 @@ import {
   DashboardSection,
   DashboardSummary,
 } from '../common/types.js';
+import { captureServiceError } from '../common/sentry.js';
 
 const SECTION_FALLBACKS: Partial<
   Record<DashboardSection, DashboardOverview[DashboardSection]>
@@ -47,8 +48,12 @@ export class DashboardService {
     private readonly dormitoryService: DormitoryService,
   ) {}
 
-  async getSummary(orgId: string, user?: AuthenticatedUser): Promise<DashboardSummary> {
-    const canSeeProperties = !user?.memberRole || isModuleEnabledForUser(user, 'properties');
+  async getSummary(
+    orgId: string,
+    user?: AuthenticatedUser,
+  ): Promise<DashboardSummary> {
+    const canSeeProperties =
+      !user?.memberRole || isModuleEnabledForUser(user, 'properties');
     const canSeeBusinesses =
       !user?.memberRole ||
       BUSINESS_FACING_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
@@ -169,6 +174,11 @@ export class DashboardService {
           if (section === 'summary' || err instanceof ForbiddenException) {
             throw err;
           }
+          captureServiceError(err, {
+            service: 'DashboardService',
+            operation: 'getOverview',
+            tags: { section },
+          });
           this.logger.warn(
             `Dashboard section '${section}' failed for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
           );

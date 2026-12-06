@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { hasScopeAccess } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { resolveTrustedAppUrl } from '../common/origin.util.js';
+import { captureServiceError } from '../common/sentry.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -485,6 +486,10 @@ export class InvitationsService {
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      captureServiceError(error, {
+        service: 'InvitationsService',
+        operation: 'trySendSupabaseInviteEmail',
+      });
       this.logger.warn(`Supabase invite email request failed: ${msg}`);
       return {
         emailSent: false,

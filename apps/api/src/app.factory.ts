@@ -1,3 +1,4 @@
+import './instrument.js';
 import fastifyCookie from '@fastify/cookie';
 import fastifyHelmet from '@fastify/helmet';
 import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';

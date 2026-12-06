@@ -12,6 +12,7 @@ import {
   paiseToRupees,
   rupeesToPaise,
 } from '../common/money.util.js';
+import { captureServiceError } from '../common/sentry.js';
 import type {
   FinanceAccountType,
   OtcItem,
@@ -1020,6 +1021,10 @@ export class PosService {
         err instanceof ConflictException
       )
         throw err;
+      captureServiceError(err, {
+        service: 'PosService',
+        operation: 'checkout',
+      });
       const message = err instanceof Error ? err.message : 'Checkout failed';
       throw new BadRequestException(message);
     }

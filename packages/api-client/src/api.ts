@@ -87,6 +87,7 @@ import {
   logWebEvent,
 } from '@nexestate/supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
+import { captureApiError } from './sentry';
 import { getTwoFactorGrant } from './two-factor-grant';
 
 function normalizeApiBase(rawUrl: string | undefined): string {
@@ -219,6 +220,20 @@ export async function apiFetch(
         organizationId: orgIdForLog,
         correlationId: serverCid,
       });
+      if (res.status >= 500) {
+        captureApiError(
+          new Error(
+            `API ${method} ${input.split('?')[0]} failed (${res.status})`,
+          ),
+          {
+            method,
+            url: input,
+            status: res.status,
+            correlationId: serverCid,
+            organizationId: orgIdForLog,
+          },
+        );
+      }
       return res;
     } catch (error) {
       logWebEvent({
@@ -234,6 +249,13 @@ export async function apiFetch(
         errorMessage: error instanceof Error ? error.message : String(error),
         organizationId: orgIdForLog,
         correlationId,
+      });
+      captureApiError(error, {
+        method,
+        url: input,
+        status: null,
+        correlationId,
+        organizationId: orgIdForLog,
       });
       throw error;
     }
