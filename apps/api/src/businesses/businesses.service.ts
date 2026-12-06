@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
+import type pg from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import { Business } from '../common/types.js';
 import { CreateBusinessDto } from './dto/create-business.dto.js';
@@ -208,12 +209,38 @@ export class BusinessesService {
     return this.getBusinessById(orgId, id);
   }
 
+  private async releaseSpaceIfUnoccupiedInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceIds: string[],
+  ): Promise<void> {
+    for (const spaceId of spaceIds) {
+      const stillOccupied = await client.query(
+        `SELECT 1 FROM business_space_assignments
+         WHERE organization_id = $1 AND space_id = $2 AND status = 'active'
+         UNION ALL
+         SELECT 1 FROM lease_spaces ls
+         JOIN leases l ON l.id = ls.lease_id
+         WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
+         LIMIT 1;`,
+        [orgId, spaceId],
+      );
+      if (stillOccupied.rows.length === 0) {
+        await client.query(
+          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2 AND status = 'occupied';`,
+          [orgId, spaceId],
+        );
+      }
+    }
+  }
+
   async deleteBusiness(orgId: string, id: string): Promise<void> {
     await this.getBusinessById(orgId, id);
 
     await this.db.tenantTransaction(orgId, async (client) => {
       // Terminate any active space assignments
-      const assignments = await client.query(
+      const assignments = await client.query<{ space_id: string }>(
         `SELECT space_id FROM business_space_assignments
          WHERE organization_id = $1 AND business_id = $2 AND status = 'active';`,
         [orgId, id],
@@ -226,14 +253,12 @@ export class BusinessesService {
         [orgId, id],
       );
 
-      // Return assigned spaces to 'available'
-      for (const row of assignments.rows) {
-        await client.query(
-          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, row.space_id],
-        );
-      }
+      // Return assigned spaces to 'available' only if no active lease remains
+      await this.releaseSpaceIfUnoccupiedInTx(
+        client,
+        orgId,
+        assignments.rows.map((r) => r.space_id),
+      );
 
       // Soft delete business
       await client.query(
@@ -252,17 +277,26 @@ export class BusinessesService {
   ): Promise<Business> {
     await this.getBusinessById(orgId, businessId);
 
-    // Verify space exists and is available
-    const spaceCheck = await this.db.tenantQuery(
+    // Verify space exists and is not inactive/maintenance
+    const spaceCheck = await this.db.tenantQuery<{
+      id: string;
+      status: string;
+      space_type: string;
+    }>(
       orgId,
-      `SELECT id, status FROM spaces WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      `SELECT id, status, space_type FROM spaces WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
       [orgId, dto.spaceId],
     );
     if (spaceCheck.rows.length === 0) {
       throw new NotFoundException(`Space with ID '${dto.spaceId}' not found`);
     }
+    if (spaceCheck.rows[0].status === 'maintenance') {
+      throw new ConflictException(
+        `Space is currently under maintenance and cannot be assigned.`,
+      );
+    }
 
-    // Check no active assignment or active lease exists for this space
+    // Still block assigning a second active business to the same space
     const overlapCheck = await this.db.tenantQuery(
       orgId,
       `SELECT id FROM business_space_assignments
@@ -275,19 +309,25 @@ export class BusinessesService {
       );
     }
 
-    const activeLeaseOverlap = await this.db.tenantQuery(
-      orgId,
-      `SELECT ls.id
-       FROM lease_spaces ls
-       JOIN leases l ON l.id = ls.lease_id
-       WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
-       LIMIT 1;`,
-      [orgId, dto.spaceId],
-    );
-    if (activeLeaseOverlap.rows.length > 0) {
-      throw new ConflictException(
-        `Space is currently occupied by an active lease`,
+    // Lodge/dormitory operational spaces cannot coexist with a tenancy lease
+    if (
+      spaceCheck.rows[0].space_type === 'lodge_room' ||
+      spaceCheck.rows[0].space_type === 'dorm_bed'
+    ) {
+      const activeLeaseOverlap = await this.db.tenantQuery(
+        orgId,
+        `SELECT ls.id
+         FROM lease_spaces ls
+         JOIN leases l ON l.id = ls.lease_id
+         WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
+         LIMIT 1;`,
+        [orgId, dto.spaceId],
       );
+      if (activeLeaseOverlap.rows.length > 0) {
+        throw new ConflictException(
+          `Lodge or dormitory space is currently occupied by an active lease`,
+        );
+      }
     }
 
     const assignmentId = `bsa-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -346,19 +386,8 @@ export class BusinessesService {
         [orgId, assignmentId],
       );
 
-      // If space has no other active assignments, set status back to 'available'
-      const otherActive = await client.query(
-        `SELECT id FROM business_space_assignments
-         WHERE organization_id = $1 AND space_id = $2 AND status = 'active';`,
-        [orgId, spaceId],
-      );
-      if (otherActive.rows.length === 0) {
-        await client.query(
-          `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, spaceId],
-        );
-      }
+      // Return space to 'available' only if no other active business or active lease holds it
+      await this.releaseSpaceIfUnoccupiedInTx(client, orgId, [spaceId]);
     });
 
     return this.getBusinessById(orgId, businessId);

@@ -20,7 +20,7 @@
 | **Shipped** | `[x] Done` | Passwordless Scoped User Impersonation (Audited) | `apps/api/src/impersonation/`, `018_impersonation_sessions.sql`, `/admin/accounts` |
 | **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
 | **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | Correlated logging, filters and SDK wiring shipped; alerts/source maps pending |
-| **P0** | `[ ] Not Started` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Required before live Razorpay/Stripe approval |
+| **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
 | **P0** | `[ ] Not Started` | Per-Org Usage Quotas & Tier Resource Limits | Protects shared Supabase DB & Storage limits |
 | **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override |
@@ -76,11 +76,13 @@
   - **Environments:** Set `SENTRY_ENVIRONMENT` for `staging`/`production` if Vercel auto-detection is insufficient. Session Replay stays disabled by default for privacy.
 - **Decisions to Confirm:** Provider tier, alert channels, and whether Session Replay should ever be enabled.
 
-### [ ] P0.2. Legal & Compliance Pages (`(marketing)` & `(auth)`)
+### [~] P0.2. Legal & Compliance Pages (`(marketing)` & `(auth)`)
 **Goal:** Publish legal pages required for SaaS trust and payment-gateway (Razorpay/Stripe) onboarding approval.
-- **Scope:**
-  - Public routes under `apps/property-web/src/app/(marketing)/`: Terms of Service, Privacy Policy, Refund & Cancellation Policy, and Data Retention/Security summary.
-  - Link from marketing footer, signup page, and checkout/billing screens.
+- **Current State:** Draft routes `/terms`, `/privacy`, `/refunds` and `/security` exist with a shared `LegalPage`, a `LegalLinks` component in the marketing and app footers, and links on signup. Every unresolved legal fact is a clearly marked `[TODO: ...]` placeholder centralized in `src/lib/legal.ts`; each page carries a draft notice.
+- **Remaining Scope:**
+  - Replace every placeholder (entity name/address, jurisdiction, grievance officer/email, support email, effective/last-updated dates, refund window, payment provider, retention periods).
+  - Have the completed policies reviewed by qualified counsel before publishing them to customers or submitting them for payment-gateway approval.
+  - Add links to checkout/billing screens when those screens exist (P1 Billing).
 - **Decisions to Confirm:** Jurisdiction/entity details (India business entity, grievance officer contact, refund window policy).
 
 ### [ ] P0.3. Per-Organization Usage Quotas & Tier Resource Limits

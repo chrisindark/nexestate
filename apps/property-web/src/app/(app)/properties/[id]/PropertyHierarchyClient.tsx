@@ -11,6 +11,7 @@ import {
   Building2,
   ChevronDown,
   DoorOpen,
+  FileText,
   Home,
   Landmark,
   Layers,
@@ -1267,6 +1268,27 @@ export default function PropertyHierarchyClient({
                                         />
                                       </div>
                                     )}
+
+                                    {space.activeLease && (
+                                      <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.06] px-3 py-2 flex items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <span className="block text-[11px] text-sky-400/90">
+                                            Active lease
+                                          </span>
+                                          <Link
+                                            href="/leases"
+                                            className="text-xs font-semibold text-zinc-100 hover:text-sky-300 truncate block"
+                                          >
+                                            {space.activeLease.leaseNumber} ·{' '}
+                                            {space.activeLease.tenantName}
+                                          </Link>
+                                        </div>
+                                        <FileText
+                                          className="w-4 h-4 text-sky-400 shrink-0"
+                                          aria-hidden="true"
+                                        />
+                                      </div>
+                                    )}
                                   </div>
 
                                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
@@ -1279,16 +1301,23 @@ export default function PropertyHierarchyClient({
                                         <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                                         <span>Edit</span>
                                       </Button>
-                                      {!space.assignedBusiness && space.status === 'available' && (
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          onClick={() => openAssignModal(space)}
-                                        >
-                                          <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                          <span>Assign</span>
-                                        </Button>
-                                      )}
+                                      {!space.assignedBusiness &&
+                                        space.status !== 'inactive' &&
+                                        space.status !== 'maintenance' &&
+                                        !(
+                                          space.activeLease &&
+                                          (space.spaceType === 'lodge_room' ||
+                                            space.spaceType === 'dorm_bed')
+                                        ) && (
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => openAssignModal(space)}
+                                          >
+                                            <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                            <span>Assign</span>
+                                          </Button>
+                                        )}
                                     </div>
 
                                     {/* Destructive actions sit apart from safe actions. */}
@@ -1700,15 +1729,15 @@ export default function PropertyHierarchyClient({
               <Field
                 label="Status"
                 hint={
-                  editingSpace.assignedBusiness
-                    ? 'Release the assigned business before changing status.'
+                  editingSpace.assignedBusiness || editingSpace.activeLease
+                    ? 'Release the assigned business or active lease before changing status.'
                     : undefined
                 }
               >
                 <Select
                   name="spaceStatus"
                   value={spaceStatus}
-                  disabled={Boolean(editingSpace.assignedBusiness)}
+                  disabled={Boolean(editingSpace.assignedBusiness || editingSpace.activeLease)}
                   onChange={(e) => setSpaceStatus(e.target.value as SpaceStatus)}
                 >
                   <option value="available">Available</option>

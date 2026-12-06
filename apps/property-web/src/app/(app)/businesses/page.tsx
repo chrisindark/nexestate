@@ -142,13 +142,19 @@ function BusinessesPageContent() {
     setIsLoading(true);
     setError(null);
     try {
-      const [bizList, availSpaces, fullSpaces] = await Promise.all([
+      const [bizList, fullSpaces] = await Promise.all([
         fetchBusinesses(),
-        fetchSpaces({ status: 'available' }).catch(() => [] as Space[]),
         fetchSpaces().catch(() => [] as Space[]),
       ]);
+      const assignableSpaces = fullSpaces.filter(
+        (sp) =>
+          !sp.assignedBusiness &&
+          sp.status !== 'inactive' &&
+          sp.status !== 'maintenance' &&
+          !(sp.activeLease && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
+      );
       setBusinesses(bizList);
-      setAvailableSpaces(availSpaces);
+      setAvailableSpaces(assignableSpaces);
       setAllSpaces(fullSpaces);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load businesses';
@@ -1098,7 +1104,11 @@ function BusinessesPageContent() {
                   filteredAvailableSpaces.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.identifier} — {s.displayName} ({s.propertyName || 'Property'} ·{' '}
-                      {s.floorName || 'Floor'})
+                      {s.floorName || 'Floor'}
+                      {s.activeLease
+                        ? ` · Active lease ${s.activeLease.leaseNumber} (${s.activeLease.tenantName})`
+                        : ''}
+                      )
                     </option>
                   ))
                 )}

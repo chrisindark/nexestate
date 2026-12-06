@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import { AppNavigation } from '@/components/AppNavigation';
+import { LegalLinks } from '@/components/LegalLinks';
 import { ModuleRouteGuard } from '@/components/ModuleRouteGuard';
 import { ProfileStatusBanner } from '@/components/ProfileStatusBanner';
 import { TwoFactorNudge } from '@/components/TwoFactorNudge';
@@ -25,8 +26,9 @@ export default function AppLayout({
       <ModuleRouteGuard>
         <div className="flex-1 flex flex-col">{children}</div>
       </ModuleRouteGuard>
-      <footer className="hidden lg:block border-t border-zinc-900 bg-zinc-950/60 px-6 py-4 text-center text-xs text-zinc-500 print:hidden">
-        © 2026 Nexestate · INR ₹ · Asia/Kolkata
+      <footer className="hidden lg:block space-y-2 border-t border-zinc-900 bg-zinc-950/60 px-6 py-4 text-center text-xs text-zinc-500 print:hidden">
+        <LegalLinks />
+        <p>© 2026 Nexestate · INR ₹ · Asia/Kolkata</p>
       </footer>
     </div>
   );

@@ -5,11 +5,13 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
+  Ban,
   Calendar,
   DoorOpen,
   FileText,
   History,
   IndianRupee,
+  Pencil,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   Lease,
+  LeaseAuditAction,
   LeaseBillingFrequency,
   LeaseStatus,
   LeaseType,
@@ -37,6 +40,7 @@ import {
   rupeesToPaiseExact,
   terminateLease,
   updateLease,
+  voidLease,
 } from '@/lib/api';
 import {
   Badge,
@@ -64,7 +68,51 @@ const LEASE_STATUS_META: Record<LeaseStatus, { label: string; variant: BadgeVari
   expired: { label: 'Expired', variant: 'warning' },
   terminated: { label: 'Terminated', variant: 'danger' },
   renewed: { label: 'Renewed', variant: 'accent' },
+  void: { label: 'Voided', variant: 'neutral' },
 };
+
+const AUDIT_ACTION_META: Record<LeaseAuditAction, { label: string; variant: BadgeVariant }> = {
+  created: { label: 'Created', variant: 'accent' },
+  updated: { label: 'Edited', variant: 'warning' },
+  activated: { label: 'Activated', variant: 'success' },
+  expired: { label: 'Expired', variant: 'warning' },
+  terminated: { label: 'Terminated', variant: 'danger' },
+  renewed: { label: 'Renewed', variant: 'accent' },
+  voided: { label: 'Voided', variant: 'danger' },
+  deposit_recorded: { label: 'Deposit txn', variant: 'neutral' },
+};
+
+const AUDIT_FIELD_LABELS: Record<string, string> = {
+  tenantId: 'Tenant',
+  leaseType: 'Category',
+  status: 'Status',
+  startDate: 'Start date',
+  endDate: 'End date',
+  spaceIds: 'Spaces',
+  monthlyRentPaise: 'Monthly rent',
+  securityDepositPaise: 'Security deposit',
+  depositPaidPaise: 'Deposit held',
+  billingFrequency: 'Billing frequency',
+  dueDay: 'Due day',
+  gracePeriodDays: 'Grace period',
+  escalationPercentBps: 'Escalation',
+  notes: 'Notes',
+  terminationDate: 'Termination date',
+  previousLeaseId: 'Previous lease',
+  renewedToLeaseId: 'Renewed to lease',
+  depositTransactionType: 'Deposit type',
+  depositTransactionAmountPaise: 'Deposit amount',
+};
+
+function formatAuditTimestamp(value: string): string {
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return value;
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(dt);
+}
 
 function todayKolkataInput(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -112,15 +160,27 @@ function LeasesPageContent() {
   const [detailLease, setDetailLease] = useState<Lease | null>(null);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
 
-  // Update Terms Modal
+  // Update Lease / Terms Modal
   const [editTermsLease, setEditTermsLease] = useState<Lease | null>(null);
+  const [editTenantId, setEditTenantId] = useState('');
+  const [editLeaseType, setEditLeaseType] = useState<LeaseType>('residential');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editSpaceIds, setEditSpaceIds] = useState<string[]>([]);
   const [editRentRupees, setEditRentRupees] = useState('');
   const [editDepositRupees, setEditDepositRupees] = useState('');
   const [editDueDay, setEditDueDay] = useState('5');
+  const [editGracePeriodDays, setEditGracePeriodDays] = useState('0');
   const [editFrequency, setEditFrequency] = useState<LeaseBillingFrequency>('monthly');
-  const [editEndDate, setEditEndDate] = useState('');
+  const [editNotes, setEditNotes] = useState('');
   const [editReason, setEditReason] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [isUpdatingTerms, setIsUpdatingTerms] = useState(false);
+
+  // Void Modal (soft delete)
+  const [voidTarget, setVoidTarget] = useState<Lease | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [isVoiding, setIsVoiding] = useState(false);
 
   // Renew Modal
   const [renewTarget, setRenewTarget] = useState<Lease | null>(null);
@@ -156,11 +216,18 @@ function LeasesPageContent() {
           expiringWithinDays: expiringOnly ? 30 : undefined,
         }),
         fetchTenants({ status: 'active' }),
-        fetchSpaces({ status: 'available' }),
+        fetchSpaces(),
       ]);
+      const eligibleSpaces = spaceRows.filter(
+        (sp) =>
+          sp.status !== 'inactive' &&
+          sp.status !== 'maintenance' &&
+          !sp.activeLease &&
+          !(sp.assignedBusiness && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
+      );
       setLeases(leaseRows);
       setTenants(tenantRows);
-      setAvailableSpaces(spaceRows);
+      setAvailableSpaces(eligibleSpaces);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to load leases right now.');
     } finally {
@@ -278,44 +345,172 @@ function LeasesPageContent() {
 
   const openEditTerms = (lease: Lease) => {
     setEditTermsLease(lease);
+    setEditTenantId(lease.tenantId);
+    setEditLeaseType(lease.leaseType);
+    setEditStartDate(lease.startDate);
+    setEditEndDate(lease.endDate || '');
+    setEditSpaceIds(
+      (lease.spaces ?? []).filter((s) => s.status === 'active').map((s) => s.spaceId),
+    );
     setEditRentRupees((lease.monthlyRentPaise / 100).toFixed(2));
     setEditDepositRupees((lease.securityDepositPaise / 100).toFixed(2));
     setEditDueDay(String(lease.dueDay));
+    setEditGracePeriodDays(String(lease.gracePeriodDays));
     setEditFrequency(lease.billingFrequency);
-    setEditEndDate(lease.endDate || '');
+    setEditNotes(lease.notes || '');
     setEditReason('');
+    setEditError(null);
   };
+
+  const toggleEditSpace = (spaceId: string) => {
+    setEditSpaceIds((prev) =>
+      prev.includes(spaceId) ? prev.filter((id) => id !== spaceId) : [...prev, spaceId],
+    );
+  };
+
+  const editableSpaceOptions = useMemo(() => {
+    if (!editTermsLease) return [];
+    const byId = new Map<
+      string,
+      {
+        id: string;
+        identifier: string;
+        displayName: string;
+        subtitle: string;
+        assignedBusinessName?: string;
+      }
+    >();
+    for (const sp of editTermsLease.spaces ?? []) {
+      if (sp.status === 'active') {
+        byId.set(sp.spaceId, {
+          id: sp.spaceId,
+          identifier: sp.identifier,
+          displayName: sp.displayName,
+          subtitle: [sp.propertyName, sp.buildingName, sp.floorName].filter(Boolean).join(' · '),
+        });
+      }
+    }
+    for (const sp of availableSpaces) {
+      const existingEntry = byId.get(sp.id);
+      if (!existingEntry) {
+        byId.set(sp.id, {
+          id: sp.id,
+          identifier: sp.identifier,
+          displayName: sp.displayName,
+          subtitle: [sp.propertyName, sp.buildingName, sp.floorName].filter(Boolean).join(' · '),
+          assignedBusinessName: sp.assignedBusiness?.name,
+        });
+      } else if (sp.assignedBusiness?.name) {
+        existingEntry.assignedBusinessName = sp.assignedBusiness.name;
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => a.identifier.localeCompare(b.identifier));
+  }, [editTermsLease, availableSpaces]);
+
+  const formatAuditValue = useCallback(
+    (field: string, value: unknown): string => {
+      if (value === null || value === undefined || value === '') return '—';
+      if (
+        field === 'monthlyRentPaise' ||
+        field === 'securityDepositPaise' ||
+        field === 'depositPaidPaise' ||
+        field === 'depositTransactionAmountPaise'
+      ) {
+        return formatPaise(Number(value));
+      }
+      if (field === 'tenantId') {
+        const match = tenants.find((t) => t.id === value);
+        return match ? match.name : String(value);
+      }
+      if (field === 'spaceIds' && Array.isArray(value)) {
+        if (value.length === 0) return 'None';
+        return value
+          .map((id) => {
+            const fromLease = detailLease?.spaces?.find((s) => s.spaceId === id);
+            const fromAvail = availableSpaces.find((s) => s.id === id);
+            return fromLease?.identifier || fromAvail?.identifier || String(id);
+          })
+          .join(', ');
+      }
+      if (field === 'gracePeriodDays') return `${String(value)}d`;
+      return String(value);
+    },
+    [tenants, detailLease, availableSpaces],
+  );
 
   const handleUpdateTerms = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTermsLease) return;
     const rentPaise = rupeesToPaiseExact(editRentRupees);
     const depositPaise = rupeesToPaiseExact(editDepositRupees || '0');
-    if (Number.isNaN(rentPaise) || Number.isNaN(depositPaise)) {
-      toast.error('Invalid amount', 'Please enter valid INR amounts.');
+    if (Number.isNaN(rentPaise) || rentPaise < 0 || Number.isNaN(depositPaise) || depositPaise < 0) {
+      setEditError('Please enter valid INR amounts for rent and deposit.');
       return;
     }
+    if (editTermsLease.canEditIdentity && editSpaceIds.length === 0) {
+      setEditError('Select at least one space for this lease.');
+      return;
+    }
+
     setIsUpdatingTerms(true);
+    setEditError(null);
     try {
-      const updated = await updateLease(editTermsLease.id, {
+      const payload: Parameters<typeof updateLease>[1] = {
+        leaseType: editLeaseType,
         monthlyRentPaise: rentPaise,
         securityDepositPaise: depositPaise,
         dueDay: Number.parseInt(editDueDay, 10) || editTermsLease.dueDay,
+        gracePeriodDays: Number.parseInt(editGracePeriodDays, 10) || 0,
         billingFrequency: editFrequency,
         endDate: editEndDate || null,
-        changeReason: editReason.trim() || 'Lease terms updated',
-      });
-      toast.success('Lease terms updated', 'Previous terms preserved in lease history.');
+        notes: editNotes.trim() || null,
+        changeReason: editReason.trim() || 'Lease updated',
+      };
+      if (editTermsLease.canEditIdentity) {
+        payload.tenantId = editTenantId;
+        payload.startDate = editStartDate;
+        payload.spaceIds = editSpaceIds;
+      }
+
+      const updated = await updateLease(editTermsLease.id, payload);
+      toast.success(
+        'Lease updated',
+        editTermsLease.canEditIdentity
+          ? 'Changes saved and recorded in the audit ledger.'
+          : 'Previous terms preserved in lease history and audit ledger.',
+      );
       setEditTermsLease(null);
       if (detailLease?.id === updated.id) setDetailLease(updated);
       await loadData();
     } catch (err: unknown) {
-      toast.error(
-        'Update failed',
-        err instanceof Error ? err.message : 'Unable to update lease.',
-      );
+      const msg = err instanceof Error ? err.message : 'Unable to update lease.';
+      setEditError(msg);
+      toast.error('Update failed', msg);
     } finally {
       setIsUpdatingTerms(false);
+    }
+  };
+
+  const handleVoidLease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget || !voidReason.trim()) return;
+    setIsVoiding(true);
+    try {
+      await voidLease(voidTarget.id, { reason: voidReason.trim() });
+      toast.success(
+        'Lease voided',
+        'Spaces returned to available and void action recorded in the audit ledger.',
+      );
+      setVoidTarget(null);
+      setDetailLease(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Void failed',
+        err instanceof Error ? err.message : 'Unable to void lease.',
+      );
+    } finally {
+      setIsVoiding(false);
     }
   };
 
@@ -493,12 +688,13 @@ function LeasesPageContent() {
             aria-label="Filter leases by status"
             className="w-44"
           >
-            <option value="all">All statuses</option>
+            <option value="all">All non-void statuses</option>
             <option value="active">Active</option>
             <option value="draft">Draft</option>
             <option value="expired">Expired</option>
             <option value="renewed">Renewed</option>
             <option value="terminated">Terminated</option>
+            <option value="void">Voided</option>
           </Select>
           <Button
             variant={expiringOnly ? 'primary' : 'secondary'}
@@ -531,7 +727,8 @@ function LeasesPageContent() {
         <span className="font-medium text-zinc-300">Active</span> = currently renting ·{' '}
         <span className="font-medium text-zinc-300">Expired</span> = term ended, spaces released ·{' '}
         <span className="font-medium text-zinc-300">Renewed</span> = new agreement started ·{' '}
-        <span className="font-medium text-zinc-300">Terminated</span> = ended early.
+        <span className="font-medium text-zinc-300">Terminated</span> = ended early ·{' '}
+        <span className="font-medium text-zinc-300">Voided</span> = cancelled before billing, spaces released.
       </p>
 
       {isLoading ? (
@@ -663,13 +860,29 @@ function LeasesPageContent() {
                         Activate
                       </Button>
                     )}
-                    {lease.status === 'active' && (
+                    {(lease.status === 'draft' ||
+                      lease.status === 'active' ||
+                      lease.status === 'expired') && (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => openEditTerms(lease)}
                       >
-                        Edit terms
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{lease.canEditIdentity ? 'Edit' : 'Edit terms'}</span>
+                      </Button>
+                    )}
+                    {lease.canVoid && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setVoidTarget(lease);
+                          setVoidReason('');
+                        }}
+                      >
+                        <Ban className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                        <span className="text-rose-300">Void</span>
                       </Button>
                     )}
                     {(lease.status === 'active' || lease.status === 'expired') && (
@@ -762,11 +975,11 @@ function LeasesPageContent() {
 
             <div className="space-y-2">
               <label className="block text-xs font-medium text-zinc-300">
-                Allocate available spaces <span className="text-rose-400">*</span>
+                Allocate spaces <span className="text-rose-400">*</span>
               </label>
               {availableSpaces.length === 0 ? (
                 <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200">
-                  No available spaces right now. Add spaces under Properties or release an occupied space.
+                  No unleased spaces right now. Add spaces under Properties or release an active lease.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto p-1">
@@ -783,8 +996,15 @@ function LeasesPageContent() {
                             : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
                         }`}
                       >
-                        <div className="font-semibold">
-                          {sp.identifier} — {sp.displayName}
+                        <div className="font-semibold flex flex-wrap items-center justify-between gap-1.5">
+                          <span>
+                            {sp.identifier} — {sp.displayName}
+                          </span>
+                          {sp.assignedBusiness && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              Business: {sp.assignedBusiness.name}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-zinc-400 truncate">
                           {sp.propertyName} · {sp.buildingName} · {sp.floorName}
@@ -925,18 +1145,45 @@ function LeasesPageContent() {
         footer={
           detailLease ? (
             <>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setDepositTarget(detailLease);
-                  setDepositAmountRupees('');
-                  setDepositRef('');
-                }}
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                <span>Deposit txn</span>
-              </Button>
+              {detailLease.status !== 'void' && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setDepositTarget(detailLease);
+                    setDepositAmountRupees('');
+                    setDepositRef('');
+                  }}
+                >
+                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                  <span>Deposit txn</span>
+                </Button>
+              )}
+              {(detailLease.status === 'draft' ||
+                detailLease.status === 'active' ||
+                detailLease.status === 'expired') && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openEditTerms(detailLease)}
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{detailLease.canEditIdentity ? 'Edit lease' : 'Edit terms'}</span>
+                </Button>
+              )}
+              {detailLease.canVoid && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    setVoidTarget(detailLease);
+                    setVoidReason('');
+                  }}
+                >
+                  <Ban className="w-4 h-4" aria-hidden="true" />
+                  <span>Void lease</span>
+                </Button>
+              )}
               {detailLease.status === 'draft' && (
                 <Button
                   variant="primary"
@@ -980,6 +1227,20 @@ function LeasesPageContent() {
           <Skeleton className="h-48 rounded-xl" />
         ) : (
           <div className="space-y-5 text-xs">
+            {detailLease.status === 'void' && (
+              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 space-y-1">
+                <div className="font-semibold">This lease was voided</div>
+                {detailLease.voidReason && (
+                  <p className="text-rose-200/90">Reason: {detailLease.voidReason}</p>
+                )}
+                {detailLease.voidedAt && (
+                  <p className="text-[11px] text-rose-300/80">
+                    Voided on {formatAuditTimestamp(detailLease.voidedAt)}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
                 <div className="text-zinc-400">Monthly rent</div>
@@ -1024,8 +1285,13 @@ function LeasesPageContent() {
                       <span className="text-zinc-400">
                         ({h.billingFrequency}, due day {h.dueDay})
                       </span>
-                      {h.changeReason && (
-                        <p className="text-zinc-400 mt-0.5">{h.changeReason}</p>
+                      {(h.changeReason || h.changedByName || h.changedBy) && (
+                        <p className="text-zinc-400 mt-0.5">
+                          {h.changeReason || 'Terms updated'}
+                          {h.changedByName || h.changedBy
+                            ? ` · by ${h.changedByName || h.changedBy}`
+                            : ''}
+                        </p>
                       )}
                     </div>
                     <div className="font-mono text-zinc-400">
@@ -1069,16 +1335,84 @@ function LeasesPageContent() {
                 </div>
               </div>
             )}
+
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Audit &amp; edit ledger
+              </h3>
+              {(detailLease.auditLogs ?? []).length === 0 ? (
+                <p className="text-zinc-500">No audit entries recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(detailLease.auditLogs ?? []).map((entry) => {
+                    const actionMeta = AUDIT_ACTION_META[entry.action];
+                    const actorLabel =
+                      entry.actorName || entry.actorEmail || entry.actorUserId || 'System';
+                    const diffEntries = Object.entries(entry.changes ?? {});
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={actionMeta.variant}>{actionMeta.label}</Badge>
+                            <span className="font-medium text-zinc-200">{actorLabel}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-zinc-400">
+                            {formatAuditTimestamp(entry.createdAt)}
+                          </span>
+                        </div>
+                        {entry.reason && (
+                          <p className="text-zinc-300">{entry.reason}</p>
+                        )}
+                        {diffEntries.length > 0 && (
+                          <div className="pt-1 border-t border-zinc-800/70 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                            {diffEntries.map(([field, diff]) => (
+                              <div key={field} className="text-zinc-400">
+                                <span className="text-zinc-300 font-medium">
+                                  {AUDIT_FIELD_LABELS[field] || field}:
+                                </span>{' '}
+                                {diff.from !== null && diff.from !== undefined ? (
+                                  <>
+                                    <span className="line-through text-zinc-500">
+                                      {formatAuditValue(field, diff.from)}
+                                    </span>{' '}
+                                    →{' '}
+                                  </>
+                                ) : null}
+                                <span className="text-zinc-100">
+                                  {formatAuditValue(field, diff.to)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </Modal>
 
-      {/* Edit Terms Modal */}
+      {/* Edit Lease / Terms Modal */}
       <Modal
         open={Boolean(editTermsLease)}
         onClose={() => setEditTermsLease(null)}
-        title="Edit lease terms"
-        description="Previous terms are preserved in lease term history."
+        title={
+          editTermsLease?.canEditIdentity
+            ? `Edit ${editTermsLease.leaseNumber}`
+            : `Edit terms · ${editTermsLease?.leaseNumber || ''}`
+        }
+        description={
+          editTermsLease?.canEditIdentity
+            ? 'No charges or payments exist yet, so all lease details can be corrected. Every edit is logged in the audit ledger.'
+            : 'Previous terms are preserved in lease term history and every change is logged in the audit ledger.'
+        }
+        size="xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setEditTermsLease(null)}>
@@ -1090,17 +1424,110 @@ function LeasesPageContent() {
               variant="primary"
               loading={isUpdatingTerms}
             >
-              Save terms
+              Save changes
             </Button>
           </>
         }
       >
         <form id="edit-terms-form" onSubmit={handleUpdateTerms} className="space-y-4">
+          {editError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 text-xs"
+            >
+              {editError}
+            </div>
+          )}
+
+          {editTermsLease && !editTermsLease.canEditIdentity && (
+            <div
+              role="note"
+              className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs"
+            >
+              Tenant, start date, and spaces are locked because charges, payments, or deposit
+              transactions already exist on this lease. To reassign to another tenant or space,
+              terminate this lease and create a new one.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Tenant" required>
+              <Select
+                value={editTenantId}
+                onChange={(e) => setEditTenantId(e.target.value)}
+                disabled={!editTermsLease?.canEditIdentity}
+                required
+              >
+                <option value="">Select tenant...</option>
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.tenantType})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Lease category" required>
+              <Select
+                value={editLeaseType}
+                onChange={(e) => setEditLeaseType(e.target.value as LeaseType)}
+              >
+                <option value="residential">Residential</option>
+                <option value="commercial">Commercial</option>
+              </Select>
+            </Field>
+            <Field label="Start date" required>
+              <DateInput
+                value={editStartDate}
+                onChange={(e) => setEditStartDate(e.target.value)}
+                disabled={!editTermsLease?.canEditIdentity}
+                required
+              />
+            </Field>
+          </div>
+
+          {editTermsLease?.canEditIdentity && (
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-zinc-300">
+                Allocated spaces <span className="text-rose-400">*</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1">
+                {editableSpaceOptions.map((sp) => {
+                  const checked = editSpaceIds.includes(sp.id);
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => toggleEditSpace(sp.id)}
+                      className={`text-left p-2.5 rounded-xl border text-xs transition-colors cursor-pointer ${
+                        checked
+                          ? 'border-emerald-500 bg-emerald-500/10 text-emerald-200'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="font-semibold flex flex-wrap items-center justify-between gap-1.5">
+                        <span>
+                          {sp.identifier} — {sp.displayName}
+                        </span>
+                        {sp.assignedBusinessName && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Business: {sp.assignedBusinessName}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 truncate">{sp.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Monthly rent (₹)" required>
               <Input
                 type="number"
                 step="0.01"
+                min="0"
                 value={editRentRupees}
                 onChange={(e) => setEditRentRupees(e.target.value)}
                 required
@@ -1110,12 +1537,14 @@ function LeasesPageContent() {
               <Input
                 type="number"
                 step="0.01"
+                min="0"
                 value={editDepositRupees}
                 onChange={(e) => setEditDepositRupees(e.target.value)}
               />
             </Field>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <Field label="Frequency">
               <Select
                 value={editFrequency}
@@ -1135,19 +1564,70 @@ function LeasesPageContent() {
                 onChange={(e) => setEditDueDay(e.target.value)}
               />
             </Field>
+            <Field label="Grace period (days)">
+              <Input
+                type="number"
+                min="0"
+                max="90"
+                value={editGracePeriodDays}
+                onChange={(e) => setEditGracePeriodDays(e.target.value)}
+              />
+            </Field>
             <Field label="End date">
               <DateInput
-
                 value={editEndDate}
                 onChange={(e) => setEditEndDate(e.target.value)}
               />
             </Field>
           </div>
+
+          <Field label="Notes">
+            <Textarea
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              placeholder="Notice period, electricity meter notes, maintenance clauses..."
+            />
+          </Field>
+
           <Field label="Reason for change">
             <Input
               value={editReason}
               onChange={(e) => setEditReason(e.target.value)}
-              placeholder="Annual escalation / revised terms"
+              placeholder="Correction / annual escalation / revised terms"
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Void Lease Modal */}
+      <Modal
+        open={Boolean(voidTarget)}
+        onClose={() => setVoidTarget(null)}
+        title={`Void ${voidTarget?.leaseNumber || ''}`}
+        description="Soft-deletes this lease, returns allocated spaces to available, and records the action in the audit ledger."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setVoidTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="void-lease-form"
+              variant="danger"
+              loading={isVoiding}
+            >
+              Void lease
+            </Button>
+          </>
+        }
+      >
+        <form id="void-lease-form" onSubmit={handleVoidLease} className="space-y-4">
+          <Field label="Reason for voiding" required>
+            <Textarea
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Created in error — wrong tenant or space selected"
+              required
             />
           </Field>
         </form>

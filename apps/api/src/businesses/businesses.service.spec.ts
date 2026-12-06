@@ -1,0 +1,122 @@
+import { ConflictException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+import { BusinessesService } from './businesses.service.js';
+
+function setup() {
+  const queries: Array<{ sql: string; params?: unknown[] }> = [];
+  const client = {
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
+      queries.push({ sql, params });
+      return { rows: [] as Record<string, unknown>[] };
+    }),
+  };
+  const db = {
+    tenantQuery: vi.fn(
+      async (_orgId: string, sql: string, params?: unknown[]) => {
+        queries.push({ sql, params });
+        return { rows: [] as Record<string, unknown>[] };
+      },
+    ),
+    tenantTransaction: vi.fn(
+      async (_orgId: string, fn: (c: typeof client) => Promise<unknown>) =>
+        fn(client),
+    ),
+  };
+  const service = new BusinessesService(db as never);
+  return { service, db, client, queries };
+}
+
+describe('BusinessesService space assignment & lease coexistence', () => {
+  it('allows assigning a business to an already leased commercial space, while blocking lodge rooms', async () => {
+    const { service, db } = setup();
+    vi.spyOn(service, 'getBusinessById').mockResolvedValue({
+      id: 'biz-1',
+      organizationId: 'org-1',
+      name: 'Co-owned Cafe',
+      businessType: 'food_beverage',
+      status: 'active',
+      assignedSpaces: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    db.tenantQuery.mockImplementation(async (_orgId: string, sql: string) => {
+      if (sql.includes('FROM spaces')) {
+        return {
+          rows: [
+            { id: 'spc-1', status: 'occupied', space_type: 'commercial_food' },
+          ],
+        };
+      }
+      if (sql.includes('FROM business_space_assignments')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.assignSpace('org-1', 'biz-1', {
+        spaceId: 'spc-1',
+        startDate: '2026-12-01',
+        assignmentType: 'internal_operation',
+      }),
+    ).resolves.toMatchObject({ id: 'biz-1' });
+
+    // Lodge room with active lease is still blocked
+    db.tenantQuery.mockImplementation(async (_orgId: string, sql: string) => {
+      if (sql.includes('FROM spaces')) {
+        return {
+          rows: [
+            { id: 'spc-room', status: 'occupied', space_type: 'lodge_room' },
+          ],
+        };
+      }
+      if (sql.includes('FROM business_space_assignments')) {
+        return { rows: [] };
+      }
+      if (sql.includes('FROM lease_spaces')) {
+        return { rows: [{ id: 'lsp-1' }] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.assignSpace('org-1', 'biz-1', {
+        spaceId: 'spc-room',
+        startDate: '2026-12-01',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('keeps space occupied on terminateAssignment when an active lease remains', async () => {
+    const { service, db, client, queries } = setup();
+    vi.spyOn(service, 'getBusinessById').mockResolvedValue({
+      id: 'biz-1',
+      organizationId: 'org-1',
+      name: 'Co-owned Cafe',
+      businessType: 'food_beverage',
+      status: 'active',
+      assignedSpaces: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    db.tenantQuery.mockResolvedValue({ rows: [{ space_id: 'spc-1' }] });
+    client.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      queries.push({ sql, params });
+      if (
+        sql.includes('FROM business_space_assignments') &&
+        sql.includes('UNION ALL')
+      ) {
+        return { rows: [{ '?column?': 1 }] }; // active lease still exists
+      }
+      return { rows: [] };
+    });
+
+    await service.terminateAssignment('org-1', 'biz-1', 'bsa-1');
+    const releasedToAvailable = queries.find((q) =>
+      q.sql.includes("SET status = 'available'"),
+    );
+    expect(releasedToAvailable).toBeUndefined();
+  });
+});

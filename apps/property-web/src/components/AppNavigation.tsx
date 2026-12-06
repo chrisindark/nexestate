@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -8,6 +8,8 @@ import {
   BedDouble,
   Briefcase,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   CircleHelp,
   FileText,
   IndianRupee,
@@ -25,7 +27,7 @@ import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
 import { CreateMenu } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
-import { Menu, MenuLink, MenuSectionLabel } from '@/components/ui';
+import { Menu, MenuLink, MenuSectionLabel, Tooltip } from '@/components/ui';
 
 interface NavEntry {
   label: string;
@@ -61,7 +63,10 @@ export function AppNavigation() {
   const { profile } = useAuth();
   const [mounted, setMounted] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const desktopNavRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -75,6 +80,47 @@ export function AppNavigation() {
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     isRouteEnabled(activeProfile, item.href),
   );
+
+  const updateNavScrollState = useCallback(() => {
+    const nav = desktopNavRef.current;
+    if (!nav) return;
+    const maxScroll = nav.scrollWidth - nav.clientWidth;
+    setCanScrollLeft(nav.scrollLeft > 2);
+    setCanScrollRight(maxScroll - nav.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    const nav = desktopNavRef.current;
+    if (!nav) return;
+    updateNavScrollState();
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateNavScrollState)
+        : null;
+    observer?.observe(nav);
+    nav.addEventListener('scroll', updateNavScrollState, { passive: true });
+    window.addEventListener('resize', updateNavScrollState);
+
+    return () => {
+      observer?.disconnect();
+      nav.removeEventListener('scroll', updateNavScrollState);
+      window.removeEventListener('resize', updateNavScrollState);
+    };
+  }, [updateNavScrollState, mounted, visibleNavItems.length]);
+
+  useEffect(() => {
+    const nav = desktopNavRef.current;
+    if (!nav) return;
+    const activeLink = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    activeLink?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [pathname, mounted]);
+
+  const scrollDesktopNav = (direction: -1 | 1) => {
+    const nav = desktopNavRef.current;
+    if (!nav) return;
+    nav.scrollBy({ left: direction * 200, behavior: 'smooth' });
+  };
 
   const mobilePrimaryItems = visibleNavItems.slice(0, 4);
   const mobilePrimaryHrefs = new Set(mobilePrimaryItems.map((i) => i.href));
@@ -102,7 +148,7 @@ export function AppNavigation() {
       <header className="sticky top-0 z-40 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur-md print:hidden">
         <div className="mx-auto max-w-[1600px] px-3 sm:px-6 lg:px-8">
           <div className="flex h-14 items-center justify-between gap-2 sm:h-16 sm:gap-4">
-            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
               <Link
                 href={getDefaultLandingRoute(activeProfile)}
                 className="group flex shrink-0 items-center gap-2.5"
@@ -115,29 +161,62 @@ export function AppNavigation() {
                 </span>
               </Link>
 
-              <nav aria-label="Primary" className="hidden items-center gap-0.5 lg:flex lg:gap-1">
-                {visibleNavItems.map((item) => {
-                  const active = isRouteActive(pathname, item.href);
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      title={`${item.label} — ${item.description}`}
-                      aria-label={`${item.label} — ${item.description}`}
-                      aria-current={active ? 'page' : undefined}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2 py-2 text-[11px] font-semibold transition-colors lg:px-2.5 ${
-                        active
-                          ? 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
-                          : 'border border-transparent text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span className="hidden min-[1420px]:inline">{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </nav>
+              <div className="hidden min-w-0 flex-1 items-center gap-1 lg:flex">
+                {canScrollLeft && (
+                  <button
+                    type="button"
+                    aria-label="Scroll navigation left"
+                    onClick={() => scrollDesktopNav(-1)}
+                    className="inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+
+                <nav
+                  ref={desktopNavRef}
+                  aria-label="Primary"
+                  className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {visibleNavItems.map((item) => {
+                    const active = isRouteActive(pathname, item.href);
+                    const Icon = item.icon;
+                    return (
+                      <Tooltip
+                        key={item.href}
+                        label={item.label}
+                        description={item.description}
+                        placement="bottom"
+                      >
+                        <Link
+                          href={item.href}
+                          aria-label={item.label}
+                          aria-current={active ? 'page' : undefined}
+                          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+                              : 'border border-transparent text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="hidden min-[1420px]:inline">{item.label}</span>
+                        </Link>
+                      </Tooltip>
+                    );
+                  })}
+                </nav>
+
+                {canScrollRight && (
+                  <button
+                    type="button"
+                    aria-label="Scroll navigation right"
+                    onClick={() => scrollDesktopNav(1)}
+                    className="inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/90 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
@@ -161,34 +240,47 @@ export function AppNavigation() {
             const active = isRouteActive(pathname, item.href);
             const Icon = item.icon;
             return (
-              <Link
+              <Tooltip
                 key={item.href}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex min-h-12 flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors ${
-                  active ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                label={item.label}
+                description={item.description}
+                placement="top"
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="max-w-full truncate">{item.label}</span>
-              </Link>
+                <Link
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex min-h-12 flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors [-webkit-touch-callout:none] ${
+                    active ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="max-w-full truncate">{item.label}</span>
+                </Link>
+              </Tooltip>
             );
           })}
-          <button
-            ref={moreTriggerRef}
-            type="button"
-            onClick={() => setMoreOpen((prev) => !prev)}
-            aria-expanded={moreOpen}
-            aria-haspopup="dialog"
-            aria-controls="more-menu"
-            aria-label="More sections"
-            className={`flex min-h-12 flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors ${
-              moreIsActive || moreOpen ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
+          <Tooltip
+            label="More sections"
+            description="All modules, settings, and help"
+            placement="top"
+            disabled={moreOpen}
           >
-            <MoreHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>More</span>
-          </button>
+            <button
+              ref={moreTriggerRef}
+              type="button"
+              onClick={() => setMoreOpen((prev) => !prev)}
+              aria-expanded={moreOpen}
+              aria-haspopup="dialog"
+              aria-controls="more-menu"
+              aria-label="More sections"
+              className={`flex min-h-12 flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors [-webkit-touch-callout:none] ${
+                moreIsActive || moreOpen ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          </Tooltip>
         </div>
       </nav>
 

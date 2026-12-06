@@ -74,6 +74,13 @@ export interface Space {
     id: string;
     name: string;
     startDate: string;
+    assignmentType?: 'lease' | 'internal_operation';
+  } | null;
+  activeLease?: {
+    id: string;
+    leaseNumber: string;
+    tenantName: string;
+    startDate: string;
   } | null;
   createdAt: string;
   updatedAt: string;
@@ -479,7 +486,40 @@ export interface Tenant {
 
 export type LeaseType = 'residential' | 'commercial';
 export type LeaseBillingFrequency = 'monthly' | 'quarterly' | 'annual';
-export type LeaseStatus = 'draft' | 'active' | 'expired' | 'terminated' | 'renewed';
+export type LeaseStatus =
+  | 'draft'
+  | 'active'
+  | 'expired'
+  | 'terminated'
+  | 'renewed'
+  | 'void';
+
+export type LeaseAuditAction =
+  | 'created'
+  | 'updated'
+  | 'activated'
+  | 'expired'
+  | 'terminated'
+  | 'renewed'
+  | 'voided'
+  | 'deposit_recorded';
+
+export interface LeaseAuditDiffValue {
+  from: unknown;
+  to: unknown;
+}
+
+export interface LeaseAuditLog {
+  id: string;
+  leaseId: string;
+  action: LeaseAuditAction;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  reason?: string | null;
+  changes: Record<string, LeaseAuditDiffValue>;
+  createdAt: string;
+}
 
 export interface LeaseSpace {
   id: string;
@@ -508,6 +548,7 @@ export interface LeaseTermHistory {
   dueDay: number;
   changeReason?: string | null;
   changedBy?: string | null;
+  changedByName?: string | null;
   createdAt: string;
 }
 
@@ -556,10 +597,16 @@ export interface Lease {
   status: LeaseStatus;
   terminationDate?: string | null;
   terminationReason?: string | null;
+  voidedAt?: string | null;
+  voidedBy?: string | null;
+  voidReason?: string | null;
   notes?: string | null;
+  canEditIdentity?: boolean;
+  canVoid?: boolean;
   spaces?: LeaseSpace[];
   termHistory?: LeaseTermHistory[];
   depositTransactions?: DepositTransaction[];
+  auditLogs?: LeaseAuditLog[];
   outstandingPaise?: number;
   createdAt: string;
   updatedAt: string;
