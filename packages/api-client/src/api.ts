@@ -17,9 +17,9 @@ import {
   InventoryTransactionType,
   BarcodeReference,
   BarcodeScanResult,
+  BarcodeKind,
   BulkImportProductsResult,
   CopyProductsResult,
-  ImportBarcodeReferenceResult,
   SalesOrder,
   OtcItem,
   PrintableReceipt,
@@ -740,28 +740,6 @@ export async function fetchBarcodeReferenceStats(): Promise<{ count: number }> {
   return handleResponse<{ count: number }>(res);
 }
 
-export async function importBarcodeReference(data: {
-  csvText?: string;
-  source?: string;
-}): Promise<ImportBarcodeReferenceResult> {
-  const res = await apiFetch(`${API_BASE}/api/v1/inventory/barcode-reference/bulk-import`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-  return handleResponse<ImportBarcodeReferenceResult>(res);
-}
-
-export async function syncInventoryToBarcodeReference(
-  businessId: string,
-): Promise<{ syncedCount: number; totalReferenceCount: number }> {
-  const res = await apiFetch(
-    `${API_BASE}/api/v1/inventory/${businessId}/barcode-reference/sync`,
-    { method: 'POST' },
-  );
-  return handleResponse<{ syncedCount: number; totalReferenceCount: number }>(res);
-}
-
 export async function fetchLowStockProducts(businessId: string): Promise<Product[]> {
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/low-stock`, { cache: 'no-store' });
   return handleResponse<Product[]>(res);
@@ -773,6 +751,7 @@ export async function createProduct(
     name: string;
     sku: string;
     barcode?: string;
+    barcodeKind?: BarcodeKind;
     category: string;
     costPricePaise: number;
     mrpPaise?: number;
@@ -801,6 +780,7 @@ export async function updateProduct(
     name: string;
     sku: string;
     barcode: string;
+    barcodeKind: BarcodeKind;
     category: string;
     costPricePaise: number;
     mrpPaise: number;

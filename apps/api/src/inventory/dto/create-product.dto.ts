@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -8,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { BARCODE_KINDS, type BarcodeKind } from '../../common/types.js';
 
 export class CreateProductDto {
   @IsString()
@@ -24,6 +26,10 @@ export class CreateProductDto {
   @IsOptional()
   @MaxLength(64)
   barcode?: string;
+
+  @IsIn(BARCODE_KINDS)
+  @IsOptional()
+  barcodeKind?: BarcodeKind;
 
   @IsString()
   @IsNotEmpty()

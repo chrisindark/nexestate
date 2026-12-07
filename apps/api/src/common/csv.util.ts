@@ -1,81 +1,36 @@
+import { parse } from 'csv-parse/sync';
+
 /**
- * Lightweight RFC-4180 CSV / TSV parser and Indian POS row normalization helpers.
+ * RFC-4180 CSV / TSV parsing plus Indian POS row normalization helpers.
+ * CSV syntax is handled by `csv-parse`; domain-specific normalization stays here.
  */
 
-export function parseCsvTable(rawText: string, delimiter?: ',' | '\t'): string[][] {
-  const text = rawText.replace(/^\uFEFF/, '');
-  if (!text.trim()) return [];
+export function parseCsvTable(
+  rawText: string,
+  delimiter?: ',' | '\t',
+): string[][] {
+  if (!rawText.trim()) return [];
 
-  const firstNewline = text.indexOf('\n');
-  const headerSample = firstNewline === -1 ? text : text.slice(0, firstNewline);
+  const firstNewline = rawText.indexOf('\n');
+  const headerSample =
+    firstNewline === -1 ? rawText : rawText.slice(0, firstNewline);
   const resolvedDelimiter =
     delimiter ??
-    ((headerSample.match(/\t/g)?.length ?? 0) > (headerSample.match(/,/g)?.length ?? 0)
+    ((headerSample.match(/\t/g)?.length ?? 0) >
+    (headerSample.match(/,/g)?.length ?? 0)
       ? '\t'
       : ',');
 
-  const rows: string[][] = [];
-  let currentRow: string[] = [];
-  let currentCell = '';
-  let inQuotes = false;
+  const rows = parse(rawText, {
+    bom: true,
+    delimiter: resolvedDelimiter,
+    record_delimiter: ['\r\n', '\n', '\r'],
+    skip_empty_lines: true,
+    relax_column_count: true,
+    trim: true,
+  }) as string[][];
 
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        currentCell += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        currentCell += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-      continue;
-    }
-
-    if (ch === resolvedDelimiter) {
-      currentRow.push(currentCell.trim());
-      currentCell = '';
-      continue;
-    }
-
-    if (ch === '\r' && next === '\n') {
-      currentRow.push(currentCell.trim());
-      if (currentRow.some((cell) => cell !== '')) {
-        rows.push(currentRow);
-      }
-      currentRow = [];
-      currentCell = '';
-      i += 1;
-      continue;
-    }
-
-    if (ch === '\n' || ch === '\r') {
-      currentRow.push(currentCell.trim());
-      if (currentRow.some((cell) => cell !== '')) {
-        rows.push(currentRow);
-      }
-      currentRow = [];
-      currentCell = '';
-      continue;
-    }
-
-    currentCell += ch;
-  }
-
-  currentRow.push(currentCell.trim());
-  if (currentRow.some((cell) => cell !== '')) {
-    rows.push(currentRow);
-  }
-
-  return rows;
+  return rows.filter((row) => row.some((cell) => cell !== ''));
 }
 
 export function normalizeCsvHeader(header: string): string {
@@ -86,7 +41,10 @@ export function normalizeCsvHeader(header: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
-export function parseCsvRecords(rawText: string, delimiter?: ',' | '\t'): Array<{
+export function parseCsvRecords(
+  rawText: string,
+  delimiter?: ',' | '\t',
+): Array<{
   rowNumber: number;
   values: Record<string, string>;
 }> {
@@ -94,7 +52,8 @@ export function parseCsvRecords(rawText: string, delimiter?: ',' | '\t'): Array<
   if (table.length < 2) return [];
 
   const headers = table[0].map(normalizeCsvHeader);
-  const records: Array<{ rowNumber: number; values: Record<string, string> }> = [];
+  const records: Array<{ rowNumber: number; values: Record<string, string> }> =
+    [];
 
   for (let i = 1; i < table.length; i += 1) {
     const row = table[i];
@@ -127,14 +86,21 @@ export function cleanOpenFoodFactsCategory(raw?: string): string | undefined {
   if (!raw) return undefined;
   const parts = raw
     .split(',')
-    .map((part) => part.trim().replace(/^[a-z]{2}:/i, '').replace(/-/g, ' '))
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^[a-z]{2}:/i, '')
+        .replace(/-/g, ' '),
+    )
     .filter(Boolean);
   if (parts.length === 0) return undefined;
   const leaf = parts[parts.length - 1];
   return leaf.slice(0, 128);
 }
 
-export function parseRupeesInputToPaise(raw?: string | number | null): number | null {
+export function parseRupeesInputToPaise(
+  raw?: string | number | null,
+): number | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw < 0) return null;
@@ -147,7 +113,10 @@ export function parseRupeesInputToPaise(raw?: string | number | null): number | 
   return Math.round(parsed * 100);
 }
 
-export function parseBooleanFlag(raw?: string | boolean | null, defaultValue = true): boolean {
+export function parseBooleanFlag(
+  raw?: string | boolean | null,
+  defaultValue = true,
+): boolean {
   if (typeof raw === 'boolean') return raw;
   if (!raw) return defaultValue;
   const normalized = raw.trim().toLowerCase();

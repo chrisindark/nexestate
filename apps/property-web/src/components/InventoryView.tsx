@@ -9,9 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
-  Database,
   Download,
-  FileSpreadsheet,
   Lock,
   Package,
   Pencil,
@@ -25,10 +23,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  BarcodeKind,
   BulkImportProductsResult,
   Business,
   CopyProductsResult,
-  ImportBarcodeReferenceResult,
   InventoryTransaction,
   InventoryTransactionType,
   Product,
@@ -39,12 +37,9 @@ import {
   copyProductsToBusiness,
   createProduct,
   fetchBarcodeReference,
-  fetchBarcodeReferenceStats,
   fetchInventoryTransactions,
   formatPaise,
-  importBarcodeReference,
   rupeesToPaiseExact,
-  syncInventoryToBarcodeReference,
   updateProduct,
 } from '@/lib/api';
 import {
@@ -144,6 +139,7 @@ export function InventoryView({
   const [formName, setFormName] = useState('');
   const [formSku, setFormSku] = useState('');
   const [formBarcode, setFormBarcode] = useState('');
+  const [formBarcodeKind, setFormBarcodeKind] = useState<'auto' | BarcodeKind>('auto');
   const [formCategory, setFormCategory] = useState('General');
   const [formBrand, setFormBrand] = useState('');
   const [formPackSize, setFormPackSize] = useState('');
@@ -168,34 +164,15 @@ export function InventoryView({
   const barcodeAutoLookupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAutoLookedUpBarcodeRef = useRef<string>('');
   const [isSavingProduct, setIsSavingProduct] = useState(false);
-  const [isSyncingReference, setIsSyncingReference] = useState(false);
 
   // Bulk CSV Import Modal
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [importTab, setImportTab] = useState<'products' | 'reference'>('products');
   const [productsCsvText, setProductsCsvText] = useState('');
   const [importMode, setImportMode] = useState<'upsert' | 'skip_existing'>('upsert');
   const [stockMode, setStockMode] = useState<'set' | 'add'>('set');
   const [isImportingProducts, setIsImportingProducts] = useState(false);
   const [importProductsResult, setImportProductsResult] =
     useState<BulkImportProductsResult | null>(null);
-
-  // Reference DB Import State
-  const [referenceCount, setReferenceCount] = useState<number | null>(null);
-  const [referenceCsvText, setReferenceCsvText] = useState('');
-  const [isImportingReference, setIsImportingReference] = useState(false);
-  const [importReferenceResult, setImportReferenceResult] =
-    useState<ImportBarcodeReferenceResult | null>(null);
-
-  const refreshReferenceStats = () => {
-    fetchBarcodeReferenceStats()
-      .then((res) => setReferenceCount(res.count))
-      .catch(() => {});
-  };
-
-  useEffect(() => {
-    refreshReferenceStats();
-  }, []);
 
   const focusQuickScanInput = (selectAll = false) => {
     requestAnimationFrame(() => {
@@ -275,11 +252,6 @@ export function InventoryView({
   const productsCsvPreview = useMemo(
     () => parseCsvPreview(productsCsvText, 6),
     [productsCsvText],
-  );
-
-  const referenceCsvPreview = useMemo(
-    () => parseCsvPreview(referenceCsvText, 5),
-    [referenceCsvText],
   );
 
   const otherBusinesses = useMemo(
@@ -387,6 +359,7 @@ export function InventoryView({
     setFormName('');
     setFormSku('');
     setFormBarcode(initialBarcode);
+    setFormBarcodeKind('auto');
     setFormCategory('General');
     setFormBrand('');
     setFormPackSize('');
@@ -412,6 +385,7 @@ export function InventoryView({
     setFormName(p.name);
     setFormSku(p.sku);
     setFormBarcode(p.barcode ?? '');
+    setFormBarcodeKind(p.barcodeKind ?? 'auto');
     setFormCategory(p.category);
     setFormBrand(p.brand ?? '');
     setFormPackSize(p.packSize ?? '');
@@ -437,14 +411,9 @@ export function InventoryView({
     return products.find((p) => p.barcode === trimmed);
   }, [editingProduct, formBarcode, products]);
 
-  const openImportModal = (tab: 'products' | 'reference' = 'products') => {
-    setImportTab(tab);
+  const openImportModal = () => {
     setImportProductsResult(null);
-    setImportReferenceResult(null);
     setIsImportOpen(true);
-    fetchBarcodeReferenceStats()
-      .then((res) => setReferenceCount(res.count))
-      .catch(() => {});
   };
 
   const lookupBarcodeReferenceForCode = async (rawCode: string, forceFill = false) => {
@@ -470,7 +439,7 @@ export function InventoryView({
       toast.success('Found in barcode reference', ref.name);
       requestAnimationFrame(() => formCostInputRef.current?.focus());
     } catch {
-      toast.error('Not in barcode reference', 'Enter product details once (it will be saved to barcode reference too).');
+      toast.error('Not in barcode reference', 'Enter the product details to add it to your inventory.');
       requestAnimationFrame(() => formNameInputRef.current?.focus());
     } finally {
       setIsLookingUpRef(false);
@@ -807,6 +776,7 @@ export function InventoryView({
           name: formName.trim(),
           sku: skuValue,
           barcode: formBarcode.trim(),
+          barcodeKind: formBarcode.trim() && formBarcodeKind !== 'auto' ? formBarcodeKind : undefined,
           category: formCategory.trim(),
           brand: formBrand.trim(),
           packSize: formPackSize.trim(),
@@ -819,12 +789,13 @@ export function InventoryView({
           lowStockThreshold: lowThreshold,
           unit: formUnit,
         });
-        toast.success(`Updated "${formName.trim()}"`, formBarcode.trim() ? 'Synced with barcode reference DB.' : undefined);
+        toast.success(`Updated "${formName.trim()}"`);
       } else {
         await createProduct(business.id, {
           name: formName.trim(),
           sku: skuValue,
           barcode: formBarcode.trim() || undefined,
+          barcodeKind: formBarcode.trim() && formBarcodeKind !== 'auto' ? formBarcodeKind : undefined,
           category: formCategory.trim(),
           brand: formBrand.trim() || undefined,
           packSize: formPackSize.trim() || undefined,
@@ -838,19 +809,16 @@ export function InventoryView({
           lowStockThreshold: lowThreshold,
           unit: formUnit,
         });
-        toast.success(
-          `Added "${formName.trim()}"`,
-          formBarcode.trim() ? 'Synced with barcode reference DB.' : undefined,
-        );
+        toast.success(`Added "${formName.trim()}"`);
       }
 
-      refreshReferenceStats();
       onRefresh();
 
       if (keepOpenForNext && !editingProduct) {
         setFormName('');
         setFormSku('');
         setFormBarcode('');
+        setFormBarcodeKind('auto');
         setFormBrand('');
         setFormPackSize('');
         setFormHsnSac('');
@@ -879,25 +847,6 @@ export function InventoryView({
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     await saveProductCore(false);
-  };
-
-  const handleSyncCatalogToReference = async () => {
-    setIsSyncingReference(true);
-    try {
-      const res = await syncInventoryToBarcodeReference(business.id);
-      setReferenceCount(res.totalReferenceCount);
-      toast.success(
-        'Barcode reference synced',
-        `Synced ${res.syncedCount} barcoded inventory item(s) (${res.totalReferenceCount.toLocaleString('en-IN')} total ref barcodes).`,
-      );
-    } catch (err: unknown) {
-      toast.error(
-        'Sync failed',
-        err instanceof Error ? err.message : 'Unable to sync catalog to barcode reference.',
-      );
-    } finally {
-      setIsSyncingReference(false);
-    }
   };
 
   const handleDownloadTemplate = () => {
@@ -946,7 +895,6 @@ export function InventoryView({
         `Created ${result.createdCount}, updated ${result.updatedCount}, skipped ${result.skippedCount}`,
       );
       if (result.createdCount > 0 || result.updatedCount > 0) {
-        refreshReferenceStats();
         onRefresh();
       }
     } catch (err: unknown) {
@@ -956,36 +904,6 @@ export function InventoryView({
       );
     } finally {
       setIsImportingProducts(false);
-    }
-  };
-
-  const handleImportReference = async () => {
-    if (!referenceCsvText.trim()) {
-      toast.error('No CSV data', 'Upload an India-filtered Open Food/Products Facts CSV first.');
-      return;
-    }
-    setIsImportingReference(true);
-    setImportReferenceResult(null);
-    try {
-      const result = await importBarcodeReference({
-        csvText: referenceCsvText,
-        source: 'openfoodfacts',
-      });
-      setImportReferenceResult(result);
-      toast.success(
-        'Barcode reference updated',
-        `Imported/updated ${result.importedCount} reference barcodes.`,
-      );
-      fetchBarcodeReferenceStats()
-        .then((res) => setReferenceCount(res.count))
-        .catch(() => {});
-    } catch (err: unknown) {
-      toast.error(
-        'Reference import failed',
-        err instanceof Error ? err.message : 'Unable to import reference CSV.',
-      );
-    } finally {
-      setIsImportingReference(false);
     }
   };
 
@@ -1111,7 +1029,7 @@ export function InventoryView({
               <Button
                 variant="secondary"
                 size="md"
-                onClick={() => openImportModal('products')}
+                onClick={() => openImportModal()}
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
                 <span>Bulk import CSV</span>
@@ -1197,22 +1115,10 @@ export function InventoryView({
 
               {isInventoryAdvancedOpen && (
                 <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center gap-2">
-                  {referenceCount !== null && (
-                    <button
-                      type="button"
-                      onClick={() => openImportModal('reference')}
-                      className="inline-flex items-center gap-1.5 min-h-9 px-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 hover:bg-zinc-900 text-[11px] text-zinc-300 transition-colors cursor-pointer"
-                    >
-                      <Database className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                      <span className="tabular-nums">
-                        {referenceCount.toLocaleString('en-IN')} ref barcodes
-                      </span>
-                    </button>
-                  )}
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => openImportModal('products')}
+                    onClick={() => openImportModal()}
                   >
                     <Upload className="w-4 h-4" aria-hidden="true" />
                     <span>Import CSV</span>
@@ -1941,7 +1847,22 @@ export function InventoryView({
                 </div>
               </Field>
             </div>
-            <div className="sm:col-span-6">
+            <div className="sm:col-span-3">
+              <Field label="Barcode type">
+                <Select
+                  value={formBarcodeKind}
+                  disabled={!formBarcode.trim()}
+                  onChange={(e) =>
+                    setFormBarcodeKind(e.target.value as 'auto' | BarcodeKind)
+                  }
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="gtin">Real GTIN (shared catalog)</option>
+                  <option value="custom">Custom (private)</option>
+                </Select>
+              </Field>
+            </div>
+            <div className="sm:col-span-3">
               <Field label="SKU Code (auto if blank)" required={Boolean(editingProduct)}>
                 <Input
                   required={Boolean(editingProduct)}
@@ -2118,246 +2039,134 @@ export function InventoryView({
         open={isImportOpen}
         onClose={() => setIsImportOpen(false)}
         title="Bulk CSV Import"
-        description={`Import catalog products for ${business.name} or populate the shared barcode reference table.`}
+        description={`Import catalog products for ${business.name}.`}
         size="lg"
         footer={
           <div className="w-full flex items-center justify-between gap-2">
             <Button variant="ghost" onClick={() => setIsImportOpen(false)}>
               Close
             </Button>
-            {importTab === 'products' ? (
-              <Button
-                variant="primary"
-                loading={isImportingProducts}
-                disabled={!productsCsvText.trim()}
-                onClick={handleBulkImportProducts}
-              >
-                <Upload className="w-4 h-4" aria-hidden="true" />
-                <span>Import {productsCsvPreview.totalRows || ''} products</span>
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                loading={isImportingReference}
-                disabled={!referenceCsvText.trim()}
-                onClick={handleImportReference}
-              >
-                <Database className="w-4 h-4" aria-hidden="true" />
-                <span>Import {referenceCsvPreview.totalRows || ''} barcodes</span>
-              </Button>
-            )}
+            <Button
+              variant="primary"
+              loading={isImportingProducts}
+              disabled={!productsCsvText.trim()}
+              onClick={handleBulkImportProducts}
+            >
+              <Upload className="w-4 h-4" aria-hidden="true" />
+              <span>Import {productsCsvPreview.totalRows || ''} products</span>
+            </Button>
           </div>
         }
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-2 border-b border-zinc-800 pb-3">
-            <button
-              type="button"
-              onClick={() => setImportTab('products')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                importTab === 'products'
-                  ? 'bg-emerald-600 text-white border-emerald-500/40'
-                  : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:bg-zinc-800'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 inline mr-1.5" aria-hidden="true" />
-              Store Products CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportTab('reference')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
-                importTab === 'reference'
-                  ? 'bg-emerald-600 text-white border-emerald-500/40'
-                  : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:bg-zinc-800'
-              }`}
-            >
-              <Database className="w-3.5 h-3.5 inline mr-1.5" aria-hidden="true" />
-              Barcode Reference DB
-              {referenceCount !== null && (
-                <span className="ml-1.5 opacity-80 tabular-nums">
-                  ({referenceCount.toLocaleString('en-IN')})
-                </span>
-              )}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs">
+            <div className="text-zinc-300">
+              Columns: <span className="font-mono text-zinc-400">name, sku, barcode, barcode_kind, category, unit, brand, pack_size, cost_price_rupees, mrp_rupees, selling_price_rupees, gst_percent, tax_inclusive, hsn_sac_code, current_stock, low_stock_threshold</span>
+            </div>
+            <Button variant="secondary" size="sm" onClick={handleDownloadTemplate}>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Download template</span>
+            </Button>
           </div>
 
-          {importTab === 'products' ? (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs">
-                <div className="text-zinc-300">
-                  Columns: <span className="font-mono text-zinc-400">name, sku, barcode, category, unit, brand, pack_size, cost_price_rupees, mrp_rupees, selling_price_rupees, gst_percent, tax_inclusive, hsn_sac_code, current_stock, low_stock_threshold</span>
-                </div>
-                <Button variant="secondary" size="sm" onClick={handleDownloadTemplate}>
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Download template</span>
-                </Button>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="Upload CSV / TSV file">
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt"
+                onChange={(e) => handleFileRead(e, setProductsCsvText)}
+                className="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-700 file:bg-zinc-900 file:text-zinc-200 file:cursor-pointer"
+              />
+            </Field>
+            <Field label="Duplicate SKU mode">
+              <Select
+                value={importMode}
+                onChange={(e) =>
+                  setImportMode(e.target.value as 'upsert' | 'skip_existing')
+                }
+              >
+                <option value="upsert">Create new &amp; update existing</option>
+                <option value="skip_existing">Create new only (skip existing)</option>
+              </Select>
+            </Field>
+            <Field label="Existing SKU stock">
+              <Select
+                value={stockMode}
+                onChange={(e) => setStockMode(e.target.value as 'set' | 'add')}
+              >
+                <option value="set">Replace stock with CSV value</option>
+                <option value="add">Add CSV quantity to stock</option>
+              </Select>
+            </Field>
+          </div>
+
+          <Field label="Or paste CSV content">
+            <Textarea
+              rows={5}
+              placeholder={PRODUCTS_CSV_TEMPLATE.trim()}
+              className="font-mono text-[11px]"
+              value={productsCsvText}
+              onChange={(e) => setProductsCsvText(e.target.value)}
+            />
+          </Field>
+
+          {productsCsvPreview.totalRows > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs text-zinc-400">
+                Previewing first {productsCsvPreview.rows.length} of{' '}
+                <span className="font-semibold text-zinc-200 tabular-nums">
+                  {productsCsvPreview.totalRows}
+                </span>{' '}
+                row(s). Missing names/brands/categories with a known barcode will auto-fill from{' '}
+                <span className="font-mono text-zinc-300">barcode_reference</span>.
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Field label="Upload CSV / TSV file">
-                  <input
-                    type="file"
-                    accept=".csv,.tsv,.txt"
-                    onChange={(e) => handleFileRead(e, setProductsCsvText)}
-                    className="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-700 file:bg-zinc-900 file:text-zinc-200 file:cursor-pointer"
-                  />
-                </Field>
-                <Field label="Duplicate SKU mode">
-                  <Select
-                    value={importMode}
-                    onChange={(e) =>
-                      setImportMode(e.target.value as 'upsert' | 'skip_existing')
-                    }
-                  >
-                    <option value="upsert">Create new &amp; update existing</option>
-                    <option value="skip_existing">Create new only (skip existing)</option>
-                  </Select>
-                </Field>
-                <Field label="Existing SKU stock">
-                  <Select
-                    value={stockMode}
-                    onChange={(e) => setStockMode(e.target.value as 'set' | 'add')}
-                  >
-                    <option value="set">Replace stock with CSV value</option>
-                    <option value="add">Add CSV quantity to stock</option>
-                  </Select>
-                </Field>
-              </div>
-
-              <Field label="Or paste CSV content">
-                <Textarea
-                  rows={5}
-                  placeholder={PRODUCTS_CSV_TEMPLATE.trim()}
-                  className="font-mono text-[11px]"
-                  value={productsCsvText}
-                  onChange={(e) => setProductsCsvText(e.target.value)}
-                />
-              </Field>
-
-              {productsCsvPreview.totalRows > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs text-zinc-400">
-                    Previewing first {productsCsvPreview.rows.length} of{' '}
-                    <span className="font-semibold text-zinc-200 tabular-nums">
-                      {productsCsvPreview.totalRows}
-                    </span>{' '}
-                    row(s). Missing names/brands/categories with a known barcode will auto-fill from{' '}
-                    <span className="font-mono text-zinc-300">barcode_reference</span>.
-                  </div>
-                  <div className="overflow-x-auto rounded-xl border border-zinc-800">
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="bg-zinc-900 text-zinc-400 border-b border-zinc-800">
-                        <tr>
-                          {productsCsvPreview.headers.slice(0, 8).map((h) => (
-                            <th key={h} className="py-2 px-2.5 font-mono">
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-800/70 text-zinc-200">
-                        {productsCsvPreview.rows.map((r, idx) => (
-                          <tr key={idx}>
-                            {productsCsvPreview.headers.slice(0, 8).map((h) => (
-                              <td key={h} className="py-1.5 px-2.5 font-mono truncate max-w-[140px]">
-                                {r[h] || '—'}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {importProductsResult && (
-                <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 font-medium text-zinc-100">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                    <span>Processed {importProductsResult.totalRows} row(s):</span>
-                    <Badge variant="success">{importProductsResult.createdCount} created</Badge>
-                    <Badge variant="accent">{importProductsResult.updatedCount} updated</Badge>
-                    <Badge variant="neutral">{importProductsResult.skippedCount} skipped</Badge>
-                    {importProductsResult.failedCount > 0 && (
-                      <Badge variant="danger">{importProductsResult.failedCount} failed</Badge>
-                    )}
-                  </div>
-                  {importProductsResult.errors.length > 0 && (
-                    <div className="max-h-32 overflow-y-auto space-y-1 text-rose-300 font-mono text-[11px] pt-1">
-                      {importProductsResult.errors.map((err, i) => (
-                        <div key={i}>
-                          Row {err.rowNumber}
-                          {err.sku ? ` [${err.sku}]` : ''}: {err.message}
-                        </div>
+              <div className="overflow-x-auto rounded-xl border border-zinc-800">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-zinc-900 text-zinc-400 border-b border-zinc-800">
+                    <tr>
+                      {productsCsvPreview.headers.slice(0, 8).map((h) => (
+                        <th key={h} className="py-2 px-2.5 font-mono">
+                          {h}
+                        </th>
                       ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p>
-                    Barcoded products you add or edit sync automatically into{' '}
-                    <span className="font-mono text-zinc-200">barcode_reference</span>. You can also import Open Food / Products Facts CSVs or push existing catalog items now.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    loading={isSyncingReference}
-                    onClick={() => void handleSyncCatalogToReference()}
-                    className="shrink-0"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Sync from inventory</span>
-                  </Button>
-                </div>
-                <p className="text-zinc-400">
-                  CSV columns supported:{' '}
-                  <span className="font-mono text-zinc-200">
-                    barcode/code, name/product_name, brand/brands, pack_size/quantity, category/categories_en
-                  </span>
-                  . For huge datasets, run:{' '}
-                  <code className="text-emerald-300">
-                    pnpm --filter api run db:import-barcodes /path/to/india-off.csv
-                  </code>
-                </p>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70 text-zinc-200">
+                    {productsCsvPreview.rows.map((r, idx) => (
+                      <tr key={idx}>
+                        {productsCsvPreview.headers.slice(0, 8).map((h) => (
+                          <td key={h} className="py-1.5 px-2.5 font-mono truncate max-w-[140px]">
+                            {r[h] || '—'}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+            </div>
+          )}
 
-              <Field label="Upload Open Food/Products Facts CSV / TSV">
-                <input
-                  type="file"
-                  accept=".csv,.tsv,.txt"
-                  onChange={(e) => handleFileRead(e, setReferenceCsvText)}
-                  className="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-700 file:bg-zinc-900 file:text-zinc-200 file:cursor-pointer"
-                />
-              </Field>
-
-              <Field label="Or paste reference CSV content">
-                <Textarea
-                  rows={5}
-                  placeholder="barcode,name,brand,pack_size,category"
-                  className="font-mono text-[11px]"
-                  value={referenceCsvText}
-                  onChange={(e) => setReferenceCsvText(e.target.value)}
-                />
-              </Field>
-
-              {importReferenceResult && (
-                <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 space-y-1.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 text-zinc-100">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                    <span>
-                      Imported {importReferenceResult.importedCount} of{' '}
-                      {importReferenceResult.totalRows} reference rows (
-                      {importReferenceResult.skippedCount} skipped).
-                    </span>
-                  </div>
+          {importProductsResult && (
+            <div className="p-3.5 rounded-xl border border-zinc-800 bg-zinc-950 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 font-medium text-zinc-100">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                <span>Processed {importProductsResult.totalRows} row(s):</span>
+                <Badge variant="success">{importProductsResult.createdCount} created</Badge>
+                <Badge variant="accent">{importProductsResult.updatedCount} updated</Badge>
+                <Badge variant="neutral">{importProductsResult.skippedCount} skipped</Badge>
+                {importProductsResult.failedCount > 0 && (
+                  <Badge variant="danger">{importProductsResult.failedCount} failed</Badge>
+                )}
+              </div>
+              {importProductsResult.errors.length > 0 && (
+                <div className="max-h-32 overflow-y-auto space-y-1 text-rose-300 font-mono text-[11px] pt-1">
+                  {importProductsResult.errors.map((err, i) => (
+                    <div key={i}>
+                      Row {err.rowNumber}
+                      {err.sku ? ` [${err.sku}]` : ''}: {err.message}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

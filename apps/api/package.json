@@ -25,6 +25,7 @@
     "db:status": "node scripts/migrate.mjs --status",
     "db:create": "node scripts/create-migration.mjs",
     "db:import-barcodes": "node scripts/import-barcode-reference.mjs",
+    "db:sync-barcodes": "node scripts/sync-barcode-reference.mjs",
     "db:backup": "node scripts/db-backup.mjs",
     "db:restore": "node scripts/db-restore.mjs"
   },
@@ -41,6 +42,7 @@
     "@sentry/nestjs": "11.23.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
+    "csv-parse": "7.0.3",
     "jose": "6.2.18",
     "otplib": "13.6.0",
     "pg": "8.23.1",

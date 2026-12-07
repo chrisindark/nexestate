@@ -207,6 +207,9 @@ export interface DashboardOverview {
   dormitory?: DormitorySummary;
 }
 
+export const BARCODE_KINDS = ['gtin', 'custom'] as const;
+export type BarcodeKind = (typeof BARCODE_KINDS)[number];
+
 export interface Product {
   id: string;
   businessId: string;
@@ -214,6 +217,7 @@ export interface Product {
   name: string;
   sku: string;
   barcode?: string;
+  barcodeKind?: BarcodeKind | null;
   category: string;
   costPricePaise: number;
   mrpPaise?: number | null;

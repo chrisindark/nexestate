@@ -1,5 +1,5 @@
 export const PRODUCTS_CSV_TEMPLATE =
-  'name,sku,barcode,category,unit,brand,pack_size,cost_price_rupees,mrp_rupees,selling_price_rupees,gst_percent,tax_inclusive,hsn_sac_code,current_stock,low_stock_threshold\n';
+  'name,sku,barcode,barcode_kind,category,unit,brand,pack_size,cost_price_rupees,mrp_rupees,selling_price_rupees,gst_percent,tax_inclusive,hsn_sac_code,current_stock,low_stock_threshold\n';
 
 export interface ParsedCsvPreview {
   headers: string[];
