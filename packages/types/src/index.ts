@@ -27,8 +27,16 @@ export interface Property {
   status: 'active' | 'inactive';
   buildingCount?: number;
   spaceCount?: number;
+  occupiedSpaceCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PropertiesSummary {
+  totalProperties: number;
+  totalBuildings: number;
+  totalSpaces: number;
+  totalOccupied: number;
 }
 
 export interface Building {
@@ -111,6 +119,13 @@ export interface Business {
   }>;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface BusinessesSummary {
+  totalBusinesses: number;
+  activeCount: number;
+  assignedCount: number;
+  assignmentPairs: Array<{ businessName: string; identifier: string }>;
 }
 
 export interface DashboardSummary {
@@ -288,6 +303,13 @@ export interface OtcItem {
   recipeIngredients?: OtcRecipeIngredient[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface BusinessesSummary {
+  totalBusinesses: number;
+  activeCount: number;
+  assignedCount: number;
+  assignmentPairs: Array<{ businessName: string; identifier: string }>;
 }
 
 export interface CartItem {

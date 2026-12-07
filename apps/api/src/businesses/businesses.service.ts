@@ -5,7 +5,12 @@ import {
 } from '@nestjs/common';
 import type pg from 'pg';
 import { DatabaseService } from '../database/database.service.js';
-import { Business } from '../common/types.js';
+import type {
+  Business,
+  BusinessesSummary,
+  BusinessType,
+  PaginatedResult,
+} from '../common/types.js';
 import { CreateBusinessDto } from './dto/create-business.dto.js';
 import { UpdateBusinessDto } from './dto/update-business.dto.js';
 import { AssignSpaceDto } from './dto/assign-space.dto.js';
@@ -13,6 +18,60 @@ import { AssignSpaceDto } from './dto/assign-space.dto.js';
 @Injectable()
 export class BusinessesService {
   constructor(private readonly db: DatabaseService) {}
+
+  private buildBusinessesWhere(
+    orgId: string,
+    filters?: {
+      search?: string;
+      businessType?: BusinessType;
+      status?: 'active' | 'inactive' | 'all';
+      allowedBusinessIds?: string[];
+    },
+  ): { whereSql: string; params: unknown[] } {
+    const where: string[] = ['b.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.status === 'active' || filters?.status === 'inactive') {
+      where.push(`b.status = $${idx++}`);
+      params.push(filters.status);
+    } else if (filters?.status !== 'all') {
+      where.push(`b.status != 'inactive'`);
+    }
+
+    if (filters?.businessType) {
+      where.push(`b.business_type = $${idx++}`);
+      params.push(filters.businessType);
+    }
+
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim()}%`;
+      where.push(`(
+        b.name ILIKE $${idx}
+        OR COALESCE(b.contact_name, '') ILIKE $${idx}
+        OR COALESCE(b.contact_phone, '') ILIKE $${idx}
+        OR EXISTS (
+          SELECT 1
+          FROM business_space_assignments bsa2
+          JOIN spaces s2 ON s2.id = bsa2.space_id
+          WHERE bsa2.business_id = b.id
+            AND bsa2.status = 'active'
+            AND s2.status != 'inactive'
+            AND (s2.identifier ILIKE $${idx} OR s2.display_name ILIKE $${idx})
+        )
+      )`);
+      params.push(q);
+      idx += 1;
+    }
+
+    if (filters?.allowedBusinessIds) {
+      where.push(`b.id = ANY($${idx}::text[])`);
+      params.push(filters.allowedBusinessIds);
+      idx += 1;
+    }
+
+    return { whereSql: where.join(' AND '), params };
+  }
 
   async getAllBusinesses(orgId: string): Promise<Business[]> {
     const res = await this.db.tenantQuery<any>(
@@ -60,6 +119,158 @@ export class BusinessesService {
       ...r,
       assignedSpaces: r.assignedSpaces || [],
     }));
+  }
+
+  async getBusinessesSummary(
+    orgId: string,
+    allowedBusinessIds?: string[],
+  ): Promise<BusinessesSummary> {
+    if (allowedBusinessIds && allowedBusinessIds.length === 0) {
+      return {
+        totalBusinesses: 0,
+        activeCount: 0,
+        assignedCount: 0,
+        assignmentPairs: [],
+      };
+    }
+
+    const { whereSql, params } = this.buildBusinessesWhere(orgId, {
+      allowedBusinessIds,
+    });
+    const [countsRes, pairsRes] = await Promise.all([
+      this.db.tenantQuery<{
+        totalBusinesses: number;
+        activeCount: number;
+        assignedCount: number;
+      }>(
+        orgId,
+        `SELECT
+          COUNT(DISTINCT b.id)::int AS "totalBusinesses",
+          COUNT(DISTINCT b.id) FILTER (WHERE b.status = 'active')::int AS "activeCount",
+          COUNT(DISTINCT CASE WHEN s.id IS NOT NULL THEN bsa.id END)::int AS "assignedCount"
+        FROM businesses b
+        LEFT JOIN business_space_assignments bsa
+          ON bsa.business_id = b.id AND bsa.status = 'active'
+        LEFT JOIN spaces s
+          ON s.id = bsa.space_id AND s.status != 'inactive'
+        WHERE ${whereSql};`,
+        params,
+      ),
+      this.db.tenantQuery<{ businessName: string; identifier: string }>(
+        orgId,
+        `SELECT
+          b.name AS "businessName",
+          s.identifier
+        FROM businesses b
+        JOIN business_space_assignments bsa
+          ON bsa.business_id = b.id AND bsa.status = 'active'
+        JOIN spaces s
+          ON s.id = bsa.space_id AND s.status != 'inactive'
+        WHERE ${whereSql}
+        ORDER BY b.created_at DESC, s.identifier ASC;`,
+        params,
+      ),
+    ]);
+
+    const counts = countsRes.rows[0] ?? {
+      totalBusinesses: 0,
+      activeCount: 0,
+      assignedCount: 0,
+    };
+
+    return {
+      totalBusinesses: Number(counts.totalBusinesses ?? 0),
+      activeCount: Number(counts.activeCount ?? 0),
+      assignedCount: Number(counts.assignedCount ?? 0),
+      assignmentPairs: pairsRes.rows,
+    };
+  }
+
+  async getBusinessesPaginated(
+    orgId: string,
+    filters: {
+      search?: string;
+      businessType?: BusinessType;
+      status?: 'active' | 'inactive' | 'all';
+      allowedBusinessIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Business>> {
+    const limit = Math.min(Math.max(filters.limit, 1), 100);
+    const requestedPage = Math.max(filters.page, 1);
+
+    if (filters.allowedBusinessIds && filters.allowedBusinessIds.length === 0) {
+      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
+    }
+
+    const { whereSql, params } = this.buildBusinessesWhere(orgId, filters);
+    const countRes = await this.db.tenantQuery<{ total: number }>(
+      orgId,
+      `SELECT COUNT(*)::int AS total
+       FROM businesses b
+       WHERE ${whereSql};`,
+      params,
+    );
+    const total = Number(countRes.rows[0]?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * limit;
+
+    const limitParam = `$${params.length + 1}`;
+    const offsetParam = `$${params.length + 2}`;
+    const res = await this.db.tenantQuery<any>(
+      orgId,
+      `SELECT
+        b.id,
+        b.organization_id AS "organizationId",
+        b.name,
+        b.business_type AS "businessType",
+        b.contact_name AS "contactName",
+        b.contact_phone AS "contactPhone",
+        b.gstin AS "gstin",
+        b.address AS "address",
+        b.state_name AS "stateName",
+        b.status,
+        b.created_at AS "createdAt",
+        b.updated_at AS "updatedAt",
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', s.id,
+              'assignmentId', bsa.id,
+              'identifier', s.identifier,
+              'displayName', s.display_name,
+              'spaceType', s.space_type,
+              'startDate', bsa.start_date,
+              'endDate', bsa.end_date,
+              'status', bsa.status
+            )
+          ) FILTER (WHERE s.id IS NOT NULL),
+          '[]'::json
+        ) AS "assignedSpaces"
+      FROM businesses b
+      LEFT JOIN business_space_assignments bsa
+        ON bsa.business_id = b.id AND bsa.status = 'active'
+      LEFT JOIN spaces s
+        ON s.id = bsa.space_id AND s.status != 'inactive'
+      WHERE ${whereSql}
+      GROUP BY b.id
+      ORDER BY b.created_at DESC
+      LIMIT ${limitParam} OFFSET ${offsetParam};`,
+      [...params, limit, offset],
+    );
+
+    return {
+      items: res.rows.map((r) => ({
+        ...r,
+        assignedSpaces: r.assignedSpaces || [],
+      })),
+      total,
+      page,
+      limit,
+      totalPages,
+    };
   }
 
   async getBusinessById(orgId: string, id: string): Promise<Business> {

@@ -19,6 +19,7 @@ export { Card, Badge, Skeleton, type CardProps, type CardPadding, type BadgeProp
 export { InfoHint, type InfoHintProps } from './InfoHint';
 export { GuideSteps, type GuideStepsProps, type GuideStep } from './GuideSteps';
 export { PageHeader, EmptyState, type PageHeaderProps, type BreadcrumbItem, type EmptyStateProps } from './LayoutPrimitives';
+export { Pagination, type PaginationProps } from './Pagination';
 export { Modal, type ModalProps, type ModalSize } from './Modal';
 export { Tooltip, type TooltipProps } from './Tooltip';
 export { ToastProvider, useToast, type ToastOptions, type ToastVariant } from './ToastProvider';

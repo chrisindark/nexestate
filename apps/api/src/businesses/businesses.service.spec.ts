@@ -119,4 +119,55 @@ describe('BusinessesService space assignment & lease coexistence', () => {
     );
     expect(releasedToAvailable).toBeUndefined();
   });
+
+  it('paginates businesses with filters and returns summary totals', async () => {
+    const { service, db, queries } = setup();
+    db.tenantQuery
+      .mockImplementationOnce(
+        async (_orgId: string, sql: string, params?: unknown[]) => {
+          queries.push({ sql, params });
+          return { rows: [{ total: 28 }] };
+        },
+      )
+      .mockImplementationOnce(
+        async (_orgId: string, sql: string, params?: unknown[]) => {
+          queries.push({ sql, params });
+          return {
+            rows: [
+              {
+                id: 'biz-2',
+                organizationId: 'org-1',
+                name: 'Corner Mart',
+                businessType: 'retail_fmcg',
+                status: 'active',
+                assignedSpaces: [],
+                createdAt: '2026-12-01T00:00:00Z',
+                updatedAt: '2026-12-01T00:00:00Z',
+              },
+            ],
+          };
+        },
+      );
+
+    const pageRes = await service.getBusinessesPaginated('org-1', {
+      page: 2,
+      limit: 25,
+      businessType: 'retail_fmcg',
+      status: 'active',
+      search: 'Corner',
+    });
+
+    expect(pageRes.total).toBe(28);
+    expect(pageRes.totalPages).toBe(2);
+    expect(pageRes.page).toBe(2);
+    expect(pageRes.items).toHaveLength(1);
+    expect(queries[1].params).toEqual([
+      'org-1',
+      'active',
+      'retail_fmcg',
+      '%Corner%',
+      25,
+      25,
+    ]);
+  });
 });

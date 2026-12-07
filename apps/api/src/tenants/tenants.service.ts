@@ -5,7 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
-import type { Tenant, TenantStatus } from '../common/types.js';
+import type {
+  PaginatedResult,
+  Tenant,
+  TenantStatus,
+  TenantType,
+} from '../common/types.js';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 
@@ -13,43 +18,29 @@ import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 export class TenantsService {
   constructor(private readonly db: DatabaseService) {}
 
-  private mapTenantRow(row: Record<string, unknown>): Tenant {
-    return {
-      id: String(row.id),
-      organizationId: String(row.organizationId),
-      tenantType: row.tenantType as Tenant['tenantType'],
-      name: String(row.name),
-      contactPerson: (row.contactPerson as string | null) ?? null,
-      phone: (row.phone as string | null) ?? null,
-      alternatePhone: (row.alternatePhone as string | null) ?? null,
-      email: (row.email as string | null) ?? null,
-      idProofType: (row.idProofType as string | null) ?? null,
-      idProofNumber: (row.idProofNumber as string | null) ?? null,
-      permanentAddress: (row.permanentAddress as string | null) ?? null,
-      emergencyContactName: (row.emergencyContactName as string | null) ?? null,
-      emergencyContactPhone: (row.emergencyContactPhone as string | null) ?? null,
-      notes: (row.notes as string | null) ?? null,
-      status: row.status as TenantStatus,
-      activeLeaseCount: Number(row.activeLeaseCount ?? 0),
-      outstandingPaise: Number(row.outstandingPaise ?? 0),
-      createdAt: String(row.createdAt),
-      updatedAt: String(row.updatedAt),
-    };
-  }
-
-  async getAllTenants(
+  private buildTenantsWhere(
     orgId: string,
-    filters?: { status?: TenantStatus; search?: string; allowedPropertyIds?: string[] },
-  ): Promise<Tenant[]> {
+    filters?: {
+      status?: TenantStatus | 'all';
+      tenantType?: TenantType;
+      search?: string;
+      allowedPropertyIds?: string[];
+    },
+  ): { whereSql: string; params: unknown[] } {
     const where: string[] = ['t.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
 
-    if (filters?.status) {
+    if (filters?.status && filters.status !== 'all') {
       where.push(`t.status = $${idx++}`);
       params.push(filters.status);
-    } else {
+    } else if (!filters?.status) {
       where.push(`t.status != 'inactive'`);
+    }
+
+    if (filters?.tenantType) {
+      where.push(`t.tenant_type = $${idx++}`);
+      params.push(filters.tenantType);
     }
 
     if (filters?.search?.trim()) {
@@ -77,6 +68,45 @@ export class TenantsService {
       params.push(filters.allowedPropertyIds);
       idx += 1;
     }
+
+    return { whereSql: where.join(' AND '), params };
+  }
+
+  private mapTenantRow(row: Record<string, unknown>): Tenant {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      tenantType: row.tenantType as Tenant['tenantType'],
+      name: String(row.name),
+      contactPerson: (row.contactPerson as string | null) ?? null,
+      phone: (row.phone as string | null) ?? null,
+      alternatePhone: (row.alternatePhone as string | null) ?? null,
+      email: (row.email as string | null) ?? null,
+      idProofType: (row.idProofType as string | null) ?? null,
+      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      permanentAddress: (row.permanentAddress as string | null) ?? null,
+      emergencyContactName: (row.emergencyContactName as string | null) ?? null,
+      emergencyContactPhone:
+        (row.emergencyContactPhone as string | null) ?? null,
+      notes: (row.notes as string | null) ?? null,
+      status: row.status as TenantStatus,
+      activeLeaseCount: Number(row.activeLeaseCount ?? 0),
+      outstandingPaise: Number(row.outstandingPaise ?? 0),
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
+  async getAllTenants(
+    orgId: string,
+    filters?: {
+      status?: TenantStatus | 'all';
+      tenantType?: TenantType;
+      search?: string;
+      allowedPropertyIds?: string[];
+    },
+  ): Promise<Tenant[]> {
+    const { whereSql, params } = this.buildTenantsWhere(orgId, filters);
 
     const res = await this.db.tenantQuery(
       orgId,
@@ -109,7 +139,7 @@ export class TenantsService {
       FROM tenants t
       LEFT JOIN leases l
         ON l.tenant_id = t.id AND l.organization_id = t.organization_id
-      WHERE ${where.join(' AND ')}
+      WHERE ${whereSql}
       GROUP BY t.id
       ORDER BY t.created_at DESC;`,
       params,
@@ -118,8 +148,91 @@ export class TenantsService {
     return res.rows.map((r) => this.mapTenantRow(r));
   }
 
+  async getTenantsPaginated(
+    orgId: string,
+    filters: {
+      status?: TenantStatus | 'all';
+      tenantType?: TenantType;
+      search?: string;
+      allowedPropertyIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Tenant>> {
+    const limit = Math.min(Math.max(filters.limit, 1), 100);
+    const requestedPage = Math.max(filters.page, 1);
+
+    if (filters.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
+      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
+    }
+
+    const { whereSql, params } = this.buildTenantsWhere(orgId, filters);
+    const countRes = await this.db.tenantQuery<{ total: number }>(
+      orgId,
+      `SELECT COUNT(*)::int AS total
+       FROM tenants t
+       WHERE ${whereSql};`,
+      params,
+    );
+    const total = Number(countRes.rows[0]?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * limit;
+
+    const limitParam = `$${params.length + 1}`;
+    const offsetParam = `$${params.length + 2}`;
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        t.id,
+        t.organization_id AS "organizationId",
+        t.tenant_type AS "tenantType",
+        t.name,
+        t.contact_person AS "contactPerson",
+        t.phone,
+        t.alternate_phone AS "alternatePhone",
+        t.email,
+        t.id_proof_type AS "idProofType",
+        t.id_proof_number AS "idProofNumber",
+        t.permanent_address AS "permanentAddress",
+        t.emergency_contact_name AS "emergencyContactName",
+        t.emergency_contact_phone AS "emergencyContactPhone",
+        t.notes,
+        t.status,
+        t.created_at AS "createdAt",
+        t.updated_at AS "updatedAt",
+        COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'active')::int AS "activeLeaseCount",
+        COALESCE((
+          SELECT SUM(GREATEST(0, rc.net_amount_paise - rc.paid_amount_paise))
+          FROM rent_charges rc
+          WHERE rc.organization_id = t.organization_id
+            AND rc.tenant_id = t.id
+            AND rc.status IN ('pending', 'partially_paid')
+        ), 0)::bigint AS "outstandingPaise"
+      FROM tenants t
+      LEFT JOIN leases l
+        ON l.tenant_id = t.id AND l.organization_id = t.organization_id
+      WHERE ${whereSql}
+      GROUP BY t.id
+      ORDER BY t.created_at DESC
+      LIMIT ${limitParam} OFFSET ${offsetParam};`,
+      [...params, limit, offset],
+    );
+
+    return {
+      items: res.rows.map((r) => this.mapTenantRow(r)),
+      total,
+      page,
+      limit,
+      totalPages,
+    };
+  }
+
   /** Properties a tenant is linked to through its leases (used for scoped access). */
-  async getPropertyIdsForTenant(orgId: string, tenantId: string): Promise<string[]> {
+  async getPropertyIdsForTenant(
+    orgId: string,
+    tenantId: string,
+  ): Promise<string[]> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT DISTINCT b.property_id
@@ -212,7 +325,11 @@ export class TenantsService {
     return this.getTenantById(orgId, id);
   }
 
-  async updateTenant(orgId: string, id: string, dto: UpdateTenantDto): Promise<Tenant> {
+  async updateTenant(
+    orgId: string,
+    id: string,
+    dto: UpdateTenantDto,
+  ): Promise<Tenant> {
     const existing = await this.getTenantById(orgId, id);
 
     if (dto.status === 'inactive' && (existing.activeLeaseCount ?? 0) > 0) {
@@ -232,15 +349,28 @@ export class TenantsService {
 
     if (dto.tenantType !== undefined) pushField('tenant_type', dto.tenantType);
     if (dto.name !== undefined) pushField('name', dto.name.trim());
-    if (dto.contactPerson !== undefined) pushField('contact_person', dto.contactPerson?.trim() || null);
+    if (dto.contactPerson !== undefined)
+      pushField('contact_person', dto.contactPerson?.trim() || null);
     if (dto.phone !== undefined) pushField('phone', dto.phone?.trim() || null);
-    if (dto.alternatePhone !== undefined) pushField('alternate_phone', dto.alternatePhone?.trim() || null);
+    if (dto.alternatePhone !== undefined)
+      pushField('alternate_phone', dto.alternatePhone?.trim() || null);
     if (dto.email !== undefined) pushField('email', dto.email?.trim() || null);
-    if (dto.idProofType !== undefined) pushField('id_proof_type', dto.idProofType?.trim() || null);
-    if (dto.idProofNumber !== undefined) pushField('id_proof_number', dto.idProofNumber?.trim() || null);
-    if (dto.permanentAddress !== undefined) pushField('permanent_address', dto.permanentAddress?.trim() || null);
-    if (dto.emergencyContactName !== undefined) pushField('emergency_contact_name', dto.emergencyContactName?.trim() || null);
-    if (dto.emergencyContactPhone !== undefined) pushField('emergency_contact_phone', dto.emergencyContactPhone?.trim() || null);
+    if (dto.idProofType !== undefined)
+      pushField('id_proof_type', dto.idProofType?.trim() || null);
+    if (dto.idProofNumber !== undefined)
+      pushField('id_proof_number', dto.idProofNumber?.trim() || null);
+    if (dto.permanentAddress !== undefined)
+      pushField('permanent_address', dto.permanentAddress?.trim() || null);
+    if (dto.emergencyContactName !== undefined)
+      pushField(
+        'emergency_contact_name',
+        dto.emergencyContactName?.trim() || null,
+      );
+    if (dto.emergencyContactPhone !== undefined)
+      pushField(
+        'emergency_contact_phone',
+        dto.emergencyContactPhone?.trim() || null,
+      );
     if (dto.notes !== undefined) pushField('notes', dto.notes?.trim() || null);
     if (dto.status !== undefined) pushField('status', dto.status);
 

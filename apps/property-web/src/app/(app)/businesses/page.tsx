@@ -24,12 +24,13 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import type { Business, BusinessType, Space } from '@/types';
+import type { Business, BusinessesSummary, BusinessType, Space } from '@/types';
 import {
   assignSpaceToBusiness,
   createBusiness,
   deleteBusiness,
-  fetchBusinesses,
+  fetchBusinessesPage,
+  fetchBusinessesSummary,
   fetchSpaces,
   terminateSpaceAssignment,
   updateBusiness,
@@ -46,6 +47,7 @@ import {
   LinkButton,
   Modal,
   PageHeader,
+  Pagination,
   Select,
   Skeleton,
   useConfirm,
@@ -105,6 +107,11 @@ function BusinessesPageContent() {
   const confirm = useConfirm();
 
   const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [summary, setSummary] = useState<BusinessesSummary | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [allSpaces, setAllSpaces] = useState<Space[]>([]);
   const [availableSpaces, setAvailableSpaces] = useState<Space[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -112,6 +119,7 @@ function BusinessesPageContent() {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -138,12 +146,31 @@ function BusinessesPageContent() {
   const [assignError, setAssignError] = useState<string | null>(null);
   const [isAssigning, setIsAssigning] = useState(false);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [bizList, fullSpaces] = await Promise.all([
-        fetchBusinesses(),
+      const [summaryData, bizPage, fullSpaces] = await Promise.all([
+        fetchBusinessesSummary(),
+        fetchBusinessesPage({
+          page,
+          limit: pageSize,
+          search: debouncedSearch || undefined,
+          businessType: typeFilter === 'all' ? undefined : typeFilter,
+          status: statusFilter,
+        }),
         fetchSpaces().catch(() => [] as Space[]),
       ]);
       const assignableSpaces = fullSpaces.filter(
@@ -153,7 +180,13 @@ function BusinessesPageContent() {
           sp.status !== 'maintenance' &&
           !(sp.activeLease && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
       );
-      setBusinesses(bizList);
+      setSummary(summaryData);
+      setBusinesses(bizPage.items);
+      setTotal(bizPage.total);
+      setTotalPages(bizPage.totalPages);
+      if (bizPage.page !== page) {
+        setPage(bizPage.page);
+      }
       setAvailableSpaces(assignableSpaces);
       setAllSpaces(fullSpaces);
     } catch (err: unknown) {
@@ -162,7 +195,7 @@ function BusinessesPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, pageSize, debouncedSearch, typeFilter, statusFilter]);
 
   useEffect(() => {
     setStartDate(new Date().toISOString().split('T')[0]);
@@ -226,51 +259,20 @@ function BusinessesPageContent() {
     return map;
   }, [allSpaces]);
 
-  // Summary metrics
-  const summaryStats = useMemo(() => {
-    const activeCount = businesses.filter((b) => b.status === 'active').length;
-    const assignedCount = businesses.reduce(
-      (acc, b) => acc + (b.assignedSpaces?.length ?? 0),
-      0,
-    );
-    return {
-      totalBusinesses: businesses.length,
-      activeCount,
-      assignedCount,
+  const summaryStats = useMemo(
+    () => ({
+      totalBusinesses: summary?.totalBusinesses ?? 0,
+      activeCount: summary?.activeCount ?? 0,
+      assignedCount: summary?.assignedCount ?? 0,
       availableCount: availableSpaces.length,
-    };
-  }, [businesses, availableSpaces.length]);
-
-  // Concrete "Business → Space" pairings for the summary strip
-  const assignmentPairs = useMemo(
-    () =>
-      businesses.flatMap((b) =>
-        (b.assignedSpaces ?? []).map((s) => ({
-          businessName: b.name,
-          identifier: s.identifier,
-        })),
-      ),
-    [businesses],
+    }),
+    [summary, availableSpaces.length],
   );
 
-  const filteredBusinesses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return businesses.filter((b) => {
-      if (statusFilter !== 'all' && b.status !== statusFilter) return false;
-      if (typeFilter !== 'all' && b.businessType !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        b.name.toLowerCase().includes(q) ||
-        (b.contactName && b.contactName.toLowerCase().includes(q)) ||
-        (b.contactPhone && b.contactPhone.toLowerCase().includes(q)) ||
-        (b.assignedSpaces ?? []).some(
-          (s) =>
-            s.identifier.toLowerCase().includes(q) ||
-            s.displayName.toLowerCase().includes(q),
-        )
-      );
-    });
-  }, [businesses, searchQuery, typeFilter, statusFilter]);
+  const assignmentPairs = useMemo(
+    () => summary?.assignmentPairs ?? [],
+    [summary],
+  );
 
   const filteredAvailableSpaces = useMemo(() => {
     const q = spaceSearch.trim().toLowerCase();
@@ -562,7 +564,7 @@ function BusinessesPageContent() {
       )}
 
       {/* Search & Filter Toolbar */}
-      {!isLoading && businesses.length > 0 && (
+      {!isLoading && (summaryStats.totalBusinesses > 0 || businesses.length > 0 || hasActiveFilters) && (
         <search>
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
             <div className="relative flex-1">
@@ -573,7 +575,10 @@ function BusinessesPageContent() {
               <Input
                 type="search"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Search by business, contact, or assigned space..."
                 aria-label="Search businesses"
                 className="pl-10"
@@ -584,7 +589,10 @@ function BusinessesPageContent() {
               <Select
                 aria-label="Filter by business type"
                 value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value as TypeFilter);
+                  setPage(1);
+                }}
                 className="sm:w-48"
               >
                 <option value="all">All types</option>
@@ -599,7 +607,10 @@ function BusinessesPageContent() {
               <Select
                 aria-label="Filter by status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as StatusFilter);
+                  setPage(1);
+                }}
                 className="sm:w-36"
               >
                 <option value="all">All statuses</option>
@@ -618,7 +629,7 @@ function BusinessesPageContent() {
             <Skeleton key={i} className="h-60 rounded-2xl" />
           ))}
         </div>
-      ) : businesses.length === 0 ? (
+      ) : summaryStats.totalBusinesses === 0 && businesses.length === 0 && !hasActiveFilters ? (
         <EmptyState
           icon={Briefcase}
           title="No businesses registered yet"
@@ -630,7 +641,7 @@ function BusinessesPageContent() {
             </Button>
           }
         />
-      ) : filteredBusinesses.length === 0 ? (
+      ) : businesses.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching businesses"
@@ -641,8 +652,10 @@ function BusinessesPageContent() {
               size="md"
               onClick={() => {
                 setSearchQuery('');
+                setDebouncedSearch('');
                 setTypeFilter('all');
                 setStatusFilter('all');
+                setPage(1);
               }}
             >
               Clear filters
@@ -650,8 +663,9 @@ function BusinessesPageContent() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {filteredBusinesses.map((biz) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {businesses.map((biz) => {
             const typeMeta =
               BUSINESS_TYPE_META[biz.businessType] || BUSINESS_TYPE_META.other;
             const TypeIcon = typeMeta.icon;
@@ -815,13 +829,21 @@ function BusinessesPageContent() {
               </Card>
             );
           })}
-        </div>
-      )}
+          </div>
 
-      {!isLoading && hasActiveFilters && filteredBusinesses.length > 0 && (
-        <p className="text-xs text-zinc-400 tabular-nums">
-          Showing {filteredBusinesses.length} of {businesses.length} businesses
-        </p>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            itemLabel="Businesses per page"
+          />
+        </div>
       )}
 
       {/* Modal: Register / Edit Business */}

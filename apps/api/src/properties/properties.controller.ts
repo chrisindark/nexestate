@@ -6,6 +6,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -14,9 +15,16 @@ import {
   assertOrgScope,
   getAllowedScopeIds,
 } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
-import { PropertiesService } from './properties.service.js';
+import {
+  PropertiesService,
+  type PropertySortBy,
+} from './properties.service.js';
 import { CreatePropertyDto } from './dto/create-property.dto.js';
 import { UpdatePropertyDto } from './dto/update-property.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
@@ -31,14 +39,55 @@ export class PropertiesController {
   async getAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('search') search?: string,
+    @Query('status') status?: 'active' | 'inactive' | 'all',
+    @Query('sortBy') sortBy?: PropertySortBy,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
+    const allowedIds = getAllowedScopeIds(
+      user,
+      'properties',
+      'property',
+      'read',
+    );
+    if (page !== undefined || limit !== undefined) {
+      const parsedPage = page ? Number.parseInt(page, 10) : 1;
+      const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+      return this.propertiesService.getPropertiesPaginated(orgId, {
+        search,
+        status,
+        sortBy,
+        allowedPropertyIds: allowedIds === 'all' ? undefined : allowedIds,
+        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
+        limit:
+          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 25,
+      });
+    }
     const properties = await this.propertiesService.getAllProperties(orgId);
-    const allowedIds = getAllowedScopeIds(user, 'properties', 'property', 'read');
     if (allowedIds === 'all') {
       return properties;
     }
     const allowedSet = new Set(allowedIds);
     return properties.filter((p) => allowedSet.has(p.id));
+  }
+
+  @Get('summary')
+  @RequireAccess('properties', 'read')
+  getSummary(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    const allowedIds = getAllowedScopeIds(
+      user,
+      'properties',
+      'property',
+      'read',
+    );
+    return this.propertiesService.getPropertiesSummary(
+      orgId,
+      allowedIds === 'all' ? undefined : allowedIds,
+    );
   }
 
   @Post()
