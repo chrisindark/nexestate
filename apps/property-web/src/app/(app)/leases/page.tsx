@@ -134,7 +134,7 @@ function LeasesPageContent() {
   const [availableSpaces, setAvailableSpaces] = useState<Space[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | LeaseStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | LeaseStatus>('active');
   const [expiringOnly, setExpiringOnly] = useState(false);
 
   // Create Lease Modal

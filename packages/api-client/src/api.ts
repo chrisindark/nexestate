@@ -1,11 +1,13 @@
 import {
   Property,
+  PropertiesSummary,
   Building,
   Floor,
   Space,
   SpaceType,
   SpaceStatus,
   Business,
+  BusinessesSummary,
   BusinessType,
   DashboardSummary,
   DashboardOverview,
@@ -376,6 +378,30 @@ export async function fetchProperties(): Promise<Property[]> {
   return handleResponse<Property[]>(res);
 }
 
+export async function fetchPropertiesSummary(): Promise<PropertiesSummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/properties/summary`, { cache: 'no-store' });
+  return handleResponse<PropertiesSummary>(res);
+}
+
+export async function fetchPropertiesPage(query: {
+  page: number;
+  limit: number;
+  search?: string;
+  status?: 'active' | 'inactive' | 'all';
+  sortBy?: 'newest' | 'name-asc' | 'spaces-desc' | 'occupancy-desc';
+}): Promise<PaginatedResult<Property>> {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page));
+  params.set('limit', String(query.limit));
+  if (query.search) params.set('search', query.search);
+  if (query.status) params.set('status', query.status);
+  if (query.sortBy) params.set('sortBy', query.sortBy);
+  const res = await apiFetch(`${API_BASE}/api/v1/properties?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<Property>>(res);
+}
+
 export async function fetchProperty(id: string): Promise<Property> {
   const res = await apiFetch(`${API_BASE}/api/v1/properties/${id}`, { cache: 'no-store' });
   return handleResponse<Property>(res);
@@ -563,6 +589,30 @@ export async function deleteSpace(id: string): Promise<void> {
 export async function fetchBusinesses(): Promise<Business[]> {
   const res = await apiFetch(`${API_BASE}/api/v1/businesses`, { cache: 'no-store' });
   return handleResponse<Business[]>(res);
+}
+
+export async function fetchBusinessesSummary(): Promise<BusinessesSummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses/summary`, { cache: 'no-store' });
+  return handleResponse<BusinessesSummary>(res);
+}
+
+export async function fetchBusinessesPage(query: {
+  page: number;
+  limit: number;
+  search?: string;
+  businessType?: BusinessType;
+  status?: 'active' | 'inactive' | 'all';
+}): Promise<PaginatedResult<Business>> {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page));
+  params.set('limit', String(query.limit));
+  if (query.search) params.set('search', query.search);
+  if (query.businessType) params.set('businessType', query.businessType);
+  if (query.status) params.set('status', query.status);
+  const res = await apiFetch(`${API_BASE}/api/v1/businesses?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<Business>>(res);
 }
 
 export async function fetchBusiness(id: string): Promise<Business> {
@@ -1078,6 +1128,25 @@ export async function fetchTenants(query?: {
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/tenants${qs}`, { cache: 'no-store' });
   return handleResponse<Tenant[]>(res);
+}
+
+export async function fetchTenantsPage(query: {
+  page: number;
+  limit: number;
+  status?: TenantStatus | 'all';
+  tenantType?: TenantType;
+  search?: string;
+}): Promise<PaginatedResult<Tenant>> {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page));
+  params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  if (query.tenantType) params.set('tenantType', query.tenantType);
+  if (query.search) params.set('search', query.search);
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<Tenant>>(res);
 }
 
 export async function fetchTenant(id: string): Promise<Tenant> {

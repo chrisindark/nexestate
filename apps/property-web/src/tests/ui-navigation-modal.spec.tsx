@@ -19,7 +19,7 @@ vi.mock('@/context/auth-context', () => ({
   }),
 }));
 
-import { Modal, Select, Tooltip } from '@nexestate/ui';
+import { Modal, Pagination, Select, Tooltip } from '@nexestate/ui';
 import { AppNavigation } from '@/components/AppNavigation';
 
 describe('UI Modal, Menu, Tooltip, and AppNavigation fixes', () => {
@@ -95,5 +95,34 @@ describe('UI Modal, Menu, Tooltip, and AppNavigation fixes', () => {
     expect(html).toContain('overflow-x-auto');
     expect(html).toContain('aria-label="Mobile navigation"');
     expect(html).toContain('aria-label="More sections"');
+  });
+
+  it('renders Pagination controls with range summary and page-size selector', () => {
+    const html = renderToStaticMarkup(
+      <Pagination
+        page={2}
+        totalPages={3}
+        total={60}
+        pageSize={25}
+        onPageChange={() => {}}
+        onPageSizeChange={() => {}}
+        itemLabel="Properties per page"
+      />,
+    );
+
+    expect(html).toContain('Showing 26–50 of 60');
+    expect(html).toContain('Page 2 of 3');
+    expect(html).toContain('Properties per page');
+    expect(html).toContain('25 / page');
+  });
+
+  it('defaults leases status filter to active', () => {
+    const leasesPagePath = path.resolve(
+      import.meta.dirname,
+      '../app/(app)/leases/page.tsx',
+    );
+    const source = fs.readFileSync(leasesPagePath, 'utf8');
+
+    expect(source).toContain("useState<'all' | LeaseStatus>('active')");
   });
 });

@@ -60,6 +60,7 @@ import {
   LinkButton,
   Modal,
   PageHeader,
+  Pagination,
   Select,
   Skeleton,
   TabBar,
@@ -112,6 +113,8 @@ function RentPageContent() {
   const [leases, setLeases] = useState<Lease[]>([]);
   const [allFilterLeases, setAllFilterLeases] = useState<Lease[]>([]);
   const [expiringLeases, setExpiringLeases] = useState<Lease[]>([]);
+  const [expiringPage, setExpiringPage] = useState(1);
+  const [expiringPageSize, setExpiringPageSize] = useState(25);
   const [modalOpenCharges, setModalOpenCharges] = useState<RentCharge[]>([]);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -1113,46 +1116,18 @@ function RentPageContent() {
               );
             })}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-zinc-400">
-              <span className="tabular-nums">
-                Showing {(chargesPage - 1) * chargesPageSize + 1}–
-                {Math.min(chargesPage * chargesPageSize, chargesTotal)} of {chargesTotal}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={String(chargesPageSize)}
-                  onChange={(e) => {
-                    setChargesPageSize(Number.parseInt(e.target.value, 10));
-                    setChargesPage(1);
-                  }}
-                  aria-label="Charges per page"
-                  className="w-28"
-                >
-                  <option value="25">25 / page</option>
-                  <option value="50">50 / page</option>
-                  <option value="100">100 / page</option>
-                </Select>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={chargesPage <= 1}
-                  onClick={() => setChargesPage((p) => Math.max(1, p - 1))}
-                >
-                  Previous
-                </Button>
-                <span className="px-2 tabular-nums">
-                  Page {chargesPage} of {chargesTotalPages}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={chargesPage >= chargesTotalPages}
-                  onClick={() => setChargesPage((p) => Math.min(chargesTotalPages, p + 1))}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
+            <Pagination
+              page={chargesPage}
+              totalPages={chargesTotalPages}
+              total={chargesTotal}
+              pageSize={chargesPageSize}
+              onPageChange={setChargesPage}
+              onPageSizeChange={(nextSize) => {
+                setChargesPageSize(nextSize);
+                setChargesPage(1);
+              }}
+              itemLabel="Charges per page"
+            />
           </div>
         )
       ) : tab === 'payments' ? (
@@ -1258,46 +1233,18 @@ function RentPageContent() {
               </Card>
             ))}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-zinc-400">
-              <span className="tabular-nums">
-                Showing {(paymentsPage - 1) * paymentsPageSize + 1}–
-                {Math.min(paymentsPage * paymentsPageSize, paymentsTotal)} of {paymentsTotal}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={String(paymentsPageSize)}
-                  onChange={(e) => {
-                    setPaymentsPageSize(Number.parseInt(e.target.value, 10));
-                    setPaymentsPage(1);
-                  }}
-                  aria-label="Receipts per page"
-                  className="w-28"
-                >
-                  <option value="25">25 / page</option>
-                  <option value="50">50 / page</option>
-                  <option value="100">100 / page</option>
-                </Select>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={paymentsPage <= 1}
-                  onClick={() => setPaymentsPage((p) => Math.max(1, p - 1))}
-                >
-                  Previous
-                </Button>
-                <span className="px-2 tabular-nums">
-                  Page {paymentsPage} of {paymentsTotalPages}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={paymentsPage >= paymentsTotalPages}
-                  onClick={() => setPaymentsPage((p) => Math.min(paymentsTotalPages, p + 1))}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
+            <Pagination
+              page={paymentsPage}
+              totalPages={paymentsTotalPages}
+              total={paymentsTotal}
+              pageSize={paymentsPageSize}
+              onPageChange={setPaymentsPage}
+              onPageSizeChange={(nextSize) => {
+                setPaymentsPageSize(nextSize);
+                setPaymentsPage(1);
+              }}
+              itemLabel="Receipts per page"
+            />
           </div>
         )
       ) : expiringLeases.length === 0 ? (
@@ -1307,32 +1254,54 @@ function RentPageContent() {
           description="Active leases with end dates in the upcoming 30 days (Asia/Kolkata) will appear here."
         />
       ) : (
-        <div className="space-y-3">
-          {expiringLeases.map((l) => (
-            <Card
-              key={l.id}
-              padding="md"
-              className="flex flex-wrap items-center justify-between gap-4"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-zinc-400">{l.leaseNumber}</span>
-                  <Badge variant="warning">Ends {l.endDate}</Badge>
-                </div>
-                <div className="text-sm font-semibold text-zinc-100">{l.tenantName}</div>
-                <div className="text-xs text-zinc-400">
-                  Rent: {formatPaise(l.monthlyRentPaise)}/mo
-                </div>
-              </div>
-              <Link
-                href="/leases"
-                className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
-              >
-                Manage renewal →
-              </Link>
-            </Card>
-          ))}
-        </div>
+        (() => {
+          const expiringTotalPages = Math.max(1, Math.ceil(expiringLeases.length / expiringPageSize));
+          const safeExpiringPage = Math.min(expiringPage, expiringTotalPages);
+          const pagedExpiring = expiringLeases.slice(
+            (safeExpiringPage - 1) * expiringPageSize,
+            safeExpiringPage * expiringPageSize,
+          );
+          return (
+            <div className="space-y-3">
+              {pagedExpiring.map((l) => (
+                <Card
+                  key={l.id}
+                  padding="md"
+                  className="flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-zinc-400">{l.leaseNumber}</span>
+                      <Badge variant="warning">Ends {l.endDate}</Badge>
+                    </div>
+                    <div className="text-sm font-semibold text-zinc-100">{l.tenantName}</div>
+                    <div className="text-xs text-zinc-400">
+                      Rent: {formatPaise(l.monthlyRentPaise)}/mo
+                    </div>
+                  </div>
+                  <Link
+                    href="/leases"
+                    className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                  >
+                    Manage renewal →
+                  </Link>
+                </Card>
+              ))}
+              <Pagination
+                page={safeExpiringPage}
+                totalPages={expiringTotalPages}
+                total={expiringLeases.length}
+                pageSize={expiringPageSize}
+                onPageChange={setExpiringPage}
+                onPageSizeChange={(nextSize) => {
+                  setExpiringPageSize(nextSize);
+                  setExpiringPage(1);
+                }}
+                itemLabel="Expiring leases per page"
+              />
+            </div>
+          );
+        })()
       )}
 
       {/* Generate Charges Modal */}
