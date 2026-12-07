@@ -26,7 +26,9 @@
     "db:migrate": "pnpm --filter api run db:migrate",
     "db:status": "pnpm --filter api run db:status",
     "db:create": "pnpm --filter api run db:create",
-    "db:set-role-password": "pnpm --filter api run db:set-role-password"
+    "db:set-role-password": "pnpm --filter api run db:set-role-password",
+    "db:backup": "pnpm --filter api run db:backup",
+    "db:restore": "pnpm --filter api run db:restore"
   },
   "workspaces": [
     "apps/*"

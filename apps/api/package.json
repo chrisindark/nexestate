@@ -24,7 +24,9 @@
     "db:set-role-password": "node scripts/set-role-password.mjs",
     "db:status": "node scripts/migrate.mjs --status",
     "db:create": "node scripts/create-migration.mjs",
-    "db:import-barcodes": "node scripts/import-barcode-reference.mjs"
+    "db:import-barcodes": "node scripts/import-barcode-reference.mjs",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",

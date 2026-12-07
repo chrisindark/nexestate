@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { validateEnv } from './env.validation.js';
+import { DEV_COOKIE_SECRET, DEV_TWO_FACTOR_SECRET } from './configuration.js';
+import {
+  assertProductionDatabasePassword,
+  assertProductionSecrets,
+  validateEnv,
+} from './env.validation.js';
 
 describe('validateEnv', () => {
   it('accepts empty environment and empty string overrides', () => {
@@ -42,5 +47,165 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ SUPABASE_URL: 'not-a-url' })).toThrow(
       /Invalid environment configuration/,
     );
+  });
+
+  it('rejects production without real secrets', () => {
+    expect(() => validateEnv({ NODE_ENV: 'production' })).toThrow(
+      /Insecure production configuration/,
+    );
+  });
+
+  it('rejects production with the public database password', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
+        TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+        DATABASE_URL:
+          'postgresql://nexestate_app.abcdefgh:nexestate_app@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
+      }),
+    ).toThrow(/public development password for the `nexestate_app` role/);
+  });
+});
+
+describe('assertProductionSecrets', () => {
+  const realSecrets = {
+    COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
+    TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+  };
+
+  it('does nothing outside production', () => {
+    expect(() => assertProductionSecrets({})).not.toThrow();
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'development',
+        COOKIE_SECRET: DEV_COOKIE_SECRET,
+        TWO_FACTOR_SECRET: DEV_TWO_FACTOR_SECRET,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertProductionSecrets({ NODE_ENV: 'test', VERCEL: '' }),
+    ).not.toThrow();
+  });
+
+  it('accepts real secrets in production', () => {
+    expect(() =>
+      assertProductionSecrets({ NODE_ENV: 'production', ...realSecrets }),
+    ).not.toThrow();
+  });
+
+  it('treats VERCEL=1 as production', () => {
+    expect(() => assertProductionSecrets({ VERCEL: '1' })).toThrow(
+      /Insecure production configuration/,
+    );
+  });
+
+  it('rejects missing or blank secrets in production', () => {
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        TWO_FACTOR_SECRET: realSecrets.TWO_FACTOR_SECRET,
+      }),
+    ).toThrow(/COOKIE_SECRET must be set/);
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: '   ',
+        TWO_FACTOR_SECRET: realSecrets.TWO_FACTOR_SECRET,
+      }),
+    ).toThrow(/COOKIE_SECRET must be set/);
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: realSecrets.COOKIE_SECRET,
+        TWO_FACTOR_SECRET: '',
+      }),
+    ).toThrow(/TWO_FACTOR_SECRET must be set/);
+  });
+
+  it('rejects the public development defaults in production', () => {
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: DEV_COOKIE_SECRET,
+        TWO_FACTOR_SECRET: realSecrets.TWO_FACTOR_SECRET,
+      }),
+    ).toThrow(/COOKIE_SECRET still uses the public development default/);
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: realSecrets.COOKIE_SECRET,
+        TWO_FACTOR_SECRET: DEV_TWO_FACTOR_SECRET,
+      }),
+    ).toThrow(/TWO_FACTOR_SECRET still uses the public development default/);
+  });
+});
+
+describe('assertProductionDatabasePassword', () => {
+  const strongUrl =
+    'postgresql://nexestate_app.abcdefgh:s3cure-Random-Value@aws-0-us-east-1.pooler.supabase.com:6543/postgres';
+  const defaultUrl =
+    'postgresql://nexestate_app.abcdefgh:nexestate_app@aws-0-us-east-1.pooler.supabase.com:6543/postgres';
+
+  it('does nothing outside production', () => {
+    expect(() => assertProductionDatabasePassword({})).not.toThrow();
+    expect(() =>
+      assertProductionDatabasePassword({
+        NODE_ENV: 'development',
+        DATABASE_URL: defaultUrl,
+      }),
+    ).not.toThrow();
+  });
+
+  it('accepts a strong runtime password', () => {
+    expect(() =>
+      assertProductionDatabasePassword({
+        NODE_ENV: 'production',
+        DATABASE_URL: strongUrl,
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects the public default in DATABASE_URL', () => {
+    expect(() =>
+      assertProductionDatabasePassword({
+        NODE_ENV: 'production',
+        DATABASE_URL: defaultUrl,
+      }),
+    ).toThrow(/public development password/);
+  });
+
+  it('falls back to DIRECT_URL when DATABASE_URL is unset', () => {
+    expect(() =>
+      assertProductionDatabasePassword({
+        NODE_ENV: 'production',
+        DIRECT_URL: defaultUrl,
+      }),
+    ).toThrow(/public development password/);
+  });
+
+  it('rejects the local fallback when no URL is configured', () => {
+    expect(() =>
+      assertProductionDatabasePassword({ NODE_ENV: 'production' }),
+    ).toThrow(/public development password/);
+  });
+
+  it('treats VERCEL=1 as production', () => {
+    expect(() =>
+      assertProductionDatabasePassword({
+        VERCEL: '1',
+        DATABASE_URL: defaultUrl,
+      }),
+    ).toThrow(/public development password/);
+  });
+
+  it('compares decoded passwords', () => {
+    expect(() =>
+      assertProductionDatabasePassword({
+        NODE_ENV: 'production',
+        DATABASE_URL:
+          'postgresql://nexestate_app.abcdefgh:p%40ssword-strong@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
+      }),
+    ).not.toThrow();
   });
 });

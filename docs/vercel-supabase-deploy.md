@@ -48,43 +48,44 @@ transaction-pooler URL for migrations.
 All values have in-code defaults; the app starts without them, but production
 must set the database and auth values.
 
-| Variable | Default | Production value |
-| --- | --- | --- |
-| `NODE_ENV` | `development` | `production` |
-| `VERCEL` | unset | `1` |
-| `PORT` | `4000` | Vercel injects its own port |
-| `PROJECT_NAME` | `nexestate` | optional |
-| `API_PREFIX` | `api` | keep |
-| `BODY_LIMIT` | `10mb` | keep for CSV imports |
-| `APP_URL` | `http://localhost:3000` | exact public web origin, e.g. `https://nexestate.example.com`; used for invite/confirmation links when a request has no allowed `Origin` |
-| `CORS_ORIGINS` | `http://localhost:3000` | exact web origin(s), comma-separated |
-| `CORS_ALLOW_CREDENTIALS` | `true` | `true` (auth uses Bearer tokens) |
-| `DATABASE_URL` | local OrbStack URL | transaction pooler URL, `sslmode=require`, user `nexestate_app.<REF>` |
-| `DIRECT_URL` | local OrbStack URL | session/direct URL (migration fallback) |
-| `MIGRATION_DATABASE_URL` | `DIRECT_URL` | session/direct URL |
-| `MIGRATION_LOCK_TIMEOUT` | `5s` | keep |
-| `APP_DB_ROLE` | `nexestate_app` | role rotated by `db:set-role-password`; must match migration 002 |
-| `APP_DB_PASSWORD` | `nexestate_app` | strong, secret; used by `db:set-role-password` |
-| `DATABASE_SSL` | inferred | `true` |
-| `DATABASE_SSL_REJECT_UNAUTHORIZED` | `false` | `true` only together with `DATABASE_SSL_ROOT_CERT` |
-| `DATABASE_SSL_ROOT_CERT` | unset | path to the CA downloaded from Database settings |
-| `DATABASE_POOL_MAX` | `1` on Vercel, `10` otherwise | `1` |
-| `DATABASE_CONNECTION_TIMEOUT_MS` | `8000` | keep |
-| `DATABASE_IDLE_TIMEOUT_MS` | `10000` on Vercel | keep |
-| `SUPABASE_URL` | empty | `https://<REF>.supabase.co` |
-| `SUPABASE_AUTH_ENABLED` | derived from URL | `true` |
-| `SUPABASE_JWT_AUDIENCE` | `authenticated` | `authenticated` |
-| `SUPABASE_JWT_ALGORITHMS` | `ES256,RS256` | keep |
-| `SUPABASE_JWKS_URL` | derived | leave unset |
-| `SUPABASE_SECRET_KEY` | empty | optional server-side `sb_secret_...` key for invite emails |
-| `TWO_FACTOR_SECRET` | dev fallback | required in production: long random value used to encrypt TOTP secrets and sign 2FA grants |
-| `TWO_FACTOR_ISSUER` | `Nexestate` | label shown in authenticator apps |
-| `TWO_FACTOR_GRANT_TTL_SECONDS` | `43200` | lifetime of the signed post-2FA grant (12 hours) |
-| `SENTRY_DSN` | empty | optional Sentry DSN (SaaS or self-hosted); empty disables reporting |
-| `SENTRY_ENABLED` | `true` | `false` disables reporting even with a DSN |
-| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` APM sample rate |
-| `SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` error sample rate; `1.0` reports every exception |
-| `SENTRY_ENVIRONMENT` | auto | set explicitly for `staging` when Vercel env detection is not enough |
+| Variable                           | Default                       | Production value                                                                                                                              |
+| ---------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                         | `development`                 | `production`                                                                                                                                  |
+| `VERCEL`                           | unset                         | `1`                                                                                                                                           |
+| `PORT`                             | `4000`                        | Vercel injects its own port                                                                                                                   |
+| `PROJECT_NAME`                     | `nexestate`                   | optional                                                                                                                                      |
+| `API_PREFIX`                       | `api`                         | keep                                                                                                                                          |
+| `BODY_LIMIT`                       | `10mb`                        | keep for CSV imports                                                                                                                          |
+| `APP_URL`                          | `http://localhost:3000`       | exact public web origin, e.g. `https://nexestate.example.com`; used for invite/confirmation links when a request has no allowed `Origin`      |
+| `CORS_ORIGINS`                     | `http://localhost:3000`       | exact web origin(s), comma-separated                                                                                                          |
+| `CORS_ALLOW_CREDENTIALS`           | `true`                        | `true` (auth uses Bearer tokens)                                                                                                              |
+| `DATABASE_URL`                     | local OrbStack URL            | transaction pooler URL, `sslmode=require`, user `nexestate_app.<REF>`                                                                         |
+| `DIRECT_URL`                       | local OrbStack URL            | session/direct URL (migration fallback)                                                                                                       |
+| `MIGRATION_DATABASE_URL`           | `DIRECT_URL`                  | session/direct URL                                                                                                                            |
+| `MIGRATION_LOCK_TIMEOUT`           | `5s`                          | keep                                                                                                                                          |
+| `APP_DB_ROLE`                      | `nexestate_app`               | role rotated by `db:set-role-password`; must match migration 002                                                                              |
+| `APP_DB_PASSWORD`                  | `nexestate_app`               | strong secret; used by `db:set-role-password`. Production startup rejects this default inside `DATABASE_URL` and the script refuses to set it |
+| `DATABASE_SSL`                     | inferred                      | `true`                                                                                                                                        |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | `false`                       | `true` only together with `DATABASE_SSL_ROOT_CERT`                                                                                            |
+| `DATABASE_SSL_ROOT_CERT`           | unset                         | path to the CA downloaded from Database settings                                                                                              |
+| `DATABASE_POOL_MAX`                | `1` on Vercel, `10` otherwise | `1`                                                                                                                                           |
+| `DATABASE_CONNECTION_TIMEOUT_MS`   | `8000`                        | keep                                                                                                                                          |
+| `DATABASE_IDLE_TIMEOUT_MS`         | `10000` on Vercel             | keep                                                                                                                                          |
+| `SUPABASE_URL`                     | empty                         | `https://<REF>.supabase.co`                                                                                                                   |
+| `SUPABASE_AUTH_ENABLED`            | derived from URL              | `true`                                                                                                                                        |
+| `SUPABASE_JWT_AUDIENCE`            | `authenticated`               | `authenticated`                                                                                                                               |
+| `SUPABASE_JWT_ALGORITHMS`          | `ES256,RS256`                 | keep                                                                                                                                          |
+| `SUPABASE_JWKS_URL`                | derived                       | leave unset                                                                                                                                   |
+| `SUPABASE_SECRET_KEY`              | empty                         | optional server-side `sb_secret_...` key for invite emails                                                                                    |
+| `TWO_FACTOR_SECRET`                | dev fallback                  | required in production: long random value used to encrypt TOTP secrets and sign 2FA grants                                                    |
+| `COOKIE_SECRET`                    | dev fallback                  | required in production: long random value used to sign cookies                                                                                |
+| `TWO_FACTOR_ISSUER`                | `Nexestate`                   | label shown in authenticator apps                                                                                                             |
+| `TWO_FACTOR_GRANT_TTL_SECONDS`     | `43200`                       | lifetime of the signed post-2FA grant (12 hours)                                                                                              |
+| `SENTRY_DSN`                       | empty                         | optional Sentry DSN (SaaS or self-hosted); empty disables reporting                                                                           |
+| `SENTRY_ENABLED`                   | `true`                        | `false` disables reporting even with a DSN                                                                                                    |
+| `SENTRY_TRACES_SAMPLE_RATE`        | `0.1`                         | optional `0`–`1` APM sample rate                                                                                                              |
+| `SENTRY_ERRORS_SAMPLE_RATE`        | `1.0`                         | optional `0`–`1` error sample rate; `1.0` reports every exception                                                                             |
+| `SENTRY_ENVIRONMENT`               | auto                          | set explicitly for `staging` when Vercel env detection is not enough                                                                          |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.
@@ -112,20 +113,20 @@ Directory** in the Vercel dashboard and redeploy, or the build will look for a p
 no longer exists. The "Include source files outside of the Root Directory in the Build
 Step" option must stay enabled so the `packages/*` workspace dependencies are available.
 
-| Variable | Value |
-| --- | --- |
-| `NEXT_PUBLIC_API_URL` | `https://<api-domain>` (no trailing slash) |
-| `NEXT_PUBLIC_APP_URL` | `https://<web-domain>` |
-| `NEXT_PUBLIC_SUPABASE_URL` | `https://<REF>.supabase.co` |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable/anon key (never `sb_secret_...` or `service_role`) |
-| `NEXT_PUBLIC_SENTRY_DSN` | empty | optional browser SDK DSN; empty disables browser reporting |
-| `NEXT_PUBLIC_SENTRY_ENABLED` | `true` | `false` disables the browser SDK even with a DSN |
-| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` browser APM sample rate |
-| `NEXT_PUBLIC_SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` browser error sample rate |
-| `SENTRY_DSN` | empty | optional server/edge DSN for Server Components, Route Handlers and `proxy.ts` |
-| `SENTRY_ENABLED` | `true` | `false` disables the server/edge SDK even with a DSN |
-| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | optional `0`–`1` server/edge APM sample rate |
-| `SENTRY_ERRORS_SAMPLE_RATE` | `1.0` | optional `0`–`1` server/edge error sample rate |
+| Variable                                | Value                                                          |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`                   | `https://<api-domain>` (no trailing slash)                     |
+| `NEXT_PUBLIC_APP_URL`                   | `https://<web-domain>`                                         |
+| `NEXT_PUBLIC_SUPABASE_URL`              | `https://<REF>.supabase.co`                                    |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`  | publishable/anon key (never `sb_secret_...` or `service_role`) |
+| `NEXT_PUBLIC_SENTRY_DSN`                | empty                                                          | optional browser SDK DSN; empty disables browser reporting                    |
+| `NEXT_PUBLIC_SENTRY_ENABLED`            | `true`                                                         | `false` disables the browser SDK even with a DSN                              |
+| `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | `0.1`                                                          | optional `0`–`1` browser APM sample rate                                      |
+| `NEXT_PUBLIC_SENTRY_ERRORS_SAMPLE_RATE` | `1.0`                                                          | optional `0`–`1` browser error sample rate                                    |
+| `SENTRY_DSN`                            | empty                                                          | optional server/edge DSN for Server Components, Route Handlers and `proxy.ts` |
+| `SENTRY_ENABLED`                        | `true`                                                         | `false` disables the server/edge SDK even with a DSN                          |
+| `SENTRY_TRACES_SAMPLE_RATE`             | `0.1`                                                          | optional `0`–`1` server/edge APM sample rate                                  |
+| `SENTRY_ERRORS_SAMPLE_RATE`             | `1.0`                                                          | optional `0`–`1` server/edge error sample rate                                |
 
 `NEXT_PUBLIC_*` values are baked into the browser bundle at build time.
 Source-map upload is intentionally not part of this increment; no
@@ -139,3 +140,9 @@ Source-map upload is intentionally not part of this increment; no
 3. Sign in and confirm the dashboard shows live data.
 4. Run `pnpm test:e2e` against a dedicated test database only — the suites create
    and delete organizations and run serially with a one-connection pool.
+
+## 7. Backups
+
+The Free tier has no point-in-time recovery, so schedule external dumps from day
+one and run a restore drill before onboarding real customers. See
+[backups and restore drills](./backups.md).
