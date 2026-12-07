@@ -603,6 +603,19 @@ export interface RentCharge {
 export type RentPaymentMethod =
   'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
 
+export interface BulkVoidChargesResult {
+  voidedCount: number;
+  charges: RentCharge[];
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 export interface RentPaymentAllocation {
   id: string;
   paymentId: string;

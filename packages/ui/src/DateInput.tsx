@@ -41,7 +41,7 @@ export function DateInput({
   };
 
   return (
-    <div className="relative w-full">
+    <div className="relative min-w-0 w-full">
       <Input
         {...props}
         type="text"
@@ -71,7 +71,7 @@ export function DateInput({
         aria-hidden="true"
         value={stringValue}
         onChange={onChange}
-        className="pointer-events-none sr-only"
+        className="pointer-events-none sr-only left-0 top-0"
       />
     </div>
   );

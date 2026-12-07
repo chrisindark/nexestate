@@ -193,10 +193,10 @@ export function Modal({
       data-nx-modal=""
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      className={`m-0 mt-auto sm:m-auto w-full max-w-none ${SIZE_CLASSES[size]} max-h-[calc(100dvh-max(0.75rem,env(safe-area-inset-top)))] sm:max-h-[88dvh] rounded-t-2xl sm:rounded-2xl border-t sm:border border-zinc-800 bg-surface-1 p-0 text-zinc-100 shadow-2xl open:flex open:flex-col overflow-hidden ${dialogClassName}`.trim()}
+      className={`m-0 mt-auto sm:m-auto w-full max-w-[100dvw] ${SIZE_CLASSES[size]} min-w-0 max-h-[calc(100dvh-max(0.75rem,env(safe-area-inset-top)))] sm:max-h-[88dvh] rounded-t-2xl sm:rounded-2xl border-t sm:border border-zinc-800 bg-surface-1 p-0 text-zinc-100 shadow-2xl open:flex open:flex-col overflow-hidden ${dialogClassName}`.trim()}
       {...closedByProps}
     >
-      <div className="shrink-0 flex items-start justify-between gap-4 border-b border-zinc-800/80 px-5 py-3.5 sm:px-6 sm:py-4">
+      <div className="shrink-0 min-w-0 flex items-start justify-between gap-4 border-b border-zinc-800/80 px-5 py-3.5 sm:px-6 sm:py-4">
         <div className="space-y-1 min-w-0">
           <h1
             id={titleId}
@@ -224,12 +224,12 @@ export function Modal({
         )}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:py-5">
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain px-5 py-4 sm:px-6 sm:py-5">
         {children}
       </div>
 
       {footer && (
-        <div className="shrink-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-zinc-800/80 bg-zinc-950/50 px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
+        <div className="shrink-0 min-w-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-zinc-800/80 bg-zinc-950/50 px-5 pt-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
           {footer}
         </div>
       )}

@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
   AlertTriangle,
+  Ban,
   CalendarClock,
   CheckCircle2,
   History,
@@ -30,11 +31,13 @@ import type {
 import {
   addChargeAdjustment,
   allocateRentPayment,
+  bulkVoidRentCharges,
   createManualCharge,
   fetchLeases,
   fetchRentCharge,
   fetchRentCharges,
-  fetchRentPayments,
+  fetchRentChargesPage,
+  fetchRentPaymentsPage,
   fetchRentSummary,
   fetchTenants,
   formatPaise,
@@ -42,11 +45,13 @@ import {
   recordRentPayment,
   reverseRentPayment,
   rupeesToPaiseExact,
+  voidRentCharge,
 } from '@/lib/api';
 import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   Field,
   InfoHint,
@@ -82,15 +87,6 @@ function todayKolkataInput(): string {
   }).format(new Date());
 }
 
-function addDaysYmdClient(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map((n) => Number.parseInt(n, 10));
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
-}
-
 function RentPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
@@ -101,16 +97,38 @@ function RentPageContent() {
   const [tab, setTab] = useState<ActiveTab>('charges');
   const [summary, setSummary] = useState<RentSummary | null>(null);
   const [charges, setCharges] = useState<RentCharge[]>([]);
+  const [chargesTotal, setChargesTotal] = useState(0);
+  const [chargesTotalPages, setChargesTotalPages] = useState(1);
+  const [chargesPage, setChargesPage] = useState(1);
+  const [chargesPageSize, setChargesPageSize] = useState(25);
+
   const [payments, setPayments] = useState<RentPayment[]>([]);
+  const [paymentsTotal, setPaymentsTotal] = useState(0);
+  const [paymentsTotalPages, setPaymentsTotalPages] = useState(1);
+  const [paymentsPage, setPaymentsPage] = useState(1);
+  const [paymentsPageSize, setPaymentsPageSize] = useState(25);
+
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [leases, setLeases] = useState<Lease[]>([]);
+  const [allFilterLeases, setAllFilterLeases] = useState<Lease[]>([]);
   const [expiringLeases, setExpiringLeases] = useState<Lease[]>([]);
+  const [modalOpenCharges, setModalOpenCharges] = useState<RentCharge[]>([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [chargeFilter, setChargeFilter] = useState<'all' | 'overdue' | 'upcoming'>('all');
+  const [chargeStatusFilter, setChargeStatusFilter] = useState<'all' | RentChargeStatus>('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | 'posted' | 'reversed'>(
+    'all',
+  );
   const [tenantFilter, setTenantFilter] = useState(initialTenantFilter);
   const [leaseFilter, setLeaseFilter] = useState(initialLeaseFilter);
+
+  // Bulk selection & Bulk Void Modal
+  const [selectedChargeIds, setSelectedChargeIds] = useState<string[]>([]);
+  const [isBulkVoidOpen, setIsBulkVoidOpen] = useState(false);
+  const [bulkVoidReason, setBulkVoidReason] = useState('');
+  const [isBulkVoiding, setIsBulkVoiding] = useState(false);
 
   // Generate Charges Modal
   const [isGenOpen, setIsGenOpen] = useState(false);
@@ -163,33 +181,68 @@ function RentPageContent() {
   const [reverseReason, setReverseReason] = useState('');
   const [isReversing, setIsReversing] = useState(false);
 
+  // Void Charge Modal
+  const [voidChargeTarget, setVoidChargeTarget] = useState<RentCharge | null>(null);
+  const [voidChargeReason, setVoidChargeReason] = useState('');
+  const [isVoidingCharge, setIsVoidingCharge] = useState(false);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [sumData, chargeRows, paymentRows, tenantRows, leaseRows, expRows] =
-        await Promise.all([
-          fetchRentSummary(7),
-          fetchRentCharges({
-            tenantId: tenantFilter || undefined,
-            leaseId: leaseFilter || undefined,
-            overdueOnly: chargeFilter === 'overdue',
-          }),
-          fetchRentPayments({
-            tenantId: tenantFilter || undefined,
-            leaseId: leaseFilter || undefined,
-          }),
-          fetchTenants({ status: 'active' }),
-          fetchLeases({ status: 'active' }),
-          fetchLeases({ expiringWithinDays: 30 }),
-        ]);
+      const [
+        sumData,
+        chargesPageData,
+        paymentsPageData,
+        tenantRows,
+        activeLeaseRows,
+        allLeaseRows,
+        expRows,
+      ] = await Promise.all([
+        fetchRentSummary(7),
+        fetchRentChargesPage({
+          page: chargesPage,
+          limit: chargesPageSize,
+          tenantId: tenantFilter || undefined,
+          leaseId: leaseFilter || undefined,
+          status: chargeStatusFilter === 'all' ? undefined : chargeStatusFilter,
+          overdueOnly: chargeFilter === 'overdue',
+          upcomingOnly: chargeFilter === 'upcoming',
+          includeVoid: chargeStatusFilter === 'void',
+        }),
+        fetchRentPaymentsPage({
+          page: paymentsPage,
+          limit: paymentsPageSize,
+          tenantId: tenantFilter || undefined,
+          leaseId: leaseFilter || undefined,
+          status: paymentStatusFilter === 'all' ? undefined : paymentStatusFilter,
+        }),
+        fetchTenants({ status: 'active' }),
+        fetchLeases({ status: 'active' }),
+        fetchLeases(),
+        fetchLeases({ expiringWithinDays: 30 }),
+      ]);
 
       setSummary(sumData);
-      setCharges(chargeRows);
-      setPayments(paymentRows);
+      setCharges(chargesPageData.items);
+      setChargesTotal(chargesPageData.total);
+      setChargesTotalPages(chargesPageData.totalPages);
+      if (chargesPageData.page !== chargesPage) {
+        setChargesPage(chargesPageData.page);
+      }
+
+      setPayments(paymentsPageData.items);
+      setPaymentsTotal(paymentsPageData.total);
+      setPaymentsTotalPages(paymentsPageData.totalPages);
+      if (paymentsPageData.page !== paymentsPage) {
+        setPaymentsPage(paymentsPageData.page);
+      }
+
       setTenants(tenantRows);
-      setLeases(leaseRows);
+      setLeases(activeLeaseRows);
+      setAllFilterLeases(allLeaseRows);
       setExpiringLeases(expRows);
+      setSelectedChargeIds([]);
     } catch (err: unknown) {
       setError(
         err instanceof Error ? err.message : 'Unable to load rent and arrears data.',
@@ -197,11 +250,39 @@ function RentPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [tenantFilter, leaseFilter, chargeFilter]);
+  }, [
+    tenantFilter,
+    leaseFilter,
+    chargeFilter,
+    chargeStatusFilter,
+    paymentStatusFilter,
+    chargesPage,
+    chargesPageSize,
+    paymentsPage,
+    paymentsPageSize,
+  ]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!isPayOpen) return;
+    let cancelled = false;
+    fetchRentCharges({
+      tenantId: payTenantId || undefined,
+      includeVoid: false,
+    })
+      .then((rows) => {
+        if (!cancelled) setModalOpenCharges(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setModalOpenCharges(charges);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPayOpen, payTenantId, charges]);
 
   const openPaymentForCharge = (c: RentCharge) => {
     setPayTenantId(c.tenantId);
@@ -378,6 +459,52 @@ function RentPageContent() {
     }
   };
 
+  const handleVoidCharge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidChargeTarget || !voidChargeReason.trim()) return;
+    setIsVoidingCharge(true);
+    try {
+      await voidRentCharge(voidChargeTarget.id, voidChargeReason.trim());
+      toast.success(
+        `Charge ${voidChargeTarget.chargeNumber} voided`,
+        'Removed from outstanding balances while preserving history.',
+      );
+      setVoidChargeTarget(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Void failed',
+        err instanceof Error ? err.message : 'Unable to void charge.',
+      );
+    } finally {
+      setIsVoidingCharge(false);
+    }
+  };
+
+  const handleBulkVoidCharges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedChargeIds.length === 0 || !bulkVoidReason.trim()) return;
+    setIsBulkVoiding(true);
+    try {
+      const res = await bulkVoidRentCharges(selectedChargeIds, bulkVoidReason.trim());
+      toast.success(
+        `Voided ${res.voidedCount} charge${res.voidedCount === 1 ? '' : 's'}`,
+        'Removed from outstanding balances while preserving the audit trail.',
+      );
+      setIsBulkVoidOpen(false);
+      setBulkVoidReason('');
+      setSelectedChargeIds([]);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Bulk void failed',
+        err instanceof Error ? err.message : 'Unable to void selected charges.',
+      );
+    } finally {
+      setIsBulkVoiding(false);
+    }
+  };
+
   const openChargeDetails = async (chargeId: string) => {
     setIsChargeDetailLoading(true);
     try {
@@ -433,18 +560,38 @@ function RentPageContent() {
     }
   };
 
-  const visibleCharges = useMemo(() => {
-    if (chargeFilter !== 'upcoming') return charges;
-    const today = summary?.asOfDate ?? todayKolkataInput();
-    const horizon = addDaysYmdClient(today, 7);
-    return charges.filter(
-      (c) =>
-        (c.status === 'pending' || c.status === 'partially_paid') &&
-        !c.isOverdue &&
-        c.dueDate >= today &&
-        c.dueDate <= horizon,
+  const visibleCharges = charges;
+
+  const voidableVisibleCharges = useMemo(
+    () => visibleCharges.filter((c) => c.status !== 'void' && c.paidAmountPaise === 0),
+    [visibleCharges],
+  );
+
+  const allVoidableSelected =
+    voidableVisibleCharges.length > 0 &&
+    voidableVisibleCharges.every((c) => selectedChargeIds.includes(c.id));
+
+  const selectedTotalPaise = useMemo(
+    () =>
+      visibleCharges
+        .filter((c) => selectedChargeIds.includes(c.id))
+        .reduce((sum, c) => sum + c.netAmountPaise, 0),
+    [visibleCharges, selectedChargeIds],
+  );
+
+  const toggleChargeSelection = (chargeId: string) => {
+    setSelectedChargeIds((prev) =>
+      prev.includes(chargeId) ? prev.filter((id) => id !== chargeId) : [...prev, chargeId],
     );
-  }, [charges, chargeFilter, summary?.asOfDate]);
+  };
+
+  const toggleSelectAllVoidable = () => {
+    if (allVoidableSelected) {
+      setSelectedChargeIds([]);
+    } else {
+      setSelectedChargeIds(voidableVisibleCharges.map((c) => c.id));
+    }
+  };
 
   const tenantLeases = useMemo(
     () => leases.filter((l) => !payTenantId || l.tenantId === payTenantId),
@@ -453,13 +600,13 @@ function RentPageContent() {
 
   const openTenantCharges = useMemo(
     () =>
-      charges.filter(
+      modalOpenCharges.filter(
         (c) =>
           (!payTenantId || c.tenantId === payTenantId) &&
           (c.status === 'pending' || c.status === 'partially_paid') &&
           c.balancePaise > 0,
       ),
-    [charges, payTenantId],
+    [modalOpenCharges, payTenantId],
   );
 
   return (
@@ -603,14 +750,14 @@ function RentPageContent() {
       )}
 
       {/* Tabs + Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <TabBar
           label="Rent sections"
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: 'charges', label: `Charges (${charges.length})` },
-            { id: 'payments', label: `Receipts (${payments.length})` },
+            { id: 'charges', label: `Charges (${chargesTotal})` },
+            { id: 'payments', label: `Receipts (${paymentsTotal})` },
             { id: 'expiring', label: `Expiring leases (${expiringLeases.length})` },
           ]}
         />
@@ -618,9 +765,13 @@ function RentPageContent() {
         <div className="flex flex-wrap items-center gap-2">
           <Select
             value={tenantFilter}
-            onChange={(e) => setTenantFilter(e.target.value)}
+            onChange={(e) => {
+              setTenantFilter(e.target.value);
+              setChargesPage(1);
+              setPaymentsPage(1);
+            }}
             aria-label="Filter by tenant"
-            className="w-44"
+            className="w-40"
           >
             <option value="">All tenants</option>
             {tenants.map((t) => (
@@ -630,38 +781,105 @@ function RentPageContent() {
             ))}
           </Select>
 
+          <Select
+            value={leaseFilter}
+            onChange={(e) => {
+              setLeaseFilter(e.target.value);
+              setChargesPage(1);
+              setPaymentsPage(1);
+            }}
+            aria-label="Filter by lease"
+            className="w-44"
+          >
+            <option value="">All leases</option>
+            {allFilterLeases.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.leaseNumber} · {l.tenantName || 'Tenant'}
+              </option>
+            ))}
+          </Select>
+
           {tab === 'charges' && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant={chargeFilter === 'overdue' ? 'danger' : 'secondary'}
-                size="sm"
-                onClick={() =>
-                  setChargeFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))
-                }
+            <>
+              <Select
+                value={chargeStatusFilter}
+                onChange={(e) => {
+                  const next = e.target.value as 'all' | RentChargeStatus;
+                  setChargeStatusFilter(next);
+                  if (next !== 'all') setChargeFilter('all');
+                  setChargesPage(1);
+                }}
+                aria-label="Filter charges by status"
+                className="w-40"
               >
-                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Overdue only</span>
-              </Button>
-              <Button
-                variant={chargeFilter === 'upcoming' ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() =>
-                  setChargeFilter((prev) => (prev === 'upcoming' ? 'all' : 'upcoming'))
-                }
-              >
-                <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Upcoming (7d)</span>
-              </Button>
-            </div>
+                <option value="all">Active &amp; settled</option>
+                <option value="pending">Pending</option>
+                <option value="partially_paid">Partially paid</option>
+                <option value="paid">Paid</option>
+                <option value="waived">Waived</option>
+                <option value="void">Voided</option>
+              </Select>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant={chargeFilter === 'overdue' ? 'danger' : 'secondary'}
+                  size="sm"
+                  onClick={() => {
+                    setChargeFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'));
+                    setChargeStatusFilter('all');
+                    setChargesPage(1);
+                  }}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Overdue only</span>
+                </Button>
+                <Button
+                  variant={chargeFilter === 'upcoming' ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => {
+                    setChargeFilter((prev) => (prev === 'upcoming' ? 'all' : 'upcoming'));
+                    setChargeStatusFilter('all');
+                    setChargesPage(1);
+                  }}
+                >
+                  <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Upcoming (7d)</span>
+                </Button>
+              </div>
+            </>
           )}
 
-          {(tenantFilter || leaseFilter) && (
+          {tab === 'payments' && (
+            <Select
+              value={paymentStatusFilter}
+              onChange={(e) => {
+                setPaymentStatusFilter(e.target.value as 'all' | 'posted' | 'reversed');
+                setPaymentsPage(1);
+              }}
+              aria-label="Filter receipts by status"
+              className="w-36"
+            >
+              <option value="all">All receipts</option>
+              <option value="posted">Posted</option>
+              <option value="reversed">Reversed</option>
+            </Select>
+          )}
+
+          {(tenantFilter ||
+            leaseFilter ||
+            chargeStatusFilter !== 'all' ||
+            chargeFilter !== 'all' ||
+            paymentStatusFilter !== 'all') && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => {
                 setTenantFilter('');
                 setLeaseFilter('');
+                setChargeFilter('all');
+                setChargeStatusFilter('all');
+                setPaymentStatusFilter('all');
+                setChargesPage(1);
+                setPaymentsPage(1);
               }}
             >
               Clear filters
@@ -689,8 +907,8 @@ function RentPageContent() {
             description={
               leases.length === 0
                 ? 'Create an active lease first, then generate rent schedules.'
-                : chargeFilter !== 'all'
-                  ? 'No charges match the selected due-status filter.'
+                : chargeFilter !== 'all' || chargeStatusFilter !== 'all'
+                  ? 'No charges match the selected filters.'
                   : 'Click "Create monthly rent bills" to build bills reproducibly from your active lease terms.'
             }
             primaryAction={
@@ -699,8 +917,16 @@ function RentPageContent() {
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>Create a lease</span>
                 </LinkButton>
-              ) : chargeFilter !== 'all' ? (
-                <Button variant="secondary" size="lg" onClick={() => setChargeFilter('all')}>
+              ) : chargeFilter !== 'all' || chargeStatusFilter !== 'all' ? (
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  onClick={() => {
+                    setChargeFilter('all');
+                    setChargeStatusFilter('all');
+                    setChargesPage(1);
+                  }}
+                >
                   Show all charges
                 </Button>
               ) : (
@@ -721,31 +947,92 @@ function RentPageContent() {
           />
         ) : (
           <div className="space-y-3">
+            {voidableVisibleCharges.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-xl border border-zinc-800 bg-zinc-900/70 text-xs">
+                <Checkbox
+                  id="select-all-voidable-charges"
+                  checked={allVoidableSelected}
+                  onChange={toggleSelectAllVoidable}
+                  label={
+                    <span>
+                      Select all unpaid on page ({voidableVisibleCharges.length})
+                    </span>
+                  }
+                />
+
+                {selectedChargeIds.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-zinc-300 tabular-nums">
+                      <strong className="text-zinc-100">{selectedChargeIds.length}</strong>{' '}
+                      selected ({formatPaise(selectedTotalPaise)})
+                    </span>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setBulkVoidReason('');
+                        setIsBulkVoidOpen(true);
+                      }}
+                    >
+                      <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Void selected</span>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedChargeIds([])}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                ) : (
+                  <span className="text-zinc-500">
+                    Select unpaid charges to void them in bulk.
+                  </span>
+                )}
+              </div>
+            )}
+
             {visibleCharges.map((c) => {
               const meta = CHARGE_STATUS_META[c.status];
+              const isVoidable = c.status !== 'void' && c.paidAmountPaise === 0;
+              const isSelected = selectedChargeIds.includes(c.id);
               return (
                 <Card
                   key={c.id}
                   padding="md"
-                  className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                    isSelected ? 'border-rose-500/40 bg-rose-500/[0.03]' : ''
+                  }`}
                 >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-zinc-400">
-                        {c.chargeNumber}
-                      </span>
-                      <Badge variant={meta.variant}>{meta.label}</Badge>
-                      <Badge variant="neutral">{c.chargeType.replace('_', ' ')}</Badge>
-                      {c.isOverdue && (
-                        <Badge variant="danger">{c.daysOverdue}d overdue</Badge>
-                      )}
-                    </div>
-                    <div className="text-sm font-semibold text-zinc-100">
-                      {c.tenantName} ·{' '}
-                      <span className="text-zinc-400 font-normal">{c.leaseNumber}</span>
-                    </div>
-                    <div className="text-xs text-zinc-400 font-mono">
-                      Period: {c.periodStart} → {c.periodEnd} · Due: {c.dueDate}
+                  <div className="flex items-start gap-3 min-w-0">
+                    {isVoidable && (
+                      <div className="pt-1">
+                        <Checkbox
+                          checked={isSelected}
+                          onChange={() => toggleChargeSelection(c.id)}
+                          aria-label={`Select charge ${c.chargeNumber}`}
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-zinc-400">
+                          {c.chargeNumber}
+                        </span>
+                        <Badge variant={meta.variant}>{meta.label}</Badge>
+                        <Badge variant="neutral">{c.chargeType.replace('_', ' ')}</Badge>
+                        {c.isOverdue && (
+                          <Badge variant="danger">{c.daysOverdue}d overdue</Badge>
+                        )}
+                      </div>
+                      <div className="text-sm font-semibold text-zinc-100">
+                        {c.tenantName} ·{' '}
+                        <span className="text-zinc-400 font-normal">{c.leaseNumber}</span>
+                      </div>
+                      <div className="text-xs text-zinc-400 font-mono">
+                        Period: {c.periodStart} → {c.periodEnd} · Due: {c.dueDate}
+                      </div>
                     </div>
                   </div>
 
@@ -797,6 +1084,19 @@ function RentPageContent() {
                           <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Adjust</span>
                         </Button>
+                        {c.paidAmountPaise === 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setVoidChargeTarget(c);
+                              setVoidChargeReason('');
+                            }}
+                          >
+                            <Ban className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                            <span className="text-rose-300">Void</span>
+                          </Button>
+                        )}
                         {c.balancePaise > 0 && (
                           <Button
                             variant="primary"
@@ -812,6 +1112,47 @@ function RentPageContent() {
                 </Card>
               );
             })}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-zinc-400">
+              <span className="tabular-nums">
+                Showing {(chargesPage - 1) * chargesPageSize + 1}–
+                {Math.min(chargesPage * chargesPageSize, chargesTotal)} of {chargesTotal}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={String(chargesPageSize)}
+                  onChange={(e) => {
+                    setChargesPageSize(Number.parseInt(e.target.value, 10));
+                    setChargesPage(1);
+                  }}
+                  aria-label="Charges per page"
+                  className="w-28"
+                >
+                  <option value="25">25 / page</option>
+                  <option value="50">50 / page</option>
+                  <option value="100">100 / page</option>
+                </Select>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chargesPage <= 1}
+                  onClick={() => setChargesPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="px-2 tabular-nums">
+                  Page {chargesPage} of {chargesTotalPages}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={chargesPage >= chargesTotalPages}
+                  onClick={() => setChargesPage((p) => Math.min(chargesTotalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
           </div>
         )
       ) : tab === 'payments' ? (
@@ -916,6 +1257,47 @@ function RentPageContent() {
                 </div>
               </Card>
             ))}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-zinc-400">
+              <span className="tabular-nums">
+                Showing {(paymentsPage - 1) * paymentsPageSize + 1}–
+                {Math.min(paymentsPage * paymentsPageSize, paymentsTotal)} of {paymentsTotal}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={String(paymentsPageSize)}
+                  onChange={(e) => {
+                    setPaymentsPageSize(Number.parseInt(e.target.value, 10));
+                    setPaymentsPage(1);
+                  }}
+                  aria-label="Receipts per page"
+                  className="w-28"
+                >
+                  <option value="25">25 / page</option>
+                  <option value="50">50 / page</option>
+                  <option value="100">100 / page</option>
+                </Select>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={paymentsPage <= 1}
+                  onClick={() => setPaymentsPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="px-2 tabular-nums">
+                  Page {paymentsPage} of {paymentsTotalPages}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={paymentsPage >= paymentsTotalPages}
+                  onClick={() => setPaymentsPage((p) => Math.min(paymentsTotalPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
           </div>
         )
       ) : expiringLeases.length === 0 ? (
@@ -1013,7 +1395,7 @@ function RentPageContent() {
           </>
         }
       >
-        <form id="record-pay-form" onSubmit={handleRecordPayment} className="space-y-4">
+        <form id="record-pay-form" onSubmit={handleRecordPayment} className="min-w-0 space-y-4">
           <p className="text-xs leading-relaxed text-zinc-400 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] px-3 py-2">
             Example: a tenant pays ₹25,000 by UPI on 5 Nov — record it here and a receipt is
             issued automatically.
@@ -1212,6 +1594,74 @@ function RentPageContent() {
               value={reverseReason}
               onChange={(e) => setReverseReason(e.target.value)}
               placeholder="Cheque bounced / wrong amount / duplicate entry"
+              required
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Void Charge Modal */}
+      <Modal
+        open={Boolean(voidChargeTarget)}
+        onClose={() => setVoidChargeTarget(null)}
+        title={`Void ${voidChargeTarget?.chargeNumber || ''}`}
+        description="Removes this unpaid charge from outstanding balances while preserving the audit trail."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setVoidChargeTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="void-charge-form"
+              variant="danger"
+              loading={isVoidingCharge}
+            >
+              Void charge
+            </Button>
+          </>
+        }
+      >
+        <form id="void-charge-form" onSubmit={handleVoidCharge} className="space-y-4">
+          <Field label="Reason for voiding" required>
+            <Textarea
+              value={voidChargeReason}
+              onChange={(e) => setVoidChargeReason(e.target.value)}
+              placeholder="Generated on test lease / incorrect billing period"
+              required
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Bulk Void Charges Modal */}
+      <Modal
+        open={isBulkVoidOpen}
+        onClose={() => setIsBulkVoidOpen(false)}
+        title={`Void ${selectedChargeIds.length} selected charge${selectedChargeIds.length === 1 ? '' : 's'}`}
+        description={`Removes ${formatPaise(selectedTotalPaise)} in unpaid bills from outstanding balances while preserving the audit trail.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIsBulkVoidOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="bulk-void-charges-form"
+              variant="danger"
+              loading={isBulkVoiding}
+            >
+              Void {selectedChargeIds.length} charge{selectedChargeIds.length === 1 ? '' : 's'}
+            </Button>
+          </>
+        }
+      >
+        <form id="bulk-void-charges-form" onSubmit={handleBulkVoidCharges} className="space-y-4">
+          <Field label="Reason for voiding" required>
+            <Textarea
+              value={bulkVoidReason}
+              onChange={(e) => setBulkVoidReason(e.target.value)}
+              placeholder="Clearing test charges / resetting billing schedule"
               required
             />
           </Field>
