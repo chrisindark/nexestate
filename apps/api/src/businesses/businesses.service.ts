@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type pg from 'pg';
 import { DatabaseService } from '../database/database.service.js';
+import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   Business,
   BusinessesSummary,
@@ -197,31 +198,18 @@ export class BusinessesService {
       limit: number;
     },
   ): Promise<PaginatedResult<Business>> {
-    const limit = Math.min(Math.max(filters.limit, 1), 100);
-    const requestedPage = Math.max(filters.page, 1);
-
-    if (filters.allowedBusinessIds && filters.allowedBusinessIds.length === 0) {
-      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
-    }
-
     const { whereSql, params } = this.buildBusinessesWhere(orgId, filters);
-    const countRes = await this.db.tenantQuery<{ total: number }>(
+    return executePaginatedQuery<Record<string, unknown>, Business>({
+      db: this.db,
       orgId,
-      `SELECT COUNT(*)::int AS total
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedBusinessIds,
+      countSql: `SELECT COUNT(*)::int AS total
        FROM businesses b
        WHERE ${whereSql};`,
-      params,
-    );
-    const total = Number(countRes.rows[0]?.total ?? 0);
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(requestedPage, totalPages);
-    const offset = (page - 1) * limit;
-
-    const limitParam = `$${params.length + 1}`;
-    const offsetParam = `$${params.length + 2}`;
-    const res = await this.db.tenantQuery<any>(
-      orgId,
-      `SELECT
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
         b.id,
         b.organization_id AS "organizationId",
         b.name,
@@ -258,19 +246,11 @@ export class BusinessesService {
       GROUP BY b.id
       ORDER BY b.created_at DESC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
-      [...params, limit, offset],
-    );
-
-    return {
-      items: res.rows.map((r) => ({
-        ...r,
-        assignedSpaces: r.assignedSpaces || [],
-      })),
-      total,
-      page,
-      limit,
-      totalPages,
-    };
+      mapRow: (r) => ({
+        ...(r as unknown as Business),
+        assignedSpaces: (r.assignedSpaces as Business['assignedSpaces']) || [],
+      }),
+    });
   }
 
   async getBusinessById(orgId: string, id: string): Promise<Business> {

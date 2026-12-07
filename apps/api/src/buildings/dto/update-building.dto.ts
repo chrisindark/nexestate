@@ -1,12 +1,4 @@
-import { IsString, MaxLength, IsOptional, IsIn } from 'class-validator';
+import { PartialType } from '@nestjs/swagger';
+import { CreateBuildingDto } from './create-building.dto.js';
 
-export class UpdateBuildingDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  name?: string;
-
-  @IsOptional()
-  @IsIn(['active', 'maintenance', 'inactive'])
-  status?: 'active' | 'maintenance' | 'inactive';
-}
+export class UpdateBuildingDto extends PartialType(CreateBuildingDto) {}

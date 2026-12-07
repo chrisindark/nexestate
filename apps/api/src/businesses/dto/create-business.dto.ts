@@ -6,7 +6,7 @@ import {
   IsOptional,
   Matches,
 } from 'class-validator';
-import type { BusinessType } from '../../common/types.js';
+import { BUSINESS_TYPES, type BusinessType } from '../../common/types.js';
 
 export class CreateBusinessDto {
   @IsNotEmpty()
@@ -15,14 +15,7 @@ export class CreateBusinessDto {
   name!: string;
 
   @IsNotEmpty()
-  @IsIn([
-    'retail_fmcg',
-    'food_beverage',
-    'lodge',
-    'dormitory',
-    'service',
-    'other',
-  ])
+  @IsIn(BUSINESS_TYPES)
   businessType!: BusinessType;
 
   @IsOptional()

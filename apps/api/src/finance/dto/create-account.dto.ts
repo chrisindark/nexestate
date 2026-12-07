@@ -1,5 +1,15 @@
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
-import type { FinanceAccountType } from '../../common/types.js';
+import {
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import {
+  FINANCE_ACCOUNT_TYPES,
+  type FinanceAccountType,
+} from '../../common/types.js';
 
 export class CreateFinanceAccountDto {
   @IsString()
@@ -7,7 +17,7 @@ export class CreateFinanceAccountDto {
   @MaxLength(128)
   name: string;
 
-  @IsIn(['cash', 'bank', 'upi', 'card_terminal', 'other'])
+  @IsIn(FINANCE_ACCOUNT_TYPES)
   accountType: FinanceAccountType;
 
   @IsOptional()

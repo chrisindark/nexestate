@@ -1,5 +1,8 @@
 import { IsIn, IsNotEmpty, IsString, MaxLength } from 'class-validator';
-import type { FinanceCategoryKind } from '../../common/types.js';
+import {
+  FINANCE_CATEGORY_KINDS,
+  type FinanceCategoryKind,
+} from '../../common/types.js';
 
 export class CreateFinanceCategoryDto {
   @IsString()
@@ -7,6 +10,6 @@ export class CreateFinanceCategoryDto {
   @MaxLength(128)
   name: string;
 
-  @IsIn(['income', 'expense'])
+  @IsIn(FINANCE_CATEGORY_KINDS)
   kind: FinanceCategoryKind;
 }

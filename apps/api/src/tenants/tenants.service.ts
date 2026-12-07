@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   PaginatedResult,
   Tenant,
@@ -159,31 +160,18 @@ export class TenantsService {
       limit: number;
     },
   ): Promise<PaginatedResult<Tenant>> {
-    const limit = Math.min(Math.max(filters.limit, 1), 100);
-    const requestedPage = Math.max(filters.page, 1);
-
-    if (filters.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
-      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
-    }
-
     const { whereSql, params } = this.buildTenantsWhere(orgId, filters);
-    const countRes = await this.db.tenantQuery<{ total: number }>(
+    return executePaginatedQuery<Record<string, unknown>, Tenant>({
+      db: this.db,
       orgId,
-      `SELECT COUNT(*)::int AS total
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedPropertyIds,
+      countSql: `SELECT COUNT(*)::int AS total
        FROM tenants t
        WHERE ${whereSql};`,
-      params,
-    );
-    const total = Number(countRes.rows[0]?.total ?? 0);
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(requestedPage, totalPages);
-    const offset = (page - 1) * limit;
-
-    const limitParam = `$${params.length + 1}`;
-    const offsetParam = `$${params.length + 2}`;
-    const res = await this.db.tenantQuery(
-      orgId,
-      `SELECT
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
         t.id,
         t.organization_id AS "organizationId",
         t.tenant_type AS "tenantType",
@@ -216,16 +204,8 @@ export class TenantsService {
       GROUP BY t.id
       ORDER BY t.created_at DESC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
-      [...params, limit, offset],
-    );
-
-    return {
-      items: res.rows.map((r) => this.mapTenantRow(r)),
-      total,
-      page,
-      limit,
-      totalPages,
-    };
+      mapRow: (r) => this.mapTenantRow(r),
+    });
   }
 
   /** Properties a tenant is linked to through its leases (used for scoped access). */

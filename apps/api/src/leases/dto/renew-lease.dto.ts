@@ -9,7 +9,10 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { LeaseBillingFrequency } from '../../common/types.js';
+import {
+  LEASE_BILLING_FREQUENCIES,
+  type LeaseBillingFrequency,
+} from '../../common/types.js';
 
 export class RenewLeaseDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDate must be YYYY-MM-DD' })
@@ -29,7 +32,7 @@ export class RenewLeaseDto {
   securityDepositPaise?: number;
 
   @IsOptional()
-  @IsIn(['monthly', 'quarterly', 'annual'])
+  @IsIn(LEASE_BILLING_FREQUENCIES)
   billingFrequency?: LeaseBillingFrequency;
 
   @IsOptional()

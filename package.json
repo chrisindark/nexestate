@@ -21,6 +21,7 @@
     "check:pins": "node scripts/check-pinned-deps.mjs",
     "check:boot": "node scripts/check-runtime-boot.mjs",
     "format": "pnpm --filter api run format",
+    "generate:openapi": "pnpm --filter api run build && node apps/api/scripts/generate-openapi.mjs && pnpm --filter @nexestate/api-client exec openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts && rm -f apps/api/openapi.json",
     "prepare": "node -e \"if (require('fs').existsSync('.git')) require('child_process').execSync('husky', { stdio: 'inherit' })\"",
     "db:migrate": "pnpm --filter api run db:migrate",
     "db:status": "pnpm --filter api run db:status",

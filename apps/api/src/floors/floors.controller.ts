@@ -10,12 +10,17 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { assertEntityScope } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { FloorsService } from './floors.service.js';
 import { CreateFloorDto } from './dto/create-floor.dto.js';
 import { UpdateFloorDto } from './dto/update-floor.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import { BuildingIdParamDto, IdParamDto } from '../common/dto/params.dto.js';
 
 @RequiresModule('properties')
 @Controller()
@@ -27,9 +32,12 @@ export class FloorsController {
   async getByBuilding(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('buildingId') buildingId: string,
+    @Param() { buildingId }: BuildingIdParamDto,
   ) {
-    const propertyId = await this.floorsService.getPropertyIdForBuilding(orgId, buildingId);
+    const propertyId = await this.floorsService.getPropertyIdForBuilding(
+      orgId,
+      buildingId,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'read', { propertyId });
     }
@@ -41,10 +49,13 @@ export class FloorsController {
   async create(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('buildingId') buildingId: string,
+    @Param() { buildingId }: BuildingIdParamDto,
     @Body() dto: CreateFloorDto,
   ) {
-    const propertyId = await this.floorsService.getPropertyIdForBuilding(orgId, buildingId);
+    const propertyId = await this.floorsService.getPropertyIdForBuilding(
+      orgId,
+      buildingId,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'manage', { propertyId });
     }
@@ -56,9 +67,12 @@ export class FloorsController {
   async getById(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
-    const propertyId = await this.floorsService.getPropertyIdForFloor(orgId, id);
+    const propertyId = await this.floorsService.getPropertyIdForFloor(
+      orgId,
+      id,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'read', { propertyId });
     }
@@ -70,10 +84,13 @@ export class FloorsController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateFloorDto,
   ) {
-    const propertyId = await this.floorsService.getPropertyIdForFloor(orgId, id);
+    const propertyId = await this.floorsService.getPropertyIdForFloor(
+      orgId,
+      id,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'manage', { propertyId });
     }
@@ -86,9 +103,12 @@ export class FloorsController {
   async remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
-    const propertyId = await this.floorsService.getPropertyIdForFloor(orgId, id);
+    const propertyId = await this.floorsService.getPropertyIdForFloor(
+      orgId,
+      id,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'manage', { propertyId });
     }

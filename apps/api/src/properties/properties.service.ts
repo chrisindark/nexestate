@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   PaginatedResult,
   PropertiesSummary,
@@ -133,25 +134,7 @@ export class PropertiesService {
       limit: number;
     },
   ): Promise<PaginatedResult<Property>> {
-    const limit = Math.min(Math.max(filters.limit, 1), 100);
-    const requestedPage = Math.max(filters.page, 1);
-
-    if (filters.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
-      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
-    }
-
     const { whereSql, params } = this.buildPropertiesWhere(orgId, filters);
-    const countRes = await this.db.tenantQuery<{ total: number }>(
-      orgId,
-      `SELECT COUNT(*)::int AS total
-       FROM properties p
-       WHERE ${whereSql};`,
-      params,
-    );
-    const total = Number(countRes.rows[0]?.total ?? 0);
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(requestedPage, totalPages);
-    const offset = (page - 1) * limit;
 
     let orderBySql = 'p.created_at DESC';
     if (filters.sortBy === 'name-asc') {
@@ -163,11 +146,17 @@ export class PropertiesService {
         "CASE WHEN COUNT(DISTINCT s.id) > 0 THEN COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::float / COUNT(DISTINCT s.id) ELSE 0 END DESC, p.created_at DESC";
     }
 
-    const limitParam = `$${params.length + 1}`;
-    const offsetParam = `$${params.length + 2}`;
-    const res = await this.db.tenantQuery<Property>(
+    return executePaginatedQuery<Property>({
+      db: this.db,
       orgId,
-      `SELECT
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedPropertyIds,
+      countSql: `SELECT COUNT(*)::int AS total
+       FROM properties p
+       WHERE ${whereSql};`,
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
         p.id,
         p.organization_id AS "organizationId",
         p.name,
@@ -189,16 +178,7 @@ export class PropertiesService {
       GROUP BY p.id
       ORDER BY ${orderBySql}
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
-      [...params, limit, offset],
-    );
-
-    return {
-      items: res.rows,
-      total,
-      page,
-      limit,
-      totalPages,
-    };
+    });
   }
 
   async getPropertyById(orgId: string, id: string): Promise<Property> {

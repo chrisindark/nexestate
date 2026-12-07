@@ -1,3 +1,4 @@
+import { OmitType, PartialType } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsIn,
@@ -7,11 +8,15 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type {
-  DormBedType,
-  DormGenderPolicy,
-  DormHousekeepingStatus,
-  DormOperationalStatus,
+import {
+  DORM_BED_TYPES,
+  DORM_GENDER_POLICIES,
+  DORM_HOUSEKEEPING_STATUSES,
+  DORM_OPERATIONAL_STATUSES,
+  type DormBedType,
+  type DormGenderPolicy,
+  type DormHousekeepingStatus,
+  type DormOperationalStatus,
 } from '../../common/types.js';
 
 export class ConfigureDormBedDto {
@@ -39,11 +44,11 @@ export class ConfigureDormBedDto {
   roomLabel?: string;
 
   @IsOptional()
-  @IsIn(['single', 'lower_bunk', 'upper_bunk'])
+  @IsIn(DORM_BED_TYPES)
   bedType?: DormBedType;
 
   @IsOptional()
-  @IsIn(['mixed', 'male', 'female'])
+  @IsIn(DORM_GENDER_POLICIES)
   genderPolicy?: DormGenderPolicy;
 
   @IsInt()
@@ -65,11 +70,11 @@ export class ConfigureDormBedDto {
   isSellable?: boolean;
 
   @IsOptional()
-  @IsIn(['available', 'occupied', 'maintenance'])
+  @IsIn(DORM_OPERATIONAL_STATUSES)
   operationalStatus?: DormOperationalStatus;
 
   @IsOptional()
-  @IsIn(['clean', 'dirty', 'out_of_order'])
+  @IsIn(DORM_HOUSEKEEPING_STATUSES)
   housekeepingStatus?: DormHousekeepingStatus;
 
   @IsOptional()
@@ -78,59 +83,6 @@ export class ConfigureDormBedDto {
   notes?: string;
 }
 
-export class UpdateDormBedDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  bedIdentifier?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  bedName?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  roomLabel?: string;
-
-  @IsOptional()
-  @IsIn(['single', 'lower_bunk', 'upper_bunk'])
-  bedType?: DormBedType;
-
-  @IsOptional()
-  @IsIn(['mixed', 'male', 'female'])
-  genderPolicy?: DormGenderPolicy;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  monthlyFeePaise?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  dailyFeePaise?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  securityDepositPaise?: number;
-
-  @IsOptional()
-  @IsBoolean()
-  isSellable?: boolean;
-
-  @IsOptional()
-  @IsIn(['available', 'occupied', 'maintenance'])
-  operationalStatus?: DormOperationalStatus;
-
-  @IsOptional()
-  @IsIn(['clean', 'dirty', 'out_of_order'])
-  housekeepingStatus?: DormHousekeepingStatus;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(1000)
-  notes?: string | null;
-}
+export class UpdateDormBedDto extends PartialType(
+  OmitType(ConfigureDormBedDto, ['spaceId', 'businessId'] as const),
+) {}
