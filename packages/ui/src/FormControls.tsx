@@ -3,7 +3,7 @@
 import React from 'react';
 
 const CONTROL_BASE =
-  'w-full min-h-11 rounded-xl border bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+  'w-full min-w-0 max-w-full min-h-11 rounded-xl border bg-zinc-950 px-3.5 py-2.5 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
 const CONTROL_STATE_DEFAULT =
   'border-zinc-800 focus:border-emerald-500';

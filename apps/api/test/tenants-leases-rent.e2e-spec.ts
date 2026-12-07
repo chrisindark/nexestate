@@ -707,4 +707,215 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
     expect(spaceAfterBoth.body.status).toBe('available');
     expect(spaceAfterBoth.body.activeLease).toBeNull();
   });
+
+  it('11. voids unpaid charges and unblocks lease startDate edits & voiding after full reversal', async () => {
+    const lseRes = await request(app.getHttpServer())
+      .post('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseType: 'commercial',
+        spaceIds: [space2Id],
+        startDate: '2026-12-01',
+        monthlyRentPaise: 1_200_000,
+      })
+      .expect(201);
+    const testLeaseId = lseRes.body.id;
+
+    // Generate 1 charge + record 1 receipt
+    const genRes = await request(app.getHttpServer())
+      .post('/api/v1/rent/charges/generate')
+      .set('x-organization-id', orgA)
+      .send({ leaseId: testLeaseId, upToDate: '2026-12-31' })
+      .expect(201);
+    expect(genRes.body.createdCount).toBe(1);
+    const testChargeId = genRes.body.charges[0].id;
+
+    const payRes = await request(app.getHttpServer())
+      .post('/api/v1/rent/payments')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseId: testLeaseId,
+        paymentDate: '2026-12-05',
+        amountPaise: 1_200_000,
+        paymentMethod: 'UPI',
+        allocations: [{ chargeId: testChargeId, amountPaise: 1_200_000 }],
+      })
+      .expect(201);
+    const testPayId = payRes.body.id;
+
+    // Locked while active charge + posted receipt exist
+    const lockedLease = await request(app.getHttpServer())
+      .get(`/api/v1/leases/${testLeaseId}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(lockedLease.body.canEditIdentity).toBe(false);
+    expect(lockedLease.body.canVoid).toBe(false);
+
+    // Voiding a paid charge is rejected until receipt is reversed
+    await request(app.getHttpServer())
+      .post(`/api/v1/rent/charges/${testChargeId}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Cannot void paid charge' })
+      .expect(409);
+
+    // Reverse receipt, then void the unpaid charge
+    await request(app.getHttpServer())
+      .post(`/api/v1/rent/payments/${testPayId}/reverse`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Test receipt reversed' })
+      .expect(201);
+
+    const voidedCharge = await request(app.getHttpServer())
+      .post(`/api/v1/rent/charges/${testChargeId}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Test charge voided' })
+      .expect(201);
+    expect(voidedCharge.body.status).toBe('void');
+
+    // Lease is now unlocked for startDate correction and voiding
+    const unlockedLease = await request(app.getHttpServer())
+      .get(`/api/v1/leases/${testLeaseId}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(unlockedLease.body.canEditIdentity).toBe(true);
+    expect(unlockedLease.body.canVoid).toBe(true);
+
+    const editedStart = await request(app.getHttpServer())
+      .put(`/api/v1/leases/${testLeaseId}`)
+      .set('x-organization-id', orgA)
+      .send({
+        startDate: '2026-12-10',
+        changeReason:
+          'Corrected start date after reversing test charge/receipt',
+      })
+      .expect(200);
+    expect(editedStart.body.startDate).toBe('2026-12-10');
+    expect(editedStart.body.termHistory[0].effectiveFrom).toBe('2026-12-10');
+
+    // Voiding the lease returns space2Id to available
+    const voidedLease = await request(app.getHttpServer())
+      .post(`/api/v1/leases/${testLeaseId}/void`)
+      .set('x-organization-id', orgA)
+      .send({ reason: 'Clean reset after test entries' })
+      .expect(201);
+    expect(voidedLease.body.status).toBe('void');
+
+    const space2Final = await request(app.getHttpServer())
+      .get(`/api/v1/spaces/${space2Id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(space2Final.body.status).toBe('available');
+  });
+
+  it('12. paginates rent charges/payments and supports atomic bulk-void on unpaid charges', async () => {
+    const bulkLeaseRes = await request(app.getHttpServer())
+      .post('/api/v1/leases')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseType: 'commercial',
+        spaceIds: [space2Id],
+        startDate: '2026-10-01',
+        monthlyRentPaise: 1_000_000,
+      })
+      .expect(201);
+    const bulkLeaseId = bulkLeaseRes.body.id;
+
+    // Generate 3 monthly charges (Oct, Nov, Dec)
+    const genRes = await request(app.getHttpServer())
+      .post('/api/v1/rent/charges/generate')
+      .set('x-organization-id', orgA)
+      .send({ leaseId: bulkLeaseId, upToDate: '2026-12-31' })
+      .expect(201);
+    expect(genRes.body.createdCount).toBe(3);
+    const [chgOct, chgNov, chgDec] = genRes.body.charges;
+
+    // Paginated charges query returns page metadata and respects limit
+    const page1 = await request(app.getHttpServer())
+      .get(`/api/v1/rent/charges?leaseId=${bulkLeaseId}&page=1&limit=2`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(page1.body.total).toBe(3);
+    expect(page1.body.totalPages).toBe(2);
+    expect(page1.body.page).toBe(1);
+    expect(page1.body.items).toHaveLength(2);
+
+    const page2 = await request(app.getHttpServer())
+      .get(`/api/v1/rent/charges?leaseId=${bulkLeaseId}&page=2&limit=2`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(page2.body.items).toHaveLength(1);
+
+    // Paginated payments query works cleanly
+    const payPage = await request(app.getHttpServer())
+      .get('/api/v1/rent/payments?page=1&limit=2')
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(payPage.body.page).toBe(1);
+    expect(payPage.body.limit).toBe(2);
+    expect(Array.isArray(payPage.body.items)).toBe(true);
+
+    // Record payment on chgOct so bulk-void including chgOct fails atomically
+    await request(app.getHttpServer())
+      .post('/api/v1/rent/payments')
+      .set('x-organization-id', orgA)
+      .send({
+        tenantId,
+        leaseId: bulkLeaseId,
+        paymentDate: '2026-10-05',
+        amountPaise: 1_000_000,
+        paymentMethod: 'UPI',
+        allocations: [{ chargeId: chgOct.id, amountPaise: 1_000_000 }],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/rent/charges/bulk-void')
+      .set('x-organization-id', orgA)
+      .send({
+        chargeIds: [chgOct.id, chgNov.id],
+        reason: 'Should reject because Oct is paid',
+      })
+      .expect(409);
+
+    // Verify chgNov was NOT voided due to atomic rollback
+    const novCheck = await request(app.getHttpServer())
+      .get(`/api/v1/rent/charges/${chgNov.id}`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(novCheck.body.status).toBe('pending');
+
+    // Bulk-void the two unpaid charges (Nov + Dec)
+    const bulkVoidRes = await request(app.getHttpServer())
+      .post('/api/v1/rent/charges/bulk-void')
+      .set('x-organization-id', orgA)
+      .send({
+        chargeIds: [chgNov.id, chgDec.id],
+        reason: 'Clearing unused test months',
+      })
+      .expect(201);
+    expect(bulkVoidRes.body.voidedCount).toBe(2);
+    expect(
+      bulkVoidRes.body.charges.every(
+        (c: { status: string }) => c.status === 'void',
+      ),
+    ).toBe(true);
+
+    // Default paginated charges excludes voided charges; status=void shows them
+    const activeAfterBulk = await request(app.getHttpServer())
+      .get(`/api/v1/rent/charges?leaseId=${bulkLeaseId}&page=1&limit=10`)
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(activeAfterBulk.body.total).toBe(1);
+
+    const voidAfterBulk = await request(app.getHttpServer())
+      .get(
+        `/api/v1/rent/charges?leaseId=${bulkLeaseId}&status=void&page=1&limit=10`,
+      )
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(voidAfterBulk.body.total).toBe(2);
+  });
 });

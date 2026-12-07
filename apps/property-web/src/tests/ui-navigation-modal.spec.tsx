@@ -19,7 +19,7 @@ vi.mock('@/context/auth-context', () => ({
   }),
 }));
 
-import { Modal, Tooltip } from '@nexestate/ui';
+import { Modal, Select, Tooltip } from '@nexestate/ui';
 import { AppNavigation } from '@/components/AppNavigation';
 
 describe('UI Modal, Menu, Tooltip, and AppNavigation fixes', () => {
@@ -47,11 +47,34 @@ describe('UI Modal, Menu, Tooltip, and AppNavigation fixes', () => {
     );
 
     expect(html).toContain('data-nx-modal=""');
-    expect(html).toContain('w-full max-w-none sm:max-w-lg');
+    expect(html).toContain('w-full max-w-[100dvw] sm:max-w-lg min-w-0');
     expect(html).toContain('open:flex open:flex-col');
-    expect(html).toContain('flex-1 min-h-0 overflow-y-auto overscroll-contain');
+    expect(html).toContain('flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain');
     expect(html).toContain('shrink-0');
     expect(html).toContain('Save');
+  });
+
+  it('bounds form controls horizontally and avoids iOS auto-zoom', () => {
+    const html = renderToStaticMarkup(
+      <Select aria-label="Allocation rule">
+        <option value="auto">Auto-allocate oldest due first (FIFO)</option>
+      </Select>,
+    );
+
+    expect(html).toContain('min-w-0');
+    expect(html).toContain('max-w-full');
+    expect(html).toContain('text-base sm:text-sm');
+  });
+
+  it('does not render a duplicate navbar inside the (auth) two-factor page', () => {
+    const twoFactorPath = path.resolve(
+      import.meta.dirname,
+      '../app/(auth)/two-factor/page.tsx',
+    );
+    const source = fs.readFileSync(twoFactorPath, 'utf8');
+
+    expect(source).not.toContain('<header');
+    expect(source).not.toContain('<ThemeToggle');
   });
 
   it('renders Tooltip wrapper without breaking child markup', () => {

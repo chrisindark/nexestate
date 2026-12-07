@@ -61,7 +61,7 @@ export function Field({
   }
 
   return (
-    <div className={`space-y-1.5 ${className}`.trim()}>
+    <div className={`min-w-0 space-y-1.5 ${className}`.trim()}>
       <label
         htmlFor={id}
         className="block text-xs font-medium text-zinc-300"

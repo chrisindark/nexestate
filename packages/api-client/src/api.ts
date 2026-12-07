@@ -39,6 +39,8 @@ import {
   RentPayment,
   RentPaymentMethod,
   RentSummary,
+  BulkVoidChargesResult,
+  PaginatedResult,
   FinanceAccount,
   FinanceAccountType,
   FinanceCategory,
@@ -88,7 +90,7 @@ import {
 } from '@nexestate/supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
 import { captureApiError } from './sentry';
-import { getTwoFactorGrant } from './two-factor-grant';
+import { clearTwoFactorGrant, getTwoFactorGrant } from './two-factor-grant';
 
 function normalizeApiBase(rawUrl: string | undefined): string {
   const trimmed = (rawUrl || 'http://localhost:4000').trim().replace(/\/+$/, '');
@@ -338,6 +340,7 @@ export async function handleResponse<T>(res: Response): Promise<T> {
       message === TWO_FACTOR_REQUIRED &&
       typeof window !== 'undefined'
     ) {
+      clearTwoFactorGrant();
       window.dispatchEvent(
         new CustomEvent('two-factor:required', { detail: message }),
       );
@@ -1303,15 +1306,44 @@ export async function fetchRentCharges(query?: {
   tenantId?: string;
   status?: RentChargeStatus;
   overdueOnly?: boolean;
+  upcomingOnly?: boolean;
+  includeVoid?: boolean;
 }): Promise<RentCharge[]> {
   const params = new URLSearchParams();
   if (query?.leaseId) params.set('leaseId', query.leaseId);
   if (query?.tenantId) params.set('tenantId', query.tenantId);
   if (query?.status) params.set('status', query.status);
   if (query?.overdueOnly) params.set('overdueOnly', 'true');
+  if (query?.upcomingOnly) params.set('upcomingOnly', 'true');
+  if (query?.includeVoid !== undefined) params.set('includeVoid', String(query.includeVoid));
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/rent/charges${qs}`, { cache: 'no-store' });
   return handleResponse<RentCharge[]>(res);
+}
+
+export async function fetchRentChargesPage(query: {
+  page: number;
+  limit: number;
+  leaseId?: string;
+  tenantId?: string;
+  status?: RentChargeStatus;
+  overdueOnly?: boolean;
+  upcomingOnly?: boolean;
+  includeVoid?: boolean;
+}): Promise<PaginatedResult<RentCharge>> {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page));
+  params.set('limit', String(query.limit));
+  if (query.leaseId) params.set('leaseId', query.leaseId);
+  if (query.tenantId) params.set('tenantId', query.tenantId);
+  if (query.status) params.set('status', query.status);
+  if (query.overdueOnly) params.set('overdueOnly', 'true');
+  if (query.upcomingOnly) params.set('upcomingOnly', 'true');
+  if (query.includeVoid !== undefined) params.set('includeVoid', String(query.includeVoid));
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<RentCharge>>(res);
 }
 
 export async function fetchRentCharge(id: string): Promise<RentCharge> {
@@ -1364,6 +1396,30 @@ export async function addChargeAdjustment(
   return handleResponse<RentCharge>(res);
 }
 
+export async function voidRentCharge(
+  chargeId: string,
+  reason: string,
+): Promise<RentCharge> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges/${chargeId}/void`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<RentCharge>(res);
+}
+
+export async function bulkVoidRentCharges(
+  chargeIds: string[],
+  reason: string,
+): Promise<BulkVoidChargesResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/charges/bulk-void`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chargeIds, reason }),
+  });
+  return handleResponse<BulkVoidChargesResult>(res);
+}
+
 export async function fetchRentPayments(query?: {
   leaseId?: string;
   tenantId?: string;
@@ -1376,6 +1432,25 @@ export async function fetchRentPayments(query?: {
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/rent/payments${qs}`, { cache: 'no-store' });
   return handleResponse<RentPayment[]>(res);
+}
+
+export async function fetchRentPaymentsPage(query: {
+  page: number;
+  limit: number;
+  leaseId?: string;
+  tenantId?: string;
+  status?: 'posted' | 'reversed';
+}): Promise<PaginatedResult<RentPayment>> {
+  const params = new URLSearchParams();
+  params.set('page', String(query.page));
+  params.set('limit', String(query.limit));
+  if (query.leaseId) params.set('leaseId', query.leaseId);
+  if (query.tenantId) params.set('tenantId', query.tenantId);
+  if (query.status) params.set('status', query.status);
+  const res = await apiFetch(`${API_BASE}/api/v1/rent/payments?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<RentPayment>>(res);
 }
 
 export async function recordRentPayment(data: {

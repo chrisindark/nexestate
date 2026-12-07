@@ -124,13 +124,17 @@ export class LeasesService {
     leaseId: string,
   ): Promise<boolean> {
     const res = await client.query(
-      `SELECT 1 FROM rent_charges WHERE organization_id = $1 AND lease_id = $2
+      `SELECT 1 FROM rent_charges
+       WHERE organization_id = $1 AND lease_id = $2 AND status != 'void'
        UNION ALL
-       SELECT 1 FROM rent_payments WHERE organization_id = $1 AND lease_id = $2
+       SELECT 1 FROM rent_payments
+       WHERE organization_id = $1 AND lease_id = $2 AND status != 'reversed'
        UNION ALL
-       SELECT 1 FROM deposit_transactions WHERE organization_id = $1 AND lease_id = $2
+       SELECT 1 FROM finance_transactions
+       WHERE organization_id = $1 AND lease_id = $2 AND status != 'reversed'
        UNION ALL
-       SELECT 1 FROM finance_transactions WHERE organization_id = $1 AND lease_id = $2
+       SELECT 1 FROM leases
+       WHERE organization_id = $1 AND id = $2 AND deposit_paid_paise > 0
        LIMIT 1;`,
       [orgId, leaseId],
     );
@@ -391,14 +395,18 @@ export class LeasesService {
         l.notes,
         l.created_at AS "createdAt",
         l.updated_at AS "updatedAt",
-        NOT EXISTS (
-          SELECT 1 FROM rent_charges rc WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM rent_payments rp WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM deposit_transactions dt WHERE dt.organization_id = l.organization_id AND dt.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM finance_transactions ft WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id
+        (
+          l.deposit_paid_paise = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM rent_charges rc
+            WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id AND rc.status != 'void'
+            UNION ALL
+            SELECT 1 FROM rent_payments rp
+            WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id AND rp.status != 'reversed'
+            UNION ALL
+            SELECT 1 FROM finance_transactions ft
+            WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id AND ft.status != 'reversed'
+          )
         ) AS "hasNoFinancialActivity",
         COALESCE(
           json_agg(
@@ -474,14 +482,18 @@ export class LeasesService {
         l.notes,
         l.created_at AS "createdAt",
         l.updated_at AS "updatedAt",
-        NOT EXISTS (
-          SELECT 1 FROM rent_charges rc WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM rent_payments rp WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM deposit_transactions dt WHERE dt.organization_id = l.organization_id AND dt.lease_id = l.id
-          UNION ALL
-          SELECT 1 FROM finance_transactions ft WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id
+        (
+          l.deposit_paid_paise = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM rent_charges rc
+            WHERE rc.organization_id = l.organization_id AND rc.lease_id = l.id AND rc.status != 'void'
+            UNION ALL
+            SELECT 1 FROM rent_payments rp
+            WHERE rp.organization_id = l.organization_id AND rp.lease_id = l.id AND rp.status != 'reversed'
+            UNION ALL
+            SELECT 1 FROM finance_transactions ft
+            WHERE ft.organization_id = l.organization_id AND ft.lease_id = l.id AND ft.status != 'reversed'
+          )
         ) AS "hasNoFinancialActivity",
         COALESCE(
           json_agg(
@@ -1028,14 +1040,17 @@ export class LeasesService {
         ],
       );
 
-      if (existing.status === 'draft' && (termsChanged || startDateChanged)) {
-        const draftHistoryRes = await client.query<{ id: string }>(
+      if (
+        (existing.status === 'draft' || !hasFinancialActivity) &&
+        (termsChanged || startDateChanged)
+      ) {
+        const historyRowsRes = await client.query<{ id: string }>(
           `SELECT id FROM lease_term_history
            WHERE organization_id = $1 AND lease_id = $2
-           ORDER BY created_at DESC LIMIT 1;`,
+           ORDER BY effective_from ASC, created_at ASC;`,
           [orgId, id],
         );
-        if (draftHistoryRes.rows.length > 0) {
+        if (historyRowsRes.rows.length === 1) {
           await client.query(
             `UPDATE lease_term_history
              SET
@@ -1053,12 +1068,52 @@ export class LeasesService {
               nextDeposit,
               nextFreq,
               nextDueDay,
-              dto.changeReason?.trim() || 'Draft lease updated',
+              dto.changeReason?.trim() ||
+                (existing.status === 'draft'
+                  ? 'Draft lease updated'
+                  : 'Lease updated'),
               actorInfo.userId,
               orgId,
-              draftHistoryRes.rows[0].id,
+              historyRowsRes.rows[0].id,
             ],
           );
+        } else {
+          if (startDateChanged && historyRowsRes.rows.length > 0) {
+            await client.query(
+              `UPDATE lease_term_history
+               SET effective_from = $1
+               WHERE organization_id = $2 AND id = $3;`,
+              [nextStartDate, orgId, historyRowsRes.rows[0].id],
+            );
+          }
+          if (termsChanged) {
+            await client.query(
+              `UPDATE lease_term_history
+               SET effective_to = $1
+               WHERE organization_id = $2 AND lease_id = $3 AND effective_to IS NULL;`,
+              [effectiveFrom, orgId, id],
+            );
+            await client.query(
+              `INSERT INTO lease_term_history (
+                id, organization_id, lease_id, effective_from,
+                monthly_rent_paise, security_deposit_paise, billing_frequency, due_day,
+                change_reason, changed_by
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+              [
+                `lth-${crypto.randomUUID().slice(0, 12)}`,
+                orgId,
+                id,
+                effectiveFrom,
+                nextMonthlyRent,
+                nextDeposit,
+                nextFreq,
+                nextDueDay,
+                dto.changeReason?.trim() || 'Lease terms updated',
+                actorInfo.userId,
+              ],
+            );
+          }
         }
       } else if (termsChanged) {
         // Close previous open term history row without overwriting historical terms

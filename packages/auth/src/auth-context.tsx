@@ -26,6 +26,7 @@ import {
   type TwoFactorStatus,
 } from '@nexestate/api-client';
 import {
+  TWO_FACTOR_GRANT_STORAGE_KEY,
   clearTwoFactorGrant,
   setTwoFactorGrant,
 } from '@nexestate/api-client';
@@ -204,6 +205,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setSession(null);
         setProfile(null);
+        setTwoFactor(null);
+        clearTwoFactorGrant();
 
         if (supabase) {
           await supabase.auth.signOut().catch(() => {});
@@ -245,6 +248,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () =>
       window.removeEventListener('two-factor:required', handleRequired);
   }, [router]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        event.key !== null &&
+        event.key !== TWO_FACTOR_GRANT_STORAGE_KEY
+      ) {
+        return;
+      }
+      if (session?.access_token) {
+        void refreshTwoFactor();
+      } else {
+        setTwoFactor(null);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [session?.access_token, refreshTwoFactor]);
 
   useEffect(() => {
     if (!supabase) {
@@ -290,6 +311,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
+      if (event === 'SIGNED_OUT') {
+        clearTwoFactorGrant();
+        setTwoFactor(null);
+      }
       if (currentSession?.access_token) {
         fetchProfile(currentSession.access_token);
       } else {

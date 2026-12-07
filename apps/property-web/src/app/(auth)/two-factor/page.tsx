@@ -1,7 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
-import Link from 'next/link';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
@@ -12,13 +11,12 @@ import {
 import { verifyTwoFactorChallenge } from '@/lib/two-factor-api';
 import { setTwoFactorGrant } from '@/lib/two-factor-grant';
 import { Button, Card, Field, Input, Skeleton, useToast } from '@/components/ui';
-import { ThemeToggle } from '@/components/ThemeToggle';
 
 function TwoFactorContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
-  const { completeTwoFactorChallenge } = useAuth();
+  const { twoFactor, completeTwoFactorChallenge } = useAuth();
   const [mode, setMode] = useState<'code' | 'recovery'>('code');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +27,12 @@ function TwoFactorContent() {
     rawNext.startsWith('/') && !rawNext.startsWith('//')
       ? rawNext
       : '/dashboard';
+
+  useEffect(() => {
+    if (twoFactor?.enabled && twoFactor.verified) {
+      router.replace(next);
+    }
+  }, [twoFactor?.enabled, twoFactor?.verified, next, router]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -58,18 +62,8 @@ function TwoFactorContent() {
   };
 
   return (
-    <div className="min-h-full flex-1 flex flex-col bg-zinc-950 text-zinc-100">
-      <header className="flex h-16 items-center justify-between border-b border-zinc-900 px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-sm font-bold text-white">
-            N
-          </span>
-          <span className="text-base font-bold tracking-tight">Nexestate</span>
-        </Link>
-        <ThemeToggle />
-      </header>
-      <main className="flex flex-1 items-center justify-center p-4 sm:p-6">
-        <Card padding="lg" className="w-full max-w-md space-y-5">
+    <div className="flex flex-1 items-center justify-center p-4 sm:p-6">
+      <Card padding="lg" className="w-full max-w-md space-y-5">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
@@ -153,12 +147,11 @@ function TwoFactorContent() {
             </Button>
           </form>
 
-          <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Lost your device? Use a recovery code, or contact your workspace owner.
-          </p>
-        </Card>
-      </main>
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+          Lost your device? Use a recovery code, or contact your workspace owner.
+        </p>
+      </Card>
     </div>
   );
 }

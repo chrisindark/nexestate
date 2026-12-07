@@ -901,6 +901,20 @@ function LeasesPageContent() {
                         <span>Renew</span>
                       </Button>
                     )}
+                    {lease.status === 'active' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setTerminateTarget(lease);
+                          setTerminationDate(todayKolkataInput());
+                          setTerminationReason('');
+                        }}
+                      >
+                        <XCircle className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                        <span className="text-rose-300">Terminate</span>
+                      </Button>
+                    )}
                   </div>
                 </div>
               </Card>
@@ -1444,9 +1458,10 @@ function LeasesPageContent() {
               role="note"
               className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs"
             >
-              Tenant, start date, and spaces are locked because charges, payments, or deposit
-              transactions already exist on this lease. To reassign to another tenant or space,
-              terminate this lease and create a new one.
+              Tenant, start date, and spaces are locked while active rent charges, posted
+              receipts, or held deposits exist on this lease. Reverse posted receipts and void
+              unpaid charges under Rent &amp; Arrears (and refund any held deposit) to unlock
+              full editing or voiding, or terminate this lease and create a new one.
             </div>
           )}
 
