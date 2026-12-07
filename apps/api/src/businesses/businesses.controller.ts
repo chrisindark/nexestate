@@ -11,7 +11,6 @@ import {
   HttpStatus,
   ForbiddenException,
 } from '@nestjs/common';
-import type { BusinessType } from '../common/types.js';
 import {
   assertCanReadBusinesses,
   assertEntityScope,
@@ -28,7 +27,12 @@ import { BusinessesService } from './businesses.service.js';
 import { CreateBusinessDto } from './dto/create-business.dto.js';
 import { UpdateBusinessDto } from './dto/update-business.dto.js';
 import { AssignSpaceDto } from './dto/assign-space.dto.js';
+import { BusinessesQueryDto } from './dto/businesses-query.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import {
+  BusinessAssignmentParamsDto,
+  IdParamDto,
+} from '../common/dto/params.dto.js';
 
 @Controller('businesses')
 export class BusinessesController {
@@ -38,25 +42,18 @@ export class BusinessesController {
   async getAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('search') search?: string,
-    @Query('businessType') businessType?: BusinessType,
-    @Query('status') status?: 'active' | 'inactive' | 'all',
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query() query: BusinessesQueryDto,
   ) {
     assertCanReadBusinesses(user);
     const allowedIds = getAnyBusinessAllowedIds(user);
-    if (page !== undefined || limit !== undefined) {
-      const parsedPage = page ? Number.parseInt(page, 10) : 1;
-      const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+    if (query.page !== undefined || query.limit !== undefined) {
       return this.businessesService.getBusinessesPaginated(orgId, {
-        search,
-        businessType,
-        status,
+        search: query.search,
+        businessType: query.businessType,
+        status: query.status,
         allowedBusinessIds: allowedIds === 'all' ? undefined : allowedIds,
-        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
-        limit:
-          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 25,
+        page: query.page ?? 1,
+        limit: query.limit ?? 25,
       });
     }
     const businesses = await this.businessesService.getAllBusinesses(orgId);
@@ -96,7 +93,7 @@ export class BusinessesController {
   getById(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     assertCanReadBusinesses(user);
     const allowedIds = getAnyBusinessAllowedIds(user);
@@ -112,7 +109,7 @@ export class BusinessesController {
   update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateBusinessDto,
   ) {
     assertEntityScope(user, 'businesses', 'manage', { businessId: id });
@@ -126,7 +123,7 @@ export class BusinessesController {
   remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     assertEntityScope(user, 'businesses', 'manage', { businessId: id });
     return this.businessesService.deleteBusiness(orgId, id);
@@ -138,7 +135,7 @@ export class BusinessesController {
   assignSpace(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') businessId: string,
+    @Param() { id: businessId }: IdParamDto,
     @Body() dto: AssignSpaceDto,
   ) {
     assertEntityScope(user, 'businesses', 'manage', { businessId });
@@ -151,8 +148,7 @@ export class BusinessesController {
   terminateAssignment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') businessId: string,
-    @Param('assignmentId') assignmentId: string,
+    @Param() { id: businessId, assignmentId }: BusinessAssignmentParamsDto,
   ) {
     assertEntityScope(user, 'businesses', 'manage', { businessId });
     return this.businessesService.terminateAssignment(

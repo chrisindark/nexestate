@@ -13,7 +13,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import type { LeaseBillingFrequency, LeaseType } from '../../common/types.js';
+import {
+  LEASE_BILLING_FREQUENCIES,
+  LEASE_TYPES,
+  type LeaseBillingFrequency,
+  type LeaseType,
+} from '../../common/types.js';
 
 export class LeaseSpaceAllocationDto {
   @IsString()
@@ -37,7 +42,7 @@ export class CreateLeaseDto {
   leaseNumber?: string;
 
   @IsOptional()
-  @IsIn(['residential', 'commercial'])
+  @IsIn(LEASE_TYPES)
   leaseType?: LeaseType;
 
   @IsArray()
@@ -73,7 +78,7 @@ export class CreateLeaseDto {
   depositPaidPaise?: number;
 
   @IsOptional()
-  @IsIn(['monthly', 'quarterly', 'annual'])
+  @IsIn(LEASE_BILLING_FREQUENCIES)
   billingFrequency?: LeaseBillingFrequency;
 
   @IsOptional()

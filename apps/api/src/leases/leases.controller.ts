@@ -19,8 +19,10 @@ import {
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AccessLevel, LeaseStatus } from '../common/types.js';
+import type { AccessLevel } from '../common/types.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import { CreateLeaseDto } from './dto/create-lease.dto.js';
+import { LeasesQueryDto } from './dto/leases-query.dto.js';
 import { RecordDepositDto } from './dto/record-deposit.dto.js';
 import { RenewLeaseDto } from './dto/renew-lease.dto.js';
 import { TerminateLeaseDto } from './dto/terminate-lease.dto.js';
@@ -53,23 +55,9 @@ export class LeasesController {
   async findAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('status') status?: LeaseStatus,
-    @Query('tenantId') tenantId?: string,
-    @Query('spaceId') spaceId?: string,
-    @Query('expiringWithinDays') expiringWithinDays?: string,
-    @Query('includeVoid') includeVoid?: string,
+    @Query() query: LeasesQueryDto,
   ) {
-    const days =
-      expiringWithinDays !== undefined
-        ? Number.parseInt(expiringWithinDays, 10)
-        : undefined;
-    const leases = await this.leasesService.getAllLeases(orgId, {
-      status,
-      tenantId,
-      spaceId,
-      expiringWithinDays: days,
-      includeVoid: includeVoid === 'true',
-    });
+    const leases = await this.leasesService.getAllLeases(orgId, query);
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     if (allowed === 'all') return leases;
     const allowedSet = new Set(allowed);
@@ -85,7 +73,7 @@ export class LeasesController {
   async findOne(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const lease = await this.leasesService.getLeaseById(orgId, id);
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
@@ -121,7 +109,7 @@ export class LeasesController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateLeaseDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
@@ -142,7 +130,7 @@ export class LeasesController {
   async renew(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RenewLeaseDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
@@ -156,7 +144,7 @@ export class LeasesController {
   async activate(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
     if (propIds.length > 0)
@@ -169,7 +157,7 @@ export class LeasesController {
   async expire(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
     if (propIds.length > 0)
@@ -182,7 +170,7 @@ export class LeasesController {
   async terminate(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: TerminateLeaseDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
@@ -196,7 +184,7 @@ export class LeasesController {
   async voidLease(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: VoidLeaseDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);
@@ -210,7 +198,7 @@ export class LeasesController {
   async recordDeposit(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RecordDepositDto,
   ) {
     const propIds = await this.leasesService.getPropertyIdsForLease(orgId, id);

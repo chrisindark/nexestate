@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import configuration, { AppConfigService } from './configuration.js';
+import { validateEnv } from './env.validation.js';
 
 /**
  * Single source of truth for configuration. `load` normalizes every variable
@@ -14,6 +15,7 @@ import configuration, { AppConfigService } from './configuration.js';
       isGlobal: true,
       envFilePath: ['.env.local', '.env'],
       load: [configuration],
+      validate: validateEnv,
       cache: true,
     }),
   ],

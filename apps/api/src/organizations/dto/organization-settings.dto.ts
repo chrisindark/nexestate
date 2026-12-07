@@ -9,6 +9,8 @@ import {
 } from 'class-validator';
 import {
   ALL_APP_MODULES,
+  BUSINESS_TYPES,
+  ONBOARDING_PRESETS,
   type AppModuleKey,
   type BusinessType,
   type OnboardingPreset,
@@ -27,7 +29,7 @@ export class UpdateOrganizationModulesDto {
   enabledModules?: AppModuleKey[];
 
   @IsOptional()
-  @IsIn(['pos_only', 'rentals', 'lodge', 'dormitory', 'full'])
+  @IsIn(ONBOARDING_PRESETS)
   onboardingPreset?: OnboardingPreset;
 
   @IsOptional()
@@ -36,7 +38,7 @@ export class UpdateOrganizationModulesDto {
 }
 
 export class CompleteOnboardingDto {
-  @IsIn(['pos_only', 'rentals', 'lodge', 'dormitory', 'full'])
+  @IsIn(ONBOARDING_PRESETS)
   preset!: OnboardingPreset;
 
   @IsOptional()
@@ -50,7 +52,7 @@ export class CompleteOnboardingDto {
   businessName?: string;
 
   @IsOptional()
-  @IsIn(['retail_fmcg', 'food_beverage', 'lodge', 'dormitory', 'service', 'other'])
+  @IsIn(BUSINESS_TYPES)
   businessType?: BusinessType;
 
   @IsOptional()

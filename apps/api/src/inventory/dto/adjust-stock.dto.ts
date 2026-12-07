@@ -1,5 +1,16 @@
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
-import type { InventoryTransactionType } from '../../common/types.js';
+import {
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  INVENTORY_TRANSACTION_TYPES,
+  type InventoryTransactionType,
+} from '../../common/types.js';
 
 export class AdjustStockDto {
   @IsString()
@@ -9,7 +20,7 @@ export class AdjustStockDto {
   @IsInt()
   quantityDelta!: number; // can be positive (add stock) or negative (damaged/wastage/audit reduction)
 
-  @IsIn(['STOCK_IN', 'STOCK_OUT', 'DAMAGE', 'WASTAGE', 'ADJUSTMENT'])
+  @IsIn(INVENTORY_TRANSACTION_TYPES)
   type!: InventoryTransactionType;
 
   @IsString()

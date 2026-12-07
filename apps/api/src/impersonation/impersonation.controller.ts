@@ -13,6 +13,7 @@ import {
   SkipTwoFactor,
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import { PlatformAdminGuard } from '../platform-access/platform-admin.guard.js';
 import { CreateImpersonationDto } from './dto/create-impersonation.dto.js';
 import { ImpersonationService } from './impersonation.service.js';
@@ -34,7 +35,7 @@ export class ImpersonationController {
   @Delete(':id')
   async revoke(
     @CurrentUser() admin: AuthenticatedUser,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const revoked = await this.impersonation.revoke(id, admin.userId);
     if (!revoked) {

@@ -1,5 +1,18 @@
-import { IsNotEmpty, IsString, MaxLength, IsIn, IsOptional, IsInt, Min } from 'class-validator';
-import type { SpaceType, SpaceStatus } from '../../common/types.js';
+import {
+  IsNotEmpty,
+  IsString,
+  MaxLength,
+  IsIn,
+  IsOptional,
+  IsInt,
+  Min,
+} from 'class-validator';
+import {
+  SPACE_STATUSES,
+  SPACE_TYPES,
+  type SpaceStatus,
+  type SpaceType,
+} from '../../common/types.js';
 
 export class CreateSpaceDto {
   @IsNotEmpty()
@@ -13,18 +26,11 @@ export class CreateSpaceDto {
   displayName!: string;
 
   @IsNotEmpty()
-  @IsIn([
-    'commercial_retail',
-    'commercial_food',
-    'residential',
-    'lodge_room',
-    'dorm_bed',
-    'common_area',
-  ])
+  @IsIn(SPACE_TYPES)
   spaceType!: SpaceType;
 
   @IsOptional()
-  @IsIn(['available', 'occupied', 'maintenance', 'inactive'])
+  @IsIn(SPACE_STATUSES)
   status?: SpaceStatus;
 
   @IsOptional()

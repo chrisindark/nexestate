@@ -12,7 +12,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import type { RentPaymentMethod } from '../../common/types.js';
+import {
+  RENT_PAYMENT_METHODS,
+  type RentPaymentMethod,
+} from '../../common/types.js';
 
 export class PaymentAllocationItemDto {
   @IsString()
@@ -41,7 +44,7 @@ export class RecordPaymentDto {
   @Min(1)
   amountPaise: number;
 
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod: RentPaymentMethod;
 
   @IsOptional()

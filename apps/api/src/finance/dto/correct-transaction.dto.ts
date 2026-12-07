@@ -8,7 +8,10 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { RentPaymentMethod } from '../../common/types.js';
+import {
+  RENT_PAYMENT_METHODS,
+  type RentPaymentMethod,
+} from '../../common/types.js';
 
 export class CorrectFinanceTransactionDto {
   @IsString()
@@ -17,7 +20,9 @@ export class CorrectFinanceTransactionDto {
   reason: string;
 
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'transactionDate must be YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'transactionDate must be YYYY-MM-DD',
+  })
   transactionDate?: string;
 
   @IsOptional()
@@ -38,7 +43,7 @@ export class CorrectFinanceTransactionDto {
   amountPaise?: number;
 
   @IsOptional()
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod?: RentPaymentMethod;
 
   @IsOptional()

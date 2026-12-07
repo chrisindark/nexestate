@@ -1,18 +1,42 @@
-import { Body, Controller, Get, Header, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   assertEntityScope,
   assertOrgScope,
   getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AccessLevel, FinanceCategoryKind, FinanceTransactionType } from '../common/types.js';
+import type { AccessLevel } from '../common/types.js';
+import {
+  ExpenseIdParamDto,
+  IdParamDto,
+  OrderIdParamDto,
+  PaymentIdParamDto,
+} from '../common/dto/params.dto.js';
 import { CorrectFinanceTransactionDto } from './dto/correct-transaction.dto.js';
 import { CreateFinanceAccountDto } from './dto/create-account.dto.js';
 import { CreateFinanceCategoryDto } from './dto/create-category.dto.js';
 import { CreateFinanceTransactionDto } from './dto/create-transaction.dto.js';
+import {
+  FinanceCategoriesQueryDto,
+  FinanceDateRangeQueryDto,
+  FinanceExportCsvQueryDto,
+  FinanceTransactionsQueryDto,
+} from './dto/finance-query.dto.js';
 import { ReconcileSourceDto } from './dto/reconcile-source.dto.js';
 import { RefundFinanceTransactionDto } from './dto/refund-transaction.dto.js';
 import { ReverseFinanceTransactionDto } from './dto/reverse-transaction.dto.js';
@@ -29,18 +53,28 @@ export class FinanceController {
     refs: { propertyId?: string | null; businessId?: string | null },
   ): void {
     if (!user?.memberRole || user.memberRole === 'owner') return;
-    if (refs.businessId && hasScopeAccess(user, 'finance', level, { businessId: refs.businessId })) {
+    if (
+      refs.businessId &&
+      hasScopeAccess(user, 'finance', level, { businessId: refs.businessId })
+    ) {
       return;
     }
-    if (refs.propertyId && hasScopeAccess(user, 'finance', level, { propertyId: refs.propertyId })) {
+    if (
+      refs.propertyId &&
+      hasScopeAccess(user, 'finance', level, { propertyId: refs.propertyId })
+    ) {
       return;
     }
     if (refs.businessId) {
-      assertEntityScope(user, 'finance', level, { businessId: refs.businessId });
+      assertEntityScope(user, 'finance', level, {
+        businessId: refs.businessId,
+      });
       return;
     }
     if (refs.propertyId) {
-      assertEntityScope(user, 'finance', level, { propertyId: refs.propertyId });
+      assertEntityScope(user, 'finance', level, {
+        propertyId: refs.propertyId,
+      });
       return;
     }
     assertOrgScope(user, 'finance', level);
@@ -51,18 +85,30 @@ export class FinanceController {
     refs: { businessIds: string[]; propertyIds: string[] },
   ): void {
     if (!user?.memberRole || user.memberRole === 'owner') return;
-    if (refs.businessIds.some((id) => hasScopeAccess(user, 'finance', 'operate', { businessId: id }))) {
+    if (
+      refs.businessIds.some((id) =>
+        hasScopeAccess(user, 'finance', 'operate', { businessId: id }),
+      )
+    ) {
       return;
     }
-    if (refs.propertyIds.some((id) => hasScopeAccess(user, 'finance', 'operate', { propertyId: id }))) {
+    if (
+      refs.propertyIds.some((id) =>
+        hasScopeAccess(user, 'finance', 'operate', { propertyId: id }),
+      )
+    ) {
       return;
     }
     if (refs.businessIds.length > 0) {
-      assertEntityScope(user, 'finance', 'operate', { businessId: refs.businessIds[0] });
+      assertEntityScope(user, 'finance', 'operate', {
+        businessId: refs.businessIds[0],
+      });
       return;
     }
     if (refs.propertyIds.length > 0) {
-      assertEntityScope(user, 'finance', 'operate', { propertyId: refs.propertyIds[0] });
+      assertEntityScope(user, 'finance', 'operate', {
+        propertyId: refs.propertyIds[0],
+      });
       return;
     }
     assertOrgScope(user, 'finance', 'operate');
@@ -89,9 +135,9 @@ export class FinanceController {
   @RequireAccess('finance', 'read')
   getCategories(
     @CurrentOrg() orgId: string,
-    @Query('kind') kind?: FinanceCategoryKind,
+    @Query() query: FinanceCategoriesQueryDto,
   ) {
-    return this.financeService.getCategories(orgId, kind);
+    return this.financeService.getCategories(orgId, query.kind);
   }
 
   @Post('categories')
@@ -110,11 +156,15 @@ export class FinanceController {
   getSummary(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('fromDate') fromDate?: string,
-    @Query('toDate') toDate?: string,
+    @Query() query: FinanceDateRangeQueryDto,
   ) {
     const scope = getBusinessAndPropertyScope(user, 'finance');
-    return this.financeService.getSummary(orgId, fromDate, toDate, scope);
+    return this.financeService.getSummary(
+      orgId,
+      query.fromDate,
+      query.toDate,
+      scope,
+    );
   }
 
   @Get('reconciliation')
@@ -122,11 +172,14 @@ export class FinanceController {
   getReconciliation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('fromDate') fromDate?: string,
-    @Query('toDate') toDate?: string,
+    @Query() query: FinanceDateRangeQueryDto,
   ) {
     assertOrgScope(user, 'finance', 'read');
-    return this.financeService.getReconciliationReport(orgId, fromDate, toDate);
+    return this.financeService.getReconciliationReport(
+      orgId,
+      query.fromDate,
+      query.toDate,
+    );
   }
 
   @Post('reconcile/rent-payment/:paymentId')
@@ -134,12 +187,21 @@ export class FinanceController {
   async reconcileRentPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('paymentId') paymentId: string,
+    @Param() { paymentId }: PaymentIdParamDto,
     @Body() dto: ReconcileSourceDto,
   ) {
-    const scope = await this.financeService.getSourceScope(orgId, 'rent_payment', paymentId);
+    const scope = await this.financeService.getSourceScope(
+      orgId,
+      'rent_payment',
+      paymentId,
+    );
     this.assertSourceReconcileAccess(user, scope);
-    return this.financeService.reconcileRentPayment(orgId, paymentId, dto, user?.userId);
+    return this.financeService.reconcileRentPayment(
+      orgId,
+      paymentId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('reconcile/pos-order/:orderId')
@@ -147,12 +209,21 @@ export class FinanceController {
   async reconcilePosOrder(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('orderId') orderId: string,
+    @Param() { orderId }: OrderIdParamDto,
     @Body() dto: ReconcileSourceDto,
   ) {
-    const scope = await this.financeService.getSourceScope(orgId, 'pos_order', orderId);
+    const scope = await this.financeService.getSourceScope(
+      orgId,
+      'pos_order',
+      orderId,
+    );
     this.assertSourceReconcileAccess(user, scope);
-    return this.financeService.reconcilePosOrder(orgId, orderId, dto, user?.userId);
+    return this.financeService.reconcilePosOrder(
+      orgId,
+      orderId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('reconcile/shop-expense/:expenseId')
@@ -160,12 +231,21 @@ export class FinanceController {
   async reconcileShopExpense(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('expenseId') expenseId: string,
+    @Param() { expenseId }: ExpenseIdParamDto,
     @Body() dto: ReconcileSourceDto,
   ) {
-    const scope = await this.financeService.getSourceScope(orgId, 'shop_expense', expenseId);
+    const scope = await this.financeService.getSourceScope(
+      orgId,
+      'shop_expense',
+      expenseId,
+    );
     this.assertSourceReconcileAccess(user, scope);
-    return this.financeService.reconcileShopExpense(orgId, expenseId, dto, user?.userId);
+    return this.financeService.reconcileShopExpense(
+      orgId,
+      expenseId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('reconcile/lodge-payment/:paymentId')
@@ -173,12 +253,21 @@ export class FinanceController {
   async reconcileLodgePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('paymentId') paymentId: string,
+    @Param() { paymentId }: PaymentIdParamDto,
     @Body() dto: ReconcileSourceDto,
   ) {
-    const scope = await this.financeService.getSourceScope(orgId, 'lodge_payment', paymentId);
+    const scope = await this.financeService.getSourceScope(
+      orgId,
+      'lodge_payment',
+      paymentId,
+    );
     this.assertSourceReconcileAccess(user, scope);
-    return this.financeService.reconcileLodgePayment(orgId, paymentId, dto, user?.userId);
+    return this.financeService.reconcileLodgePayment(
+      orgId,
+      paymentId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('reconcile/dorm-payment/:paymentId')
@@ -186,12 +275,21 @@ export class FinanceController {
   async reconcileDormPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('paymentId') paymentId: string,
+    @Param() { paymentId }: PaymentIdParamDto,
     @Body() dto: ReconcileSourceDto,
   ) {
-    const scope = await this.financeService.getSourceScope(orgId, 'dorm_payment', paymentId);
+    const scope = await this.financeService.getSourceScope(
+      orgId,
+      'dorm_payment',
+      paymentId,
+    );
     this.assertSourceReconcileAccess(user, scope);
-    return this.financeService.reconcileDormPayment(orgId, paymentId, dto, user?.userId);
+    return this.financeService.reconcileDormPayment(
+      orgId,
+      paymentId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Get('transactions')
@@ -199,28 +297,28 @@ export class FinanceController {
   getTransactions(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('fromDate') fromDate?: string,
-    @Query('toDate') toDate?: string,
-    @Query('transactionType') transactionType?: FinanceTransactionType,
-    @Query('status') status?: 'posted' | 'reversed',
-    @Query('accountId') accountId?: string,
-    @Query('categoryId') categoryId?: string,
-    @Query('propertyId') propertyId?: string,
-    @Query('businessId') businessId?: string,
-    @Query('leaseId') leaseId?: string,
+    @Query() query: FinanceTransactionsQueryDto,
   ) {
-    if (propertyId) assertEntityScope(user, 'finance', 'read', { propertyId });
-    if (businessId) assertEntityScope(user, 'finance', 'read', { businessId });
+    if (query.propertyId) {
+      assertEntityScope(user, 'finance', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    if (query.businessId) {
+      assertEntityScope(user, 'finance', 'read', {
+        businessId: query.businessId,
+      });
+    }
     return this.financeService.getTransactions(orgId, {
-      fromDate,
-      toDate,
-      transactionType,
-      status,
-      accountId,
-      categoryId,
-      propertyId,
-      businessId,
-      leaseId,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      transactionType: query.transactionType,
+      status: query.status,
+      accountId: query.accountId,
+      categoryId: query.categoryId,
+      propertyId: query.propertyId,
+      businessId: query.businessId,
+      leaseId: query.leaseId,
       scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
@@ -228,26 +326,32 @@ export class FinanceController {
   @Get('export.csv')
   @RequireAccess('finance', 'read')
   @Header('Content-Type', 'text/csv; charset=utf-8')
-  @Header('Content-Disposition', 'attachment; filename="nexestate-finance-ledger.csv"')
+  @Header(
+    'Content-Disposition',
+    'attachment; filename="nexestate-finance-ledger.csv"',
+  )
   exportCsv(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('fromDate') fromDate?: string,
-    @Query('toDate') toDate?: string,
-    @Query('transactionType') transactionType?: FinanceTransactionType,
-    @Query('status') status?: 'posted' | 'reversed',
-    @Query('propertyId') propertyId?: string,
-    @Query('businessId') businessId?: string,
+    @Query() query: FinanceExportCsvQueryDto,
   ) {
-    if (propertyId) assertEntityScope(user, 'finance', 'read', { propertyId });
-    if (businessId) assertEntityScope(user, 'finance', 'read', { businessId });
+    if (query.propertyId) {
+      assertEntityScope(user, 'finance', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    if (query.businessId) {
+      assertEntityScope(user, 'finance', 'read', {
+        businessId: query.businessId,
+      });
+    }
     return this.financeService.exportTransactionsCsv(orgId, {
-      fromDate,
-      toDate,
-      transactionType,
-      status,
-      propertyId,
-      businessId,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      transactionType: query.transactionType,
+      status: query.status,
+      propertyId: query.propertyId,
+      businessId: query.businessId,
       scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
@@ -257,7 +361,7 @@ export class FinanceController {
   async getTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const tx = await this.financeService.getTransactionById(orgId, id);
     this.assertTransactionAllocationAccess(user, 'read', {
@@ -286,7 +390,7 @@ export class FinanceController {
   async reverseTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: ReverseFinanceTransactionDto,
   ) {
     const tx = await this.financeService.getTransactionById(orgId, id);
@@ -302,7 +406,7 @@ export class FinanceController {
   async correctTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CorrectFinanceTransactionDto,
   ) {
     const tx = await this.financeService.getTransactionById(orgId, id);
@@ -318,7 +422,7 @@ export class FinanceController {
   async refundTransaction(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RefundFinanceTransactionDto,
   ) {
     const tx = await this.financeService.getTransactionById(orgId, id);

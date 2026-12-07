@@ -21,8 +21,10 @@ import {
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AccessLevel, TenantStatus, TenantType } from '../common/types.js';
+import type { AccessLevel } from '../common/types.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { TenantsQueryDto } from './dto/tenants-query.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { TenantsService } from './tenants.service.js';
 
@@ -53,27 +55,20 @@ export class TenantsController {
   async findAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('status') status?: TenantStatus | 'all',
-    @Query('tenantType') tenantType?: TenantType,
-    @Query('search') search?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query() query: TenantsQueryDto,
   ) {
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     const filters = {
-      status,
-      tenantType,
-      search,
+      status: query.status,
+      tenantType: query.tenantType,
+      search: query.search,
       allowedPropertyIds: allowed === 'all' ? undefined : allowed,
     };
-    if (page !== undefined || limit !== undefined) {
-      const parsedPage = page ? Number.parseInt(page, 10) : 1;
-      const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+    if (query.page !== undefined || query.limit !== undefined) {
       return this.tenantsService.getTenantsPaginated(orgId, {
         ...filters,
-        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
-        limit:
-          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 25,
+        page: query.page ?? 1,
+        limit: query.limit ?? 25,
       });
     }
     return this.tenantsService.getAllTenants(orgId, filters);
@@ -84,7 +79,7 @@ export class TenantsController {
   async findOne(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const tenant = await this.tenantsService.getTenantById(orgId, id);
     const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
@@ -106,7 +101,7 @@ export class TenantsController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateTenantDto,
   ) {
     const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
@@ -123,7 +118,7 @@ export class TenantsController {
   async remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
       orgId,

@@ -54,15 +54,23 @@ export interface Floor {
   updatedAt: string;
 }
 
-export type SpaceType =
-  | 'commercial_retail'
-  | 'commercial_food'
-  | 'residential'
-  | 'lodge_room'
-  | 'dorm_bed'
-  | 'common_area';
+export const SPACE_TYPES = [
+  'commercial_retail',
+  'commercial_food',
+  'residential',
+  'lodge_room',
+  'dorm_bed',
+  'common_area',
+] as const;
+export type SpaceType = (typeof SPACE_TYPES)[number];
 
-export type SpaceStatus = 'available' | 'occupied' | 'maintenance' | 'inactive';
+export const SPACE_STATUSES = [
+  'available',
+  'occupied',
+  'maintenance',
+  'inactive',
+] as const;
+export type SpaceStatus = (typeof SPACE_STATUSES)[number];
 
 export interface Space {
   id: string;
@@ -95,8 +103,15 @@ export interface Space {
   updatedAt: string;
 }
 
-export type BusinessType =
-  'retail_fmcg' | 'food_beverage' | 'lodge' | 'dormitory' | 'service' | 'other';
+export const BUSINESS_TYPES = [
+  'retail_fmcg',
+  'food_beverage',
+  'lodge',
+  'dormitory',
+  'service',
+  'other',
+] as const;
+export type BusinessType = (typeof BUSINESS_TYPES)[number];
 
 export interface Business {
   id: string;
@@ -226,8 +241,15 @@ export interface BarcodeReference {
   updatedAt?: string;
 }
 
+export const INVENTORY_TRANSACTION_TYPES = [
+  'STOCK_IN',
+  'STOCK_OUT',
+  'DAMAGE',
+  'WASTAGE',
+  'ADJUSTMENT',
+] as const;
 export type InventoryTransactionType =
-  'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'WASTAGE' | 'ADJUSTMENT';
+  (typeof INVENTORY_TRANSACTION_TYPES)[number];
 
 export interface InventoryTransaction {
   id: string;
@@ -432,8 +454,10 @@ export interface DayEndReconciliation {
 
 // --- Phase 2: Tenants, Leases & Rent ---
 
-export type TenantType = 'individual' | 'company';
-export type TenantStatus = 'active' | 'inactive';
+export const TENANT_TYPES = ['individual', 'company'] as const;
+export type TenantType = (typeof TENANT_TYPES)[number];
+export const TENANT_STATUSES = ['active', 'inactive'] as const;
+export type TenantStatus = (typeof TENANT_STATUSES)[number];
 
 export interface Tenant {
   id: string;
@@ -457,10 +481,23 @@ export interface Tenant {
   updatedAt: string;
 }
 
-export type LeaseType = 'residential' | 'commercial';
-export type LeaseBillingFrequency = 'monthly' | 'quarterly' | 'annual';
-export type LeaseStatus =
-  'draft' | 'active' | 'expired' | 'terminated' | 'renewed' | 'void';
+export const LEASE_TYPES = ['residential', 'commercial'] as const;
+export type LeaseType = (typeof LEASE_TYPES)[number];
+export const LEASE_BILLING_FREQUENCIES = [
+  'monthly',
+  'quarterly',
+  'annual',
+] as const;
+export type LeaseBillingFrequency = (typeof LEASE_BILLING_FREQUENCIES)[number];
+export const LEASE_STATUSES = [
+  'draft',
+  'active',
+  'expired',
+  'terminated',
+  'renewed',
+  'void',
+] as const;
+export type LeaseStatus = (typeof LEASE_STATUSES)[number];
 
 export type LeaseAuditAction =
   | 'created'
@@ -573,11 +610,24 @@ export interface Lease {
   updatedAt: string;
 }
 
-export type RentChargeType =
-  'rent' | 'prorated_rent' | 'deposit' | 'late_fee' | 'utility' | 'other';
+export const RENT_CHARGE_TYPES = [
+  'rent',
+  'prorated_rent',
+  'deposit',
+  'late_fee',
+  'utility',
+  'other',
+] as const;
+export type RentChargeType = (typeof RENT_CHARGE_TYPES)[number];
 
-export type RentChargeStatus =
-  'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
+export const RENT_CHARGE_STATUSES = [
+  'pending',
+  'partially_paid',
+  'paid',
+  'waived',
+  'void',
+] as const;
+export type RentChargeStatus = (typeof RENT_CHARGE_STATUSES)[number];
 
 export interface RentAdjustment {
   id: string;
@@ -615,8 +665,15 @@ export interface RentCharge {
   updatedAt: string;
 }
 
-export type RentPaymentMethod =
-  'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+export const RENT_PAYMENT_METHODS = [
+  'CASH',
+  'UPI',
+  'BANK_TRANSFER',
+  'CHEQUE',
+  'CARD',
+  'OTHER',
+] as const;
+export type RentPaymentMethod = (typeof RENT_PAYMENT_METHODS)[number];
 
 export interface BulkVoidChargesResult {
   voidedCount: number;
@@ -684,12 +741,24 @@ export interface RentSummary {
 
 // --- Phase 3: Finance ---
 
-export type FinanceAccountType =
-  'cash' | 'bank' | 'upi' | 'card_terminal' | 'other';
+export const FINANCE_ACCOUNT_TYPES = [
+  'cash',
+  'bank',
+  'upi',
+  'card_terminal',
+  'other',
+] as const;
+export type FinanceAccountType = (typeof FINANCE_ACCOUNT_TYPES)[number];
 export type FinanceAccountStatus = 'active' | 'archived';
-export type FinanceCategoryKind = 'income' | 'expense';
-export type FinanceTransactionType =
-  'income' | 'expense' | 'transfer' | 'refund';
+export const FINANCE_CATEGORY_KINDS = ['income', 'expense'] as const;
+export type FinanceCategoryKind = (typeof FINANCE_CATEGORY_KINDS)[number];
+export const FINANCE_TRANSACTION_TYPES = [
+  'income',
+  'expense',
+  'transfer',
+  'refund',
+] as const;
+export type FinanceTransactionType = (typeof FINANCE_TRANSACTION_TYPES)[number];
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -907,21 +976,49 @@ export interface FinanceReconciliationReport {
 
 // --- Phase 4: Lodge / Guesthouse ---
 
-export type LodgeRoomCategory =
-  'standard' | 'deluxe' | 'suite' | 'family' | 'single' | 'double';
-export type LodgeOperationalStatus = 'available' | 'occupied' | 'maintenance';
+export const LODGE_ROOM_CATEGORIES = [
+  'standard',
+  'deluxe',
+  'suite',
+  'family',
+  'single',
+  'double',
+] as const;
+export type LodgeRoomCategory = (typeof LODGE_ROOM_CATEGORIES)[number];
+export const LODGE_OPERATIONAL_STATUSES = [
+  'available',
+  'occupied',
+  'maintenance',
+] as const;
+export type LodgeOperationalStatus =
+  (typeof LODGE_OPERATIONAL_STATUSES)[number];
+export const LODGE_HOUSEKEEPING_STATUSES = [
+  'clean',
+  'dirty',
+  'inspecting',
+  'out_of_order',
+] as const;
 export type LodgeHousekeepingStatus =
-  'clean' | 'dirty' | 'inspecting' | 'out_of_order';
+  (typeof LODGE_HOUSEKEEPING_STATUSES)[number];
+export const LODGE_RESERVATION_STATUSES = [
+  'confirmed',
+  'checked_in',
+  'checked_out',
+  'cancelled',
+  'no_show',
+] as const;
 export type LodgeReservationStatus =
-  'confirmed' | 'checked_in' | 'checked_out' | 'cancelled' | 'no_show';
-export type LodgeChargeType =
-  | 'room_tariff'
-  | 'extra_bed'
-  | 'food_beverage'
-  | 'laundry'
-  | 'damage'
-  | 'discount'
-  | 'other';
+  (typeof LODGE_RESERVATION_STATUSES)[number];
+export const LODGE_CHARGE_TYPES = [
+  'room_tariff',
+  'extra_bed',
+  'food_beverage',
+  'laundry',
+  'damage',
+  'discount',
+  'other',
+] as const;
+export type LodgeChargeType = (typeof LODGE_CHARGE_TYPES)[number];
 
 export interface LodgeRoom {
   id: string;
@@ -1059,20 +1156,42 @@ export interface LodgeSummary {
 
 // --- Phase 5: Dormitory ---
 
-export type DormBedType = 'single' | 'lower_bunk' | 'upper_bunk';
-export type DormGenderPolicy = 'mixed' | 'male' | 'female';
-export type DormOperationalStatus = 'available' | 'occupied' | 'maintenance';
-export type DormHousekeepingStatus = 'clean' | 'dirty' | 'out_of_order';
-export type DormBillingCycle = 'monthly' | 'weekly' | 'daily';
-export type DormAllocationStatus =
-  'reserved' | 'active' | 'checked_out' | 'transferred' | 'cancelled';
-export type DormFeeChargeType =
-  | 'bed_fee'
-  | 'prorated_fee'
-  | 'late_fee'
-  | 'mess_utility'
-  | 'discount'
-  | 'other';
+export const DORM_BED_TYPES = ['single', 'lower_bunk', 'upper_bunk'] as const;
+export type DormBedType = (typeof DORM_BED_TYPES)[number];
+export const DORM_GENDER_POLICIES = ['mixed', 'male', 'female'] as const;
+export type DormGenderPolicy = (typeof DORM_GENDER_POLICIES)[number];
+export const DORM_OPERATIONAL_STATUSES = [
+  'available',
+  'occupied',
+  'maintenance',
+] as const;
+export type DormOperationalStatus = (typeof DORM_OPERATIONAL_STATUSES)[number];
+export const DORM_HOUSEKEEPING_STATUSES = [
+  'clean',
+  'dirty',
+  'out_of_order',
+] as const;
+export type DormHousekeepingStatus =
+  (typeof DORM_HOUSEKEEPING_STATUSES)[number];
+export const DORM_BILLING_CYCLES = ['monthly', 'weekly', 'daily'] as const;
+export type DormBillingCycle = (typeof DORM_BILLING_CYCLES)[number];
+export const DORM_ALLOCATION_STATUSES = [
+  'reserved',
+  'active',
+  'checked_out',
+  'transferred',
+  'cancelled',
+] as const;
+export type DormAllocationStatus = (typeof DORM_ALLOCATION_STATUSES)[number];
+export const DORM_FEE_CHARGE_TYPES = [
+  'bed_fee',
+  'prorated_fee',
+  'late_fee',
+  'mess_utility',
+  'discount',
+  'other',
+] as const;
+export type DormFeeChargeType = (typeof DORM_FEE_CHARGE_TYPES)[number];
 
 export interface DormBed {
   id: string;
@@ -1257,15 +1376,29 @@ export const ALL_APP_MODULES: AppModuleKey[] = [
   'pos',
 ];
 
-export type OnboardingPreset =
-  'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+export const ONBOARDING_PRESETS = [
+  'pos_only',
+  'rentals',
+  'lodge',
+  'dormitory',
+  'full',
+] as const;
+export type OnboardingPreset = (typeof ONBOARDING_PRESETS)[number];
 
-export type MemberRole =
-  'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
+export const MEMBER_ROLES = [
+  'owner',
+  'partner',
+  'manager',
+  'accountant',
+  'staff',
+] as const;
+export type MemberRole = (typeof MEMBER_ROLES)[number];
 
-export type ScopeType = 'organization' | 'property' | 'business';
+export const SCOPE_TYPES = ['organization', 'property', 'business'] as const;
+export type ScopeType = (typeof SCOPE_TYPES)[number];
 
-export type AccessLevel = 'read' | 'operate' | 'manage';
+export const ACCESS_LEVELS = ['read', 'operate', 'manage'] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
 
 export interface MemberScope {
   id: string;

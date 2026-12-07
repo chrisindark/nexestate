@@ -8,10 +8,15 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { DormFeeChargeType, RentPaymentMethod } from '../../common/types.js';
+import {
+  DORM_FEE_CHARGE_TYPES,
+  RENT_PAYMENT_METHODS,
+  type DormFeeChargeType,
+  type RentPaymentMethod,
+} from '../../common/types.js';
 
 export class CreateDormFeeChargeDto {
-  @IsIn(['bed_fee', 'prorated_fee', 'late_fee', 'mess_utility', 'discount', 'other'])
+  @IsIn(DORM_FEE_CHARGE_TYPES)
   chargeType: DormFeeChargeType;
 
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'periodStart must be YYYY-MM-DD' })
@@ -41,7 +46,7 @@ export class RecordDormPaymentDto {
   @Min(1)
   amountPaise: number;
 
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod: RentPaymentMethod;
 
   @IsOptional()
@@ -75,11 +80,13 @@ export class RecordDormDepositDto {
   amountPaise: number;
 
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'transactionDate must be YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'transactionDate must be YYYY-MM-DD',
+  })
   transactionDate?: string;
 
   @IsOptional()
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod?: RentPaymentMethod;
 
   @IsOptional()

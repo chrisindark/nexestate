@@ -10,12 +10,17 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { assertEntityScope } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { BuildingsService } from './buildings.service.js';
 import { CreateBuildingDto } from './dto/create-building.dto.js';
 import { UpdateBuildingDto } from './dto/update-building.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import { IdParamDto, PropertyIdParamDto } from '../common/dto/params.dto.js';
 
 @RequiresModule('properties')
 @Controller()
@@ -27,7 +32,7 @@ export class BuildingsController {
   getByProperty(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('propertyId') propertyId: string,
+    @Param() { propertyId }: PropertyIdParamDto,
   ) {
     assertEntityScope(user, 'properties', 'read', { propertyId });
     return this.buildingsService.getBuildingsByProperty(orgId, propertyId);
@@ -38,7 +43,7 @@ export class BuildingsController {
   create(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('propertyId') propertyId: string,
+    @Param() { propertyId }: PropertyIdParamDto,
     @Body() dto: CreateBuildingDto,
   ) {
     assertEntityScope(user, 'properties', 'manage', { propertyId });
@@ -50,10 +55,12 @@ export class BuildingsController {
   async getById(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const building = await this.buildingsService.getBuildingById(orgId, id);
-    assertEntityScope(user, 'properties', 'read', { propertyId: building.propertyId });
+    assertEntityScope(user, 'properties', 'read', {
+      propertyId: building.propertyId,
+    });
     return building;
   }
 
@@ -62,11 +69,13 @@ export class BuildingsController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateBuildingDto,
   ) {
     const building = await this.buildingsService.getBuildingById(orgId, id);
-    assertEntityScope(user, 'properties', 'manage', { propertyId: building.propertyId });
+    assertEntityScope(user, 'properties', 'manage', {
+      propertyId: building.propertyId,
+    });
     return this.buildingsService.updateBuilding(orgId, id, dto);
   }
 
@@ -76,10 +85,12 @@ export class BuildingsController {
   async remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const building = await this.buildingsService.getBuildingById(orgId, id);
-    assertEntityScope(user, 'properties', 'manage', { propertyId: building.propertyId });
+    assertEntityScope(user, 'properties', 'manage', {
+      propertyId: building.propertyId,
+    });
     return this.buildingsService.deleteBuilding(orgId, id);
   }
 }

@@ -20,10 +20,12 @@ import {
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import {
   AcceptInvitationDto,
   CreateInvitationDto,
 } from './dto/create-invitation.dto.js';
+import { PreviewInvitationQueryDto } from './dto/invitations-query.dto.js';
 import { InvitationsService } from './invitations.service.js';
 
 @Controller('invitations')
@@ -32,7 +34,7 @@ export class InvitationsController {
 
   @Get('preview')
   @Public()
-  preview(@Query('token') token: string) {
+  preview(@Query() { token }: PreviewInvitationQueryDto) {
     return this.invitationsService.previewInvitation(token);
   }
 
@@ -86,7 +88,7 @@ export class InvitationsController {
   revoke(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     if (!isOrganizationOwner(user)) {
       throw new ForbiddenException(

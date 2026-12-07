@@ -10,14 +10,22 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { assertEntityScope, getAllowedScopeIds } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  assertEntityScope,
+  getAllowedScopeIds,
+} from '../auth/access-control.util.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { SpacesService } from './spaces.service.js';
 import { CreateSpaceDto } from './dto/create-space.dto.js';
+import { SpacesQueryDto } from './dto/spaces-query.dto.js';
 import { UpdateSpaceDto } from './dto/update-space.dto.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { SpaceType, SpaceStatus } from '../common/types.js';
+import { FloorIdParamDto, IdParamDto } from '../common/dto/params.dto.js';
 
 @RequiresModule('properties')
 @Controller()
@@ -29,28 +37,27 @@ export class SpacesController {
   async getAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('propertyId') propertyId?: string,
-    @Query('buildingId') buildingId?: string,
-    @Query('floorId') floorId?: string,
-    @Query('spaceType') spaceType?: SpaceType,
-    @Query('status') status?: SpaceStatus,
+    @Query() query: SpacesQueryDto,
   ) {
-    if (propertyId) {
-      assertEntityScope(user, 'properties', 'read', { propertyId });
+    if (query.propertyId) {
+      assertEntityScope(user, 'properties', 'read', {
+        propertyId: query.propertyId,
+      });
     }
-    const spaces = await this.spacesService.getAllSpaces(orgId, {
-      propertyId,
-      buildingId,
-      floorId,
-      spaceType,
-      status,
-    });
-    const allowedIds = getAllowedScopeIds(user, 'properties', 'property', 'read');
+    const spaces = await this.spacesService.getAllSpaces(orgId, query);
+    const allowedIds = getAllowedScopeIds(
+      user,
+      'properties',
+      'property',
+      'read',
+    );
     if (allowedIds === 'all') {
       return spaces;
     }
     const allowedSet = new Set(allowedIds);
-    return spaces.filter((s) => Boolean(s.propertyId && allowedSet.has(s.propertyId)));
+    return spaces.filter((s) =>
+      Boolean(s.propertyId && allowedSet.has(s.propertyId)),
+    );
   }
 
   @Get('floors/:floorId/spaces')
@@ -58,9 +65,12 @@ export class SpacesController {
   async getByFloor(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('floorId') floorId: string,
+    @Param() { floorId }: FloorIdParamDto,
   ) {
-    const propertyId = await this.spacesService.getPropertyIdForFloor(orgId, floorId);
+    const propertyId = await this.spacesService.getPropertyIdForFloor(
+      orgId,
+      floorId,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'read', { propertyId });
     }
@@ -72,10 +82,13 @@ export class SpacesController {
   async create(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('floorId') floorId: string,
+    @Param() { floorId }: FloorIdParamDto,
     @Body() dto: CreateSpaceDto,
   ) {
-    const propertyId = await this.spacesService.getPropertyIdForFloor(orgId, floorId);
+    const propertyId = await this.spacesService.getPropertyIdForFloor(
+      orgId,
+      floorId,
+    );
     if (propertyId) {
       assertEntityScope(user, 'properties', 'manage', { propertyId });
     }
@@ -87,10 +100,12 @@ export class SpacesController {
   async getById(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const space = await this.spacesService.getSpaceById(orgId, id);
-    assertEntityScope(user, 'properties', 'read', { propertyId: space.propertyId });
+    assertEntityScope(user, 'properties', 'read', {
+      propertyId: space.propertyId,
+    });
     return space;
   }
 
@@ -99,11 +114,13 @@ export class SpacesController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateSpaceDto,
   ) {
     const space = await this.spacesService.getSpaceById(orgId, id);
-    assertEntityScope(user, 'properties', 'manage', { propertyId: space.propertyId });
+    assertEntityScope(user, 'properties', 'manage', {
+      propertyId: space.propertyId,
+    });
     return this.spacesService.updateSpace(orgId, id, dto);
   }
 
@@ -113,10 +130,12 @@ export class SpacesController {
   async remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const space = await this.spacesService.getSpaceById(orgId, id);
-    assertEntityScope(user, 'properties', 'manage', { propertyId: space.propertyId });
+    assertEntityScope(user, 'properties', 'manage', {
+      propertyId: space.propertyId,
+    });
     return this.spacesService.deleteSpace(orgId, id);
   }
 }

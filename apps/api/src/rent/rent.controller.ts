@@ -19,12 +19,18 @@ import {
 } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AccessLevel, RentChargeStatus } from '../common/types.js';
+import type { AccessLevel } from '../common/types.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
 import { CreateChargeDto } from './dto/create-charge.dto.js';
 import { GenerateChargesDto } from './dto/generate-charges.dto.js';
 import { RecordPaymentDto } from './dto/record-payment.dto.js';
+import {
+  RentChargesQueryDto,
+  RentPaymentsQueryDto,
+  RentSummaryQueryDto,
+} from './dto/rent-query.dto.js';
 import { ReversePaymentDto } from './dto/reverse-payment.dto.js';
 import { VoidChargeDto } from './dto/void-charge.dto.js';
 import { BulkVoidChargesDto } from './dto/bulk-void-charges.dto.js';
@@ -57,13 +63,12 @@ export class RentController {
   getSummary(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('upcomingDays') upcomingDays?: string,
+    @Query() query: RentSummaryQueryDto,
   ) {
-    const parsedDays = upcomingDays ? Number.parseInt(upcomingDays, 10) : 7;
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     return this.rentService.getSummary(
       orgId,
-      Number.isFinite(parsedDays) ? parsedDays : 7,
+      query.upcomingDays ?? 7,
       allowed === 'all' ? undefined : allowed,
     );
   }
@@ -73,35 +78,24 @@ export class RentController {
   getCharges(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('leaseId') leaseId?: string,
-    @Query('tenantId') tenantId?: string,
-    @Query('status') status?: RentChargeStatus,
-    @Query('overdueOnly') overdueOnly?: string,
-    @Query('upcomingOnly') upcomingOnly?: string,
-    @Query('includeVoid') includeVoid?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query() query: RentChargesQueryDto,
   ) {
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     const filters = {
-      leaseId,
-      tenantId,
-      status,
-      overdueOnly: overdueOnly === 'true',
-      upcomingOnly: upcomingOnly === 'true',
-      includeVoid:
-        includeVoid !== undefined ? includeVoid === 'true' : undefined,
+      leaseId: query.leaseId,
+      tenantId: query.tenantId,
+      status: query.status,
+      overdueOnly: Boolean(query.overdueOnly),
+      upcomingOnly: Boolean(query.upcomingOnly),
+      includeVoid: query.includeVoid,
       allowedPropertyIds: allowed === 'all' ? undefined : allowed,
     };
-    if (page !== undefined || limit !== undefined) {
-      const parsedPage = page ? Number.parseInt(page, 10) : 1;
-      const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+    if (query.page !== undefined || query.limit !== undefined) {
       return this.rentService.getChargesPaginated(orgId, {
         ...filters,
         includeVoid: filters.includeVoid ?? false,
-        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
-        limit:
-          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 25,
+        page: query.page ?? 1,
+        limit: query.limit ?? 25,
       });
     }
     return this.rentService.getCharges(orgId, filters);
@@ -112,7 +106,7 @@ export class RentController {
   async getCharge(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
     if (propIds.length > 0) this.assertPropertyIds(user, 'read', propIds);
@@ -158,7 +152,7 @@ export class RentController {
   async addAdjustment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CreateAdjustmentDto,
   ) {
     const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
@@ -190,7 +184,7 @@ export class RentController {
   async voidCharge(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: VoidChargeDto,
   ) {
     const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
@@ -203,27 +197,20 @@ export class RentController {
   getPayments(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('leaseId') leaseId?: string,
-    @Query('tenantId') tenantId?: string,
-    @Query('status') status?: 'posted' | 'reversed',
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query() query: RentPaymentsQueryDto,
   ) {
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
     const filters = {
-      leaseId,
-      tenantId,
-      status,
+      leaseId: query.leaseId,
+      tenantId: query.tenantId,
+      status: query.status,
       allowedPropertyIds: allowed === 'all' ? undefined : allowed,
     };
-    if (page !== undefined || limit !== undefined) {
-      const parsedPage = page ? Number.parseInt(page, 10) : 1;
-      const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+    if (query.page !== undefined || query.limit !== undefined) {
       return this.rentService.getPaymentsPaginated(orgId, {
         ...filters,
-        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
-        limit:
-          Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 25,
+        page: query.page ?? 1,
+        limit: query.limit ?? 25,
       });
     }
     return this.rentService.getPayments(orgId, filters);
@@ -234,7 +221,7 @@ export class RentController {
   async getPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const payment = await this.rentService.getPaymentById(orgId, id);
     const propIds = await this.rentService.getPropertyIdsForPayment(orgId, id);
@@ -279,7 +266,7 @@ export class RentController {
   async allocatePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: AllocatePaymentDto,
   ) {
     const paymentProps = await this.rentService.getPropertyIdsForPayment(
@@ -307,7 +294,7 @@ export class RentController {
   async reversePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: ReversePaymentDto,
   ) {
     const propIds = await this.rentService.getPropertyIdsForPayment(orgId, id);

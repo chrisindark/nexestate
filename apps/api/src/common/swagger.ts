@@ -61,10 +61,7 @@ export function resolveSwaggerUiAvailability(): SwaggerUiAvailability {
   }
 }
 
-export function setupSwagger(
-  app: NestFastifyApplication,
-  swaggerPath: string,
-): void {
+export function createSwaggerDocument(app: NestFastifyApplication) {
   const documentConfig = new DocumentBuilder()
     .setTitle('Nexestate API')
     .setDescription(
@@ -85,7 +82,14 @@ export function setupSwagger(
     )
     .build();
 
-  const document = SwaggerModule.createDocument(app, documentConfig);
+  return SwaggerModule.createDocument(app, documentConfig);
+}
+
+export function setupSwagger(
+  app: NestFastifyApplication,
+  swaggerPath: string,
+): void {
+  const document = createSwaggerDocument(app);
   const uiAvailability = resolveSwaggerUiAvailability();
 
   if (!uiAvailability.available) {

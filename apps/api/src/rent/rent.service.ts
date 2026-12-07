@@ -14,6 +14,7 @@ import {
   parseYmd,
   toYmdString,
 } from '../common/date.util.js';
+import { executePaginatedQuery } from '../common/pagination.util.js';
 import {
   computeNetChargePaise,
   daysOverdue,
@@ -298,34 +299,21 @@ export class RentService {
       limit: number;
     },
   ): Promise<PaginatedResult<RentCharge>> {
-    const limit = Math.min(Math.max(filters.limit, 1), 100);
-    const requestedPage = Math.max(filters.page, 1);
-
-    if (filters.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
-      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
-    }
-
     const today = getTodayKolkata();
     const { whereSql, params } = this.buildChargesWhere(orgId, today, filters);
 
-    const countRes = await this.db.tenantQuery<{ total: number }>(
+    return executePaginatedQuery<Record<string, unknown>, RentCharge>({
+      db: this.db,
       orgId,
-      `SELECT COUNT(*)::int AS total
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedPropertyIds,
+      countSql: `SELECT COUNT(*)::int AS total
        FROM rent_charges rc
        JOIN leases l ON l.id = rc.lease_id
        WHERE ${whereSql};`,
-      params,
-    );
-    const total = Number(countRes.rows[0]?.total ?? 0);
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(requestedPage, totalPages);
-    const offset = (page - 1) * limit;
-
-    const limitParam = `$${params.length + 1}`;
-    const offsetParam = `$${params.length + 2}`;
-    const res = await this.db.tenantQuery(
-      orgId,
-      `SELECT
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
         rc.id,
         rc.organization_id AS "organizationId",
         rc.lease_id AS "leaseId",
@@ -352,16 +340,8 @@ export class RentService {
       WHERE ${whereSql}
       ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
-      [...params, limit, offset],
-    );
-
-    return {
-      items: res.rows.map((r) => this.mapChargeRow(r, today)),
-      total,
-      page,
-      limit,
-      totalPages,
-    };
+      mapRow: (r) => this.mapChargeRow(r, today),
+    });
   }
 
   async getChargeById(orgId: string, id: string): Promise<RentCharge> {
@@ -1185,32 +1165,19 @@ export class RentService {
       limit: number;
     },
   ): Promise<PaginatedResult<RentPayment>> {
-    const limit = Math.min(Math.max(filters.limit, 1), 100);
-    const requestedPage = Math.max(filters.page, 1);
-
-    if (filters.allowedPropertyIds && filters.allowedPropertyIds.length === 0) {
-      return { items: [], total: 0, page: 1, limit, totalPages: 1 };
-    }
-
     const { whereSql, params } = this.buildPaymentsWhere(orgId, filters);
 
-    const countRes = await this.db.tenantQuery<{ total: number }>(
+    return executePaginatedQuery<Record<string, unknown>, RentPayment>({
+      db: this.db,
       orgId,
-      `SELECT COUNT(*)::int AS total
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedPropertyIds,
+      countSql: `SELECT COUNT(*)::int AS total
        FROM rent_payments rp
        WHERE ${whereSql};`,
-      params,
-    );
-    const total = Number(countRes.rows[0]?.total ?? 0);
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const page = Math.min(requestedPage, totalPages);
-    const offset = (page - 1) * limit;
-
-    const limitParam = `$${params.length + 1}`;
-    const offsetParam = `$${params.length + 2}`;
-    const res = await this.db.tenantQuery(
-      orgId,
-      `SELECT
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
         rp.id,
         rp.organization_id AS "organizationId",
         rp.tenant_id AS "tenantId",
@@ -1255,16 +1222,8 @@ export class RentService {
       GROUP BY rp.id, t.id, l.id
       ORDER BY rp.payment_date DESC, rp.created_at DESC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
-      [...params, limit, offset],
-    );
-
-    return {
-      items: res.rows.map((r) => this.mapPaymentRow(r)),
-      total,
-      page,
-      limit,
-      totalPages,
-    };
+      mapRow: (r) => this.mapPaymentRow(r),
+    });
   }
 
   async getPaymentById(orgId: string, id: string): Promise<RentPayment> {

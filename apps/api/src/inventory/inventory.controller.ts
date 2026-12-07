@@ -8,15 +8,32 @@ import {
   Body,
   Query,
 } from '@nestjs/common';
-import { assertEntityScope, assertOrgScope } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  assertEntityScope,
+  assertOrgScope,
+} from '../auth/access-control.util.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import {
+  BarcodeParamDto,
+  BusinessBarcodeParamsDto,
+  BusinessIdParamDto,
+  IdParamDto,
+} from '../common/dto/params.dto.js';
 import { InventoryService } from './inventory.service.js';
 import { BulkImportProductsDto } from './dto/bulk-import-products.dto.js';
 import { CopyProductsDto } from './dto/copy-products.dto.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { ImportBarcodeReferenceDto } from './dto/import-barcode-reference.dto.js';
+import {
+  InventoryProductsQueryDto,
+  InventoryTransactionsQueryDto,
+} from './dto/inventory-query.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AdjustStockDto } from './dto/adjust-stock.dto.js';
 
@@ -28,7 +45,10 @@ export class InventoryController {
   @Get('import-template.csv')
   @RequireAccess('pos', 'read')
   @Header('Content-Type', 'text/csv; charset=utf-8')
-  @Header('Content-Disposition', 'attachment; filename="nexestate-products-template.csv"')
+  @Header(
+    'Content-Disposition',
+    'attachment; filename="nexestate-products-template.csv"',
+  )
   getImportTemplateCsv(): string {
     return this.inventoryService.getImportTemplateCsv();
   }
@@ -43,7 +63,7 @@ export class InventoryController {
   @RequireAccess('pos', 'read')
   getBarcodeReference(
     @CurrentOrg() orgId: string,
-    @Param('barcode') barcode: string,
+    @Param() { barcode }: BarcodeParamDto,
   ) {
     return this.inventoryService.getBarcodeReference(orgId, barcode);
   }
@@ -64,10 +84,13 @@ export class InventoryController {
   syncBusinessCatalogToBarcodeReference(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
   ) {
     assertEntityScope(user, 'pos', 'manage', { businessId });
-    return this.inventoryService.syncBusinessCatalogToBarcodeReference(orgId, businessId);
+    return this.inventoryService.syncBusinessCatalogToBarcodeReference(
+      orgId,
+      businessId,
+    );
   }
 
   @Get(':businessId/products')
@@ -75,13 +98,11 @@ export class InventoryController {
   getProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Query('search') search?: string,
-    @Query('category') category?: string,
-    @Query('barcode') barcode?: string,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Query() query: InventoryProductsQueryDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getProducts(orgId, businessId, { search, category, barcode });
+    return this.inventoryService.getProducts(orgId, businessId, query);
   }
 
   @Get(':businessId/low-stock')
@@ -89,7 +110,7 @@ export class InventoryController {
   getLowStockProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
     return this.inventoryService.getLowStockProducts(orgId, businessId);
@@ -100,17 +121,14 @@ export class InventoryController {
   getTransactions(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Query('type') type?: 'STOCK_IN' | 'STOCK_OUT' | 'DAMAGE' | 'WASTAGE' | 'ADJUSTMENT',
-    @Query('productId') productId?: string,
-    @Query('limit') limit?: string,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Query() query: InventoryTransactionsQueryDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    const parsedLimit = limit ? parseInt(limit, 10) : 100;
     return this.inventoryService.getTransactions(orgId, businessId, {
-      type,
-      productId,
-      limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100,
+      type: query.type,
+      productId: query.productId,
+      limit: query.limit ?? 100,
     });
   }
 
@@ -119,8 +137,7 @@ export class InventoryController {
   scanBarcode(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Param('barcode') barcode: string,
+    @Param() { businessId, barcode }: BusinessBarcodeParamsDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
     return this.inventoryService.scanBarcode(orgId, businessId, barcode);
@@ -131,11 +148,14 @@ export class InventoryController {
   getProductByBarcode(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Param('barcode') barcode: string,
+    @Param() { businessId, barcode }: BusinessBarcodeParamsDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getProductByBarcode(orgId, businessId, barcode);
+    return this.inventoryService.getProductByBarcode(
+      orgId,
+      businessId,
+      barcode,
+    );
   }
 
   @Get('product/:id')
@@ -143,7 +163,7 @@ export class InventoryController {
   async getProductById(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const product = await this.inventoryService.getProductById(orgId, id);
     assertEntityScope(user, 'pos', 'read', { businessId: product.businessId });
@@ -155,7 +175,7 @@ export class InventoryController {
   createProduct(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CreateProductDto,
   ) {
     assertEntityScope(user, 'pos', 'manage', { businessId });
@@ -167,7 +187,7 @@ export class InventoryController {
   bulkImportProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: BulkImportProductsDto,
   ) {
     assertEntityScope(user, 'pos', 'manage', { businessId });
@@ -179,11 +199,13 @@ export class InventoryController {
   copyProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CopyProductsDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    assertEntityScope(user, 'pos', 'manage', { businessId: dto.targetBusinessId });
+    assertEntityScope(user, 'pos', 'manage', {
+      businessId: dto.targetBusinessId,
+    });
     return this.inventoryService.copyProducts(orgId, businessId, dto);
   }
 
@@ -192,11 +214,13 @@ export class InventoryController {
   async updateProduct(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateProductDto,
   ) {
     const existing = await this.inventoryService.getProductById(orgId, id);
-    assertEntityScope(user, 'pos', 'manage', { businessId: existing.businessId });
+    assertEntityScope(user, 'pos', 'manage', {
+      businessId: existing.businessId,
+    });
     return this.inventoryService.updateProduct(orgId, id, dto);
   }
 
@@ -205,7 +229,7 @@ export class InventoryController {
   adjustStock(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: AdjustStockDto,
   ) {
     assertEntityScope(user, 'pos', 'operate', { businessId });
