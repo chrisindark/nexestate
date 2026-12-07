@@ -2,7 +2,7 @@
 
 > **Purpose:** Prioritized SaaS commercialization and product-readiness backlog for Nexestate.  
 > **Last Updated:** 2026-12-04  
-> **Related Roadmap Section:** [ROADMAP.md — Phase 8: Commercialization](../ROADMAP.md#phase-8-----commercialization-only-after-internal-use)
+> **Related Roadmap Section:** [roadmap.md — Phase 8: Commercialization](../roadmap.md#phase-8-----commercialization-only-after-internal-use)
 
 ## Status Legend
 - `[x] Done` — Implemented and merged in the repository.
