@@ -12,6 +12,11 @@ import {
   ToOptionalNumber,
   TrimOptionalString,
 } from '../common/dto/query.dto.js';
+import {
+  DEV_COOKIE_SECRET,
+  DEV_TWO_FACTOR_SECRET,
+  LOCAL_DATABASE_URL,
+} from './configuration.js';
 
 const SIGNUP_GATE_MODES = [
   'approval_required',
@@ -103,6 +108,104 @@ export class EnvironmentVariables {
   NEXT_PUBLIC_APP_URL?: string;
 }
 
+const DEFAULT_APP_DB_PASSWORD = 'nexestate_app';
+
+function isProductionEnvironment(config: Record<string, unknown>): boolean {
+  const nodeEnv =
+    typeof config.NODE_ENV === 'string'
+      ? config.NODE_ENV.trim().toLowerCase()
+      : '';
+  const vercel = config.VERCEL;
+  return (
+    nodeEnv === 'production' ||
+    (typeof vercel === 'string' &&
+      ['1', 'true', 'yes'].includes(vercel.trim().toLowerCase()))
+  );
+}
+
+function readConfiguredString(
+  config: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const raw = config[key];
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function usesDefaultAppDbPassword(connectionString: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    // `pg` also accepts keyword/value strings; leave those alone.
+    return false;
+  }
+  if (!parsed.password) return false;
+  try {
+    return decodeURIComponent(parsed.password) === DEFAULT_APP_DB_PASSWORD;
+  } catch {
+    return parsed.password === DEFAULT_APP_DB_PASSWORD;
+  }
+}
+
+/**
+ * Refuse to boot in production while a public development secret is in use.
+ * Anyone with this repository can forge cookie signatures and 2FA grants with
+ * those values, so a warning is not enough.
+ */
+export function assertProductionSecrets(config: Record<string, unknown>): void {
+  if (!isProductionEnvironment(config)) return;
+
+  const requiredSecrets: Array<[key: string, devDefault: string]> = [
+    ['COOKIE_SECRET', DEV_COOKIE_SECRET],
+    ['TWO_FACTOR_SECRET', DEV_TWO_FACTOR_SECRET],
+  ];
+
+  const problems: string[] = [];
+  for (const [key, devDefault] of requiredSecrets) {
+    const raw = config[key];
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    if (!value) {
+      problems.push(`${key} must be set to a long random value in production`);
+    } else if (value === devDefault) {
+      problems.push(`${key} still uses the public development default`);
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Insecure production configuration: ${problems.join('; ')}. ` +
+        'Generate a value with `openssl rand -base64 32`.',
+    );
+  }
+}
+
+/**
+ * RLS on tenant tables keys off GUCs that the application role can set, so the
+ * role password is the real boundary. The default is committed to this
+ * repository, which makes every tenant readable to anyone who finds it.
+ */
+export function assertProductionDatabasePassword(
+  config: Record<string, unknown>,
+): void {
+  if (!isProductionEnvironment(config)) return;
+
+  const connectionString =
+    readConfiguredString(config, 'DATABASE_URL') ??
+    readConfiguredString(config, 'DIRECT_URL') ??
+    LOCAL_DATABASE_URL;
+
+  if (usesDefaultAppDbPassword(connectionString)) {
+    throw new Error(
+      'Insecure production configuration: DATABASE_URL uses the public ' +
+        'development password for the `nexestate_app` role. Run ' +
+        '`pnpm db:set-role-password` with a strong APP_DB_PASSWORD, then update ' +
+        'DATABASE_URL to match.',
+    );
+  }
+}
+
 /**
  * Validates explicitly configured environment variables at startup using
  * `class-validator` so invalid ports, URLs, or gate modes fail fast.
@@ -126,5 +229,7 @@ export function validateEnv(
       .join('; ');
     throw new Error(`Invalid environment configuration: ${details}`);
   }
+  assertProductionSecrets(config);
+  assertProductionDatabasePassword(config);
   return config;
 }

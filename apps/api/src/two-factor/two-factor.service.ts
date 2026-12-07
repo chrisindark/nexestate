@@ -12,7 +12,10 @@ import crypto from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { generateSecret, generateURI, verify as verifyOtp } from 'otplib';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
-import { AppConfigService } from '../config/configuration.js';
+import {
+  AppConfigService,
+  DEV_TWO_FACTOR_SECRET,
+} from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
   TWO_FACTOR_INVALID_CODE,
@@ -54,7 +57,6 @@ const TOTP_PERIOD_SECONDS = 30;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
 const RECOVERY_CODE_COUNT = 8;
-const DEV_SECRET = 'nexestate-dev-only-totp-secret-change-me';
 
 const ROW_COLUMNS = `
   user_id AS "userId",
@@ -106,7 +108,7 @@ export class TwoFactorService implements OnModuleInit {
     const cfg = this.config.get('twoFactor', { infer: true });
     if (
       this.config.get('app.isProduction', { infer: true }) &&
-      cfg.secret === DEV_SECRET
+      cfg.secret === DEV_TWO_FACTOR_SECRET
     ) {
       this.logger.error(
         'TWO_FACTOR_SECRET is unset in production; set a long random value before enabling 2FA.',
@@ -208,7 +210,7 @@ export class TwoFactorService implements OnModuleInit {
     const cfg = this.config.get('twoFactor', { infer: true });
     if (
       this.config.get('app.isProduction', { infer: true }) &&
-      cfg.secret === DEV_SECRET
+      cfg.secret === DEV_TWO_FACTOR_SECRET
     ) {
       throw new ServiceUnavailableException(
         'Two-factor authentication is not configured on this server.',

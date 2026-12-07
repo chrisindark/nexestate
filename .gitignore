@@ -28,6 +28,10 @@ pnpm-debug.log*
 coverage/
 *.lcov
 
+# Local database dumps (never commit backups)
+apps/api/.backups/
+*.dump
+
 # IDE & OS files
 .DS_Store
 .idea/

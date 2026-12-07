@@ -86,7 +86,11 @@ function shouldUseSsl(connectionString) {
     const parsed = new URL(connectionString);
     const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
     if (sslMode === 'disable') return false;
-    if (sslMode === 'require' || sslMode === 'verify-full' || sslMode === 'verify-ca') {
+    if (
+      sslMode === 'require' ||
+      sslMode === 'verify-full' ||
+      sslMode === 'verify-ca'
+    ) {
       return true;
     }
 
@@ -104,8 +108,12 @@ function shouldUseSsl(connectionString) {
   }
 }
 
-export function createMigrationClient(connectionString = resolveMigrationDatabaseUrl()) {
-  const ssl = shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : false;
+export function createMigrationClient(
+  connectionString = resolveMigrationDatabaseUrl(),
+) {
+  const ssl = shouldUseSsl(connectionString)
+    ? { rejectUnauthorized: false }
+    : false;
 
   return new Client({
     connectionString,
@@ -113,6 +121,69 @@ export function createMigrationClient(connectionString = resolveMigrationDatabas
     application_name: 'nexestate-migrator',
     connectionTimeoutMillis: 15000,
   });
+}
+
+const URL_PARAM_TO_LIBPQ_ENV = {
+  sslmode: 'PGSSLMODE',
+  connect_timeout: 'PGCONNECT_TIMEOUT',
+  application_name: 'PGAPPNAME',
+  options: 'PGOPTIONS',
+  target_session_attrs: 'PGTARGETSESSIONATTRS',
+  sslrootcert: 'PGSSLROOTCERT',
+  sslcert: 'PGSSLCERT',
+  sslkey: 'PGSSLKEY',
+};
+
+/**
+ * Converts a postgres:// URL into libpq environment variables so CLI tools
+ * (`pg_dump`, `pg_restore`) receive the password without exposing it in the
+ * process list. Returns null for keyword/value connection strings or URLs with
+ * parameters this mapping does not know; callers then pass `--dbname` instead.
+ */
+export function postgresEnvFromUrl(connectionString) {
+  let parsed;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    return null;
+  }
+
+  const env = {};
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (host) env.PGHOST = host;
+  if (parsed.port) env.PGPORT = parsed.port;
+  if (parsed.username) env.PGUSER = decodeURIComponent(parsed.username);
+  if (parsed.password) env.PGPASSWORD = decodeURIComponent(parsed.password);
+
+  const database = parsed.pathname.replace(/^\/+/, '');
+  if (database) env.PGDATABASE = decodeURIComponent(database);
+
+  for (const [param, value] of parsed.searchParams) {
+    const key = URL_PARAM_TO_LIBPQ_ENV[param];
+    if (!key) return null;
+    env[key] = value;
+  }
+
+  return env;
+}
+
+/**
+ * Builds the `--dbname` argument and environment for pg_dump/pg_restore.
+ * `pg_restore` requires an explicit `--dbname`, so pass only the database name
+ * and keep the password in the environment.
+ */
+export function postgresCliConnection(connectionString) {
+  const env = postgresEnvFromUrl(connectionString);
+  if (!env) {
+    return { env: {}, args: ['--dbname', connectionString] };
+  }
+  return {
+    env,
+    args: ['--dbname', env.PGDATABASE || env.PGUSER || 'postgres'],
+  };
 }
 
 export function listMigrationFiles() {

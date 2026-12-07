@@ -3,9 +3,10 @@ import path from 'node:path';
 import { ConfigService } from '@nestjs/config';
 
 /**
- * Fully resolved application configuration. Every value has a default, so a
- * missing environment variable never prevents the service from starting.
- * Production-specific risks are logged at startup instead of crashing.
+ * Fully resolved application configuration. Every value has a default, so the
+ * service boots in development without environment variables. Production
+ * startup rejects the public development defaults of security-sensitive
+ * secrets instead of starting with a forgeable key (see `validateEnv`).
  */
 export interface AppConfiguration {
   app: {
@@ -77,8 +78,16 @@ export type SignupGateMode =
  */
 export class AppConfigService extends ConfigService<AppConfiguration, true> {}
 
-const LOCAL_DATABASE_URL =
+export const LOCAL_DATABASE_URL =
   'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate';
+
+/**
+ * Public fallbacks committed to this repository. They are convenient in
+ * development, but anyone can forge cookie signatures or 2FA grants with them,
+ * so production startup refuses to boot when either is still in use.
+ */
+export const DEV_COOKIE_SECRET = 'nexestate-dev-only-cookie-secret-change-me';
+export const DEV_TWO_FACTOR_SECRET = 'nexestate-dev-only-totp-secret-change-me';
 
 function readString(key: string, fallback: string): string {
   const value = process.env[key]?.trim();
@@ -222,10 +231,7 @@ export default function configuration(): AppConfiguration {
       projectName: readString('PROJECT_NAME', 'nexestate'),
       apiPrefix: readString('API_PREFIX', 'api'),
       bodyLimit: readString('BODY_LIMIT', '10mb'),
-      cookieSecret: readString(
-        'COOKIE_SECRET',
-        'nexestate-dev-only-cookie-secret-change-me',
-      ),
+      cookieSecret: readString('COOKIE_SECRET', DEV_COOKIE_SECRET),
       appUrl: readString(
         'APP_URL',
         readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'),
@@ -291,10 +297,7 @@ export default function configuration(): AppConfiguration {
       ),
     },
     twoFactor: {
-      secret: readString(
-        'TWO_FACTOR_SECRET',
-        'nexestate-dev-only-totp-secret-change-me',
-      ),
+      secret: readString('TWO_FACTOR_SECRET', DEV_TWO_FACTOR_SECRET),
       issuer: readString('TWO_FACTOR_ISSUER', 'Nexestate'),
       grantTtlSeconds: readInteger(
         'TWO_FACTOR_GRANT_TTL_SECONDS',
