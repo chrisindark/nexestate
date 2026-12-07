@@ -1844,38 +1844,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/inventory/barcode-reference/bulk-import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["InventoryController_importBarcodeReference_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/{businessId}/barcode-reference/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["InventoryController_syncBusinessCatalogToBarcodeReference_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/inventory/{businessId}/products": {
         parameters: {
             query?: never;
@@ -2863,22 +2831,12 @@ export interface components {
             referenceNumber?: string;
             notes?: string;
         };
-        BarcodeReferenceRowDto: {
-            barcode: string;
-            name: string;
-            brand?: string;
-            packSize?: string;
-            category?: string;
-        };
-        ImportBarcodeReferenceDto: {
-            csvText?: string;
-            rows?: components["schemas"]["BarcodeReferenceRowDto"][];
-            source?: string;
-        };
         CreateProductDto: {
             name: string;
             sku: string;
             barcode?: string;
+            /** @enum {string} */
+            barcodeKind?: "gtin" | "custom";
             category: string;
             costPricePaise: number;
             mrpPaise?: number;
@@ -2897,6 +2855,8 @@ export interface components {
             name?: string;
             sku?: string;
             barcode?: string;
+            /** @enum {string} */
+            barcodeKind?: "gtin" | "custom";
             category?: string;
             unit?: string;
             brand?: string;
@@ -2930,6 +2890,8 @@ export interface components {
             name?: string;
             sku?: string;
             barcode?: string;
+            /** @enum {string} */
+            barcodeKind?: "gtin" | "custom";
             category?: string;
             costPricePaise?: number;
             mrpPaise?: number;
@@ -6401,48 +6363,6 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
-            };
-        };
-    };
-    InventoryController_importBarcodeReference_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ImportBarcodeReferenceDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-        };
-    };
-    InventoryController_syncBusinessCatalogToBarcodeReference_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                businessId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

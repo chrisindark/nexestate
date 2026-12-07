@@ -186,12 +186,16 @@ export interface PlatformAccount {
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
 
+export const BARCODE_KINDS = ['gtin', 'custom'] as const;
+export type BarcodeKind = (typeof BARCODE_KINDS)[number];
+
 export interface Product {
   id: string;
   businessId: string;
   name: string;
   sku: string;
   barcode?: string;
+  barcodeKind?: BarcodeKind | null;
   category: string;
   costPricePaise: number;
   mrpPaise?: number | null;
@@ -236,13 +240,6 @@ export interface BulkImportProductsResult {
   skippedCount: number;
   failedCount: number;
   errors: BulkImportRowError[];
-}
-
-export interface ImportBarcodeReferenceResult {
-  totalRows: number;
-  importedCount: number;
-  skippedCount: number;
-  errors: Array<{ rowNumber: number; barcode?: string; message: string }>;
 }
 
 export interface CopyProductsResult {

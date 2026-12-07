@@ -8,10 +8,7 @@ import {
   Body,
   Query,
 } from '@nestjs/common';
-import {
-  assertEntityScope,
-  assertOrgScope,
-} from '../auth/access-control.util.js';
+import { assertEntityScope } from '../auth/access-control.util.js';
 import {
   CurrentUser,
   RequireAccess,
@@ -29,7 +26,6 @@ import { InventoryService } from './inventory.service.js';
 import { BulkImportProductsDto } from './dto/bulk-import-products.dto.js';
 import { CopyProductsDto } from './dto/copy-products.dto.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
-import { ImportBarcodeReferenceDto } from './dto/import-barcode-reference.dto.js';
 import {
   InventoryProductsQueryDto,
   InventoryTransactionsQueryDto,
@@ -66,31 +62,6 @@ export class InventoryController {
     @Param() { barcode }: BarcodeParamDto,
   ) {
     return this.inventoryService.getBarcodeReference(orgId, barcode);
-  }
-
-  @Post('barcode-reference/bulk-import')
-  @RequireAccess('pos', 'manage')
-  importBarcodeReference(
-    @CurrentOrg() orgId: string,
-    @CurrentUser() user: AuthenticatedUser | undefined,
-    @Body() dto: ImportBarcodeReferenceDto,
-  ) {
-    assertOrgScope(user, 'pos', 'manage');
-    return this.inventoryService.importBarcodeReference(orgId, dto);
-  }
-
-  @Post(':businessId/barcode-reference/sync')
-  @RequireAccess('pos', 'manage')
-  syncBusinessCatalogToBarcodeReference(
-    @CurrentOrg() orgId: string,
-    @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param() { businessId }: BusinessIdParamDto,
-  ) {
-    assertEntityScope(user, 'pos', 'manage', { businessId });
-    return this.inventoryService.syncBusinessCatalogToBarcodeReference(
-      orgId,
-      businessId,
-    );
   }
 
   @Get(':businessId/products')
