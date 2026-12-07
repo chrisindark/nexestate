@@ -7,6 +7,8 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 FROM base AS builder
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/property-web/package.json ./apps/property-web/
+# Web source re-exports shared code from the workspace packages.
+COPY packages ./packages
 
 RUN pnpm install --filter property-web... --frozen-lockfile
 

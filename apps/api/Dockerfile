@@ -7,6 +7,8 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 FROM base AS builder
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/package.json
+# The API build script invokes the repo-root runtime boot check.
+COPY scripts ./scripts
 
 RUN pnpm install --filter api... --frozen-lockfile
 
