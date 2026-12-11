@@ -170,6 +170,26 @@ describe('app.factory security & Fastify bootstrap', () => {
         correlationId: 'cid-err-500',
       });
     });
+
+    it('redacts tokens from exception response paths', async () => {
+      const tokenRes = await app.inject({
+        method: 'GET',
+        url: '/probe/http-error?token=secret123&page=1',
+      });
+      expect(tokenRes.statusCode).toBe(HttpStatus.BAD_REQUEST);
+      expect(tokenRes.json()).toMatchObject({
+        path: '/probe/http-error?token=%5BREDACTED%5D&page=1',
+      });
+
+      const nestedRes = await app.inject({
+        method: 'GET',
+        url: '/probe/unhandled?next=%2Finvite%3Ftoken%3Dsecret123',
+      });
+      expect(nestedRes.statusCode).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
+      expect(nestedRes.json()).toMatchObject({
+        path: '/probe/unhandled?next=%2Finvite%3Ftoken%3D%255BREDACTED%255D',
+      });
+    });
   });
 
   describe('createConfiguredApp Fastify + Swagger + Helmet + Cookie integration', () => {
@@ -201,6 +221,12 @@ describe('app.factory security & Fastify bootstrap', () => {
       );
       expect(rootRes.headers['x-content-type-options']).toBe('nosniff');
       expect(rootRes.headers['referrer-policy']).toBe('no-referrer');
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "default-src 'self'",
+      );
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "frame-ancestors 'none'",
+      );
 
       const fastify = app.getHttpAdapter().getInstance() as {
         hasPlugin?: (name: string) => boolean;
@@ -217,6 +243,9 @@ describe('app.factory security & Fastify bootstrap', () => {
       });
       expect(docsUiRes.statusCode).toBe(200);
       expect(docsUiRes.headers['content-type']).toContain('text/html');
+      expect(docsUiRes.headers['content-security-policy']).toContain(
+        "script-src 'self' 'unsafe-inline'",
+      );
 
       const swaggerRes = await app.inject({
         method: 'GET',

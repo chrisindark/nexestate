@@ -9,6 +9,7 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module.js';
+import { buildApiContentSecurityPolicy } from './common/content-security-policy.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import {
@@ -112,10 +113,15 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
     secret: config.get('app.cookieSecret', { infer: true }),
   });
 
+  const swaggerConfig = config.get('swagger', { infer: true });
+
   await app.register(fastifyHelmet, {
     // API may be called cross-origin when NEXT_PUBLIC_API_PROXY=false.
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: buildApiContentSecurityPolicy(swaggerConfig.enabled),
+    },
     referrerPolicy: { policy: 'no-referrer' },
   });
 
@@ -155,7 +161,6 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
     new HttpExceptionFilter(httpAdapterHost),
   );
 
-  const swaggerConfig = config.get('swagger', { infer: true });
   if (swaggerConfig.enabled) {
     setupSwagger(app, swaggerConfig.path);
   }
