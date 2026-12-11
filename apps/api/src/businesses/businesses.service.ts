@@ -289,7 +289,7 @@ export class BusinessesService {
         ON bsa.business_id = b.id AND bsa.status = 'active'
       LEFT JOIN spaces s
         ON s.id = bsa.space_id AND s.status != 'inactive'
-      WHERE b.organization_id = $1 AND b.id = $2 AND b.status != 'inactive'
+      WHERE b.organization_id = $1 AND b.id = $2
       GROUP BY b.id;`,
       [orgId, id],
     );
@@ -466,7 +466,12 @@ export class BusinessesService {
     businessId: string,
     dto: AssignSpaceDto,
   ): Promise<Business> {
-    await this.getBusinessById(orgId, businessId);
+    const business = await this.getBusinessById(orgId, businessId);
+    if (business.status === 'inactive') {
+      throw new ConflictException(
+        'Cannot assign a space to an inactive business.',
+      );
+    }
 
     // Verify space exists and is not inactive/maintenance
     const spaceCheck = await this.db.tenantQuery<{
