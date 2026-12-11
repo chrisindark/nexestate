@@ -5,6 +5,7 @@ import configuration, {
 } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
 import type { PlatformAccessService } from '../platform-access/platform-access.service.js';
+import type { QuotasService } from '../quotas/quotas.service.js';
 import {
   InvitationsService,
   buildSupabaseAdminHeaders,
@@ -135,7 +136,16 @@ describe('Supabase secret key handling & InvitationsService', () => {
     const mockPlatformAccess = {
       approveInvitedUser: vi.fn().mockResolvedValue(undefined),
     } as unknown as PlatformAccessService;
-    return new InvitationsService(mockDb, mockConfig, mockPlatformAccess);
+    const mockQuotas = {
+      lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
+      assertCanCreate: vi.fn().mockResolvedValue(undefined),
+    } as unknown as QuotasService;
+    return new InvitationsService(
+      mockDb,
+      mockConfig,
+      mockPlatformAccess,
+      mockQuotas,
+    );
   }
 
   const ownerUser: AuthenticatedUser = {

@@ -21,12 +21,12 @@
 | **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
 | **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | Correlated logging, filters and SDK wiring shipped; alerts/source maps pending |
 | **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
-| **P0** | `[ ] Not Started` | Per-Org Usage Quotas & Tier Resource Limits | Protects shared Supabase DB & Storage limits |
+| **P0** | `[x] Done` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB enforced with Document Vault (P2.4) |
 | **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override |
 | **P1** | `[ ] Not Started` | Portfolio Hard Delete with Downloadable Posterity Backup | Pre-delete export archive + irreversible purge |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
-| **P1** | `[ ] Not Started` | Superadmin Platform Health, Usage & MRR Dashboard | Extends `/admin` beyond `platform-access` |
+| **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` hub + `/admin/organizations` quota console shipped (022 policies); health/MRR metrics pending |
 | **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding |
 | **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
 | **P2** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" | Pairs with `two-factor` account security |
@@ -85,12 +85,11 @@
   - Add links to checkout/billing screens when those screens exist (P1 Billing).
 - **Decisions to Confirm:** Jurisdiction/entity details (India business entity, grievance officer contact, refund window policy).
 
-### [ ] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
+### [x] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
 **Goal:** Prevent any single workspace from exhausting shared PostgreSQL rows or Supabase Storage before/after billing launches.
-- **Scope:**
-  - Server-side quota enforcement in `apps/api` (properties, spaces/units, staff seats, monthly invoices/POS bills, and document storage MB) keyed by organization plan/tier.
-  - Clear `402`/`403` structured errors (`QUOTA_EXCEEDED`) and usage meters in `/settings`.
-- **Decisions to Confirm:** Default quotas for Free/Vouched/Starter/Pro tiers and whether `billing_exempt` owner orgs have unlimited quotas.
+- **Implemented:** `apps/api/migrations/021_organization_plan_quotas.sql`, `apps/api/src/quotas/` (limits in `quota.constants.ts`), `GET /organizations/current/usage`, usage meters in `/settings` (`UsageQuotasSection`). Enforced with hard-block `403 QUOTA_EXCEEDED` (structured `code/resource/limit/used/plan`) on property create, space create, invitation create (pending invites reserve seats) + accept, member reactivation, and POS checkout (Asia/Kolkata calendar month); each check runs inside the caller's tenant transaction under a per-org advisory lock.
+- **Decisions (confirmed 2026-12-11):** Tiers — free: 1 property / 10 spaces / 1 seat / 100 POS-mo / 100 MB · starter: 3 / 50 / 3 / 1000 / 1 GB · pro: unlimited properties, spaces, POS / 25 seats / 10 GB. `billing_exempt` orgs are unlimited (server-only flag); all orgs existing at migration time were grandfathered exempt, new orgs default to free.
+- **Remaining:** Storage MB limits are recorded and displayed but only tracked/enforced once the Document Vault (P2.4) exists; tier changes become self-serve with P1 billing (plan upgrades will be a server-side `organizations.plan` update behind the entitlement guard).
 
 ### [~] P0.4. Transactional Email Support & In-App Customer Support Tickets
 **Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. Dedicated app-mail delivery and customer support ticketing are not yet built.
@@ -124,10 +123,11 @@
   - Guided import flow with downloadable CSV/XLSX templates, dry-run validation preview, row-level error reporting, and transactional batch insert for properties/spaces, tenants, active leases, and POS products.
 - **Decisions to Confirm:** Initial entity priority (Properties/Spaces + Tenants/Leases + POS catalog first).
 
-### [ ] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
+### [~] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
 **Goal:** Give the founder operational visibility across all tenant organizations inside `/admin`.
-- **Scope:**
-  - Extend `apps/property-web/src/app/(app)/admin/` with per-org metrics: approval status, billing/exempt status, DB record counts & storage footprint, last active timestamp, module adoption (Rentals/Lodge/Dormitory/POS), and MRR/trial conversion summary.
+- **Shipped (2026-12-11):** `/admin` hub (superadmin-only nav entry points: desktop header + mobile More menu), `/admin/accounts` approvals/view-as (pre-existing), and `/admin/organizations` quota console — searchable/paginated org list with plan tier + billing-exempt management and live usage counts (`GET/PATCH /admin/organizations`, migration `022_platform_admin_org_policies.sql`). Advancing P0.3 plan changes no longer requires direct DB edits.
+- **Remaining Scope:**
+  - Platform health metrics: DB record counts/storage footprint, last-active per org, module adoption (Rentals/Lodge/Dormitory/POS), and (post-P1.1 billing) MRR/trial conversion summary.
 - **Decisions to Confirm:** Which metrics need real-time queries vs. cached daily snapshots.
 
 ### [ ] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist

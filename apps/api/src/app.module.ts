@@ -32,6 +32,7 @@ import { RentModule } from './rent/rent.module.js';
 import { FinanceModule } from './finance/finance.module.js';
 import { LodgeModule } from './lodge/lodge.module.js';
 import { DormitoryModule } from './dormitory/dormitory.module.js';
+import { QuotasModule } from './quotas/quotas.module.js';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
     InventoryModule,
     PosModule,
     ExpensesModule,
+    QuotasModule,
   ],
   controllers: [AppController],
   providers: [
