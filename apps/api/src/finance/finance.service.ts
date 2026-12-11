@@ -21,6 +21,7 @@ import type {
   FinanceCategory,
   FinanceCategoryKind,
   FinanceCategorySummary,
+  FinanceDomain,
   FinanceReconciliationReport,
   FinanceSourceType,
   FinanceSummary,
@@ -65,17 +66,28 @@ const DEFAULT_CATEGORIES: Array<{ name: string; kind: FinanceCategoryKind }> = [
 export class FinanceService {
   constructor(private readonly db: DatabaseService) {}
 
-  private defaultDateRange(): { fromDate: string; toDate: string; asOfDate: string } {
+  private defaultDateRange(): {
+    fromDate: string;
+    toDate: string;
+    asOfDate: string;
+  } {
     const asOfDate = getTodayKolkata();
     const parts = parseYmd(asOfDate);
     return {
       fromDate: formatYmd(parts.year, parts.month, 1),
-      toDate: formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month)),
+      toDate: formatYmd(
+        parts.year,
+        parts.month,
+        daysInMonth(parts.year, parts.month),
+      ),
       asOfDate,
     };
   }
 
-  private resolveDateRange(fromDate?: string, toDate?: string): {
+  private resolveDateRange(
+    fromDate?: string,
+    toDate?: string,
+  ): {
     fromDate: string;
     toDate: string;
     asOfDate: string;
@@ -91,7 +103,10 @@ export class FinanceService {
     return { fromDate: from, toDate: to, asOfDate: defaults.asOfDate };
   }
 
-  private async ensureDefaultsInTx(client: pg.PoolClient, orgId: string): Promise<void> {
+  private async ensureDefaultsInTx(
+    client: pg.PoolClient,
+    orgId: string,
+  ): Promise<void> {
     for (const acc of DEFAULT_ACCOUNTS) {
       await client.query(
         `INSERT INTO finance_accounts (id, organization_id, name, account_type, opening_balance_paise)
@@ -218,7 +233,9 @@ export class FinanceService {
       [orgId, refs.accountId],
     );
     if (accRes.rows.length === 0) {
-      throw new NotFoundException(`Finance account '${refs.accountId}' not found.`);
+      throw new NotFoundException(
+        `Finance account '${refs.accountId}' not found.`,
+      );
     }
     if (accRes.rows[0].status !== 'active') {
       throw new ConflictException('Selected financial account is archived.');
@@ -226,10 +243,14 @@ export class FinanceService {
 
     if (refs.transactionType === 'transfer') {
       if (!refs.transferAccountId) {
-        throw new BadRequestException('transferAccountId is required for transfers.');
+        throw new BadRequestException(
+          'transferAccountId is required for transfers.',
+        );
       }
       if (refs.transferAccountId === refs.accountId) {
-        throw new BadRequestException('Source and destination accounts must differ.');
+        throw new BadRequestException(
+          'Source and destination accounts must differ.',
+        );
       }
       const destRes = await client.query<{ id: string; status: string }>(
         `SELECT id, status FROM finance_accounts WHERE organization_id = $1 AND id = $2;`,
@@ -249,12 +270,17 @@ export class FinanceService {
           `categoryId is required for ${refs.transactionType} transactions.`,
         );
       }
-      const catRes = await client.query<{ id: string; kind: FinanceCategoryKind }>(
+      const catRes = await client.query<{
+        id: string;
+        kind: FinanceCategoryKind;
+      }>(
         `SELECT id, kind FROM finance_categories WHERE organization_id = $1 AND id = $2;`,
         [orgId, refs.categoryId],
       );
       if (catRes.rows.length === 0) {
-        throw new NotFoundException(`Finance category '${refs.categoryId}' not found.`);
+        throw new NotFoundException(
+          `Finance category '${refs.categoryId}' not found.`,
+        );
       }
       const expectedKind: FinanceCategoryKind =
         refs.transactionType === 'expense' ? 'expense' : 'income';
@@ -336,7 +362,10 @@ export class FinanceService {
     return res.rows.map((r) => this.mapAccountRow(r));
   }
 
-  async createAccount(orgId: string, dto: CreateFinanceAccountDto): Promise<FinanceAccount> {
+  async createAccount(
+    orgId: string,
+    dto: CreateFinanceAccountDto,
+  ): Promise<FinanceAccount> {
     await this.ensureDefaults(orgId);
     const id = `facc-${crypto.randomUUID().slice(0, 12)}`;
     try {
@@ -356,7 +385,9 @@ export class FinanceService {
       );
     } catch (err: unknown) {
       if ((err as { code?: string }).code === '23505') {
-        throw new ConflictException(`Account '${dto.name.trim()}' already exists.`);
+        throw new ConflictException(
+          `Account '${dto.name.trim()}' already exists.`,
+        );
       }
       throw err;
     }
@@ -366,7 +397,10 @@ export class FinanceService {
     return created;
   }
 
-  async getCategories(orgId: string, kind?: FinanceCategoryKind): Promise<FinanceCategory[]> {
+  async getCategories(
+    orgId: string,
+    kind?: FinanceCategoryKind,
+  ): Promise<FinanceCategory[]> {
     await this.ensureDefaults(orgId);
     const where: string[] = ['organization_id = $1'];
     const params: unknown[] = [orgId];
@@ -393,7 +427,10 @@ export class FinanceService {
     return res.rows.map((r) => this.mapCategoryRow(r));
   }
 
-  async createCategory(orgId: string, dto: CreateFinanceCategoryDto): Promise<FinanceCategory> {
+  async createCategory(
+    orgId: string,
+    dto: CreateFinanceCategoryDto,
+  ): Promise<FinanceCategory> {
     await this.ensureDefaults(orgId);
     const id = `fcat-${crypto.randomUUID().slice(0, 12)}`;
     try {
@@ -428,6 +465,7 @@ export class FinanceService {
       propertyId?: string;
       businessId?: string;
       leaseId?: string;
+      domain?: FinanceDomain;
       scope?: {
         businessIds: 'all' | string[];
         propertyIds: 'all' | string[];
@@ -462,6 +500,12 @@ export class FinanceService {
       }
     }
 
+    if (filters?.domain === 'property') {
+      where.push('ft.business_id IS NULL');
+    } else if (filters?.domain === 'business') {
+      where.push('ft.business_id IS NOT NULL');
+    }
+
     if (filters?.fromDate) {
       parseYmd(filters.fromDate);
       where.push(`ft.transaction_date >= $${idx++}::date`);
@@ -481,7 +525,9 @@ export class FinanceService {
       params.push(filters.status);
     }
     if (filters?.accountId) {
-      where.push(`(ft.account_id = $${idx} OR ft.transfer_account_id = $${idx})`);
+      where.push(
+        `(ft.account_id = $${idx} OR ft.transfer_account_id = $${idx})`,
+      );
       params.push(filters.accountId);
       idx += 1;
     }
@@ -554,7 +600,10 @@ export class FinanceService {
     return res.rows.map((r) => this.mapTransactionRow(r));
   }
 
-  async getTransactionById(orgId: string, id: string): Promise<FinanceTransaction> {
+  async getTransactionById(
+    orgId: string,
+    id: string,
+  ): Promise<FinanceTransaction> {
     const res = await this.db.tenantQuery(
       orgId,
       `SELECT
@@ -709,8 +758,11 @@ export class FinanceService {
         transactionType: dto.transactionType,
         accountId: dto.accountId,
         transferAccountId:
-          dto.transactionType === 'transfer' ? dto.transferAccountId ?? null : null,
-        categoryId: dto.transactionType === 'transfer' ? null : dto.categoryId ?? null,
+          dto.transactionType === 'transfer'
+            ? (dto.transferAccountId ?? null)
+            : null,
+        categoryId:
+          dto.transactionType === 'transfer' ? null : (dto.categoryId ?? null),
         amountPaise: dto.amountPaise,
         paymentMethod: method,
         counterparty: dto.counterparty?.trim() || null,
@@ -781,7 +833,9 @@ export class FinanceService {
       }
       const existing = existingRes.rows[0];
       if (existing.status === 'reversed') {
-        throw new ConflictException('Cannot correct an already-reversed transaction.');
+        throw new ConflictException(
+          'Cannot correct an already-reversed transaction.',
+        );
       }
 
       const txType = existing.transaction_type as FinanceTransactionType;
@@ -806,12 +860,13 @@ export class FinanceService {
       const nextAccountId = dto.accountId ?? String(existing.account_id);
       const nextTransferAccountId =
         txType === 'transfer'
-          ? dto.transferAccountId ?? (existing.transfer_account_id as string | null)
+          ? (dto.transferAccountId ??
+            (existing.transfer_account_id as string | null))
           : null;
       const nextCategoryId =
         txType === 'transfer'
           ? null
-          : dto.categoryId ?? (existing.category_id as string | null);
+          : (dto.categoryId ?? (existing.category_id as string | null));
       const nextPropertyId =
         dto.propertyId !== undefined
           ? dto.propertyId
@@ -821,7 +876,9 @@ export class FinanceService {
           ? dto.businessId
           : (existing.business_id as string | null);
       const nextLeaseId =
-        dto.leaseId !== undefined ? dto.leaseId : (existing.lease_id as string | null);
+        dto.leaseId !== undefined
+          ? dto.leaseId
+          : (existing.lease_id as string | null);
 
       await this.validateAllocationsInTx(client, orgId, {
         accountId: nextAccountId,
@@ -840,11 +897,18 @@ export class FinanceService {
              reversal_reason = $1,
              reversed_by = $2
          WHERE organization_id = $3 AND id = $4;`,
-        [`Superseded by correction: ${dto.reason.trim()}`, actorId ?? null, orgId, id],
+        [
+          `Superseded by correction: ${dto.reason.trim()}`,
+          actorId ?? null,
+          orgId,
+          id,
+        ],
       );
 
       const nextDate =
-        dto.transactionDate ?? toYmdString(existing.transaction_date as string | Date) ?? getTodayKolkata();
+        dto.transactionDate ??
+        toYmdString(existing.transaction_date as string | Date) ??
+        getTodayKolkata();
 
       return this.insertTransactionInTx(client, orgId, {
         transactionDate: nextDate,
@@ -893,70 +957,76 @@ export class FinanceService {
     dto: RefundFinanceTransactionDto,
     actorId?: string,
   ): Promise<FinanceTransaction> {
-    const refundTxId = await this.db.tenantTransaction(orgId, async (client) => {
-      const origRes = await client.query(
-        `SELECT * FROM finance_transactions
+    const refundTxId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const origRes = await client.query(
+          `SELECT * FROM finance_transactions
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
-        [orgId, id],
-      );
-      if (origRes.rows.length === 0) {
-        throw new NotFoundException(`Finance transaction '${id}' not found.`);
-      }
-      const orig = origRes.rows[0];
-      if (orig.status !== 'posted') {
-        throw new ConflictException('Cannot refund a reversed transaction.');
-      }
-      if (orig.transaction_type !== 'income') {
-        throw new BadRequestException('Only posted income transactions can be refunded.');
-      }
+          [orgId, id],
+        );
+        if (origRes.rows.length === 0) {
+          throw new NotFoundException(`Finance transaction '${id}' not found.`);
+        }
+        const orig = origRes.rows[0];
+        if (orig.status !== 'posted') {
+          throw new ConflictException('Cannot refund a reversed transaction.');
+        }
+        if (orig.transaction_type !== 'income') {
+          throw new BadRequestException(
+            'Only posted income transactions can be refunded.',
+          );
+        }
 
-      const prevRefundRes = await client.query<{ refunded: string }>(
-        `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS refunded
+        const prevRefundRes = await client.query<{ refunded: string }>(
+          `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS refunded
          FROM finance_transactions
          WHERE organization_id = $1
            AND related_transaction_id = $2
            AND transaction_type = 'refund'
            AND status = 'posted';`,
-        [orgId, id],
-      );
-      const alreadyRefunded = Number(prevRefundRes.rows[0]?.refunded ?? 0);
-      const origAmount = Number(orig.amount_paise);
-      if (alreadyRefunded + dto.amountPaise > origAmount) {
-        throw new BadRequestException(
-          `Refund exceeds remaining refundable amount (${origAmount - alreadyRefunded} paise).`,
+          [orgId, id],
         );
-      }
+        const alreadyRefunded = Number(prevRefundRes.rows[0]?.refunded ?? 0);
+        const origAmount = Number(orig.amount_paise);
+        if (alreadyRefunded + dto.amountPaise > origAmount) {
+          throw new BadRequestException(
+            `Refund exceeds remaining refundable amount (${origAmount - alreadyRefunded} paise).`,
+          );
+        }
 
-      const accountId = dto.accountId ?? String(orig.account_id);
-      await this.validateAllocationsInTx(client, orgId, {
-        accountId,
-        categoryId: String(orig.category_id),
-        transactionType: 'refund',
-        propertyId: (orig.property_id as string | null) ?? null,
-        businessId: (orig.business_id as string | null) ?? null,
-        leaseId: (orig.lease_id as string | null) ?? null,
-      });
+        const accountId = dto.accountId ?? String(orig.account_id);
+        await this.validateAllocationsInTx(client, orgId, {
+          accountId,
+          categoryId: String(orig.category_id),
+          transactionType: 'refund',
+          propertyId: (orig.property_id as string | null) ?? null,
+          businessId: (orig.business_id as string | null) ?? null,
+          leaseId: (orig.lease_id as string | null) ?? null,
+        });
 
-      const refundDate = dto.transactionDate ?? getTodayKolkata();
-      return this.insertTransactionInTx(client, orgId, {
-        transactionDate: refundDate,
-        transactionType: 'refund',
-        accountId,
-        categoryId: String(orig.category_id),
-        amountPaise: dto.amountPaise,
-        paymentMethod: dto.paymentMethod ?? (orig.payment_method as RentPaymentMethod),
-        counterparty: (orig.counterparty as string | null) ?? null,
-        referenceNumber: dto.referenceNumber?.trim() || null,
-        propertyId: (orig.property_id as string | null) ?? null,
-        businessId: (orig.business_id as string | null) ?? null,
-        leaseId: (orig.lease_id as string | null) ?? null,
-        sourceType: 'refund',
-        relatedTransactionId: id,
-        recordedBy: actorId ?? null,
-        notes: `Refund for ${orig.transaction_number}: ${dto.reason.trim()}`,
-      });
-    });
+        const refundDate = dto.transactionDate ?? getTodayKolkata();
+        return this.insertTransactionInTx(client, orgId, {
+          transactionDate: refundDate,
+          transactionType: 'refund',
+          accountId,
+          categoryId: String(orig.category_id),
+          amountPaise: dto.amountPaise,
+          paymentMethod:
+            dto.paymentMethod ?? (orig.payment_method as RentPaymentMethod),
+          counterparty: (orig.counterparty as string | null) ?? null,
+          referenceNumber: dto.referenceNumber?.trim() || null,
+          propertyId: (orig.property_id as string | null) ?? null,
+          businessId: (orig.business_id as string | null) ?? null,
+          leaseId: (orig.lease_id as string | null) ?? null,
+          sourceType: 'refund',
+          relatedTransactionId: id,
+          recordedBy: actorId ?? null,
+          notes: `Refund for ${orig.transaction_number}: ${dto.reason.trim()}`,
+        });
+      },
+    );
 
     return this.getTransactionById(orgId, refundTxId);
   }
@@ -983,7 +1053,9 @@ export class FinanceService {
       }
       const pay = payRes.rows[0];
       if (pay.status !== 'posted') {
-        throw new ConflictException('Cannot reconcile a reversed rent payment.');
+        throw new ConflictException(
+          'Cannot reconcile a reversed rent payment.',
+        );
       }
 
       let categoryId = dto.categoryId;
@@ -1022,7 +1094,8 @@ export class FinanceService {
         leaseId: (pay.lease_id as string | null) ?? null,
       });
 
-      const txDate = toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
+      const txDate =
+        toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
       try {
         return await this.insertTransactionInTx(client, orgId, {
           transactionDate: txDate,
@@ -1032,13 +1105,17 @@ export class FinanceService {
           amountPaise: Number(pay.amount_paise),
           paymentMethod: pay.payment_method as RentPaymentMethod,
           counterparty: String(pay.tenant_name),
-          referenceNumber: (pay.reference_number as string | null) ?? String(pay.receipt_number),
+          referenceNumber:
+            (pay.reference_number as string | null) ??
+            String(pay.receipt_number),
           propertyId,
           leaseId: (pay.lease_id as string | null) ?? null,
           sourceType: 'rent_payment',
           sourceId: paymentId,
           recordedBy: actorId ?? null,
-          notes: dto.notes?.trim() || `Reconciled rent receipt ${pay.receipt_number}`,
+          notes:
+            dto.notes?.trim() ||
+            `Reconciled rent receipt ${pay.receipt_number}`,
         });
       } catch (err: unknown) {
         if ((err as { code?: string }).code === '23505') {
@@ -1076,7 +1153,9 @@ export class FinanceService {
       }
       const order = orderRes.rows[0];
       if (order.status !== 'COMPLETED') {
-        throw new ConflictException('Only completed POS orders can be reconciled.');
+        throw new ConflictException(
+          'Only completed POS orders can be reconciled.',
+        );
       }
 
       let categoryId = dto.categoryId;
@@ -1104,7 +1183,8 @@ export class FinanceService {
         businessId: String(order.business_id),
       });
 
-      const txDate = toYmdString(order.order_date as string | Date) ?? getTodayKolkata();
+      const txDate =
+        toYmdString(order.order_date as string | Date) ?? getTodayKolkata();
       try {
         return await this.insertTransactionInTx(client, orgId, {
           transactionDate: txDate,
@@ -1119,7 +1199,8 @@ export class FinanceService {
           sourceType: 'pos_sale',
           sourceId: orderId,
           recordedBy: actorId ?? null,
-          notes: dto.notes?.trim() || `Reconciled POS order ${order.order_number}`,
+          notes:
+            dto.notes?.trim() || `Reconciled POS order ${order.order_number}`,
         });
       } catch (err: unknown) {
         if ((err as { code?: string }).code === '23505') {
@@ -1167,7 +1248,11 @@ export class FinanceService {
       }
 
       const method: RentPaymentMethod =
-        exp.payment_mode === 'CASH' ? 'CASH' : exp.payment_mode === 'UPI' ? 'UPI' : 'OTHER';
+        exp.payment_mode === 'CASH'
+          ? 'CASH'
+          : exp.payment_mode === 'UPI'
+            ? 'UPI'
+            : 'OTHER';
 
       await this.validateAllocationsInTx(client, orgId, {
         accountId: dto.accountId,
@@ -1176,7 +1261,8 @@ export class FinanceService {
         businessId: String(exp.business_id),
       });
 
-      const txDate = toYmdString(exp.expense_date as string | Date) ?? getTodayKolkata();
+      const txDate =
+        toYmdString(exp.expense_date as string | Date) ?? getTodayKolkata();
       try {
         return await this.insertTransactionInTx(client, orgId, {
           transactionDate: txDate,
@@ -1196,7 +1282,9 @@ export class FinanceService {
         });
       } catch (err: unknown) {
         if ((err as { code?: string }).code === '23505') {
-          throw new ConflictException('Shop expense is already reconciled in Finance.');
+          throw new ConflictException(
+            'Shop expense is already reconciled in Finance.',
+          );
         }
         throw err;
       }
@@ -1234,7 +1322,9 @@ export class FinanceService {
       }
       const pay = payRes.rows[0];
       if (pay.status !== 'posted') {
-        throw new ConflictException('Cannot reconcile a reversed lodge payment.');
+        throw new ConflictException(
+          'Cannot reconcile a reversed lodge payment.',
+        );
       }
 
       let categoryId = dto.categoryId;
@@ -1255,7 +1345,8 @@ export class FinanceService {
         propertyId: (pay.property_id as string | null) ?? null,
       });
 
-      const txDate = toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
+      const txDate =
+        toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
       try {
         return await this.insertTransactionInTx(client, orgId, {
           transactionDate: txDate,
@@ -1265,7 +1356,9 @@ export class FinanceService {
           amountPaise: Number(pay.amount_paise),
           paymentMethod: pay.payment_method as RentPaymentMethod,
           counterparty: String(pay.guest_name),
-          referenceNumber: (pay.reference_number as string | null) ?? String(pay.receipt_number),
+          referenceNumber:
+            (pay.reference_number as string | null) ??
+            String(pay.receipt_number),
           propertyId: (pay.property_id as string | null) ?? null,
           sourceType: 'lodge_payment',
           sourceId: paymentId,
@@ -1312,11 +1405,15 @@ export class FinanceService {
         [orgId, paymentId],
       );
       if (payRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory payment '${paymentId}' not found.`);
+        throw new NotFoundException(
+          `Dormitory payment '${paymentId}' not found.`,
+        );
       }
       const pay = payRes.rows[0];
       if (pay.status !== 'posted') {
-        throw new ConflictException('Cannot reconcile a reversed dormitory payment.');
+        throw new ConflictException(
+          'Cannot reconcile a reversed dormitory payment.',
+        );
       }
 
       let categoryId = dto.categoryId;
@@ -1337,7 +1434,8 @@ export class FinanceService {
         propertyId: (pay.property_id as string | null) ?? null,
       });
 
-      const txDate = toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
+      const txDate =
+        toYmdString(pay.payment_date as string | Date) ?? getTodayKolkata();
       try {
         return await this.insertTransactionInTx(client, orgId, {
           transactionDate: txDate,
@@ -1347,7 +1445,9 @@ export class FinanceService {
           amountPaise: Number(pay.amount_paise),
           paymentMethod: pay.payment_method as RentPaymentMethod,
           counterparty: String(pay.resident_name),
-          referenceNumber: (pay.reference_number as string | null) ?? String(pay.receipt_number),
+          referenceNumber:
+            (pay.reference_number as string | null) ??
+            String(pay.receipt_number),
           propertyId: (pay.property_id as string | null) ?? null,
           sourceType: 'dorm_payment',
           sourceId: paymentId,
@@ -1377,17 +1477,41 @@ export class FinanceService {
       businessIds: 'all' | string[];
       propertyIds: 'all' | string[];
     },
+    domain: FinanceDomain = 'all',
+    propertyIdInput?: string,
   ): Promise<FinanceSummary> {
-    const { fromDate, toDate, asOfDate } = this.resolveDateRange(fromDateInput, toDateInput);
+    const propertyId = propertyIdInput?.trim() || undefined;
+    const includeProperty = domain !== 'business';
+    const includeBusiness = domain !== 'property' && !propertyId;
+    const { fromDate, toDate, asOfDate } = this.resolveDateRange(
+      fromDateInput,
+      toDateInput,
+    );
     const isScoped = Boolean(
       scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
     );
+    const propertyFilterIds: 'all' | string[] = !propertyId
+      ? (scope?.propertyIds ?? 'all')
+      : !includeProperty
+        ? []
+        : scope && scope.propertyIds !== 'all'
+          ? scope.propertyIds.includes(propertyId)
+            ? [propertyId]
+            : []
+          : [propertyId];
     const accounts = isScoped ? [] : await this.getAccounts(orgId);
     const totalAccountBalancePaise = accounts
       .filter((a) => a.status === 'active')
       .reduce((sum, a) => sum + a.currentBalancePaise, 0);
 
     const buildFtScope = (alias: string, baseParams: unknown[]) => {
+      if (propertyId) {
+        return buildColScope(
+          `${alias}.property_id`,
+          propertyFilterIds,
+          baseParams,
+        );
+      }
       if (!scope || !isScoped) return { clause: '', params: baseParams };
       const nextParams = [...baseParams];
       let pIdx = nextParams.length + 1;
@@ -1404,11 +1528,16 @@ export class FinanceService {
         parts.push(`${alias}.property_id = ANY($${pIdx++}::text[])`);
         nextParams.push(scope.propertyIds);
       }
-      if (parts.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      if (parts.length === 0)
+        return { clause: 'AND FALSE', params: baseParams };
       return { clause: `AND (${parts.join(' OR ')})`, params: nextParams };
     };
 
-    const buildColScope = (col: string, ids: 'all' | string[], baseParams: unknown[]) => {
+    const buildColScope = (
+      col: string,
+      ids: 'all' | string[],
+      baseParams: unknown[],
+    ) => {
       if (ids === 'all') return { clause: '', params: baseParams };
       if (ids.length === 0) return { clause: 'AND FALSE', params: baseParams };
       return {
@@ -1422,6 +1551,9 @@ export class FinanceService {
       propCol: string,
       baseParams: unknown[],
     ) => {
+      if (propertyId) {
+        return buildColScope(propCol, propertyFilterIds, baseParams);
+      }
       if (!scope || !isScoped) return { clause: '', params: baseParams };
       const nextParams = [...baseParams];
       let pIdx = nextParams.length + 1;
@@ -1438,57 +1570,87 @@ export class FinanceService {
         parts.push(`${propCol} = ANY($${pIdx++}::text[])`);
         nextParams.push(scope.propertyIds);
       }
-      if (parts.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      if (parts.length === 0)
+        return { clause: 'AND FALSE', params: baseParams };
       return { clause: `AND (${parts.join(' OR ')})`, params: nextParams };
     };
 
     const dateParams = [orgId, fromDate, toDate];
+    const emptyScope = { clause: 'AND FALSE', params: dateParams };
+    const ftDomainClause = (alias: string) =>
+      domain === 'property'
+        ? `AND ${alias}.business_id IS NULL`
+        : domain === 'business'
+          ? `AND ${alias}.business_id IS NOT NULL`
+          : '';
     const directScope = buildFtScope('finance_transactions', dateParams);
     const ftCatScope = buildFtScope('ft', dateParams);
-    const rentScopeClause = !scope || scope.propertyIds === 'all'
-      ? { clause: '', params: dateParams }
-      : scope.propertyIds.length === 0
-        ? { clause: 'AND FALSE', params: dateParams }
-        : {
-            clause: `AND EXISTS (
-              SELECT 1 FROM lease_spaces ls
-              JOIN spaces sp ON sp.id = ls.space_id
-              JOIN floors f ON f.id = sp.floor_id
-              JOIN buildings b ON b.id = f.building_id
-              WHERE ls.organization_id = rent_payments.organization_id
-                AND ls.lease_id = rent_payments.lease_id
-                AND b.property_id = ANY($4::text[])
-            )`,
-            params: [...dateParams, scope.propertyIds],
-          };
-    const posScope = buildColScope('business_id', scope?.businessIds ?? 'all', dateParams);
-    const shopExpScope = buildColScope('business_id', scope?.businessIds ?? 'all', dateParams);
-    const lodgeTotalScope = buildEntityScope('rm.business_id', 'b.property_id', dateParams);
-    const dormTotalScope = buildEntityScope('db.business_id', 'b.property_id', dateParams);
-    const propDirectScope = buildColScope('p.id', scope?.propertyIds ?? 'all', dateParams);
-    const bizDirectScope = buildColScope('b.id', scope?.businessIds ?? 'all', dateParams);
+    const rentScopeClause = !includeProperty
+      ? emptyScope
+      : propertyFilterIds === 'all'
+        ? { clause: '', params: dateParams }
+        : propertyFilterIds.length === 0
+          ? { clause: 'AND FALSE', params: dateParams }
+          : {
+              clause: `AND EXISTS (
+                SELECT 1 FROM lease_spaces ls
+                JOIN spaces sp ON sp.id = ls.space_id
+                JOIN floors f ON f.id = sp.floor_id
+                JOIN buildings b ON b.id = f.building_id
+                WHERE ls.organization_id = rent_payments.organization_id
+                  AND ls.lease_id = rent_payments.lease_id
+                  AND b.property_id = ANY($4::text[])
+              )`,
+              params: [...dateParams, propertyFilterIds],
+            };
+    const posScope = includeBusiness
+      ? buildColScope('business_id', scope?.businessIds ?? 'all', dateParams)
+      : emptyScope;
+    const shopExpScope = includeBusiness
+      ? buildColScope('business_id', scope?.businessIds ?? 'all', dateParams)
+      : emptyScope;
+    const lodgeTotalScope = includeProperty
+      ? buildEntityScope('rm.business_id', 'b.property_id', dateParams)
+      : emptyScope;
+    const dormTotalScope = includeProperty
+      ? buildEntityScope('db.business_id', 'b.property_id', dateParams)
+      : emptyScope;
+    const propDirectScope =
+      domain !== 'business'
+        ? buildColScope('p.id', propertyFilterIds, dateParams)
+        : emptyScope;
+    const bizDirectScope = includeBusiness
+      ? buildColScope('b.id', scope?.businessIds ?? 'all', dateParams)
+      : emptyScope;
+    const propertyRentScope = includeProperty
+      ? buildColScope('lp.property_id', propertyFilterIds, dateParams)
+      : emptyScope;
 
-    const leaseDepositClause = !scope || scope.propertyIds === 'all'
-      ? { clause: '', params: dateParams }
-      : scope.propertyIds.length === 0
-        ? { clause: 'AND FALSE', params: dateParams }
-        : {
-            clause: `AND EXISTS (
-              SELECT 1 FROM lease_spaces ls
-              JOIN spaces sp ON sp.id = ls.space_id
-              JOIN floors f ON f.id = sp.floor_id
-              JOIN buildings b ON b.id = f.building_id
-              WHERE ls.organization_id = deposit_transactions.organization_id
-                AND ls.lease_id = deposit_transactions.lease_id
-                AND b.property_id = ANY($4::text[])
-            )`,
-            params: [...dateParams, scope.propertyIds],
-          };
-    const dormDepositScope = buildEntityScope(
-      'db.business_id',
-      'b.property_id',
-      leaseDepositClause.params,
-    );
+    const leaseDepositClause = !includeProperty
+      ? emptyScope
+      : propertyFilterIds === 'all'
+        ? { clause: '', params: dateParams }
+        : propertyFilterIds.length === 0
+          ? { clause: 'AND FALSE', params: dateParams }
+          : {
+              clause: `AND EXISTS (
+                SELECT 1 FROM lease_spaces ls
+                JOIN spaces sp ON sp.id = ls.space_id
+                JOIN floors f ON f.id = sp.floor_id
+                JOIN buildings b ON b.id = f.building_id
+                WHERE ls.organization_id = deposit_transactions.organization_id
+                  AND ls.lease_id = deposit_transactions.lease_id
+                  AND b.property_id = ANY($4::text[])
+              )`,
+              params: [...dateParams, propertyFilterIds],
+            };
+    const dormDepositScope = includeProperty
+      ? buildEntityScope(
+          'db.business_id',
+          'b.property_id',
+          leaseDepositClause.params,
+        )
+      : emptyScope;
 
     // Direct Finance ledger aggregates (excluding mirrored source rows so nothing is ever double-counted)
     const [
@@ -1509,8 +1671,9 @@ export class FinanceService {
       businessShopExpRes,
     ] = await this.db.tenantTransaction(orgId, async (client) =>
       runSequentially([
-      () => client.query(
-        `SELECT
+        () =>
+          client.query(
+            `SELECT
           COALESCE(SUM(amount_paise) FILTER (
             WHERE transaction_type = 'income' AND source_type IN ('manual', 'correction')
           ), 0)::bigint AS "directIncomePaise",
@@ -1527,11 +1690,13 @@ export class FinanceService {
         WHERE organization_id = $1
           AND status = 'posted'
           AND transaction_date BETWEEN $2::date AND $3::date
-          ${directScope.clause};`,
-        directScope.params,
-      ),
-      () => client.query(
-        `SELECT
+          ${directScope.clause}
+          ${ftDomainClause('finance_transactions')};`,
+            directScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
            COUNT(*)::int AS count,
            COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM rent_payments
@@ -1539,10 +1704,11 @@ export class FinanceService {
            AND status = 'posted'
            AND payment_date BETWEEN $2::date AND $3::date
            ${rentScopeClause.clause};`,
-        rentScopeClause.params,
-      ),
-      () => client.query(
-        `SELECT
+            rentScopeClause.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
            COUNT(*)::int AS count,
            COALESCE(SUM(total_paise), 0)::bigint AS total
          FROM sales_orders
@@ -1550,10 +1716,11 @@ export class FinanceService {
            AND status = 'COMPLETED'
            AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
            ${posScope.clause};`,
-        posScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            posScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
            COUNT(*)::int AS count,
            COALESCE(SUM(lp.amount_paise), 0)::bigint AS total
          FROM lodge_payments lp
@@ -1566,10 +1733,11 @@ export class FinanceService {
            AND lp.status = 'posted'
            AND lp.payment_date BETWEEN $2::date AND $3::date
            ${lodgeTotalScope.clause};`,
-        lodgeTotalScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            lodgeTotalScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
            COUNT(*)::int AS count,
            COALESCE(SUM(dp.amount_paise), 0)::bigint AS total
          FROM dorm_payments dp
@@ -1582,20 +1750,22 @@ export class FinanceService {
            AND dp.status = 'posted'
            AND dp.payment_date BETWEEN $2::date AND $3::date
            ${dormTotalScope.clause};`,
-        dormTotalScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            dormTotalScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
            COUNT(*)::int AS count,
            COALESCE(SUM(amount_paise), 0)::bigint AS total
          FROM shop_expenses
          WHERE organization_id = $1
            AND expense_date BETWEEN $2::date AND $3::date
            ${shopExpScope.clause};`,
-        shopExpScope.params,
-      ),
-      () => client.query(
-        `SELECT (
+            shopExpScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT (
            COALESCE((
              SELECT SUM(CASE WHEN transaction_type = 'received' THEN amount_paise ELSE -amount_paise END)
              FROM deposit_transactions
@@ -1616,10 +1786,11 @@ export class FinanceService {
                ${dormDepositScope.clause}
            ), 0)
          )::bigint AS net;`,
-        dormDepositScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            dormDepositScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           fc.id AS "categoryId",
           fc.name AS "categoryName",
           fc.kind,
@@ -1635,12 +1806,14 @@ export class FinanceService {
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
           ${ftCatScope.clause}
+          ${ftDomainClause('ft')}
         GROUP BY fc.id, fc.name, fc.kind
         ORDER BY fc.kind ASC, "totalPaise" DESC;`,
-        ftCatScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            ftCatScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           p.id AS "entityId",
           p.name AS "entityName",
           COALESCE(SUM(
@@ -1660,11 +1833,13 @@ export class FinanceService {
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
           ${propDirectScope.clause}
+          ${ftDomainClause('ft')}
         GROUP BY p.id, p.name;`,
-        propDirectScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            propDirectScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           lp.property_id AS "entityId",
           lp.property_name AS "entityName",
           COALESCE(SUM(rp.amount_paise), 0)::bigint AS "incomePaise"
@@ -1683,12 +1858,13 @@ export class FinanceService {
         WHERE rp.organization_id = $1
           AND rp.status = 'posted'
           AND rp.payment_date BETWEEN $2::date AND $3::date
-          ${buildColScope('lp.property_id', scope?.propertyIds ?? 'all', dateParams).clause}
+          ${propertyRentScope.clause}
         GROUP BY lp.property_id, lp.property_name;`,
-        buildColScope('lp.property_id', scope?.propertyIds ?? 'all', dateParams).params,
-      ),
-      () => client.query(
-        `SELECT
+            propertyRentScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           p.id AS "entityId",
           p.name AS "entityName",
           COALESCE(SUM(lp.amount_paise), 0)::bigint AS "incomePaise"
@@ -1704,10 +1880,11 @@ export class FinanceService {
           AND lp.payment_date BETWEEN $2::date AND $3::date
           ${propDirectScope.clause}
         GROUP BY p.id, p.name;`,
-        propDirectScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            propDirectScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           p.id AS "entityId",
           p.name AS "entityName",
           COALESCE(SUM(dp.amount_paise), 0)::bigint AS "incomePaise"
@@ -1723,10 +1900,11 @@ export class FinanceService {
           AND dp.payment_date BETWEEN $2::date AND $3::date
           ${propDirectScope.clause}
         GROUP BY p.id, p.name;`,
-        propDirectScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            propDirectScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
           COALESCE(SUM(
@@ -1746,11 +1924,13 @@ export class FinanceService {
           AND ft.source_type IN ('manual', 'correction', 'refund')
           AND ft.transaction_date BETWEEN $2::date AND $3::date
           ${bizDirectScope.clause}
+          ${ftDomainClause('ft')}
         GROUP BY b.id, b.name;`,
-        bizDirectScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            bizDirectScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
           COALESCE(SUM(so.total_paise), 0)::bigint AS "incomePaise"
@@ -1761,10 +1941,11 @@ export class FinanceService {
           AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
           ${bizDirectScope.clause}
         GROUP BY b.id, b.name;`,
-        bizDirectScope.params,
-      ),
-      () => client.query(
-        `SELECT
+            bizDirectScope.params,
+          ),
+        () =>
+          client.query(
+            `SELECT
           b.id AS "entityId",
           b.name AS "entityName",
           COALESCE(SUM(se.amount_paise), 0)::bigint AS "expensePaise"
@@ -1774,12 +1955,10 @@ export class FinanceService {
           AND se.expense_date BETWEEN $2::date AND $3::date
           ${bizDirectScope.clause}
         GROUP BY b.id, b.name;`,
-        bizDirectScope.params,
-      ),
+            bizDirectScope.params,
+          ),
       ]),
     );
-
-
 
     const dt = directTotalsRes.rows[0] ?? {};
     const directIncomePaise = Number(dt.directIncomePaise ?? 0);
@@ -1809,13 +1988,15 @@ export class FinanceService {
       shopExpensesPaise: shopExpensePaise,
     });
 
-    const byCategory: FinanceCategorySummary[] = categoryRowsRes.rows.map((r) => ({
-      categoryId: String(r.categoryId),
-      categoryName: String(r.categoryName),
-      kind: r.kind as FinanceCategoryKind,
-      totalPaise: Number(r.totalPaise ?? 0),
-      transactionCount: Number(r.transactionCount ?? 0),
-    }));
+    const byCategory: FinanceCategorySummary[] = categoryRowsRes.rows.map(
+      (r) => ({
+        categoryId: String(r.categoryId),
+        categoryName: String(r.categoryName),
+        kind: r.kind as FinanceCategoryKind,
+        totalPaise: Number(r.totalPaise ?? 0),
+        transactionCount: Number(r.transactionCount ?? 0),
+      }),
+    );
 
     if (rentIncomePaise > 0) {
       byCategory.push({
@@ -1955,6 +2136,8 @@ export class FinanceService {
       toDate,
       asOfDate,
       timezone: 'Asia/Kolkata',
+      domain,
+      propertyId: propertyId ?? null,
       directIncomePaise: totals.netDirectIncomePaise,
       refundsPaise,
       rentIncomePaise,
@@ -1970,8 +2153,12 @@ export class FinanceService {
       netDepositsPaise,
       totalAccountBalancePaise,
       byCategory,
-      byProperty: Array.from(propMap.values()).sort((a, b) => b.netPaise - a.netPaise),
-      byBusiness: Array.from(bizMap.values()).sort((a, b) => b.netPaise - a.netPaise),
+      byProperty: Array.from(propMap.values()).sort(
+        (a, b) => b.netPaise - a.netPaise,
+      ),
+      byBusiness: Array.from(bizMap.values()).sort(
+        (a, b) => b.netPaise - a.netPaise,
+      ),
       rules: {
         excludesReversed: true,
         transfersExcludedFromPnL: true,
@@ -1985,14 +2172,59 @@ export class FinanceService {
     orgId: string,
     fromDateInput?: string,
     toDateInput?: string,
+    domain: FinanceDomain = 'all',
+    propertyIdInput?: string,
   ): Promise<FinanceReconciliationReport> {
+    const propertyId = propertyIdInput?.trim() || undefined;
+    const includeProperty = domain !== 'business';
+    const includeBusiness = domain !== 'property' && !propertyId;
     await this.ensureDefaults(orgId);
-    const { fromDate, toDate, asOfDate } = this.resolveDateRange(fromDateInput, toDateInput);
+    const { fromDate, toDate, asOfDate } = this.resolveDateRange(
+      fromDateInput,
+      toDateInput,
+    );
+    const propertyParams =
+      includeProperty && propertyId
+        ? [orgId, fromDate, toDate, propertyId]
+        : [orgId, fromDate, toDate];
+    const rentPropertyClause = !includeProperty
+      ? 'AND FALSE'
+      : propertyId
+        ? `AND EXISTS (
+             SELECT 1 FROM lease_spaces ls
+             JOIN spaces sp ON sp.id = ls.space_id
+             JOIN floors f ON f.id = sp.floor_id
+             JOIN buildings b ON b.id = f.building_id
+             WHERE ls.organization_id = rp.organization_id
+               AND ls.lease_id = rp.lease_id
+               AND b.property_id = $4
+           )`
+        : '';
+    const roomPropertyClause = !includeProperty
+      ? 'AND FALSE'
+      : propertyId
+        ? 'AND b.property_id = $4'
+        : '';
+    const leaseDepositPropertyClause = !includeProperty
+      ? 'AND FALSE'
+      : propertyId
+        ? `AND EXISTS (
+             SELECT 1 FROM lease_spaces ls
+             JOIN spaces sp ON sp.id = ls.space_id
+             JOIN floors f ON f.id = sp.floor_id
+             JOIN buildings b ON b.id = f.building_id
+             WHERE ls.organization_id = deposit_transactions.organization_id
+               AND ls.lease_id = deposit_transactions.lease_id
+               AND b.property_id = $4
+           )`
+        : '';
 
-    const [rentRes, posRes, shopExpRes, lodgeRes, dormRes, depositsRes] = await this.db.tenantTransaction(orgId, async (client) =>
-      runSequentially([
-      () => client.query(
-        `SELECT
+    const [rentRes, posRes, shopExpRes, lodgeRes, dormRes, depositsRes] =
+      await this.db.tenantTransaction(orgId, async (client) =>
+        runSequentially([
+          () =>
+            client.query(
+              `SELECT
           rp.id,
           rp.receipt_number AS "receiptNumber",
           rp.payment_date AS "paymentDate",
@@ -2012,11 +2244,13 @@ export class FinanceService {
         WHERE rp.organization_id = $1
           AND rp.status = 'posted'
           AND rp.payment_date BETWEEN $2::date AND $3::date
+          ${rentPropertyClause}
         ORDER BY rp.payment_date DESC, rp.created_at DESC;`,
-        [orgId, fromDate, toDate],
-      ),
-      () => client.query(
-        `SELECT
+              propertyParams,
+            ),
+          () =>
+            client.query(
+              `SELECT
           so.id,
           so.order_number AS "orderNumber",
           (so.created_at AT TIME ZONE 'Asia/Kolkata')::date AS "orderDate",
@@ -2034,11 +2268,13 @@ export class FinanceService {
         WHERE so.organization_id = $1
           AND so.status = 'COMPLETED'
           AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+          ${includeBusiness ? '' : 'AND FALSE'}
         ORDER BY so.created_at DESC;`,
-        [orgId, fromDate, toDate],
-      ),
-      () => client.query(
-        `SELECT
+              [orgId, fromDate, toDate],
+            ),
+          () =>
+            client.query(
+              `SELECT
           se.id,
           se.expense_date AS "expenseDate",
           b.name AS "businessName",
@@ -2056,11 +2292,13 @@ export class FinanceService {
          AND ft.status = 'posted'
         WHERE se.organization_id = $1
           AND se.expense_date BETWEEN $2::date AND $3::date
+          ${includeBusiness ? '' : 'AND FALSE'}
         ORDER BY se.expense_date DESC, se.created_at DESC;`,
-        [orgId, fromDate, toDate],
-      ),
-      () => client.query(
-        `SELECT
+              [orgId, fromDate, toDate],
+            ),
+          () =>
+            client.query(
+              `SELECT
           lp.id,
           lp.receipt_number AS "receiptNumber",
           lp.payment_date AS "paymentDate",
@@ -2075,6 +2313,8 @@ export class FinanceService {
         JOIN lodge_guests lg ON lg.id = lp.guest_id
         JOIN lodge_rooms rm ON rm.id = lr.room_id
         JOIN spaces sp ON sp.id = rm.space_id
+        JOIN floors f ON f.id = sp.floor_id
+        JOIN buildings b ON b.id = f.building_id
         LEFT JOIN finance_transactions ft
           ON ft.organization_id = lp.organization_id
          AND ft.source_type = 'lodge_payment'
@@ -2083,11 +2323,13 @@ export class FinanceService {
         WHERE lp.organization_id = $1
           AND lp.status = 'posted'
           AND lp.payment_date BETWEEN $2::date AND $3::date
+          ${roomPropertyClause}
         ORDER BY lp.payment_date DESC, lp.created_at DESC;`,
-        [orgId, fromDate, toDate],
-      ),
-      () => client.query(
-        `SELECT
+              propertyParams,
+            ),
+          () =>
+            client.query(
+              `SELECT
           dp.id,
           dp.receipt_number AS "receiptNumber",
           dp.payment_date AS "paymentDate",
@@ -2102,6 +2344,8 @@ export class FinanceService {
         JOIN dorm_residents dr ON dr.id = dp.resident_id
         JOIN dorm_beds db ON db.id = da.bed_id
         JOIN spaces sp ON sp.id = db.space_id
+        JOIN floors f ON f.id = sp.floor_id
+        JOIN buildings b ON b.id = f.building_id
         LEFT JOIN finance_transactions ft
           ON ft.organization_id = dp.organization_id
          AND ft.source_type = 'dorm_payment'
@@ -2110,11 +2354,13 @@ export class FinanceService {
         WHERE dp.organization_id = $1
           AND dp.status = 'posted'
           AND dp.payment_date BETWEEN $2::date AND $3::date
+          ${roomPropertyClause}
         ORDER BY dp.payment_date DESC, dp.created_at DESC;`,
-        [orgId, fromDate, toDate],
-      ),
-      () => client.query(
-        `SELECT
+              propertyParams,
+            ),
+          () =>
+            client.query(
+              `SELECT
           (COALESCE(r1.received, 0) + COALESCE(r2.received, 0))::bigint AS "receivedPaise",
           (COALESCE(r1.refunded, 0) + COALESCE(r2.refunded, 0))::bigint AS "refundedPaise",
           (COALESCE(r1.deducted, 0) + COALESCE(r2.deducted, 0))::bigint AS "deductedPaise"
@@ -2126,21 +2372,27 @@ export class FinanceService {
           FROM deposit_transactions
           WHERE organization_id = $1
             AND transaction_date BETWEEN $2::date AND $3::date
+            ${leaseDepositPropertyClause}
         ) r1
         CROSS JOIN (
           SELECT
-            SUM(amount_paise) FILTER (WHERE transaction_type = 'received') AS received,
-            SUM(amount_paise) FILTER (WHERE transaction_type = 'refunded') AS refunded,
-            SUM(amount_paise) FILTER (WHERE transaction_type = 'deducted') AS deducted
-          FROM dorm_deposit_transactions
-          WHERE organization_id = $1
-            AND transaction_date BETWEEN $2::date AND $3::date
+            SUM(ddt.amount_paise) FILTER (WHERE ddt.transaction_type = 'received') AS received,
+            SUM(ddt.amount_paise) FILTER (WHERE ddt.transaction_type = 'refunded') AS refunded,
+            SUM(ddt.amount_paise) FILTER (WHERE ddt.transaction_type = 'deducted') AS deducted
+          FROM dorm_deposit_transactions ddt
+          LEFT JOIN dorm_allocations da ON da.id = ddt.allocation_id
+          LEFT JOIN dorm_beds db ON db.id = da.bed_id
+          LEFT JOIN spaces sp ON sp.id = db.space_id
+          LEFT JOIN floors f ON f.id = sp.floor_id
+          LEFT JOIN buildings b ON b.id = f.building_id
+          WHERE ddt.organization_id = $1
+            AND ddt.transaction_date BETWEEN $2::date AND $3::date
+            ${roomPropertyClause}
         ) r2;`,
-        [orgId, fromDate, toDate],
-      ),
-      ]),
-    );
-
+              propertyParams,
+            ),
+        ]),
+      );
 
     const rentSummary = {
       totalCount: 0,
@@ -2149,7 +2401,8 @@ export class FinanceService {
       linkedPaise: 0,
       unlinkedCount: 0,
       unlinkedPaise: 0,
-      unlinkedItems: [] as FinanceReconciliationReport['rentPayments']['unlinkedItems'],
+      unlinkedItems:
+        [] as FinanceReconciliationReport['rentPayments']['unlinkedItems'],
     };
 
     for (const r of rentRes.rows) {
@@ -2181,7 +2434,8 @@ export class FinanceService {
       linkedPaise: 0,
       unlinkedCount: 0,
       unlinkedPaise: 0,
-      unlinkedItems: [] as FinanceReconciliationReport['posSales']['unlinkedItems'],
+      unlinkedItems:
+        [] as FinanceReconciliationReport['posSales']['unlinkedItems'],
     };
 
     for (const r of posRes.rows) {
@@ -2212,7 +2466,8 @@ export class FinanceService {
       linkedPaise: 0,
       unlinkedCount: 0,
       unlinkedPaise: 0,
-      unlinkedItems: [] as FinanceReconciliationReport['shopExpenses']['unlinkedItems'],
+      unlinkedItems:
+        [] as FinanceReconciliationReport['shopExpenses']['unlinkedItems'],
     };
 
     for (const r of shopExpRes.rows) {
@@ -2244,7 +2499,8 @@ export class FinanceService {
       linkedPaise: 0,
       unlinkedCount: 0,
       unlinkedPaise: 0,
-      unlinkedItems: [] as FinanceReconciliationReport['lodgePayments']['unlinkedItems'],
+      unlinkedItems:
+        [] as FinanceReconciliationReport['lodgePayments']['unlinkedItems'],
     };
 
     for (const r of lodgeRes.rows) {
@@ -2277,7 +2533,8 @@ export class FinanceService {
       linkedPaise: 0,
       unlinkedCount: 0,
       unlinkedPaise: 0,
-      unlinkedItems: [] as FinanceReconciliationReport['dormPayments']['unlinkedItems'],
+      unlinkedItems:
+        [] as FinanceReconciliationReport['dormPayments']['unlinkedItems'],
     };
 
     for (const r of dormRes.rows) {
@@ -2312,6 +2569,8 @@ export class FinanceService {
       fromDate,
       toDate,
       asOfDate,
+      domain,
+      propertyId: propertyId ?? null,
       rentPayments: rentSummary,
       posSales: posSummary,
       shopExpenses: shopExpSummary,
@@ -2328,7 +2587,12 @@ export class FinanceService {
 
   async getSourceScope(
     orgId: string,
-    sourceType: 'rent_payment' | 'pos_order' | 'shop_expense' | 'lodge_payment' | 'dorm_payment',
+    sourceType:
+      | 'rent_payment'
+      | 'pos_order'
+      | 'shop_expense'
+      | 'lodge_payment'
+      | 'dorm_payment',
     sourceId: string,
   ): Promise<{ businessIds: string[]; propertyIds: string[] }> {
     if (sourceType === 'pos_order') {
@@ -2423,6 +2687,7 @@ export class FinanceService {
       status?: 'posted' | 'reversed';
       propertyId?: string;
       businessId?: string;
+      domain?: FinanceDomain;
       scope?: {
         businessIds: 'all' | string[];
         propertyIds: 'all' | string[];

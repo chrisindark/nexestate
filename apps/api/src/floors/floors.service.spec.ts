@@ -1,19 +1,12 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import type { Floor } from '../common/types.js';
 import type { DatabaseService } from '../database/database.service.js';
 import { FloorsService } from './floors.service.js';
 
-const floor: Floor = {
+const floorRow = {
   id: 'flr-1',
-  organizationId: 'org-1',
-  buildingId: 'bld-1',
-  floorNumber: 0,
   name: 'Ground floor',
-  sortOrder: 0,
-  spaceCount: 0,
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
 };
 
 type Dependencies = {
@@ -34,33 +27,63 @@ const noDependencies: Dependencies = {
   hasActiveSpaces: false,
 };
 
-function setup(overrides: Partial<Dependencies> = {}) {
-  const db = {
-    tenantQuery: vi.fn(
-      async (_orgId: string, sql: string, _params: unknown[]) => {
-        if (sql.includes('AS "hasActiveLeases"')) {
-          return { rows: [{ ...noDependencies, ...overrides }] };
+function setup(
+  overrides: Partial<Dependencies> = {},
+  options: {
+    floorExists?: boolean;
+    emptyDeps?: boolean;
+    deleteError?: unknown;
+  } = {},
+) {
+  const client = {
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes('DELETE FROM floors')) {
+        if (options.deleteError) {
+          throw options.deleteError;
         }
         return { rows: [] };
-      },
+      }
+      if (sql.includes('FROM floors')) {
+        return { rows: options.floorExists === false ? [] : [floorRow] };
+      }
+      if (sql.includes('AS "hasActiveLeases"')) {
+        return {
+          rows: options.emptyDeps ? [] : [{ ...noDependencies, ...overrides }],
+        };
+      }
+      return { rows: [] };
+    }),
+  };
+  const db = {
+    tenantTransaction: vi.fn(
+      async (_orgId: string, fn: (c: pg.PoolClient) => Promise<unknown>) =>
+        fn(client as unknown as pg.PoolClient),
     ),
   };
   const service = new FloorsService(db as unknown as DatabaseService);
-  vi.spyOn(service, 'getFloorById').mockResolvedValue(floor);
-  return { service, db };
+  return { service, client, db };
 }
 
 describe('FloorsService.deleteFloor', () => {
-  it('deletes a floor once it has no dependent records', async () => {
-    const { service, db } = setup();
+  it('throws NotFoundException when the floor does not exist', async () => {
+    const { service, client } = setup({}, { floorExists: false });
+
+    await expect(service.deleteFloor('org-1', 'flr-1')).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(client.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes a floor inside one transaction once it has no dependent records', async () => {
+    const { service, client, db } = setup();
 
     await expect(
       service.deleteFloor('org-1', 'flr-1'),
     ).resolves.toBeUndefined();
 
-    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
-    expect(db.tenantQuery).toHaveBeenLastCalledWith(
-      'org-1',
+    expect(db.tenantTransaction).toHaveBeenCalledTimes(1);
+    expect(client.query).toHaveBeenCalledTimes(3);
+    expect(client.query).toHaveBeenLastCalledWith(
       expect.stringContaining('DELETE FROM floors'),
       ['org-1', 'flr-1'],
     );
@@ -82,7 +105,7 @@ describe('FloorsService.deleteFloor', () => {
     ['dormitory beds', { hasDormBeds: true }, /dormitory beds/],
     ['active spaces', { hasActiveSpaces: true }, /active spaces/],
   ])('refuses to delete a floor with %s', async (_label, flags, message) => {
-    const { service, db } = setup(flags);
+    const { service, client } = setup(flags);
 
     await expect(service.deleteFloor('org-1', 'flr-1')).rejects.toThrow(
       ConflictException,
@@ -92,18 +115,25 @@ describe('FloorsService.deleteFloor', () => {
     );
 
     expect(
-      db.tenantQuery.mock.calls.some((call) =>
-        String(call[1]).includes('DELETE FROM floors'),
+      client.query.mock.calls.some((call) =>
+        String(call[0]).includes('DELETE FROM floors'),
       ),
     ).toBe(false);
   });
 
   it('fails closed when the dependency check returns no row', async () => {
-    const db = {
-      tenantQuery: vi.fn(async () => ({ rows: [] })),
-    };
-    const service = new FloorsService(db as unknown as DatabaseService);
-    vi.spyOn(service, 'getFloorById').mockResolvedValue(floor);
+    const { service } = setup({}, { emptyDeps: true });
+
+    await expect(service.deleteFloor('org-1', 'flr-1')).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('translates concurrent foreign key violations (23503) into ConflictException', async () => {
+    const fkError = Object.assign(new Error('restrict violation'), {
+      code: '23503',
+    });
+    const { service } = setup({}, { deleteError: fkError });
 
     await expect(service.deleteFloor('org-1', 'flr-1')).rejects.toThrow(
       ConflictException,

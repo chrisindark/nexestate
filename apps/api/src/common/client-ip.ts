@@ -44,6 +44,7 @@ function isPrivateIpv4(address: string): boolean {
   return (
     first === 10 ||
     first === 127 ||
+    (first === 100 && second >= 64 && second <= 127) ||
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168)
@@ -51,8 +52,8 @@ function isPrivateIpv4(address: string): boolean {
 }
 
 /**
- * True when the address belongs to a loopback, link-local, or private range —
- * the addresses a same-host or same-network reverse proxy connects from.
+ * True when the address belongs to a loopback, link-local, CGNAT, or private
+ * range — the addresses a same-host or same-network reverse proxy connects from.
  */
 export function isProxyPeerAddress(address: string | undefined): boolean {
   if (!address) return false;

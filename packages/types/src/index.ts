@@ -747,6 +747,7 @@ export type FinanceAccountType = 'cash' | 'bank' | 'upi' | 'card_terminal' | 'ot
 export type FinanceAccountStatus = 'active' | 'archived';
 export type FinanceCategoryKind = 'income' | 'expense';
 export type FinanceTransactionType = 'income' | 'expense' | 'transfer' | 'refund';
+export type FinanceDomain = 'property' | 'business' | 'all';
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -839,6 +840,8 @@ export interface FinanceSummary {
   toDate: string;
   asOfDate: string;
   timezone: 'Asia/Kolkata';
+  domain: FinanceDomain;
+  propertyId?: string | null;
   directIncomePaise: number;
   refundsPaise: number;
   rentIncomePaise: number;
@@ -868,6 +871,8 @@ export interface FinanceReconciliationReport {
   fromDate: string;
   toDate: string;
   asOfDate: string;
+  domain: FinanceDomain;
+  propertyId?: string | null;
   rentPayments: {
     totalCount: number;
     totalPaise: number;

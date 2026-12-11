@@ -8,8 +8,10 @@ import {
 import { TrimOptionalString } from '../../common/dto/query.dto.js';
 import {
   FINANCE_CATEGORY_KINDS,
+  FINANCE_DOMAINS,
   FINANCE_TRANSACTION_TYPES,
   type FinanceCategoryKind,
+  type FinanceDomain,
   type FinanceTransactionType,
 } from '../../common/types.js';
 
@@ -32,6 +34,19 @@ export class FinanceDateRangeQueryDto {
   @TrimOptionalString()
   @Matches(YMD_REGEX, { message: 'toDate must be YYYY-MM-DD' })
   toDate?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsIn(FINANCE_DOMAINS)
+  domain?: FinanceDomain;
+}
+
+export class FinanceSummaryQueryDto extends FinanceDateRangeQueryDto {
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  propertyId?: string;
 }
 
 export class FinanceExportCsvQueryDto extends FinanceDateRangeQueryDto {

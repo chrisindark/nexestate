@@ -153,106 +153,130 @@ export class FloorsService {
   }
 
   async deleteFloor(orgId: string, id: string): Promise<void> {
-    const floor = await this.getFloorById(orgId, id);
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const floorRes = await client.query<{ id: string; name: string }>(
+        `SELECT id, name
+         FROM floors
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      const floor = floorRes.rows[0];
+      if (!floor) {
+        throw new NotFoundException(`Floor with ID '${id}' not found`);
+      }
 
-    // Deleting a floor cascades to `spaces`. Refuse while any space is still
-    // in use, and turn the RESTRICT foreign keys on historical lease/lodge/dorm
-    // references into a clear conflict instead of a raw 500.
-    const deps = await this.db.tenantQuery<{
-      hasActiveLeases: boolean;
-      hasLeaseHistory: boolean;
-      hasActiveAssignments: boolean;
-      hasLodgeRooms: boolean;
-      hasDormBeds: boolean;
-      hasActiveSpaces: boolean;
-    }>(
-      orgId,
-      `SELECT
-         EXISTS (
-           SELECT 1
-           FROM lease_spaces ls
-           JOIN leases l ON l.id = ls.lease_id
-           JOIN spaces s ON s.id = ls.space_id
-           WHERE ls.organization_id = $1 AND s.floor_id = $2
-             AND ls.status = 'active' AND l.status = 'active'
-         ) AS "hasActiveLeases",
-         EXISTS (
-           SELECT 1
-           FROM lease_spaces ls
-           JOIN spaces s ON s.id = ls.space_id
-           WHERE ls.organization_id = $1 AND s.floor_id = $2
-         ) AS "hasLeaseHistory",
-         EXISTS (
-           SELECT 1
-           FROM business_space_assignments bsa
-           JOIN spaces s ON s.id = bsa.space_id
-           WHERE bsa.organization_id = $1 AND s.floor_id = $2
-             AND bsa.status = 'active'
-         ) AS "hasActiveAssignments",
-         EXISTS (
-           SELECT 1
-           FROM lodge_rooms lr
-           JOIN spaces s ON s.id = lr.space_id
-           WHERE lr.organization_id = $1 AND s.floor_id = $2
-         ) AS "hasLodgeRooms",
-         EXISTS (
-           SELECT 1
-           FROM dorm_beds db
-           JOIN spaces s ON s.id = db.space_id
-           WHERE db.organization_id = $1 AND s.floor_id = $2
-         ) AS "hasDormBeds",
-         EXISTS (
-           SELECT 1
-           FROM spaces s
-           WHERE s.organization_id = $1 AND s.floor_id = $2
-             AND s.status <> 'inactive'
-         ) AS "hasActiveSpaces";`,
-      [orgId, id],
-    );
+      // Deleting a floor cascades to `spaces`. Refuse while any space is still
+      // in use, and turn the RESTRICT foreign keys on historical lease/lodge/dorm
+      // references into a clear conflict instead of a raw 500.
+      const deps = await client.query<{
+        hasActiveLeases: boolean;
+        hasLeaseHistory: boolean;
+        hasActiveAssignments: boolean;
+        hasLodgeRooms: boolean;
+        hasDormBeds: boolean;
+        hasActiveSpaces: boolean;
+      }>(
+        `SELECT
+           EXISTS (
+             SELECT 1
+             FROM lease_spaces ls
+             JOIN leases l ON l.id = ls.lease_id
+             JOIN spaces s ON s.id = ls.space_id
+             WHERE ls.organization_id = $1 AND s.floor_id = $2
+               AND ls.status = 'active' AND l.status = 'active'
+           ) AS "hasActiveLeases",
+           EXISTS (
+             SELECT 1
+             FROM lease_spaces ls
+             JOIN spaces s ON s.id = ls.space_id
+             WHERE ls.organization_id = $1 AND s.floor_id = $2
+           ) AS "hasLeaseHistory",
+           EXISTS (
+             SELECT 1
+             FROM business_space_assignments bsa
+             JOIN spaces s ON s.id = bsa.space_id
+             WHERE bsa.organization_id = $1 AND s.floor_id = $2
+               AND bsa.status = 'active'
+           ) AS "hasActiveAssignments",
+           EXISTS (
+             SELECT 1
+             FROM lodge_rooms lr
+             JOIN spaces s ON s.id = lr.space_id
+             WHERE lr.organization_id = $1 AND s.floor_id = $2
+           ) AS "hasLodgeRooms",
+           EXISTS (
+             SELECT 1
+             FROM dorm_beds db
+             JOIN spaces s ON s.id = db.space_id
+             WHERE db.organization_id = $1 AND s.floor_id = $2
+           ) AS "hasDormBeds",
+           EXISTS (
+             SELECT 1
+             FROM spaces s
+             WHERE s.organization_id = $1 AND s.floor_id = $2
+               AND s.status <> 'inactive'
+           ) AS "hasActiveSpaces";`,
+        [orgId, id],
+      );
 
-    const dependencyRow = deps.rows[0];
-    if (!dependencyRow) {
-      throw new ConflictException(
-        `Unable to verify whether floor '${floor.name}' can be deleted.`,
-      );
-    }
-    const floorLabel = `floor '${floor.name}'`;
-    if (dependencyRow.hasActiveLeases) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: its spaces are allocated to an active lease. End the lease first.`,
-      );
-    }
-    if (dependencyRow.hasLeaseHistory) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: its spaces have lease records (including past leases) that must be preserved.`,
-      );
-    }
-    if (dependencyRow.hasActiveAssignments) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: its spaces are assigned to a business. End the assignment first.`,
-      );
-    }
-    if (dependencyRow.hasLodgeRooms) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: its spaces are used by lodge rooms. Remove those rooms first.`,
-      );
-    }
-    if (dependencyRow.hasDormBeds) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: its spaces are used by dormitory beds. Remove those beds first.`,
-      );
-    }
-    if (dependencyRow.hasActiveSpaces) {
-      throw new ConflictException(
-        `Cannot delete ${floorLabel}: it still has active spaces. Delete or deactivate them first.`,
-      );
-    }
+      const dependencyRow = deps.rows[0];
+      if (!dependencyRow) {
+        throw new ConflictException(
+          `Unable to verify whether floor '${floor.name}' can be deleted.`,
+        );
+      }
+      const floorLabel = `floor '${floor.name}'`;
+      if (dependencyRow.hasActiveLeases) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: its spaces are allocated to an active lease. End the lease first.`,
+        );
+      }
+      if (dependencyRow.hasLeaseHistory) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: its spaces have lease records (including past leases) that must be preserved.`,
+        );
+      }
+      if (dependencyRow.hasActiveAssignments) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: its spaces are assigned to a business. End the assignment first.`,
+        );
+      }
+      if (dependencyRow.hasLodgeRooms) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: its spaces are used by lodge rooms. Remove those rooms first.`,
+        );
+      }
+      if (dependencyRow.hasDormBeds) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: its spaces are used by dormitory beds. Remove those beds first.`,
+        );
+      }
+      if (dependencyRow.hasActiveSpaces) {
+        throw new ConflictException(
+          `Cannot delete ${floorLabel}: it still has active spaces. Delete or deactivate them first.`,
+        );
+      }
 
-    await this.db.tenantQuery(
-      orgId,
-      `DELETE FROM floors WHERE organization_id = $1 AND id = $2;`,
-      [orgId, id],
-    );
+      try {
+        await client.query(
+          `DELETE FROM floors WHERE organization_id = $1 AND id = $2;`,
+          [orgId, id],
+        );
+      } catch (err: unknown) {
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          (err as { code?: unknown }).code === '23503'
+        ) {
+          throw new ConflictException(
+            `Cannot delete ${floorLabel}: one or more spaces are still referenced by historical records.`,
+          );
+        }
+        throw err;
+      }
+    });
   }
 
   async getPropertyIdForBuilding(
