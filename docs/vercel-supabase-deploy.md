@@ -76,6 +76,7 @@ must set the database and auth values.
 | `SUPABASE_JWT_AUDIENCE`            | `authenticated`               | `authenticated`                                                                                                                               |
 | `SUPABASE_JWT_ALGORITHMS`          | `ES256,RS256`                 | keep                                                                                                                                          |
 | `SUPABASE_JWKS_URL`                | derived                       | leave unset                                                                                                                                   |
+| `SUPABASE_JWT_ISSUER`              | derived                       | expected `iss` (`https://<REF>.supabase.co/auth/v1`); set only for a custom auth domain                                                       |
 | `SUPABASE_SECRET_KEY`              | empty                         | optional server-side `sb_secret_...` key for invite emails; also required to verify `PLATFORM_ADMIN_EMAILS` in production                                   |
 | `SIGNUP_GATE_MODE`                 | `approval_required`           | `approval_required` / `invite_only` / `open_with_paywall`                                                                                     |
 | `PLATFORM_ADMIN_USER_IDS`          | empty                         | preferred platform-admin allowlist (comma-separated Supabase user IDs)                                                                        |

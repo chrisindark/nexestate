@@ -15,6 +15,7 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
   let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+  let issuer = '';
   const prevAuthEnabled = process.env.SUPABASE_AUTH_ENABLED;
   const prevJwksUrl = process.env.SUPABASE_JWKS_URL;
   const prevAudience = process.env.SUPABASE_JWT_AUDIENCE;
@@ -40,6 +41,7 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .setProtectedHeader({ alg: 'ES256', kid: 'e2e-ws-key-1' })
       .setSubject(sub)
       .setAudience('authenticated')
+      .setIssuer(issuer)
       .setIssuedAt()
       .setExpirationTime('10m')
       .sign(privateKey);
@@ -62,6 +64,7 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       jwksServer.listen(0, '127.0.0.1', () => {
         const addr = jwksServer.address();
         if (addr && typeof addr === 'object') {
+          issuer = `http://127.0.0.1:${addr.port}`;
           resolve(`http://127.0.0.1:${addr.port}/.well-known/jwks.json`);
         }
       });

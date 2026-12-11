@@ -30,6 +30,7 @@ describe('validateEnv', () => {
       THROTTLE_LIMIT: '120',
       SIGNUP_GATE_MODE: 'invite_only',
       SUPABASE_URL: 'http://localhost:54321',
+      SUPABASE_JWT_ISSUER: 'https://project.supabase.co/auth/v1',
       APP_URL: 'https://nexestate.example.com',
     };
     expect(validateEnv(valid)).toEqual(valid);
@@ -46,6 +47,9 @@ describe('validateEnv', () => {
       /Invalid environment configuration/,
     );
     expect(() => validateEnv({ SUPABASE_URL: 'not-a-url' })).toThrow(
+      /Invalid environment configuration/,
+    );
+    expect(() => validateEnv({ SUPABASE_JWT_ISSUER: 'not-a-url' })).toThrow(
       /Invalid environment configuration/,
     );
   });

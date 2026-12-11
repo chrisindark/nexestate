@@ -100,6 +100,11 @@ export class EnvironmentVariables {
   @IsOptional()
   @TrimOptionalString()
   @IsUrl(HTTP_URL_OPTIONS)
+  SUPABASE_JWT_ISSUER?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsUrl(HTTP_URL_OPTIONS)
   APP_URL?: string;
 
   @IsOptional()

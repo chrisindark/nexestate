@@ -16,6 +16,7 @@ import { SupabaseAuthGuard } from './supabase-auth.guard.js';
 describe('SupabaseAuthService & SupabaseAuthGuard', () => {
   let jwksServer: http.Server;
   let jwksUrl = '';
+  let issuer = '';
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 
   beforeAll(async () => {
@@ -36,6 +37,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
         const addr = jwksServer.address();
         if (addr && typeof addr === 'object') {
           jwksUrl = `http://127.0.0.1:${addr.port}/.well-known/jwks.json`;
+          issuer = `http://127.0.0.1:${addr.port}`;
         }
         resolve();
       });
@@ -60,6 +62,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
       jwksUrl,
       audience: 'authenticated',
       algorithms: ['ES256'],
+      issuer,
     });
     return { moduleRef, config };
   }
@@ -80,6 +83,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
       .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
       .setSubject(sub)
       .setAudience('authenticated')
+      .setIssuer(issuer)
       .setIssuedAt()
       .setExpirationTime('10m')
       .sign(privateKey);
@@ -92,6 +96,59 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     expect(claims.role).toBe('authenticated');
   });
 
+  it('rejects a correctly signed token from a different issuer', async () => {
+    const { moduleRef } = await configureAuth();
+    const service = moduleRef.get(SupabaseAuthService);
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
+      .setSubject('11111111-2222-3333-4444-555555555555')
+      .setAudience('authenticated')
+      .setIssuer('https://other-project.supabase.co/auth/v1')
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(privateKey);
+
+    await expect(service.verifyToken(token)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('rejects a signed token that omits the issuer claim', async () => {
+    const { moduleRef } = await configureAuth();
+    const service = moduleRef.get(SupabaseAuthService);
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
+      .setSubject('11111111-2222-3333-4444-555555555555')
+      .setAudience('authenticated')
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(privateKey);
+
+    await expect(service.verifyToken(token)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('fails closed when no issuer is configured', async () => {
+    const { moduleRef, config } = await configureAuth();
+    const auth = config.get('auth', { infer: true });
+    config.set('auth', { ...auth, issuer: undefined });
+
+    const service = moduleRef.get(SupabaseAuthService);
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
+      .setSubject('11111111-2222-3333-4444-555555555555')
+      .setAudience('authenticated')
+      .setIssuer(issuer)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(privateKey);
+
+    await expect(service.verifyToken(token)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
   it('enforces Bearer token via SupabaseAuthGuard when enabled and allows @Public routes', async () => {
     const { config } = await configureAuth();
 
@@ -100,7 +157,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     } as unknown as OrganizationsService;
     const mockPlatformAccess = {
       enforce: vi.fn().mockResolvedValue(undefined),
-      isPlatformAdmin: vi.fn().mockReturnValue(false),
+      isPlatformAdmin: vi.fn().mockResolvedValue(false),
     } as unknown as PlatformAccessService;
 
     const guardModule = await Test.createTestingModule({
@@ -153,6 +210,7 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
       .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
       .setSubject(sub)
       .setAudience('authenticated')
+      .setIssuer(issuer)
       .setIssuedAt()
       .setExpirationTime('10m')
       .sign(privateKey);
