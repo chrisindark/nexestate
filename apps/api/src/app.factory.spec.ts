@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   InternalServerErrorException,
+  Req,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import {
@@ -20,6 +21,7 @@ import {
   parseBodyLimitBytes,
   resolveCorsCredentials,
 } from './app.factory.js';
+import { trustProxyPeer } from './common/client-ip.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import {
@@ -51,6 +53,11 @@ class ProbeController {
   @Get('unhandled')
   unhandled() {
     throw new Error('Unexpected boom');
+  }
+
+  @Get('ip')
+  ip(@Req() req: { ip?: string }) {
+    return { ip: req.ip ?? null };
   }
 }
 
@@ -103,7 +110,7 @@ describe('app.factory security & Fastify bootstrap', () => {
       }).compile();
 
       app = moduleRef.createNestApplication<NestFastifyApplication>(
-        new FastifyAdapter(),
+        new FastifyAdapter({ trustProxy: trustProxyPeer }),
       );
       app.use(correlationIdMiddleware);
       app.use(userTenantContextMiddleware);
@@ -136,6 +143,24 @@ describe('app.factory security & Fastify bootstrap', () => {
         ok: true,
         correlationId: 'cid-probe-123',
       });
+    });
+
+    it('uses a forwarded IP only from a loopback/private proxy peer', async () => {
+      const direct = await app.inject({
+        method: 'GET',
+        url: '/probe/ip',
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        remoteAddress: '203.0.113.9',
+      });
+      expect(direct.json()).toEqual({ ip: '203.0.113.9' });
+
+      const proxied = await app.inject({
+        method: 'GET',
+        url: '/probe/ip',
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        remoteAddress: '127.0.0.1',
+      });
+      expect(proxied.json()).toEqual({ ip: '198.51.100.7' });
     });
 
     it('handles HttpException via HttpExceptionFilter with correlationId', async () => {

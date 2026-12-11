@@ -93,6 +93,13 @@ must set the database and auth values.
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.
 
+Rate limiting (`THROTTLE_ENABLED` / `THROTTLE_TTL_MS` / `THROTTLE_LIMIT`) is an
+in-memory fixed window per instance, keyed by route and normalized client IP
+(IPv6 collapses to its /64). `X-Forwarded-For` is honored only when the
+immediate peer is a loopback/private reverse proxy, so a directly connected
+client cannot pick its own bucket. Keep platform/WAF rate limits as the outer
+bound across instances.
+
 ## 4. Deploy backend
 
 1. Vercel project root: `apps/api`. Framework preset: **Other** (`vercel.json` sets `framework: null`).

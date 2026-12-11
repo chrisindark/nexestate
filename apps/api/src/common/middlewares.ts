@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Logger } from '@nestjs/common';
 import { IMPERSONATION_HEADER } from '../impersonation/impersonation.constants.js';
+import { resolveClientIp } from './client-ip.js';
 import { sanitizeLogPath } from './log-sanitizer.js';
 import {
   requestContextStorage,
@@ -29,17 +30,6 @@ function readHeader(
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function extractClientIp(req: MiddlewareRequest): string {
-  const forwarded = readHeader(req.headers, 'x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  if (typeof req.ip === 'string' && req.ip.length > 0) {
-    return req.ip;
-  }
-  return req.socket?.remoteAddress || 'unknown';
 }
 
 export function resolveCorrelationId(
@@ -82,7 +72,7 @@ export function userTenantContextMiddleware(
     correlationId,
     method: req.method ?? 'GET',
     path: sanitizeLogPath(req.originalUrl ?? req.url),
-    ip: extractClientIp(req),
+    ip: resolveClientIp(req),
     userAgent: readHeader(req.headers, 'user-agent'),
     requestedOrganizationId: readHeader(
       req.headers,
