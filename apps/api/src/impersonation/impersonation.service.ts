@@ -67,7 +67,7 @@ export class ImpersonationService {
     }
 
     if (
-      this.platformAccess.isPlatformAdmin({
+      await this.platformAccess.isPlatformAdmin({
         userId: approval.user_id,
         organizationId: approval.preferred_organization_id ?? approval.user_id,
         email: approval.email,

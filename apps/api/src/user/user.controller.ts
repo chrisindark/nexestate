@@ -72,7 +72,7 @@ export class UserController {
       onboardingCompleted: active?.onboardingCompleted ?? false,
       scopes: active?.scopes ?? user.scopes ?? [],
       workspaces,
-      isPlatformAdmin: this.platformAccess.isPlatformAdmin(user),
+      isPlatformAdmin: await this.platformAccess.isPlatformAdmin(user),
     };
   }
 }

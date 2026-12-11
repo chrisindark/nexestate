@@ -11,11 +11,11 @@ import { PlatformAccessService } from './platform-access.service.js';
 export class PlatformAdminGuard implements CanActivate {
   constructor(private readonly access: PlatformAccessService) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const user = context
       .switchToHttp()
       .getRequest<{ user?: AuthenticatedUser }>().user;
-    if (!this.access.isPlatformAdmin(user)) {
+    if (!(await this.access.isPlatformAdmin(user))) {
       throw new ForbiddenException('Platform administrator access required.');
     }
     return true;

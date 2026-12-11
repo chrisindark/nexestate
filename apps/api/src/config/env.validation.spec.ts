@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEV_COOKIE_SECRET, DEV_TWO_FACTOR_SECRET } from './configuration.js';
 import {
   assertProductionDatabasePassword,
+  assertProductionPlatformAdmins,
   assertProductionSecrets,
   validateEnv,
 } from './env.validation.js';
@@ -65,6 +66,20 @@ describe('validateEnv', () => {
           'postgresql://nexestate_app.abcdefgh:nexestate_app@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
       }),
     ).toThrow(/public development password for the `nexestate_app` role/);
+  });
+
+  it('rejects unverifiable email platform admins in production', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
+        TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+        DATABASE_URL:
+          'postgresql://nexestate_app.abcdefgh:s3cure-Random-Value@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
+        SUPABASE_URL: 'https://project.supabase.co',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).toThrow(/PLATFORM_ADMIN_EMAILS cannot be trusted/);
   });
 });
 
@@ -207,5 +222,82 @@ describe('assertProductionDatabasePassword', () => {
           'postgresql://nexestate_app.abcdefgh:p%40ssword-strong@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
       }),
     ).not.toThrow();
+  });
+});
+
+describe('assertProductionPlatformAdmins', () => {
+  const realSecrets = {
+    NODE_ENV: 'production',
+    COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
+    TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+  };
+
+  it('does nothing outside production', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).not.toThrow();
+  });
+
+  it('accepts user-ID admins without Admin API credentials', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        ...realSecrets,
+        PLATFORM_ADMIN_USER_IDS: 'user-1,user-2',
+      }),
+    ).not.toThrow();
+  });
+
+  it('accepts email admins when the Admin API is configured', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        ...realSecrets,
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SECRET_KEY: 'sb_secret_test',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).not.toThrow();
+  });
+
+  it('accepts the legacy service-role key as the Admin API credential', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        ...realSecrets,
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-role-jwt',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects email admins without the Admin API secret', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        ...realSecrets,
+        SUPABASE_URL: 'https://project.supabase.co',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).toThrow(/SUPABASE_SECRET_KEY/);
+  });
+
+  it('rejects email admins without SUPABASE_URL', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        ...realSecrets,
+        SUPABASE_SECRET_KEY: 'sb_secret_test',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).toThrow(/SUPABASE_URL/);
+  });
+
+  it('treats VERCEL=1 as production', () => {
+    expect(() =>
+      assertProductionPlatformAdmins({
+        VERCEL: '1',
+        SUPABASE_URL: 'https://project.supabase.co',
+        PLATFORM_ADMIN_EMAILS: 'admin@example.com',
+      }),
+    ).toThrow(/PLATFORM_ADMIN_EMAILS/);
   });
 });

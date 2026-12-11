@@ -11,6 +11,7 @@ import { hasScopeAccess } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { resolveTrustedAppUrl } from '../common/origin.util.js';
 import { captureServiceError } from '../common/sentry.js';
+import { buildSupabaseAdminHeaders } from '../common/supabase-admin.util.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -62,24 +63,11 @@ function maskEmail(email: string): string {
   return `${visible}@${domain}`;
 }
 
-export function isOpaqueSupabaseApiKey(key: string): boolean {
-  return key.startsWith('sb_secret_') || key.startsWith('sb_publishable_');
-}
-
-export function buildSupabaseAdminHeaders(
-  secretKey: string,
-): Record<string, string> {
-  const headers: Record<string, string> = {
-    apikey: secretKey,
-    'Content-Type': 'application/json',
-  };
-  // Modern opaque Supabase keys (sb_secret_... / sb_publishable_...) are not JWTs
-  // and must only be sent in `apikey`; legacy service_role JWTs also need Bearer.
-  if (!isOpaqueSupabaseApiKey(secretKey)) {
-    headers['Authorization'] = `Bearer ${secretKey}`;
-  }
-  return headers;
-}
+// Kept re-exported from this module so existing imports stay stable.
+export {
+  buildSupabaseAdminHeaders,
+  isOpaqueSupabaseApiKey,
+} from '../common/supabase-admin.util.js';
 
 @Injectable()
 export class InvitationsService {

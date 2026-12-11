@@ -133,6 +133,18 @@ function readConfiguredString(
   return trimmed ? trimmed : undefined;
 }
 
+function readConfiguredList(
+  config: Record<string, unknown>,
+  key: string,
+): string[] {
+  const raw = config[key];
+  if (typeof raw !== 'string') return [];
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 function usesDefaultAppDbPassword(connectionString: string): boolean {
   let parsed: URL;
   try {
@@ -207,6 +219,42 @@ export function assertProductionDatabasePassword(
 }
 
 /**
+ * An email-only platform-admin allowlist is only safe when the API can prove
+ * the address belongs to a confirmed Supabase account, which needs the Admin
+ * API. Without that, a deployment could silently hand out admin rights to an
+ * unconfirmed address (or silently lose admin access). Fail at boot instead.
+ */
+export function assertProductionPlatformAdmins(
+  config: Record<string, unknown>,
+): void {
+  if (!isProductionEnvironment(config)) return;
+
+  const emails = readConfiguredList(config, 'PLATFORM_ADMIN_EMAILS');
+  if (emails.length === 0) return;
+
+  const problems: string[] = [];
+  if (!readConfiguredString(config, 'SUPABASE_URL')) {
+    problems.push('SUPABASE_URL is required to look up the account');
+  }
+  const secretKey =
+    readConfiguredString(config, 'SUPABASE_SECRET_KEY') ??
+    readConfiguredString(config, 'SUPABASE_SERVICE_ROLE_KEY');
+  if (!secretKey) {
+    problems.push(
+      'SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is required to verify email ownership',
+    );
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      'Insecure production configuration: PLATFORM_ADMIN_EMAILS cannot be ' +
+        `trusted without verification — ${problems.join('; ')}. ` +
+        'Use PLATFORM_ADMIN_USER_IDS instead, or configure the secret key.',
+    );
+  }
+}
+
+/**
  * Validates explicitly configured environment variables at startup using
  * `class-validator` so invalid ports, URLs, or gate modes fail fast.
  */
@@ -231,5 +279,6 @@ export function validateEnv(
   }
   assertProductionSecrets(config);
   assertProductionDatabasePassword(config);
+  assertProductionPlatformAdmins(config);
   return config;
 }

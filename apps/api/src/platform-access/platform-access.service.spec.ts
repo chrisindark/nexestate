@@ -8,6 +8,7 @@ import {
   ACCOUNT_REVOKED,
   type AccountApprovalStatus,
 } from './platform-access.constants.js';
+import { PlatformAdminVerifier } from './platform-admin-verifier.service.js';
 import { PlatformAccessService } from './platform-access.service.js';
 
 const user: AuthenticatedUser = {
@@ -49,23 +50,45 @@ function setup(
   const organizations = {
     ensureOwnerMember: vi.fn().mockResolvedValue(undefined),
   };
+  const verifier = {
+    isConfirmedEmail: vi.fn().mockResolvedValue(true),
+  };
   const service = new PlatformAccessService(
     db as unknown as DatabaseService,
     config as unknown as AppConfigService,
     organizations as unknown as OrganizationsService,
+    verifier as unknown as PlatformAdminVerifier,
   );
-  return { service, db, organizations };
+  return { service, db, organizations, verifier };
 }
 
 describe('PlatformAccessService', () => {
-  it('identifies admins only from the server-side allowlist', () => {
+  it('identifies admins from user IDs and confirmed allowlisted emails', async () => {
     const byId = setup(undefined, { adminUserIds: ['user-1'] });
     const byEmail = setup(undefined, { adminEmails: ['NEW@example.com'] });
     const stranger = setup();
 
-    expect(byId.service.isPlatformAdmin(user)).toBe(true);
-    expect(byEmail.service.isPlatformAdmin(user)).toBe(true);
-    expect(stranger.service.isPlatformAdmin(user)).toBe(false);
+    await expect(byId.service.isPlatformAdmin(user)).resolves.toBe(true);
+    await expect(byEmail.service.isPlatformAdmin(user)).resolves.toBe(true);
+    await expect(stranger.service.isPlatformAdmin(user)).resolves.toBe(false);
+    expect(byEmail.verifier.isConfirmedEmail).toHaveBeenCalledWith(
+      user.userId,
+      'new@example.com',
+    );
+    expect(byId.verifier.isConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not trust an allowlisted email until Supabase confirms it', async () => {
+    const { service, verifier } = setup(undefined, {
+      adminEmails: ['new@example.com'],
+    });
+    verifier.isConfirmedEmail.mockResolvedValue(false);
+
+    await expect(service.isPlatformAdmin(user)).resolves.toBe(false);
+    expect(verifier.isConfirmedEmail).toHaveBeenCalledWith(
+      user.userId,
+      'new@example.com',
+    );
   });
 
   it('blocks unknown users and records a pending request without provisioning', async () => {
@@ -124,10 +147,10 @@ describe('PlatformAccessService', () => {
     );
   });
 
-  it('rejects a non-admin allowlist miss', () => {
+  it('rejects a non-admin allowlist miss', async () => {
     const { service } = setup();
-    expect(
+    await expect(
       service.isPlatformAdmin({ ...user, email: 'other@example.com' }),
-    ).toBe(false);
+    ).resolves.toBe(false);
   });
 });
