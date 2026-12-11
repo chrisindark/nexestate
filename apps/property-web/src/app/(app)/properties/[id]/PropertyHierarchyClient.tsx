@@ -668,7 +668,7 @@ export default function PropertyHierarchyClient({
     const ok = await confirm({
       title: `Delete floor "${f.name}"?`,
       description:
-        'This permanently deletes the floor and its layout from this building. Floors with active occupied spaces should be cleared first.',
+        'This permanently deletes an empty floor. Floors with active spaces, lease records, lodge rooms, or dormitory beds must be cleared first.',
       confirmLabel: 'Delete floor',
       cancelLabel: 'Cancel',
       variant: 'danger',
