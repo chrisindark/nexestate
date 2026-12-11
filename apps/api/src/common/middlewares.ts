@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Logger } from '@nestjs/common';
 import { IMPERSONATION_HEADER } from '../impersonation/impersonation.constants.js';
+import { sanitizeLogPath } from './log-sanitizer.js';
 import {
   requestContextStorage,
   type RequestContext,
@@ -39,21 +40,6 @@ function extractClientIp(req: MiddlewareRequest): string {
     return req.ip;
   }
   return req.socket?.remoteAddress || 'unknown';
-}
-
-function sanitizeLogPath(rawUrl: string | undefined): string {
-  if (!rawUrl) return '/';
-  const queryIdx = rawUrl.indexOf('?');
-  if (queryIdx === -1) return rawUrl;
-  const pathname = rawUrl.slice(0, queryIdx);
-  const params = new URLSearchParams(rawUrl.slice(queryIdx + 1));
-  for (const key of Array.from(params.keys())) {
-    if (/(token|secret|password|code|key)/i.test(key)) {
-      params.set(key, '[REDACTED]');
-    }
-  }
-  const qs = params.toString();
-  return qs ? `${pathname}?${qs}` : pathname;
 }
 
 export function resolveCorrelationId(
