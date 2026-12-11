@@ -53,6 +53,9 @@ importers:
       '@sentry/nestjs':
         specifier: 11.23.0
         version: 11.23.0(@nestjs/common@12.6.0(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@12.6.0)(rollup@4.69.3)
+      '@sentry/profiling-node':
+        specifier: 11.23.0
+        version: 11.23.0(rollup@4.69.3)
       class-transformer:
         specifier: 0.5.1
         version: 0.5.1
@@ -1805,6 +1808,10 @@ packages:
       '@sentry/deno':
         optional: true
 
+  '@sentry/node-cpu-profiler@2.5.0':
+    resolution: {integrity: sha512-meePImElzf1YOde/zItq4DrJonj8ewUJv2Ixof9pwoG9dCz9/jxYQTEy8tAjF6aaOwx8DRtzfA6xsecdCzJPtg==}
+    engines: {node: '>=18'}
+
   '@sentry/node@11.23.0':
     resolution: {integrity: sha512-cSvaRzExIhbkSM+TARpR+b+ni/zcSHD2lLXYAIH2vGPfQ2nVn18uSJj1qnUwcwgbrmf3iKtV/9QIUuOilkLzbA==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
@@ -1814,6 +1821,10 @@ packages:
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
+
+  '@sentry/profiling-node@11.23.0':
+    resolution: {integrity: sha512-6OjzG8GuZgbieYWutSVSC7fVQ3og784En5/q33qDE0osEt291zQFhKoKUQT2vKF+jJRWkgMmojgnYp6uABclbQ==}
+    engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0 <23.0.0 || >=23.2.0'}
 
   '@sentry/react@11.23.0':
     resolution: {integrity: sha512-pXNaVQ1nKYZnphreJfjMTTesH0WuqBFIL34Z3yxrJ2vuCI0Wc9AwlLJN5gM/x2H716oqj8TApJdt4yy+SKspFw==}
@@ -6115,6 +6126,10 @@ snapshots:
       - webpack
       - wrangler
 
+  '@sentry/node-cpu-profiler@2.5.0':
+    dependencies:
+      detect-libc: 2.1.2
+
   '@sentry/node@11.23.0(rollup@4.69.3)':
     dependencies:
       '@opentelemetry/api': 1.10.0
@@ -6133,6 +6148,16 @@ snapshots:
       '@opentelemetry/api': 1.10.0
       '@sentry/conventions': 0.37.0
       '@sentry/core': 11.23.0
+
+  '@sentry/profiling-node@11.23.0(rollup@4.69.3)':
+    dependencies:
+      '@sentry/conventions': 0.37.0
+      '@sentry/core': 11.23.0
+      '@sentry/node': 11.23.0(rollup@4.69.3)
+      '@sentry/node-cpu-profiler': 2.5.0
+    transitivePeerDependencies:
+      - rollup
+      - webpack
 
   '@sentry/react@11.23.0(react@19.3.1)':
     dependencies:

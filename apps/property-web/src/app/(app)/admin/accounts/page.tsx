@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useAuth, useImpersonation } from '@/context/auth-context';
 import { decideAccount, fetchAdminAccounts } from '@/lib/api';
 import type { PlatformAccount } from '@/types';
@@ -78,6 +79,12 @@ export default function AdminAccountsPage() {
           Vouch for new owners or suspend access. Revoked records are kept for audit.
         </p>
       </header>
+
+      <p>
+        <Link href="/admin" className="text-sm text-emerald-400 hover:underline">
+          ← Admin dashboard
+        </Link>
+      </p>
 
       {error && (
         <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-200">

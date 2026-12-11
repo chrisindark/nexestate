@@ -22,6 +22,7 @@ import type {
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import { PlatformAccessService } from '../platform-access/platform-access.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import type {
   AcceptInvitationDto,
   CreateInvitationDto,
@@ -77,6 +78,7 @@ export class InvitationsService {
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
     private readonly platformAccess: PlatformAccessService,
+    private readonly quotas: QuotasService,
   ) {}
 
   private mapRow(row: InvitationRow): OrganizationInvitation {
@@ -561,6 +563,11 @@ export class InvitationsService {
         [orgId, email],
       );
 
+      await this.quotas.lockQuotaSlot(client, orgId, 'seats');
+      await this.quotas.assertCanCreate(orgId, 'seats', client, {
+        includePendingInvites: true,
+      });
+
       await client.query(
         `INSERT INTO organization_invitations (
           id, organization_id, email, invited_role, role_template,
@@ -838,12 +845,31 @@ export class InvitationsService {
         const existingMember = await client.query<{
           id: string;
           is_primary_owner: boolean;
+          status: string;
         }>(
-          `SELECT id, is_primary_owner FROM organization_members
+          `SELECT id, is_primary_owner, status FROM organization_members
          WHERE organization_id = $1 AND user_id = $2
          FOR UPDATE;`,
           [invite.organizationId, user.userId],
         );
+
+        // A brand-new member (or reactivating a non-active one) consumes
+        // a seat; re-accepting while already active does not.
+        const consumesSeat =
+          existingMember.rows.length === 0 ||
+          existingMember.rows[0].status !== 'active';
+        if (consumesSeat) {
+          await this.quotas.lockQuotaSlot(
+            client,
+            invite.organizationId,
+            'seats',
+          );
+          await this.quotas.assertCanCreate(
+            invite.organizationId,
+            'seats',
+            client,
+          );
+        }
 
         let resolvedMemberId: string;
         if (existingMember.rows.length > 0) {

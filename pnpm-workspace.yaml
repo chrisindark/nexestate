@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   '@scarf/scarf': false
+  '@sentry/node-cpu-profiler': false
   sharp: false
   unrs-resolver: false
 peerDependencyRules:

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   PaginatedResult,
@@ -14,7 +15,10 @@ export type PropertySortBy =
 
 @Injectable()
 export class PropertiesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+  ) {}
 
   private buildPropertiesWhere(
     orgId: string,
@@ -220,34 +224,38 @@ export class PropertiesService {
     const id = `prop-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'active';
 
-    const res = await this.db.tenantQuery<Property>(
-      orgId,
-      `INSERT INTO properties (id, organization_id, name, address_line1, city, state, pincode, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING
-        id,
-        organization_id AS "organizationId",
-        name,
-        address_line1 AS "addressLine1",
-        city,
-        state,
-        pincode,
-        status,
-        created_at AS "createdAt",
-        updated_at AS "updatedAt";`,
-      [
-        id,
-        orgId,
-        dto.name,
-        dto.addressLine1,
-        dto.city,
-        dto.state,
-        dto.pincode,
-        status,
-      ],
-    );
+    return this.db.tenantTransaction(orgId, async (client) => {
+      await this.quotas.lockQuotaSlot(client, orgId, 'properties');
+      await this.quotas.assertCanCreate(orgId, 'properties', client);
 
-    return res.rows[0];
+      const res = await client.query<Property>(
+        `INSERT INTO properties (id, organization_id, name, address_line1, city, state, pincode, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING
+          id,
+          organization_id AS "organizationId",
+          name,
+          address_line1 AS "addressLine1",
+          city,
+          state,
+          pincode,
+          status,
+          created_at AS "createdAt",
+          updated_at AS "updatedAt";`,
+        [
+          id,
+          orgId,
+          dto.name,
+          dto.addressLine1,
+          dto.city,
+          dto.state,
+          dto.pincode,
+          status,
+        ],
+      );
+
+      return res.rows[0];
+    });
   }
 
   async updateProperty(

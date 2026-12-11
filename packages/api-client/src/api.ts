@@ -78,12 +78,16 @@ import {
   MemberRole,
   OnboardingPreset,
   OrganizationSettings,
+  OrgUsage,
   OrganizationMember,
   InviteRoleTemplate,
   OrganizationInvitation,
   CreateInvitationResponse,
   InvitationPreview,
   PlatformAccount,
+  AdminOrganization,
+  AdminOverview,
+  OrgPlan,
 } from '@nexestate/types';
 
 import {
@@ -315,6 +319,44 @@ export async function decideAccount(
     },
   );
   return handleResponse<PlatformAccount>(res);
+}
+
+export async function fetchAdminOrganizations(options?: {
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedResult<AdminOrganization>> {
+  const params = new URLSearchParams();
+  if (options?.search) params.set('search', options.search);
+  if (options?.page) params.set('page', String(options.page));
+  if (options?.limit) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/organizations${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<AdminOrganization>>(res);
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/overview`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AdminOverview>(res);
+}
+
+export async function updateAdminOrganizationQuota(
+  orgId: string,
+  data: { plan?: OrgPlan; billingExempt?: boolean },
+): Promise<AdminOrganization> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/organizations/${encodeURIComponent(orgId)}/quota`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<AdminOrganization>(res);
 }
 
 export function dispatchUnauthorized(status = 401): void {
@@ -2424,6 +2466,13 @@ export async function completeOnboarding(data: {
     body: JSON.stringify(data),
   });
   return handleResponse<OrganizationSettings>(res);
+}
+
+export async function fetchOrganizationUsage(): Promise<OrgUsage> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/usage`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrgUsage>(res);
 }
 
 export async function fetchMembers(): Promise<OrganizationMember[]> {

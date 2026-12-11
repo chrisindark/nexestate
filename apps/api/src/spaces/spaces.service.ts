@@ -4,13 +4,17 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import { Space, SpaceType, SpaceStatus } from '../common/types.js';
 import { CreateSpaceDto } from './dto/create-space.dto.js';
 import { UpdateSpaceDto } from './dto/update-space.dto.js';
 
 @Injectable()
 export class SpacesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+  ) {}
 
   async getAllSpaces(
     orgId: string,
@@ -252,49 +256,51 @@ export class SpacesService {
     floorId: string,
     dto: CreateSpaceDto,
   ): Promise<Space> {
-    // Verify parent floor exists and belongs to this organization
-    const flrCheck = await this.db.tenantQuery(
-      orgId,
-      `SELECT id FROM floors WHERE organization_id = $1 AND id = $2;`,
-      [orgId, floorId],
-    );
-    if (flrCheck.rows.length === 0) {
-      throw new NotFoundException(`Floor with ID '${floorId}' not found`);
-    }
-
-    // Check unique identifier within floor
-    const dupCheck = await this.db.tenantQuery(
-      orgId,
-      `SELECT id FROM spaces WHERE organization_id = $1 AND floor_id = $2 AND identifier = $3 AND status != 'inactive';`,
-      [orgId, floorId, dto.identifier],
-    );
-    if (dupCheck.rows.length > 0) {
-      throw new ConflictException(
-        `Space with identifier '${dto.identifier}' already exists on this floor`,
-      );
-    }
-
     const id = `spc-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'available';
     const areaSqFt = dto.areaSqFt ?? null;
     const notes = dto.notes ?? null;
 
-    await this.db.tenantQuery(
-      orgId,
-      `INSERT INTO spaces (id, organization_id, floor_id, identifier, display_name, space_type, status, area_sqft, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
-      [
-        id,
-        orgId,
-        floorId,
-        dto.identifier,
-        dto.displayName,
-        dto.spaceType,
-        status,
-        areaSqFt,
-        notes,
-      ],
-    );
+    await this.db.tenantTransaction(orgId, async (client) => {
+      // Verify parent floor exists and belongs to this organization
+      const flrCheck = await client.query(
+        `SELECT id FROM floors WHERE organization_id = $1 AND id = $2;`,
+        [orgId, floorId],
+      );
+      if (flrCheck.rows.length === 0) {
+        throw new NotFoundException(`Floor with ID '${floorId}' not found`);
+      }
+
+      // Check unique identifier within floor
+      const dupCheck = await client.query(
+        `SELECT id FROM spaces WHERE organization_id = $1 AND floor_id = $2 AND identifier = $3 AND status != 'inactive';`,
+        [orgId, floorId, dto.identifier],
+      );
+      if (dupCheck.rows.length > 0) {
+        throw new ConflictException(
+          `Space with identifier '${dto.identifier}' already exists on this floor`,
+        );
+      }
+
+      await this.quotas.lockQuotaSlot(client, orgId, 'spaces');
+      await this.quotas.assertCanCreate(orgId, 'spaces', client);
+
+      await client.query(
+        `INSERT INTO spaces (id, organization_id, floor_id, identifier, display_name, space_type, status, area_sqft, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+        [
+          id,
+          orgId,
+          floorId,
+          dto.identifier,
+          dto.displayName,
+          dto.spaceType,
+          status,
+          areaSqFt,
+          notes,
+        ],
+      );
+    });
 
     return this.getSpaceById(orgId, id);
   }

@@ -25,6 +25,8 @@ import type {
   SalesOrderItem,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { QuotaExceededException } from '../quotas/quota-exceeded.exception.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import {
   amountInWords,
   buildGstTaxSummary,
@@ -236,7 +238,10 @@ async function nextInvoiceNumber(
 
 @Injectable()
 export class PosService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+  ) {}
 
   async listOtcItems(
     orgId: string,
@@ -658,6 +663,9 @@ export class PosService {
           throw new BadRequestException(`Business ${businessId} not found`);
         }
 
+        await this.quotas.lockQuotaSlot(client, orgId, 'posOrdersPerMonth');
+        await this.quotas.assertCanCreate(orgId, 'posOrdersPerMonth', client);
+
         const now = new Date();
         const orderId = shortId('ord-', 32);
         const orderNumber = orderNumberFor(now);
@@ -1018,7 +1026,8 @@ export class PosService {
     } catch (err: unknown) {
       if (
         err instanceof BadRequestException ||
-        err instanceof ConflictException
+        err instanceof ConflictException ||
+        err instanceof QuotaExceededException
       )
         throw err;
       captureServiceError(err, {
