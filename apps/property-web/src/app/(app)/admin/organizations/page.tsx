@@ -51,6 +51,10 @@ function OrganizationRow({
         </div>
         <p className="text-xs text-zinc-500">
           Created {new Date(org.createdAt).toLocaleDateString('en-IN')}
+          {' · '}
+          {org.lastActiveAt
+            ? `Last activity ${new Date(org.lastActiveAt).toLocaleDateString('en-IN')}`
+            : 'No recorded activity yet'}
         </p>
       </div>
 

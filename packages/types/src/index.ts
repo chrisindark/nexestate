@@ -1401,6 +1401,40 @@ export interface OrgUsage {
   };
 }
 
+/** Platform-wide aggregates for the superadmin overview (P1.4). */
+export interface AdminOverview {
+  generatedAt: string;
+  organizations: {
+    total: number;
+    byPlan: { free: number; starter: number; pro: number };
+    billingExempt: number;
+    createdLast30Days: number;
+  };
+  accounts: { pending: number; approved: number; revoked: number };
+  platformTotals: {
+    properties: number;
+    spaces: number;
+    activeSeats: number;
+    posOrdersThisMonth: number;
+    databaseSizeBytes: number;
+  };
+  moduleAdoption: {
+    rentals: number;
+    lodge: number;
+    dormitory: number;
+    pos: number;
+  };
+  quotaRisk: {
+    organizationsAtLimit: number;
+    byResource: {
+      properties: number;
+      spaces: number;
+      seats: number;
+      posOrdersPerMonth: number;
+    };
+  };
+}
+
 /** One row of the platform-admin organizations & quotas console. */
 export interface AdminOrganization {
   id: string;
@@ -1415,6 +1449,7 @@ export interface AdminOrganization {
     posOrdersPerMonth: number;
   };
   createdAt: string;
+  lastActiveAt: string | null;
 }
 
 export interface OrganizationMember {

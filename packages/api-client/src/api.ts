@@ -86,6 +86,7 @@ import {
   InvitationPreview,
   PlatformAccount,
   AdminOrganization,
+  AdminOverview,
   OrgPlan,
 } from '@nexestate/types';
 
@@ -334,6 +335,13 @@ export async function fetchAdminOrganizations(options?: {
     cache: 'no-store',
   });
   return handleResponse<PaginatedResult<AdminOrganization>>(res);
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/overview`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AdminOverview>(res);
 }
 
 export async function updateAdminOrganizationQuota(

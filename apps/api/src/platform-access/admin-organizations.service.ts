@@ -26,14 +26,17 @@ export interface AdminOrganization {
     posOrdersPerMonth: number;
   };
   createdAt: string;
+  /** Latest recorded record change (property/space update or POS order), if any. */
+  lastActiveAt: string | null;
 }
 
-interface AdminOrganizationRow {
+export interface AdminOrganizationRow {
   id: string;
   name: string;
   plan: string | null;
   billingExempt: boolean | null;
   createdAt: string | Date;
+  lastActiveAt: string | Date | null;
   propertyCount: number;
   spaceCount: number;
   seatCount: number;
@@ -44,13 +47,18 @@ interface AdminOrganizationRow {
 const POS_MONTH_WINDOW = `(date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`;
 const POS_MONTH_NEXT = `((date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') + interval '1 month') AT TIME ZONE 'Asia/Kolkata')`;
 
-const ORG_SELECT = `
+export const ADMIN_ORG_SELECT = `
   SELECT
     o.id,
     o.name,
     o.plan,
     o.billing_exempt AS "billingExempt",
     o.created_at AS "createdAt",
+    (SELECT MAX(ts) FROM (
+      (SELECT MAX(p.updated_at) AS ts FROM properties p WHERE p.organization_id = o.id)
+      UNION ALL (SELECT MAX(s.updated_at) AS ts FROM spaces s WHERE s.organization_id = o.id)
+      UNION ALL (SELECT MAX(so.created_at) AS ts FROM sales_orders so WHERE so.organization_id = o.id)
+    ) latest_activity) AS "lastActiveAt",
     (SELECT COUNT(*)::int FROM properties p
       WHERE p.organization_id = o.id AND p.status != 'inactive') AS "propertyCount",
     (SELECT COUNT(*)::int FROM spaces s
@@ -92,6 +100,12 @@ export class AdminOrganizationsService {
         row.createdAt instanceof Date
           ? row.createdAt.toISOString()
           : String(row.createdAt),
+      lastActiveAt:
+        row.lastActiveAt instanceof Date
+          ? row.lastActiveAt.toISOString()
+          : row.lastActiveAt
+            ? String(row.lastActiveAt)
+            : null,
     };
   }
 
@@ -120,7 +134,7 @@ export class AdminOrganizationsService {
 
     const res = await this.db.userContextQuery<AdminOrganizationRow>(
       { platformAdmin: true },
-      `${ORG_SELECT} ${where}
+      `${ADMIN_ORG_SELECT} ${where}
        ORDER BY o.created_at DESC
        LIMIT $${params.length + 1} OFFSET $${params.length + 2};`,
       [...params, limit, offset],
@@ -170,7 +184,7 @@ export class AdminOrganizationsService {
 
     const res = await this.db.userContextQuery<AdminOrganizationRow>(
       { platformAdmin: true },
-      `${ORG_SELECT} WHERE o.id = $1 LIMIT 1;`,
+      `${ADMIN_ORG_SELECT} WHERE o.id = $1 LIMIT 1;`,
       [orgId],
     );
     return this.mapRow(res.rows[0]);

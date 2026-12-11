@@ -26,7 +26,7 @@
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override |
 | **P1** | `[ ] Not Started` | Portfolio Hard Delete with Downloadable Posterity Backup | Pre-delete export archive + irreversible purge |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
-| **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` hub + `/admin/organizations` quota console shipped (022 policies); health/MRR metrics pending |
+| **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
 | **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding |
 | **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
 | **P2** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" | Pairs with `two-factor` account security |
@@ -125,9 +125,9 @@
 
 ### [~] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
 **Goal:** Give the founder operational visibility across all tenant organizations inside `/admin`.
-- **Shipped (2026-12-11):** `/admin` hub (superadmin-only nav entry points: desktop header + mobile More menu), `/admin/accounts` approvals/view-as (pre-existing), and `/admin/organizations` quota console — searchable/paginated org list with plan tier + billing-exempt management and live usage counts (`GET/PATCH /admin/organizations`, migration `022_platform_admin_org_policies.sql`). Advancing P0.3 plan changes no longer requires direct DB edits.
-- **Remaining Scope:**
-  - Platform health metrics: DB record counts/storage footprint, last-active per org, module adoption (Rentals/Lodge/Dormitory/POS), and (post-P1.1 billing) MRR/trial conversion summary.
+- **Shipped (2026-12-11):** `/admin` hub (superadmin-only nav entry points: desktop header + mobile More menu), `/admin/accounts` approvals/view-as (pre-existing), and `/admin/organizations` quota console — searchable/paginated org list with plan tier + billing-exempt management, live usage counts, and last-activity timestamps (`GET/PATCH /admin/organizations`, migration `022_platform_admin_org_policies.sql`). Advancing P0.3 plan changes no longer requires direct DB edits.
+- **Shipped (2026-12-11, overview):** `GET /admin/overview` platform aggregates on the hub — org totals by plan/exempt + created-last-30d, signup funnel (pending/approved/revoked), platform totals (properties, spaces, active seats, POS orders this month, database size), module adoption (orgs with tenants/reservations/allocations/orders), and quota-risk orgs per resource (migration `023_platform_admin_adoption_policies.sql`). Real-time queries; no cached snapshots needed at current scale.
+- **Remaining Scope:** MRR and trial-conversion summary — no billing/subscription data source exists until P1.1 ships, so the dashboard shows plan mix + approval funnel instead of invented revenue. Revisit when P1.1 lands.
 - **Decisions to Confirm:** Which metrics need real-time queries vs. cached daily snapshots.
 
 ### [ ] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist

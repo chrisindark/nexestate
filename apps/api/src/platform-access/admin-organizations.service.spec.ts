@@ -9,6 +9,7 @@ const sampleRow = {
   plan: 'starter',
   billingExempt: false,
   createdAt: '2026-12-01T00:00:00.000Z',
+  lastActiveAt: '2026-12-10T05:00:00.000Z',
   propertyCount: 2,
   spaceCount: 42,
   seatCount: 3,
