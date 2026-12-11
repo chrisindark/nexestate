@@ -19,7 +19,10 @@ interface SupabaseJwtPayload extends JWTPayload {
 @Injectable()
 export class SupabaseAuthService {
   private readonly logger = new Logger(SupabaseAuthService.name);
-  private readonly jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+  private readonly jwksCache = new Map<
+    string,
+    ReturnType<typeof createRemoteJWKSet>
+  >();
 
   constructor(private readonly config: AppConfigService) {}
 
@@ -46,8 +49,11 @@ export class SupabaseAuthService {
 
   async verifyToken(token: string): Promise<AuthenticatedUser> {
     const jwksUrl = this.resolveJwksUrl();
-    if (!jwksUrl) {
-      throw new UnauthorizedException('Supabase authentication is not configured.');
+    const issuer = this.config.get('auth.issuer', { infer: true });
+    if (!jwksUrl || !issuer) {
+      throw new UnauthorizedException(
+        'Supabase authentication is not configured.',
+      );
     }
 
     const audience = this.config.get('auth.audience', { infer: true });
@@ -60,6 +66,7 @@ export class SupabaseAuthService {
         {
           algorithms,
           ...(audience ? { audience } : {}),
+          issuer,
         },
       );
 
@@ -72,7 +79,8 @@ export class SupabaseAuthService {
       // subject may determine tenant scope. It is fine for display-only data.
       const appMeta = payload.app_metadata ?? {};
       const userMeta = payload.user_metadata ?? {};
-      const rawOrgId = appMeta.organization_id || appMeta.tenant_id || payload.sub;
+      const rawOrgId =
+        appMeta.organization_id || appMeta.tenant_id || payload.sub;
 
       return {
         userId: String(payload.sub),
@@ -86,7 +94,9 @@ export class SupabaseAuthService {
       if (error instanceof UnauthorizedException) throw error;
       const message = error instanceof Error ? error.message : 'Invalid token';
       this.logger.debug(`Supabase JWT verification failed: ${message}`);
-      throw new UnauthorizedException('Invalid or expired authentication token.');
+      throw new UnauthorizedException(
+        'Invalid or expired authentication token.',
+      );
     }
   }
 }

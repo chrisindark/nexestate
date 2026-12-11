@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AppConfigService } from '../../config/configuration.js';
+import { normalizeClientIp, resolveClientIp } from '../client-ip.js';
 
 export const SKIP_THROTTLE_KEY = 'skipThrottle';
 
@@ -22,7 +23,6 @@ interface ThrottleBucket {
 
 interface HttpRequestLike {
   ip?: string;
-  headers?: Record<string, string | string[] | undefined>;
   socket?: { remoteAddress?: string };
 }
 
@@ -43,34 +43,21 @@ function setResponseHeader(
   res.setHeader?.(name, value);
 }
 
-const MAX_BUCKETS = 10_000;
-
-function extractClientIp(req: HttpRequestLike): string {
-  if (typeof req.ip === 'string' && req.ip.length > 0) {
-    return req.ip;
-  }
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const firstHop = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  if (typeof firstHop === 'string' && firstHop.trim().length > 0) {
-    return firstHop.split(',')[0].trim();
-  }
-  if (
-    typeof req.socket?.remoteAddress === 'string' &&
-    req.socket.remoteAddress.length > 0
-  ) {
-    return req.socket.remoteAddress;
-  }
-  return 'unknown';
-}
+export const MAX_THROTTLE_BUCKETS = 10_000;
 
 /**
  * Pure-ESM in-memory fixed-window rate limiter guard.
  * Replaces `@nestjs/throttler` (CommonJS) which triggers `ERR_REQUIRE_ESM` on
  * Vercel when requiring ESM `@nestjs/common` v12.
+ *
+ * Buckets live in this process, so on a multi-instance or serverless
+ * deployment each instance enforces its own window. Treat this as a
+ * best-effort floor alongside edge/WAF limits, not a global quota.
  */
 @Injectable()
 export class ThrottlerGuard implements CanActivate, OnModuleDestroy {
   private readonly buckets = new Map<string, ThrottleBucket>();
+  private overflowBucket: ThrottleBucket | null = null;
 
   constructor(
     private readonly reflector: Reflector,
@@ -79,6 +66,7 @@ export class ThrottlerGuard implements CanActivate, OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.buckets.clear();
+    this.overflowBucket = null;
   }
 
   canActivate(context: ExecutionContext): boolean {
@@ -100,16 +88,10 @@ export class ThrottlerGuard implements CanActivate, OnModuleDestroy {
     const res = http.getResponse<HttpResponseLike>();
 
     const now = Date.now();
-    const clientIp = extractClientIp(req);
+    const clientIp = normalizeClientIp(resolveClientIp(req));
     const key = `${context.getClass().name}:${context.getHandler().name}:${clientIp}`;
 
-    let bucket = this.buckets.get(key);
-    if (!bucket || bucket.expiresAt <= now) {
-      this.evictExpiredIfNeeded(now);
-      bucket = { count: 0, expiresAt: now + throttle.ttlMs };
-      this.buckets.set(key, bucket);
-    }
-
+    const bucket = this.acquireBucket(key, now, throttle.ttlMs);
     bucket.count += 1;
     const resetSeconds = Math.max(
       1,
@@ -132,20 +114,43 @@ export class ThrottlerGuard implements CanActivate, OnModuleDestroy {
     return true;
   }
 
-  private evictExpiredIfNeeded(now: number): void {
-    if (this.buckets.size < MAX_BUCKETS) {
-      return;
+  private acquireBucket(
+    key: string,
+    now: number,
+    ttlMs: number,
+  ): ThrottleBucket {
+    const existing = this.buckets.get(key);
+    if (existing) {
+      if (existing.expiresAt <= now) {
+        existing.count = 0;
+        existing.expiresAt = now + ttlMs;
+      }
+      return existing;
     }
+
+    if (this.buckets.size >= MAX_THROTTLE_BUCKETS) {
+      this.evictExpired(now);
+    }
+
+    if (this.buckets.size < MAX_THROTTLE_BUCKETS) {
+      const bucket: ThrottleBucket = { count: 0, expiresAt: now + ttlMs };
+      this.buckets.set(key, bucket);
+      return bucket;
+    }
+
+    // Fail closed for untracked clients instead of evicting a live bucket.
+    // Eviction would let a flood of new keys reset an attacker's counter and
+    // bypass the limit entirely.
+    if (!this.overflowBucket || this.overflowBucket.expiresAt <= now) {
+      this.overflowBucket = { count: 0, expiresAt: now + ttlMs };
+    }
+    return this.overflowBucket;
+  }
+
+  private evictExpired(now: number): void {
     for (const [entryKey, entry] of this.buckets) {
       if (entry.expiresAt <= now) {
         this.buckets.delete(entryKey);
-      }
-    }
-    // If still full under sustained unique-IP load, evict the oldest entry.
-    if (this.buckets.size >= MAX_BUCKETS) {
-      const oldestKey = this.buckets.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.buckets.delete(oldestKey);
       }
     }
   }

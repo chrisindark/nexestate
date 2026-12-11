@@ -76,6 +76,7 @@ must set the database and auth values.
 | `SUPABASE_JWT_AUDIENCE`            | `authenticated`               | `authenticated`                                                                                                                               |
 | `SUPABASE_JWT_ALGORITHMS`          | `ES256,RS256`                 | keep                                                                                                                                          |
 | `SUPABASE_JWKS_URL`                | derived                       | leave unset                                                                                                                                   |
+| `SUPABASE_JWT_ISSUER`              | derived                       | expected `iss` (`https://<REF>.supabase.co/auth/v1`); set only for a custom auth domain                                                       |
 | `SUPABASE_SECRET_KEY`              | empty                         | optional server-side `sb_secret_...` key for invite emails; also required to verify `PLATFORM_ADMIN_EMAILS` in production                                   |
 | `SIGNUP_GATE_MODE`                 | `approval_required`           | `approval_required` / `invite_only` / `open_with_paywall`                                                                                     |
 | `PLATFORM_ADMIN_USER_IDS`          | empty                         | preferred platform-admin allowlist (comma-separated Supabase user IDs)                                                                        |
@@ -92,6 +93,13 @@ must set the database and auth values.
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.
+
+Rate limiting (`THROTTLE_ENABLED` / `THROTTLE_TTL_MS` / `THROTTLE_LIMIT`) is an
+in-memory fixed window per instance, keyed by route and normalized client IP
+(IPv6 collapses to its /64). `X-Forwarded-For` is honored only when the
+immediate peer is a loopback/private reverse proxy, so a directly connected
+client cannot pick its own bucket. Keep platform/WAF rate limits as the outer
+bound across instances.
 
 ## 4. Deploy backend
 

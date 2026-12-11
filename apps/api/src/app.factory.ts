@@ -9,6 +9,7 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module.js';
+import { trustProxyPeer } from './common/client-ip.js';
 import { buildApiContentSecurityPolicy } from './common/content-security-policy.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
@@ -85,8 +86,9 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
   const bootstrapConfig = configuration();
   const adapter = new FastifyAdapter({
     bodyLimit: parseBodyLimitBytes(bootstrapConfig.app.bodyLimit),
-    trustProxy:
-      bootstrapConfig.app.isProduction || bootstrapConfig.app.isVercel,
+    // Trust X-Forwarded-For only from a local/private reverse proxy; a direct
+    // public client must not be able to choose its own rate-limit bucket.
+    trustProxy: trustProxyPeer,
   });
 
   const app = await NestFactory.create<NestFastifyApplication>(
