@@ -1,9 +1,18 @@
 import type { NextConfig } from "next";
+import { buildContentSecurityPolicy } from "./src/lib/csp";
 
 const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000")
   .trim()
   .replace(/\/+$/, "");
 const proxyApi = process.env.NEXT_PUBLIC_API_PROXY !== "false";
+
+const contentSecurityPolicy = buildContentSecurityPolicy({
+  apiUrl: apiOrigin,
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+  sentryDsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
+  proxyApi,
+  isDevelopment: process.env.NODE_ENV !== "production",
+});
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -23,6 +32,7 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: [
+          { key: "Content-Security-Policy", value: contentSecurityPolicy },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

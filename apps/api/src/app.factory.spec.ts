@@ -221,6 +221,12 @@ describe('app.factory security & Fastify bootstrap', () => {
       );
       expect(rootRes.headers['x-content-type-options']).toBe('nosniff');
       expect(rootRes.headers['referrer-policy']).toBe('no-referrer');
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "default-src 'self'",
+      );
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "frame-ancestors 'none'",
+      );
 
       const fastify = app.getHttpAdapter().getInstance() as {
         hasPlugin?: (name: string) => boolean;
@@ -237,6 +243,9 @@ describe('app.factory security & Fastify bootstrap', () => {
       });
       expect(docsUiRes.statusCode).toBe(200);
       expect(docsUiRes.headers['content-type']).toContain('text/html');
+      expect(docsUiRes.headers['content-security-policy']).toContain(
+        "script-src 'self' 'unsafe-inline'",
+      );
 
       const swaggerRes = await app.inject({
         method: 'GET',
