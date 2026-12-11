@@ -746,7 +746,7 @@ function BusinessesPageContent() {
                       <span className="text-xs font-medium text-zinc-300 tabular-nums">
                         Assigned spaces ({assignedSpaces.length})
                       </span>
-                      {biz.status === 'active' && (
+                      {biz.status === 'active' ? (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -755,8 +755,25 @@ function BusinessesPageContent() {
                           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Assign space</span>
                         </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled
+                          title="Activate this business to assign spaces"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Assign space</span>
+                        </Button>
                       )}
                     </div>
+
+                    {biz.status !== 'active' && (
+                      <p className="text-[11px] text-zinc-500">
+                        Inactive businesses cannot take new spaces. Activate
+                        this business to assign.
+                      </p>
+                    )}
 
                     {assignedSpaces.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-4 py-4 text-center text-xs text-zinc-400">

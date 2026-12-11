@@ -170,4 +170,91 @@ describe('BusinessesService space assignment & lease coexistence', () => {
       25,
     ]);
   });
+
+  it('returns inactive businesses so they remain editable', async () => {
+    const { service, db, queries } = setup();
+    db.tenantQuery.mockImplementation(
+      async (_orgId: string, sql: string, params?: unknown[]) => {
+        queries.push({ sql, params });
+        return {
+          rows: [
+            {
+              id: 'biz-1',
+              organizationId: 'org-1',
+              name: 'Future Cafe',
+              businessType: 'food_beverage',
+              status: 'inactive',
+              assignedSpaces: [],
+              createdAt: '',
+              updatedAt: '',
+            },
+          ],
+        };
+      },
+    );
+
+    const business = await service.getBusinessById('org-1', 'biz-1');
+
+    expect(business.status).toBe('inactive');
+    expect(queries[0].sql).not.toContain("b.status != 'inactive'");
+  });
+
+  it('reports the updated business after changing its status to inactive', async () => {
+    const { service, db } = setup();
+    db.tenantQuery
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'biz-1',
+            organizationId: 'org-1',
+            name: 'Future Cafe',
+            businessType: 'food_beverage',
+            status: 'active',
+            assignedSpaces: [],
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'biz-1',
+            organizationId: 'org-1',
+            name: 'Future Cafe',
+            businessType: 'food_beverage',
+            status: 'inactive',
+            assignedSpaces: [],
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      });
+
+    await expect(
+      service.updateBusiness('org-1', 'biz-1', { status: 'inactive' }),
+    ).resolves.toMatchObject({ id: 'biz-1', status: 'inactive' });
+  });
+
+  it('rejects assigning a space to an inactive business', async () => {
+    const { service } = setup();
+    vi.spyOn(service, 'getBusinessById').mockResolvedValue({
+      id: 'biz-1',
+      organizationId: 'org-1',
+      name: 'Future Cafe',
+      businessType: 'food_beverage',
+      status: 'inactive',
+      assignedSpaces: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    await expect(
+      service.assignSpace('org-1', 'biz-1', {
+        spaceId: 'spc-1',
+        startDate: '2026-12-01',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
 });
