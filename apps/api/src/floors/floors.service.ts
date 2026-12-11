@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import { Floor } from '../common/types.js';
 import { CreateFloorDto } from './dto/create-floor.dto.js';
@@ -8,7 +12,10 @@ import { UpdateFloorDto } from './dto/update-floor.dto.js';
 export class FloorsService {
   constructor(private readonly db: DatabaseService) {}
 
-  async getFloorsByBuilding(orgId: string, buildingId: string): Promise<Floor[]> {
+  async getFloorsByBuilding(
+    orgId: string,
+    buildingId: string,
+  ): Promise<Floor[]> {
     const res = await this.db.tenantQuery<Floor>(
       orgId,
       `SELECT
@@ -57,7 +64,11 @@ export class FloorsService {
     return res.rows[0];
   }
 
-  async createFloor(orgId: string, buildingId: string, dto: CreateFloorDto): Promise<Floor> {
+  async createFloor(
+    orgId: string,
+    buildingId: string,
+    dto: CreateFloorDto,
+  ): Promise<Floor> {
     // Verify parent building exists and belongs to this organization
     const bldCheck = await this.db.tenantQuery(
       orgId,
@@ -90,7 +101,11 @@ export class FloorsService {
     return res.rows[0];
   }
 
-  async updateFloor(orgId: string, id: string, dto: UpdateFloorDto): Promise<Floor> {
+  async updateFloor(
+    orgId: string,
+    id: string,
+    dto: UpdateFloorDto,
+  ): Promise<Floor> {
     await this.getFloorById(orgId, id);
 
     const fields: string[] = [];
@@ -138,7 +153,100 @@ export class FloorsService {
   }
 
   async deleteFloor(orgId: string, id: string): Promise<void> {
-    await this.getFloorById(orgId, id);
+    const floor = await this.getFloorById(orgId, id);
+
+    // Deleting a floor cascades to `spaces`. Refuse while any space is still
+    // in use, and turn the RESTRICT foreign keys on historical lease/lodge/dorm
+    // references into a clear conflict instead of a raw 500.
+    const deps = await this.db.tenantQuery<{
+      hasActiveLeases: boolean;
+      hasLeaseHistory: boolean;
+      hasActiveAssignments: boolean;
+      hasLodgeRooms: boolean;
+      hasDormBeds: boolean;
+      hasActiveSpaces: boolean;
+    }>(
+      orgId,
+      `SELECT
+         EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN leases l ON l.id = ls.lease_id
+           JOIN spaces s ON s.id = ls.space_id
+           WHERE ls.organization_id = $1 AND s.floor_id = $2
+             AND ls.status = 'active' AND l.status = 'active'
+         ) AS "hasActiveLeases",
+         EXISTS (
+           SELECT 1
+           FROM lease_spaces ls
+           JOIN spaces s ON s.id = ls.space_id
+           WHERE ls.organization_id = $1 AND s.floor_id = $2
+         ) AS "hasLeaseHistory",
+         EXISTS (
+           SELECT 1
+           FROM business_space_assignments bsa
+           JOIN spaces s ON s.id = bsa.space_id
+           WHERE bsa.organization_id = $1 AND s.floor_id = $2
+             AND bsa.status = 'active'
+         ) AS "hasActiveAssignments",
+         EXISTS (
+           SELECT 1
+           FROM lodge_rooms lr
+           JOIN spaces s ON s.id = lr.space_id
+           WHERE lr.organization_id = $1 AND s.floor_id = $2
+         ) AS "hasLodgeRooms",
+         EXISTS (
+           SELECT 1
+           FROM dorm_beds db
+           JOIN spaces s ON s.id = db.space_id
+           WHERE db.organization_id = $1 AND s.floor_id = $2
+         ) AS "hasDormBeds",
+         EXISTS (
+           SELECT 1
+           FROM spaces s
+           WHERE s.organization_id = $1 AND s.floor_id = $2
+             AND s.status <> 'inactive'
+         ) AS "hasActiveSpaces";`,
+      [orgId, id],
+    );
+
+    const dependencyRow = deps.rows[0];
+    if (!dependencyRow) {
+      throw new ConflictException(
+        `Unable to verify whether floor '${floor.name}' can be deleted.`,
+      );
+    }
+    const floorLabel = `floor '${floor.name}'`;
+    if (dependencyRow.hasActiveLeases) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: its spaces are allocated to an active lease. End the lease first.`,
+      );
+    }
+    if (dependencyRow.hasLeaseHistory) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: its spaces have lease records (including past leases) that must be preserved.`,
+      );
+    }
+    if (dependencyRow.hasActiveAssignments) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: its spaces are assigned to a business. End the assignment first.`,
+      );
+    }
+    if (dependencyRow.hasLodgeRooms) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: its spaces are used by lodge rooms. Remove those rooms first.`,
+      );
+    }
+    if (dependencyRow.hasDormBeds) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: its spaces are used by dormitory beds. Remove those beds first.`,
+      );
+    }
+    if (dependencyRow.hasActiveSpaces) {
+      throw new ConflictException(
+        `Cannot delete ${floorLabel}: it still has active spaces. Delete or deactivate them first.`,
+      );
+    }
 
     await this.db.tenantQuery(
       orgId,
@@ -147,7 +255,10 @@ export class FloorsService {
     );
   }
 
-  async getPropertyIdForBuilding(orgId: string, buildingId: string): Promise<string | null> {
+  async getPropertyIdForBuilding(
+    orgId: string,
+    buildingId: string,
+  ): Promise<string | null> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT property_id FROM buildings WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
@@ -156,7 +267,10 @@ export class FloorsService {
     return res.rows[0]?.property_id ?? null;
   }
 
-  async getPropertyIdForFloor(orgId: string, floorId: string): Promise<string | null> {
+  async getPropertyIdForFloor(
+    orgId: string,
+    floorId: string,
+  ): Promise<string | null> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT b.property_id
