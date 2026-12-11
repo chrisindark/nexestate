@@ -94,7 +94,7 @@ function setup(
       ),
   };
   const platformAccess = {
-    isPlatformAdmin: vi.fn().mockReturnValue(Boolean(overrides.adminTarget)),
+    isPlatformAdmin: vi.fn().mockResolvedValue(Boolean(overrides.adminTarget)),
   };
   const service = new ImpersonationService(
     db as unknown as DatabaseService,

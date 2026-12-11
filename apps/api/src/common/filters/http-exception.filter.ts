@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { sanitizeLogPath } from '../log-sanitizer.js';
 import {
   extractCorrelationIdFromRequest,
   getRequestContext,
@@ -43,11 +44,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       request?.raw?.requestContext ??
       getRequestContext();
 
-    const path =
+    const path = sanitizeLogPath(
       request?.originalUrl ??
-      request?.url ??
-      request?.raw?.url ??
-      httpAdapter.getRequestUrl(request);
+        request?.url ??
+        request?.raw?.url ??
+        httpAdapter.getRequestUrl(request),
+    );
     const method = request?.method ?? request?.raw?.method ?? 'HTTP';
 
     const basePayload =

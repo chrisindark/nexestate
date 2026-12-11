@@ -14,6 +14,7 @@ import {
   ACCOUNT_REVOKED,
   type AccountApprovalStatus,
 } from './platform-access.constants.js';
+import { PlatformAdminVerifier } from './platform-admin-verifier.service.js';
 
 export interface ApprovalRow {
   userId: string;
@@ -49,20 +50,27 @@ export class PlatformAccessService {
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
     private readonly organizations: OrganizationsService,
+    private readonly adminVerifier: PlatformAdminVerifier,
   ) {}
 
-  isPlatformAdmin(user: AuthenticatedUser | undefined): boolean {
+  /**
+   * User IDs are stable and admin-controlled, so they are trusted directly.
+   * An email match is only trusted after the Admin API confirms that the
+   * verified account for this subject currently owns that address.
+   */
+  async isPlatformAdmin(user: AuthenticatedUser | undefined): Promise<boolean> {
     if (!user) return false;
     const platform = this.config.get('platform', { infer: true });
-    return (
-      platform.adminUserIds.includes(user.userId) ||
-      Boolean(
-        user.email &&
-        platform.adminEmails.some(
-          (email) => email.toLowerCase() === user.email?.toLowerCase(),
-        ),
-      )
+    if (platform.adminUserIds.includes(user.userId)) return true;
+    if (!user.email) return false;
+
+    const email = user.email.trim().toLowerCase();
+    const emailAllowlisted = platform.adminEmails.some(
+      (entry) => entry.trim().toLowerCase() === email,
     );
+    if (!emailAllowlisted) return false;
+
+    return this.adminVerifier.isConfirmedEmail(user.userId, email);
   }
 
   getMode(): SignupGateMode {
@@ -86,7 +94,7 @@ export class PlatformAccessService {
     user: AuthenticatedUser,
     skipProvision: boolean,
   ): Promise<void> {
-    if (this.isPlatformAdmin(user)) return;
+    if (await this.isPlatformAdmin(user)) return;
 
     const approval = await this.findApproval(user.userId, false);
     if (approval?.status === 'revoked') {

@@ -25,6 +25,7 @@ export interface WebLogEntry {
 }
 
 const MAX_LOG_ENTRIES = 200;
+const MAX_URL_NESTING_DEPTH = 3;
 const SENSITIVE_KEY_RE =
   /^(password|new_password|current_password|access_token|refresh_token|provider_token|provider_refresh_token|token|token_hash|code|code_verifier|code_challenge|secret|apikey|api_key|authorization|cookie|set-cookie|otp|recovery_code|recoveryCode)$/i;
 const SENSITIVE_QUERY_RE =
@@ -50,6 +51,20 @@ function maskEmail(email: string): string {
   return `${visible}***@${domain}`;
 }
 
+function looksLikeUrl(value: string): boolean {
+  return (
+    value.startsWith('/') ||
+    value.startsWith('?') ||
+    /^https?:\/\//i.test(value)
+  );
+}
+
+function truncateLogString(value: string): string {
+  const sanitized =
+    value.includes('?') && looksLikeUrl(value) ? sanitizeUrl(value) : value;
+  return sanitized.length > 240 ? `${sanitized.slice(0, 240)}…` : sanitized;
+}
+
 function sanitizeValue(key: string, value: unknown, depth = 0): unknown {
   if (SENSITIVE_KEY_RE.test(key)) {
     return '[REDACTED]';
@@ -61,7 +76,7 @@ function sanitizeValue(key: string, value: unknown, depth = 0): unknown {
     return value;
   }
   if (typeof value === 'string') {
-    return value.length > 240 ? `${value.slice(0, 240)}…` : value;
+    return truncateLogString(value);
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return value;
@@ -95,18 +110,44 @@ export function sanitizeRecord(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export function sanitizeUrl(rawUrl: string): string {
+function isNestedUrlValue(value: string): boolean {
+  return value.includes('?') && looksLikeUrl(value);
+}
+
+function sanitizeSearchParams(params: URLSearchParams, depth: number): void {
+  for (const key of Array.from(params.keys())) {
+    if (SENSITIVE_QUERY_RE.test(key)) {
+      params.set(key, '[REDACTED]');
+      continue;
+    }
+
+    const values = params.getAll(key);
+    if (!values.some(isNestedUrlValue)) continue;
+    if (depth >= MAX_URL_NESTING_DEPTH) {
+      params.set(key, '[REDACTED]');
+      continue;
+    }
+
+    params.delete(key);
+    for (const value of values) {
+      params.append(
+        key,
+        isNestedUrlValue(value)
+          ? sanitizeUrlInternal(value, depth + 1)
+          : value,
+      );
+    }
+  }
+}
+
+function sanitizeUrlInternal(rawUrl: string, depth: number): string {
   try {
     const base =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : 'http://localhost';
     const parsed = new URL(rawUrl, base);
-    for (const key of Array.from(parsed.searchParams.keys())) {
-      if (SENSITIVE_QUERY_RE.test(key)) {
-        parsed.searchParams.set(key, '[REDACTED]');
-      }
-    }
+    sanitizeSearchParams(parsed.searchParams, depth);
     const isSameOriginFallback =
       !rawUrl.startsWith('http://') && !rawUrl.startsWith('https://');
     return isSameOriginFallback
@@ -115,6 +156,10 @@ export function sanitizeUrl(rawUrl: string): string {
   } catch {
     return rawUrl.split('?')[0] || rawUrl;
   }
+}
+
+export function sanitizeUrl(rawUrl: string): string {
+  return sanitizeUrlInternal(rawUrl, 0);
 }
 
 export function inferSupabaseOperation(method: string, rawUrl: string): string {
