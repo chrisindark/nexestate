@@ -14,15 +14,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { formatAuthError } from '@/lib/auth-errors';
+import { getSafeNextPath } from '@/lib/safe-next';
 import { getDefaultLandingRoute } from '@/lib/workspace-access';
 import { Button, Card, Field, Input, LinkButton } from '@/components/ui';
-
-function getSafeNext(nextParam: string | null, fallback = '/dashboard'): string {
-  if (!nextParam || !nextParam.startsWith('/') || nextParam.startsWith('//')) {
-    return fallback;
-  }
-  return nextParam;
-}
 
 function GoogleIcon() {
   return (
@@ -74,7 +68,7 @@ function LoginFormContent() {
     profile,
   } = useAuth();
 
-  const nextPath = getSafeNext(
+  const nextPath = getSafeNextPath(
     searchParams.get('next'),
     getDefaultLandingRoute(profile),
   );

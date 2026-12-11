@@ -19,6 +19,7 @@ import {
   setupTwoFactor,
   type TwoFactorSetup,
 } from '@/lib/two-factor-api';
+import { getSafeNextPath } from '@/lib/safe-next';
 import {
   formatRecoveryCodesFile,
   RECOVERY_CODES_FILENAME,
@@ -56,9 +57,7 @@ function TwoFactorSetupContent() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const rawNext = searchParams.get('next') ?? '/settings';
-  const next =
-    rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/settings';
+  const next = getSafeNextPath(searchParams.get('next'), '/settings');
 
   const currentStep = step === 'guide' ? 0 : step === 'enroll' ? 1 : 2;
 
