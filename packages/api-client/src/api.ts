@@ -47,6 +47,7 @@ import {
   FinanceAccountType,
   FinanceCategory,
   FinanceCategoryKind,
+  FinanceDomain,
   FinanceReconciliationReport,
   FinanceSummary,
   FinanceTransaction,
@@ -1593,10 +1594,14 @@ export async function createFinanceCategory(data: {
 export async function fetchFinanceSummary(query?: {
   fromDate?: string;
   toDate?: string;
+  domain?: FinanceDomain;
+  propertyId?: string;
 }): Promise<FinanceSummary> {
   const params = new URLSearchParams();
   if (query?.fromDate) params.set('fromDate', query.fromDate);
   if (query?.toDate) params.set('toDate', query.toDate);
+  if (query?.domain) params.set('domain', query.domain);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/finance/summary${qs}`, { cache: 'no-store' });
   return handleResponse<FinanceSummary>(res);
@@ -1605,10 +1610,14 @@ export async function fetchFinanceSummary(query?: {
 export async function fetchFinanceReconciliation(query?: {
   fromDate?: string;
   toDate?: string;
+  domain?: FinanceDomain;
+  propertyId?: string;
 }): Promise<FinanceReconciliationReport> {
   const params = new URLSearchParams();
   if (query?.fromDate) params.set('fromDate', query.fromDate);
   if (query?.toDate) params.set('toDate', query.toDate);
+  if (query?.domain) params.set('domain', query.domain);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/finance/reconciliation${qs}`, {
     cache: 'no-store',
@@ -1626,6 +1635,7 @@ export async function fetchFinanceTransactions(query?: {
   propertyId?: string;
   businessId?: string;
   leaseId?: string;
+  domain?: FinanceDomain;
 }): Promise<FinanceTransaction[]> {
   const params = new URLSearchParams();
   if (query?.fromDate) params.set('fromDate', query.fromDate);
@@ -1637,6 +1647,7 @@ export async function fetchFinanceTransactions(query?: {
   if (query?.propertyId) params.set('propertyId', query.propertyId);
   if (query?.businessId) params.set('businessId', query.businessId);
   if (query?.leaseId) params.set('leaseId', query.leaseId);
+  if (query?.domain) params.set('domain', query.domain);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/finance/transactions${qs}`, {
     cache: 'no-store',
@@ -2357,6 +2368,7 @@ export async function downloadFinanceCsv(query?: {
   status?: 'posted' | 'reversed';
   propertyId?: string;
   businessId?: string;
+  domain?: FinanceDomain;
 }): Promise<string> {
   const params = new URLSearchParams();
   if (query?.fromDate) params.set('fromDate', query.fromDate);
@@ -2365,6 +2377,7 @@ export async function downloadFinanceCsv(query?: {
   if (query?.status) params.set('status', query.status);
   if (query?.propertyId) params.set('propertyId', query.propertyId);
   if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.domain) params.set('domain', query.domain);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/finance/export.csv${qs}`, {
     cache: 'no-store',

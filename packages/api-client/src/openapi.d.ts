@@ -4568,8 +4568,10 @@ export interface operations {
     FinanceController_getSummary_v1: {
         parameters: {
             query?: {
+                propertyId?: string;
                 fromDate?: string;
                 toDate?: string;
+                domain?: "property" | "business" | "all";
             };
             header?: never;
             path?: never;
@@ -4590,8 +4592,10 @@ export interface operations {
     FinanceController_getReconciliation_v1: {
         parameters: {
             query?: {
+                propertyId?: string;
                 fromDate?: string;
                 toDate?: string;
+                domain?: "property" | "business" | "all";
             };
             header?: never;
             path?: never;
@@ -4737,8 +4741,6 @@ export interface operations {
     FinanceController_getTransactions_v1: {
         parameters: {
             query?: {
-                fromDate?: string;
-                toDate?: string;
                 accountId?: string;
                 categoryId?: string;
                 leaseId?: string;
@@ -4746,6 +4748,9 @@ export interface operations {
                 status?: "posted" | "reversed";
                 propertyId?: string;
                 businessId?: string;
+                fromDate?: string;
+                toDate?: string;
+                domain?: "property" | "business" | "all";
             };
             header?: never;
             path?: never;
@@ -4789,12 +4794,13 @@ export interface operations {
     FinanceController_exportCsv_v1: {
         parameters: {
             query?: {
-                fromDate?: string;
-                toDate?: string;
                 transactionType?: "income" | "expense" | "transfer" | "refund";
                 status?: "posted" | "reversed";
                 propertyId?: string;
                 businessId?: string;
+                fromDate?: string;
+                toDate?: string;
+                domain?: "property" | "business" | "all";
             };
             header?: never;
             path?: never;

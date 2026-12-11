@@ -763,6 +763,14 @@ export const FINANCE_TRANSACTION_TYPES = [
   'refund',
 ] as const;
 export type FinanceTransactionType = (typeof FINANCE_TRANSACTION_TYPES)[number];
+export const FINANCE_DOMAINS = ['property', 'business', 'all'] as const;
+/**
+ * Presentation partition for the shared finance ledger.
+ * `property` covers rent/property/source records and unallocated manual
+ * entries; `business` covers POS, shop expenses and business-allocated
+ * entries; `all` keeps the legacy combined view.
+ */
+export type FinanceDomain = (typeof FINANCE_DOMAINS)[number];
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -855,6 +863,8 @@ export interface FinanceSummary {
   toDate: string;
   asOfDate: string;
   timezone: 'Asia/Kolkata';
+  domain: FinanceDomain;
+  propertyId?: string | null;
   directIncomePaise: number;
   refundsPaise: number;
   rentIncomePaise: number;
@@ -884,6 +894,8 @@ export interface FinanceReconciliationReport {
   fromDate: string;
   toDate: string;
   asOfDate: string;
+  domain: FinanceDomain;
+  propertyId?: string | null;
   rentPayments: {
     totalCount: number;
     totalPaise: number;

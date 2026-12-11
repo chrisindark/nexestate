@@ -33,8 +33,8 @@ import { CreateFinanceCategoryDto } from './dto/create-category.dto.js';
 import { CreateFinanceTransactionDto } from './dto/create-transaction.dto.js';
 import {
   FinanceCategoriesQueryDto,
-  FinanceDateRangeQueryDto,
   FinanceExportCsvQueryDto,
+  FinanceSummaryQueryDto,
   FinanceTransactionsQueryDto,
 } from './dto/finance-query.dto.js';
 import { ReconcileSourceDto } from './dto/reconcile-source.dto.js';
@@ -156,14 +156,21 @@ export class FinanceController {
   getSummary(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query() query: FinanceDateRangeQueryDto,
+    @Query() query: FinanceSummaryQueryDto,
   ) {
+    if (query.propertyId) {
+      assertEntityScope(user, 'finance', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
     const scope = getBusinessAndPropertyScope(user, 'finance');
     return this.financeService.getSummary(
       orgId,
       query.fromDate,
       query.toDate,
       scope,
+      query.domain,
+      query.propertyId,
     );
   }
 
@@ -172,13 +179,21 @@ export class FinanceController {
   getReconciliation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query() query: FinanceDateRangeQueryDto,
+    @Query() query: FinanceSummaryQueryDto,
   ) {
-    assertOrgScope(user, 'finance', 'read');
+    if (query.propertyId) {
+      assertEntityScope(user, 'finance', 'read', {
+        propertyId: query.propertyId,
+      });
+    } else {
+      assertOrgScope(user, 'finance', 'read');
+    }
     return this.financeService.getReconciliationReport(
       orgId,
       query.fromDate,
       query.toDate,
+      query.domain,
+      query.propertyId,
     );
   }
 
@@ -319,6 +334,7 @@ export class FinanceController {
       propertyId: query.propertyId,
       businessId: query.businessId,
       leaseId: query.leaseId,
+      domain: query.domain,
       scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
@@ -352,6 +368,7 @@ export class FinanceController {
       status: query.status,
       propertyId: query.propertyId,
       businessId: query.businessId,
+      domain: query.domain,
       scope: getBusinessAndPropertyScope(user, 'finance'),
     });
   }
