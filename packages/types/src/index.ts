@@ -1371,6 +1371,87 @@ export interface OrganizationSettings {
   createdBusinessId?: string | null;
 }
 
+/** Quota tier keys (P0.3); mirrors apps/api/src/quotas/quota.constants.ts. */
+export type OrgPlan = 'free' | 'starter' | 'pro';
+
+export interface PlanLimits {
+  properties: number | null;
+  spaces: number | null;
+  seats: number | null;
+  posOrdersPerMonth: number | null;
+  storageMb: number | null;
+}
+
+export interface ResourceUsage {
+  used: number | null;
+  limit: number | null;
+}
+
+/** Response of GET /organizations/current/usage (settings usage meters). */
+export interface OrgUsage {
+  plan: OrgPlan;
+  billingExempt: boolean;
+  limits: PlanLimits;
+  usage: {
+    properties: ResourceUsage;
+    spaces: ResourceUsage;
+    seats: ResourceUsage & { pendingInvites: number };
+    posOrdersPerMonth: ResourceUsage & { month: string };
+    storageMb: ResourceUsage & { tracked: false };
+  };
+}
+
+/** Platform-wide aggregates for the superadmin overview (P1.4). */
+export interface AdminOverview {
+  generatedAt: string;
+  organizations: {
+    total: number;
+    byPlan: { free: number; starter: number; pro: number };
+    billingExempt: number;
+    createdLast30Days: number;
+  };
+  accounts: { pending: number; approved: number; revoked: number };
+  platformTotals: {
+    properties: number;
+    spaces: number;
+    activeSeats: number;
+    posOrdersThisMonth: number;
+    databaseSizeBytes: number;
+  };
+  moduleAdoption: {
+    rentals: number;
+    lodge: number;
+    dormitory: number;
+    pos: number;
+  };
+  quotaRisk: {
+    organizationsAtLimit: number;
+    byResource: {
+      properties: number;
+      spaces: number;
+      seats: number;
+      posOrdersPerMonth: number;
+    };
+  };
+}
+
+/** One row of the platform-admin organizations & quotas console. */
+export interface AdminOrganization {
+  id: string;
+  name: string;
+  plan: OrgPlan;
+  billingExempt: boolean;
+  limits: PlanLimits;
+  usage: {
+    properties: number;
+    spaces: number;
+    seats: number;
+    posOrdersPerMonth: number;
+  };
+  createdAt: string;
+  lastActiveAt: string | null;
+}
+
 export interface OrganizationMember {
   id: string;
   organizationId: string;

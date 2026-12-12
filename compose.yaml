@@ -2,7 +2,7 @@ name: nexestate
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -49,6 +49,8 @@ services:
     environment:
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
       MIGRATION_LOCK_TIMEOUT: ${MIGRATION_LOCK_TIMEOUT:-5s}
+      APP_DB_ROLE: ${APP_DB_ROLE:-nexestate_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-nexestate_app}
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,6 +73,19 @@ services:
       DATABASE_URL: postgresql://${APP_DB_USER:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
       DATABASE_SSL: "false"
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
+      APP_DB_ROLE: ${APP_DB_ROLE:-nexestate_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-nexestate_app}
+      # Secrets/config pass-through (e.g. from --env-file .env.local) so a
+      # restored production-copy database behaves like production: TOTP
+      # secrets stay decryptable, Supabase Auth stays the cloud project.
+      TWO_FACTOR_SECRET: ${TWO_FACTOR_SECRET:-}
+      COOKIE_SECRET: ${COOKIE_SECRET:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SIGNUP_GATE_MODE: ${SIGNUP_GATE_MODE:-approval_required}
+      PLATFORM_ADMIN_USER_IDS: ${PLATFORM_ADMIN_USER_IDS:-}
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules

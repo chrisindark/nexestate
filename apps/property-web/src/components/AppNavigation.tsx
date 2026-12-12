@@ -130,10 +130,10 @@ export function AppNavigation() {
   const adminItems = activeProfile?.isPlatformAdmin
     ? [
         {
-          label: 'Account approvals',
-          href: '/admin/accounts',
+          label: 'Admin dashboard',
+          href: '/admin',
           icon: ShieldCheck,
-          description: 'Vouch for new owners',
+          description: 'Platform management',
         },
       ]
     : [];
@@ -204,6 +204,29 @@ export function AppNavigation() {
                       </Tooltip>
                     );
                   })}
+                  {activeProfile?.isPlatformAdmin && (
+                    <Tooltip
+                      label="Admin"
+                      description="Platform management"
+                      placement="bottom"
+                    >
+                      <Link
+                        href="/admin"
+                        aria-label="Admin dashboard"
+                        aria-current={
+                          isRouteActive(pathname, '/admin') ? 'page' : undefined
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                          isRouteActive(pathname, '/admin')
+                            ? 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-300'
+                            : 'border border-transparent text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100'
+                        }`}
+                      >
+                        <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="hidden min-[1420px]:inline">Admin</span>
+                      </Link>
+                    </Tooltip>
+                  )}
                 </nav>
 
                 {canScrollRight && (

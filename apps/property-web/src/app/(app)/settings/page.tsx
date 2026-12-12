@@ -30,6 +30,7 @@ import { WorkspaceSettingsSection } from '@/components/settings/WorkspaceSetting
 import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSection';
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
+import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import {
   Badge,
   Button,
@@ -350,6 +351,9 @@ export default function SettingsPage() {
 
           {/* Team, Partners, Co-owners & Invitations */}
           <TeamAndInvitesSection />
+
+          {/* Plan & Usage Quotas */}
+          <UsageQuotasSection />
 
           {/* Web & Supabase Request Activity */}
           <WebDiagnosticsSection />

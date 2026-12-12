@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { QuotasService } from '../quotas/quotas.service.js';
 import { PropertiesService } from './properties.service.js';
 
 function setup() {
@@ -11,7 +12,11 @@ function setup() {
       },
     ),
   };
-  const service = new PropertiesService(db as never);
+  const quotas = {
+    lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
+    assertCanCreate: vi.fn().mockResolvedValue(undefined),
+  } as unknown as QuotasService;
+  const service = new PropertiesService(db as never, quotas);
   return { service, db, queries };
 }
 

@@ -14,6 +14,7 @@ import type {
   ScopeType,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import type { UpdateMemberDto } from './dto/update-member.dto.js';
 
 export interface OrganizationMemberDetail {
@@ -54,7 +55,10 @@ interface ScopeRow {
 
 @Injectable()
 export class MembersService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+  ) {}
 
   async listMembers(orgId: string): Promise<OrganizationMemberDetail[]> {
     const [membersRes, scopesRes] = await Promise.all([
@@ -115,8 +119,14 @@ export class MembersService {
       isPrimaryOwner: Boolean(m.isPrimaryOwner),
       status: m.status,
       scopes: byMember.get(m.id) ?? [],
-      createdAt: m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt),
-      updatedAt: m.updatedAt instanceof Date ? m.updatedAt.toISOString() : String(m.updatedAt),
+      createdAt:
+        m.createdAt instanceof Date
+          ? m.createdAt.toISOString()
+          : String(m.createdAt),
+      updatedAt:
+        m.updatedAt instanceof Date
+          ? m.updatedAt.toISOString()
+          : String(m.updatedAt),
     }));
   }
 
@@ -128,10 +138,14 @@ export class MembersService {
     if (dto.scopes) {
       for (const s of dto.scopes) {
         if (s.scopeType === 'organization' && s.scopeId) {
-          throw new BadRequestException('organization scopeType must not specify scopeId.');
+          throw new BadRequestException(
+            'organization scopeType must not specify scopeId.',
+          );
         }
         if (s.scopeType !== 'organization' && !s.scopeId) {
-          throw new BadRequestException(`${s.scopeType} scopeType requires a scopeId.`);
+          throw new BadRequestException(
+            `${s.scopeType} scopeType requires a scopeId.`,
+          );
         }
       }
     }
@@ -160,13 +174,16 @@ export class MembersService {
           throw new ForbiddenException('The primary owner cannot be demoted.');
         }
         if (dto.status && dto.status !== 'active') {
-          throw new ForbiddenException('The primary owner cannot be suspended.');
+          throw new ForbiddenException(
+            'The primary owner cannot be suspended.',
+          );
         }
       }
 
       if (
         target.role === 'owner' &&
-        ((dto.role && dto.role !== 'owner') || (dto.status && dto.status !== 'active'))
+        ((dto.role && dto.role !== 'owner') ||
+          (dto.status && dto.status !== 'active'))
       ) {
         const ownerCountRes = await client.query<{ cnt: number }>(
           `SELECT COUNT(*)::int AS cnt
@@ -175,12 +192,20 @@ export class MembersService {
           [orgId],
         );
         if ((ownerCountRes.rows[0]?.cnt ?? 0) <= 1) {
-          throw new ConflictException('Workspace must retain at least one active owner.');
+          throw new ConflictException(
+            'Workspace must retain at least one active owner.',
+          );
         }
       }
 
       const nextRole = dto.role ?? target.role;
       const nextStatus = dto.status ?? target.status;
+
+      // Reactivating a suspended/invited member consumes a seat again.
+      if (nextStatus === 'active' && target.status !== 'active') {
+        await this.quotas.lockQuotaSlot(client, orgId, 'seats');
+        await this.quotas.assertCanCreate(orgId, 'seats', client);
+      }
 
       await client.query(
         `UPDATE organization_members
@@ -224,7 +249,11 @@ export class MembersService {
     return updated;
   }
 
-  async removeMember(orgId: string, memberId: string, actorUserId?: string): Promise<void> {
+  async removeMember(
+    orgId: string,
+    memberId: string,
+    actorUserId?: string,
+  ): Promise<void> {
     await this.db.tenantTransaction(orgId, async (client) => {
       const targetRes = await client.query<{
         id: string;
@@ -248,7 +277,9 @@ export class MembersService {
         throw new ForbiddenException('The primary owner cannot be removed.');
       }
       if (actorUserId && target.user_id === actorUserId) {
-        throw new ConflictException('Use another owner account to remove your own membership.');
+        throw new ConflictException(
+          'Use another owner account to remove your own membership.',
+        );
       }
 
       if (target.role === 'owner') {
@@ -259,7 +290,9 @@ export class MembersService {
           [orgId],
         );
         if ((ownerCountRes.rows[0]?.cnt ?? 0) <= 1) {
-          throw new ConflictException('Workspace must retain at least one active owner.');
+          throw new ConflictException(
+            'Workspace must retain at least one active owner.',
+          );
         }
       }
 
