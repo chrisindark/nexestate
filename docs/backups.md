@@ -7,11 +7,14 @@ copy every dump off-site and keep a retention window.
 
 Targets to agree on before real customer data:
 
-- **RPO (acceptable data loss):** nightly dumps mean up to 24 hours. Take an
+- **RPO (acceptable data loss):** dumps every 6 hours on the developer Mac
+  (launchd, see below) mean up to ~6 hours while the machine is awake. Take an
   extra dump before every migration or risky operation.
 - **RTO (time to recover):** how long a restore into a scratch project plus DNS
   cut-over takes. Measure it in the drill, do not guess.
-- Upgrade to a plan with PITR before launch; keep dumps as a second line.
+- PITR is a **paid-launch decision gate**, not a pre-launch blocker: stay on
+  frequent local dumps while budget is ₹0, and revisit Supabase Pro PITR when
+  paying customers exist. Keep dumps as a second line either way.
 
 ## Take a backup
 
@@ -33,15 +36,51 @@ file and exits non-zero. Requires the PostgreSQL client tools (`pg_dump`,
 `pg_restore`) on `PATH`.
 
 Only `public` is dumped: the application's tables, functions, policies and
-rows. Supabase-managed schemas such as `auth` are excluded, so Auth users are
-**not** covered; recover them with Supabase's tooling or a paid plan with PITR.
+rows. Supabase-managed schemas such as `auth` are not covered by `pg_dump`, so
+the same run also exports Auth users via the Supabase Admin API
+(`GET /auth/v1/admin/users`, needs `SUPABASE_URL` + `SUPABASE_SECRET_KEY` in
+`apps/api/.env`) to `auth-users-<stamp>.json` — ids, emails, and metadata with
+password material stripped. That preserves the `id` → `organization_members`
+mapping for a full project-loss recovery; passwords themselves are **not**
+recoverable (users get password-reset/invite emails on recovery). Set
+`BACKUP_AUTH_EXPORT=false` to skip (e.g. a local-only database with no
+Supabase Auth). Partial configuration (only one of URL/secret set) fails the
+run loudly instead of silently skipping.
+
+Every artifact gets a `<file>.sha256` sidecar, and the dump is verified with
+`pg_restore --list` before the run reports success. Verify a set any time
+from inside the backup directory (sidecars store bare filenames):
+
+```bash
+cd apps/api/.backups && shasum -a 256 -c *.sha256
+```
 
 | Variable                | Default             | Meaning                                |
 | ----------------------- | ------------------- | -------------------------------------- |
 | `BACKUP_DIR`            | `apps/api/.backups` | output directory                       |
-| `BACKUP_RETENTION_DAYS` | `14`                | local dumps older than this are pruned |
+| `BACKUP_RETENTION_DAYS` | `30`                | local artifacts older than this are pruned |
+| `BACKUP_AUTH_EXPORT`    | (enabled)           | set `false` to skip the Auth users export |
 
-`apps/api/.backups/` and `*.dump` are git-ignored. Never commit a dump.
+`apps/api/.backups/` and `*.dump` are git-ignored. Never commit a dump or an
+Auth export.
+
+## Local-first schedule (zero budget, developer Mac)
+
+No domain or cloud backup service required: `pg_dump` runs on this Mac and
+pulls from Supabase over the network. Install a per-user launchd job
+(every 6 hours, runs `db-backup.mjs` directly; coalesces missed intervals
+after sleep/wake):
+
+```bash
+apps/api/scripts/install-local-backup.sh            # install/reload
+apps/api/scripts/install-local-backup.sh --run-now  # install + run once now
+apps/api/scripts/install-local-backup.sh --uninstall
+tail -f apps/api/.backups/backup-launchd.log        # job output
+```
+
+Re-run the installer after upgrading Node (nvm paths change; the plist pins
+the absolute node binary). This gives snapshot recovery points every ~6h
+while the Mac is awake — **not** continuous PITR, which Free tier cannot do.
 
 ## Store it off-site
 
@@ -103,7 +142,11 @@ pnpm db:backup && pnpm db:migrate && pnpm db:status
 Prove the dump restores; do not wait for an incident to find out it does not.
 
 1. Create a **scratch** database: a second Supabase project or a local
-   PostgreSQL instance. Never point the drill at production.
+   PostgreSQL instance. Never point the drill at production. **Match the
+   production major version** (Supabase project is PG17): `pg_dump` 18 emits
+   `SET transaction_timeout`, which a PG16 scratch rejects. Use
+   `postgres:17-alpine` for local drills, and `DATABASE_SSL=false` for local
+   targets (the app `.env` defaults SSL on and local servers refuse it).
 2. Restore:
 
    ```bash
@@ -145,6 +188,17 @@ Prove the dump restores; do not wait for an incident to find out it does not.
 5. Record the date, dump file, restore duration, and any missing objects.
 6. Destroy the scratch project.
 
+**Drill log**
+
+- **2026-12-11** (local-first setup): dump `nexestate-20261211T175715Z.dump`
+  (973.7 KiB) + `auth-users-…175715Z.json` (6 users), produced by the launchd
+  job itself (exit 0). Restored via the production disaster path
+  (`db:migrate` → `db:restore --data-only`) into disposable
+  `postgres:17-alpine`: migrate+restore took ~3s, row counts matched source
+  exactly (89 organizations, 9 tenants, 22 leases, 225 rent charges, 75 POS
+  orders), and RLS was intact (only `schema_migrations` lacks RLS, as
+  expected). Scratch container destroyed after verification.
+
 Inspect a dump without restoring with `pg_restore --list <file>.dump`.
 
 ## If the database is lost
@@ -173,5 +227,10 @@ then load the rows.
 4. Rotate `APP_DB_PASSWORD` with `pnpm db:set-role-password`.
 5. Confirm `/api/v1/health` reports the database as up, then redeploy the API
    with the new connection strings.
-6. Supabase Auth users are not in the dump. Recreate/invite them, or restore
-   them with Supabase's own tooling.
+6. Recreate Supabase Auth users from the matching `auth-users-<stamp>.json`
+   export (same run as the dump), **preserving their `id`s** via the Admin API
+   (`auth.admin.createUser({ id, email, app_metadata, user_metadata })`) so
+   `organization_members.user_id` still matches. Passwords are not in the
+   export — recovered users must set new passwords via reset/invite emails.
+   If only the database was lost (project intact), Auth users already exist
+   and this step is a no-op.
