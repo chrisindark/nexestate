@@ -1,0 +1,89 @@
+name: Backup (offsite artifact)
+
+# Nightly offsite copy of the production database dump + Auth users export.
+# Primary backups are local (launchd every 6h on the developer Mac, see
+# apps/api/scripts/install-local-backup.sh); this workflow is the encrypted
+# off-machine copy in GitHub artifacts (30-day retention).
+#
+# Required secrets (Settings -> Secrets and variables -> Actions):
+#   BACKUP_DATABASE_URL        Supabase direct/session connection string
+#                              (NOT the transaction pooler; pg_dump needs it)
+#   SUPABASE_SECRET_KEY        sb_secret_... or legacy service_role key
+#   BACKUP_ENCRYPTION_PASSPHRASE  strongly recommended; when set, artifacts
+#                              are AES-256 encrypted and plaintext never
+#                              leaves the runner. Store the passphrase in a
+#                              password manager — artifacts are useless
+#                              without it, by design.
+# Required variable:
+#   SUPABASE_URL               https://<project-ref>.supabase.co
+
+on:
+  schedule:
+    # 03:00 Asia/Kolkata daily (21:30 UTC)
+    - cron: "30 21 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump + Auth export to artifact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install PostgreSQL 17 client (matches production PG17)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Backup (dump + Auth users, checksummed)
+        run: pnpm db:backup
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BACKUP_RETENTION_DAYS: "1"
+
+      - name: Encrypt artifacts (when passphrase secret is set)
+        if: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE != '' }}
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          for f in apps/api/.backups/nexestate-*.dump apps/api/.backups/auth-users-*.json; do
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in "$f" -out "$f.enc" -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+            rm "$f"
+          done
+          echo "Artifacts encrypted with AES-256 (PBKDF2). Plaintext removed."
+
+      - name: Warn when artifacts are unencrypted
+        if: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE == '' }}
+        run: |
+          echo "::warning::BACKUP_ENCRYPTION_PASSPHRASE is not set — uploading PLAINTEXT dumps containing all tenant data. Set the secret (see docs/backups.md)."
+
+      - name: Upload backup artifact (30-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexestate-backup-${{ github.run_id }}
+          path: apps/api/.backups/
+          retention-days: 30
+          if-no-files-found: error

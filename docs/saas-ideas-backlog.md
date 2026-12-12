@@ -19,12 +19,12 @@
 | **Shipped** | `[x] Done` | Two-Factor Authentication (TOTP + Backup Codes + Forced Nudge) | `apps/api/src/two-factor/`, `016_two_factor_totp.sql`, `/settings/two-factor` |
 | **Shipped** | `[x] Done` | Passwordless Scoped User Impersonation (Audited) | `apps/api/src/impersonation/`, `018_impersonation_sessions.sql`, `/admin/accounts` |
 | **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
-| **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | Correlated logging, filters and SDK wiring shipped; alerts/source maps pending |
+| **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | SDKs + DSNs live (smoke-tested 2026-12-12); web source-map upload wired — alert rules + Vercel token envs pending founder steps (`docs/observability.md`) |
 | **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
 | **P0** | `[~] Partial` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB recorded/displayed but unenforced until Document Vault (P2.4) |
 | **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
-| **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; encrypted offsite copy & PITR are paid-launch gates |
-| **P0** | `[ ] Not Started` | Uptime / Health Alerting | Sentry catches errors, not downtime; external ping on `/health` |
+| **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
+| **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override; **dual entitlement** (`propertyPlan` + `posPlan`) for the separate POS app |
 | **P1** | `[ ] Not Started` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export first (P1); irreversible purge later / superadmin-assisted |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
@@ -135,11 +135,10 @@
 
 ### [~] P0.1. Sentry Error Tracking & Full-Stack Observability
 **Current State:** Correlated request & auth event logging, filters and `WebDiagnosticsSection` shipped (`ecfd81b`). Sentry SDKs are wired in both apps: API 5xx capture plus service-level capture for locally handled failures, shared API-client capture for browser/server request failures, and browser, server, edge and error-boundary capture in the web app. Reporting is DSN-gated, PII collection is disabled, error events sample at `1.0` by default, traces at `0.1`, and versions are pinned. Alert configuration and source maps remain.
-- **Remaining Scope:**
-  - **Provider & Alerts:** Choose Sentry SaaS or self-hosted, set `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`, and configure alert channels in Sentry (email/Slack/Discord). No DSNs or tokens are committed.
-  - **Source Maps:** Add private source-map upload in CI (requires `SENTRY_AUTH_TOKEN` and `org`/`project` config).
-  - **Environments:** Set `SENTRY_ENVIRONMENT` for `staging`/`production` if Vercel auto-detection is insufficient. Session Replay stays disabled by default for privacy.
-- **Decisions to Confirm:** Provider tier, alert channels, and whether Session Replay should ever be enabled.
+- **Shipped (2026-12-12, ₹0 decisions):** Sentry SaaS (free) confirmed live with two projects (API + web); smoke-test event verified end-to-end from the local stack. Web source-map upload wired via `withSentryConfig` (`@sentry/nextjs/config`) in `next.config.ts` — builds without `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` skip upload and still pass. Alert channel: **email only, instant per new issue** (no Slack/Discord). API source maps deferred. Full runbook in `docs/observability.md`.
+- **Remaining Scope (deferred by founder decision, 2026-12-12):** Auth token, Vercel Sentry envs, and alert rules are **deferred** — founder monitors signups (admin dashboard) and Sentry issues manually for now. Re-enable before external users onboard (checklist in `docs/observability.md`): token (`project:releases`, `project:write`) + `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` + `SENTRY_ENVIRONMENT=production` in Vercel, new-issue + regression email alerts in both projects.
+  - **Quota Tuning:** Review trace volume after real traffic; lower `SENTRY_TRACES_SAMPLE_RATE` in Vercel envs if it dominates the free quota (founder decision, env-only).
+- **Decisions Confirmed (2026-12-12):** Sentry SaaS free; email-only instant alerts; web-only source maps; traces kept for now pending observed volume. Session Replay stays disabled.
 
 ### [~] P0.2. Legal & Compliance Pages (`(marketing)` & `(auth)`)
 **Goal:** Publish legal pages required for SaaS trust and payment-gateway (Razorpay/Stripe) onboarding approval.
@@ -167,14 +166,15 @@
 **Goal:** No single-point data loss before real customer data exists. Supabase Free tier has no PITR or managed backups (`docs/backups.md:3`).
 - **Current State (2026-12-11, local-first ₹0 variant):** `pnpm db:backup` produces a verified dump (`pg_restore --list`) + `.sha256` sidecar, and in the same run exports Supabase Auth users (`auth-users-<stamp>.json`, password material stripped, ids preserved) via the Admin API. A per-user launchd job (`apps/api/scripts/install-local-backup.sh`, every 6h) runs it automatically; 30-day local retention prunes dumps, sidecars, and Auth exports. First restore drill passed 2026-12-11 (migrate → data-only restore into disposable PG17: row counts matched source exactly, RLS intact, ~3s; logged in `docs/backups.md`).
 - **Remaining Scope:**
-  - **Encrypted offsite copy:** Sync dumps/Auth exports (encrypted at rest, e.g. `age`) to a free off-machine store (existing iCloud/Google Drive or GitHub Actions artifact). A dump only on the developer laptop is the accepted residual risk until this lands; pick the store with the founder.
+  - **Encrypted offsite copy (GitHub artifact):** `.github/workflows/backup.yml` ships nightly dump + Auth export (AES-256 when `BACKUP_ENCRYPTION_PASSPHRASE` secret is set, 30-day retention). Remaining founder actions: add the four GitHub secrets/vars per `docs/backups.md`, run once via workflow_dispatch, decrypt-test the artifact. Google Drive support deferred by founder decision.
   - **PITR Decision (paid-launch gate):** Confirm Supabase Pro PITR when paying customers exist, or formally accept the documented 6h RPO / measured RTO. True PITR is not available on Free tier at any cadence.
   - **Drill cadence:** Re-run quarterly and after schema-changing migrations (procedure + log in `docs/backups.md`); scratch must match production PG major (17).
 - **Decisions to Confirm:** Off-site store + encryption/key custody; RPO/RTO targets; PITR upgrade timing tied to first paying customer.
 
-### [ ] P0.6. Uptime / Health Alerting
+### [~] P0.6. Uptime / Health Alerting
 **Goal:** Know the platform is down before customers report it; Sentry (P0.1) captures errors, not downtime.
-- **Scope:** External ping of the API `/health` and both web apps (UptimeRobot/Better Stack or equivalent), alert channel shared with P0.1, status-page decision deferred until paying customers exist.
+- **Current State (2026-12-12):** Founder configured two UptimeRobot free monitors (production web `/`, API `/api/v1/health`), email alerts — documented in `docs/observability.md`.
+- **Remaining:** Add a monitor for `pos-web` when it ships; status-page decision deferred until paying customers exist.
 - **Note:** With the separate POS frontend (see "POS Standalone Product"), each app and the shared API need independent monitors — a POS outage must not page as a property outage and vice versa.
 
 ---

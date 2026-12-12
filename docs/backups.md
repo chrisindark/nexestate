@@ -96,40 +96,32 @@ Keep at least 30 days off-site even though the local retention is shorter.
 
 ## Schedule it
 
-A nightly GitHub Actions job gives an off-site copy with no extra
-infrastructure. Add the connection string as the repository secret
-`BACKUP_DATABASE_URL` (direct/session URL, not the runtime pooler) and commit a
-workflow like:
+`.github/workflows/backup.yml` runs nightly (03:00 IST) and on manual
+dispatch: installs the PG17 client, runs `pnpm db:backup` (dump + Auth
+export, each with a `.sha256` sidecar), encrypts with AES-256/PBKDF2 when
+the `BACKUP_ENCRYPTION_PASSPHRASE` secret is set (plaintext is deleted on
+the runner and a workflow warning fires if it is not), and uploads artifacts
+with 30-day retention. Decrypt a downloaded artifact set with:
 
-```yaml
-name: Database backup
-on:
-  schedule:
-    - cron: "0 2 * * *"
-  workflow_dispatch: {}
-permissions:
-  contents: read
-jobs:
-  backup:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm db:backup
-        env:
-          MIGRATION_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          BACKUP_RETENTION_DAYS: "1"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: db-backup-${{ github.run_id }}
-          path: apps/api/.backups/*.dump
-          retention-days: 30
+```bash
+for f in *.enc; do
+  openssl enc -d -aes-256-cbc -pbkdf2 -in "$f" -out "${f%.enc}" -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+done
 ```
+
+Required GitHub configuration (Settings → Secrets and variables → Actions),
+founder action before the first run succeeds:
+
+| Kind   | Name                          | Value |
+| ------ | ----------------------------- | ----- |
+| Secret | `BACKUP_DATABASE_URL`         | Supabase **direct/session** URL (never the transaction pooler) |
+| Secret | `SUPABASE_SECRET_KEY`         | `sb_secret_...` or legacy service_role key |
+| Secret | `BACKUP_ENCRYPTION_PASSPHRASE` | long random passphrase, stored in a password manager too |
+| Variable | `SUPABASE_URL`              | `https://<project-ref>.supabase.co` |
+
+The workflow fails (`if-no-files-found: error`) rather than passing with no
+artifact. GitHub schedules can be delayed; the local launchd job remains the
+primary copy and this is the off-machine second line.
 
 Also run `pnpm db:backup` before `pnpm db:migrate` in any release process:
 
