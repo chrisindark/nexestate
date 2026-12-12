@@ -138,10 +138,15 @@ Step" option must stay enabled so the `packages/*` workspace dependencies are av
 | `SENTRY_ENABLED`                        | `true`                                                         | `false` disables the server/edge SDK even with a DSN                          |
 | `SENTRY_TRACES_SAMPLE_RATE`             | `0.1`                                                          | optional `0`–`1` server/edge APM sample rate                                  |
 | `SENTRY_ERRORS_SAMPLE_RATE`             | `1.0`                                                          | optional `0`–`1` server/edge error sample rate                                |
+| `SENTRY_ORG`                            | empty                                                          | enables web source-map upload at build (needs project + token below)          |
+| `SENTRY_PROJECT`                        | empty                                                          | web Sentry project slug for source-map upload                                 |
+| `SENTRY_AUTH_TOKEN`                     | empty                                                          | Sensitive. Release-upload token; builds skip upload when unset                |
 
 `NEXT_PUBLIC_*` values are baked into the browser bundle at build time.
-Source-map upload is intentionally not part of this increment; no
-`SENTRY_AUTH_TOKEN` is required for deployment.
+Web source maps upload during the Vercel build when `SENTRY_ORG` +
+`SENTRY_PROJECT` + `SENTRY_AUTH_TOKEN` are set (see `docs/observability.md`);
+deployment does not require them. Set `SENTRY_ENVIRONMENT=production` in both
+Vercel projects so events are not labelled `development`.
 
 ## 6. Post-deploy
 
