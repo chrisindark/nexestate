@@ -27,7 +27,7 @@ In accordance with project standards, all packages in all `package.json` files a
 
 - **Node.js**: `>= 22.0.0`
 - **pnpm**: `>= 11.0.0`
-- **Docker / OrbStack** (for local PostgreSQL 16 Alpine, Redis 7 Alpine, and optional full-container dev)
+- **Docker / OrbStack** (for local PostgreSQL 17.12 Alpine — matches production Supabase — Redis 7 Alpine, and optional full-container dev)
 
 ### 1. Installation
 
@@ -55,10 +55,10 @@ cp apps/property-web/.env.example apps/property-web/.env
 
 #### Option A: Hybrid Local Development (Recommended Daily Workflow)
 
-Run PostgreSQL (`postgres:16-alpine`) and Redis (`redis:7-alpine`) in containers, and run NestJS + Next.js locally:
+Run PostgreSQL (`postgres:17.12-alpine`) and Redis (`redis:7-alpine`) in containers, and run NestJS + Next.js locally:
 
 ```bash
-# Start Postgres 16 Alpine + Redis 7 Alpine
+# Start Postgres 17.12 Alpine + Redis 7 Alpine
 docker compose up -d
 
 # Apply raw SQL migrations
