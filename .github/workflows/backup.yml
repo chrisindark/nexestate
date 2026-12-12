@@ -34,6 +34,10 @@ jobs:
   backup:
     name: Dump + Auth export to artifact
     runs-on: ubuntu-latest
+    env:
+      # The secrets context is unavailable in step `if:` conditions, so
+      # surface passphrase presence as a plain env flag for them.
+      BACKUP_HAS_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -65,7 +69,7 @@ jobs:
           BACKUP_RETENTION_DAYS: "1"
 
       - name: Encrypt artifacts (when passphrase secret is set)
-        if: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE != '' }}
+        if: ${{ env.BACKUP_HAS_PASSPHRASE == 'true' }}
         env:
           BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
         run: |
@@ -76,7 +80,7 @@ jobs:
           echo "Artifacts encrypted with AES-256 (PBKDF2). Plaintext removed."
 
       - name: Warn when artifacts are unencrypted
-        if: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE == '' }}
+        if: ${{ env.BACKUP_HAS_PASSPHRASE != 'true' }}
         run: |
           echo "::warning::BACKUP_ENCRYPTION_PASSPHRASE is not set — uploading PLAINTEXT dumps containing all tenant data. Set the secret (see docs/backups.md)."
 
