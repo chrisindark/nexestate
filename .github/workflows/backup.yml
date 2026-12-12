@@ -89,5 +89,8 @@ jobs:
         with:
           name: nexestate-backup-${{ github.run_id }}
           path: apps/api/.backups/
+          # .backups is a hidden directory; upload-artifact skips hidden
+          # files by default and would find nothing to upload.
+          include-hidden-files: true
           retention-days: 30
           if-no-files-found: error
