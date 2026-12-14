@@ -2589,6 +2589,7 @@ export interface ActiveImpersonation {
   id: string;
   subjectUserId: string;
   subjectEmail: string | null;
+  supportTicketId?: string | null;
   expiresAt: string;
   reason: string;
 }
@@ -2596,11 +2597,16 @@ export interface ActiveImpersonation {
 export async function startImpersonation(
   subjectUserId: string,
   reason: string,
+  supportTicketId?: string,
 ): Promise<ActiveImpersonation> {
   const res = await apiFetch(`${API_BASE}/api/v1/admin/impersonations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subjectUserId, reason }),
+    body: JSON.stringify({
+      subjectUserId,
+      reason,
+      ...(supportTicketId ? { supportTicketId } : {}),
+    }),
   });
   return handleResponse<ActiveImpersonation>(res);
 }

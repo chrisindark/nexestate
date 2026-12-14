@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LifeBuoy } from 'lucide-react';
-import { useAuth } from '@/context/auth-context';
+import { useAuth, useImpersonation } from '@/context/auth-context';
 import { fetchAdminSupportTickets, updateSupportTicketStatus } from '@/lib/api';
 import type { SupportTicket, SupportTicketStatus } from '@/types';
 import {
@@ -35,6 +35,7 @@ const STATUS_BADGE: Record<
 
 export default function AdminSupportPage() {
   const { profile } = useAuth();
+  const { start: startImpersonation } = useImpersonation();
   const toast = useToast();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,6 +77,28 @@ export default function AdminSupportPage() {
     } catch (err: unknown) {
       toast.error(
         'Could not update this ticket.',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const viewAsFromTicket = async (ticket: SupportTicket) => {
+    setBusyId(ticket.id);
+    try {
+      await startImpersonation(
+        ticket.userId,
+        `Support ticket #${ticket.id.slice(0, 8)}: ${ticket.subject}`,
+        ticket.id,
+      );
+      toast.success(
+        'Viewing customer workspace',
+        `Linked to support ticket #${ticket.id.slice(0, 8)}.`,
+      );
+    } catch (err: unknown) {
+      toast.error(
+        'Could not start view-as',
         err instanceof Error ? err.message : 'Please try again.',
       );
     } finally {
@@ -184,31 +207,51 @@ export default function AdminSupportPage() {
                     <span className="text-emerald-400">Support access consented</span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <label
-                    htmlFor={`status-${ticket.id}`}
-                    className="text-xs text-zinc-400"
-                  >
-                    Status
-                  </label>
-                  <Select
-                    id={`status-${ticket.id}`}
-                    className="w-44"
-                    value={ticket.status}
-                    disabled={busyId === ticket.id}
-                    onChange={(event) =>
-                      void changeStatus(
-                        ticket,
-                        event.target.value as SupportTicketStatus,
-                      )
-                    }
-                  >
-                    {STATUS_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </Select>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor={`status-${ticket.id}`}
+                      className="text-xs text-zinc-400"
+                    >
+                      Status
+                    </label>
+                    <Select
+                      id={`status-${ticket.id}`}
+                      className="w-44"
+                      value={ticket.status}
+                      disabled={busyId === ticket.id}
+                      onChange={(event) =>
+                        void changeStatus(
+                          ticket,
+                          event.target.value as SupportTicketStatus,
+                        )
+                      }
+                    >
+                      {STATUS_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  {ticket.consentSupportAccess &&
+                  (ticket.status === 'open' || ticket.status === 'in_progress') ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      loading={busyId === ticket.id}
+                      onClick={() => void viewAsFromTicket(ticket)}
+                    >
+                      View as customer
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-zinc-500">
+                      {ticket.consentSupportAccess
+                        ? 'Support access closed with ticket'
+                        : 'No support access consent'}
+                    </span>
+                  )}
                 </div>
               </Card>
             );

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REQUIRE_AUTH_KEY, SKIP_TWO_FACTOR_KEY } from './auth.decorators.js';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { requestContextStorage } from '../common/request-context.js';
 import type { AppConfigService } from '../config/configuration.js';
@@ -24,7 +25,10 @@ const user: AuthenticatedUser = {
   expiresAt: '2026-12-13T11:00:00.000Z',
 };
 
-function createService(authOverrides: Record<string, unknown> = {}) {
+function createService(
+  authOverrides: Record<string, unknown> = {},
+  audit = { record: vi.fn().mockResolvedValue(undefined) },
+) {
   const config = {
     get: vi.fn((key: string) => {
       if (key === 'auth') {
@@ -37,7 +41,10 @@ function createService(authOverrides: Record<string, unknown> = {}) {
       return undefined;
     }),
   };
-  return new SessionsService(config as unknown as AppConfigService);
+  return new SessionsService(
+    config as unknown as AppConfigService,
+    audit as unknown as AuditService,
+  );
 }
 
 afterEach(() => {
@@ -108,10 +115,19 @@ describe('SessionsService & SessionsController', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const service = createService();
+    const audit = { record: vi.fn().mockResolvedValue(undefined) };
+    const service = createService({}, audit);
     const res = await service.revokeOtherSessions(user, 'user-jwt-123');
 
     expect(res).toEqual({ revoked: true, scope: 'others' });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.sessions.revoked_others',
+        organizationId: 'org-1',
+        resourceId: 'sess-abc',
+      }),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [
       string,

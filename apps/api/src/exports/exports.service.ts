@@ -6,6 +6,7 @@ import {
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import { isOrganizationOwner } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { getTodayKolkata } from '../common/date.util.js';
@@ -91,6 +92,7 @@ export class ExportsService implements OnModuleInit {
     private readonly config: AppConfigService,
     private readonly jobRunner: JobRunnerService,
     private readonly platformAccess: PlatformAccessService,
+    private readonly audit: AuditService,
   ) {}
 
   onModuleInit(): void {
@@ -581,6 +583,18 @@ export class ExportsService implements OnModuleInit {
           this.logger.log(
             `Completed export ${exportId} for org=${orgId} (${buffer.length} bytes)`,
           );
+          await this.audit.record({
+            category: 'export',
+            action: 'export.completed',
+            organizationId: orgId,
+            user,
+            resourceType: 'organization_export',
+            resourceId: exportId,
+            metadata: {
+              byteSize: buffer.length,
+              tableCount: Object.keys(rowCounts).length,
+            },
+          });
           return { exportId, organizationId: orgId, byteSize: buffer.length };
         } catch (error) {
           const message = (
@@ -595,6 +609,15 @@ export class ExportsService implements OnModuleInit {
              WHERE id = $1;`,
             [exportId, message],
           );
+          await this.audit.record({
+            category: 'export',
+            action: 'export.failed',
+            organizationId: orgId,
+            user,
+            resourceType: 'organization_export',
+            resourceId: exportId,
+            metadata: { error: message },
+          });
           throw error;
         }
       },

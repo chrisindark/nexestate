@@ -58,7 +58,8 @@ export class SupportController {
   updateStatus(
     @Param() { id }: IdParamDto,
     @Body() dto: UpdateSupportTicketStatusDto,
+    @CurrentUser() admin?: AuthenticatedUser,
   ) {
-    return this.support.updateStatus(id, dto.status);
+    return this.support.updateStatus(id, dto.status, admin);
   }
 }

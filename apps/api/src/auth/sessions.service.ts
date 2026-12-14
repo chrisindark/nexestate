@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { getRequestContext } from '../common/request-context.js';
 import { buildSupabaseAdminHeaders } from '../common/supabase-admin.util.js';
@@ -50,7 +51,10 @@ const REQUEST_TIMEOUT_MS = 8000;
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name);
 
-  constructor(private readonly config: AppConfigService) {}
+  constructor(
+    private readonly config: AppConfigService,
+    private readonly audit: AuditService,
+  ) {}
 
   getSessions(user: AuthenticatedUser): ActiveSessionsResponse {
     const ctx = getRequestContext();
@@ -123,6 +127,15 @@ export class SessionsService {
       }
 
       this.logger.log(`Revoked other sessions for user ${user.userId}`);
+      await this.audit.record({
+        category: 'auth',
+        action: 'auth.sessions.revoked_others',
+        organizationId: user.organizationId,
+        user,
+        resourceType: 'user_session',
+        resourceId: user.sessionId ?? user.userId,
+        metadata: { scope: 'others' },
+      });
       return { revoked: true, scope: 'others' };
     } catch (error) {
       if (

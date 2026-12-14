@@ -133,6 +133,10 @@ describe('QuotasService.assertCanCreate', () => {
       used: 1,
       plan: 'free',
     });
+    // Audit emission is deferred to HttpExceptionFilter (post-rollback);
+    // the exception carries the org without leaking it into the response.
+    expect(quotaError.organizationId).toBe('org-1');
+    expect(quotaError.getResponse()).not.toHaveProperty('organizationId');
   });
 
   it('allows creates below the limit', async () => {

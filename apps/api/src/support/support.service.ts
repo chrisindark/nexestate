@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { getCorrelationId } from '../common/request-context.js';
 import { AppConfigService } from '../config/configuration.js';
@@ -97,6 +98,7 @@ export class SupportService {
     private readonly db: DatabaseService,
     private readonly mail: MailService,
     private readonly config: AppConfigService,
+    private readonly audit: AuditService,
   ) {}
 
   private mapRow(row: SupportTicketRow): SupportTicketRecord {
@@ -142,6 +144,20 @@ export class SupportService {
     );
 
     const ticket = this.mapRow(res.rows[0]!);
+
+    await this.audit.record({
+      category: 'support',
+      action: 'support.ticket.created',
+      organizationId: ticket.organizationId,
+      user,
+      resourceType: 'support_ticket',
+      resourceId: ticket.id,
+      metadata: {
+        subject: ticket.subject,
+        consentSupportAccess: ticket.consentSupportAccess,
+        route: ticket.route,
+      },
+    });
 
     const mailCfg = this.config.get('mail', { infer: true });
     const supportInbox = mailCfg?.replyToEmail ?? mailCfg?.fromEmail;
@@ -214,19 +230,48 @@ export class SupportService {
   async updateStatus(
     id: string,
     status: SupportTicketStatus,
+    admin?: AuthenticatedUser,
   ): Promise<SupportTicketRecord> {
-    const res = await this.db.userContextQuery<SupportTicketRow>(
+    const updated = await this.db.userContextTransaction<SupportTicketRow>(
       { platformAdmin: true },
-      `UPDATE public.support_tickets
-       SET status = $2, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1
-       RETURNING ${SUPPORT_TICKET_COLUMNS};`,
-      [id, status],
+      async (client) => {
+        const res = await client.query<SupportTicketRow>(
+          `UPDATE public.support_tickets
+           SET status = $2, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1
+           RETURNING ${SUPPORT_TICKET_COLUMNS};`,
+          [id, status],
+        );
+        const row = res.rows[0];
+        if (!row) {
+          throw new NotFoundException('Support ticket not found.');
+        }
+
+        if (status === 'resolved' || status === 'closed') {
+          await client.query(
+            `UPDATE public.impersonation_sessions
+             SET revoked_at = CURRENT_TIMESTAMP
+             WHERE support_ticket_id = $1 AND revoked_at IS NULL;`,
+            [id],
+          );
+        }
+
+        await this.audit.record({
+          category: 'support',
+          action: 'support.ticket.status_updated',
+          organizationId: row.organizationId,
+          user: admin ?? null,
+          platformAdmin: true,
+          client,
+          resourceType: 'support_ticket',
+          resourceId: row.id,
+          metadata: { status: row.status },
+        });
+
+        return row;
+      },
     );
-    const updated = res.rows[0];
-    if (!updated) {
-      throw new NotFoundException('Support ticket not found.');
-    }
+
     return this.mapRow(updated);
   }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { AppConfigService } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
@@ -32,6 +33,18 @@ function setup(
     userContextQuery: vi.fn().mockResolvedValue({
       rows: status ? [{ userId: user.userId, status, email: user.email }] : [],
     }),
+    userContextTransaction: vi.fn(
+      async (
+        _ctx: unknown,
+        fn: (client: {
+          query: (sql: string, params?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) =>
+        fn({
+          query: (sql: string, params?: unknown[]) =>
+            db.userContextQuery({ platformAdmin: true }, sql, params),
+        }),
+    ),
   };
   const config = {
     get: vi.fn((key: string) => {
@@ -57,14 +70,18 @@ function setup(
   const mail = {
     sendTransactional: vi.fn().mockResolvedValue({ delivered: true }),
   };
+  const audit = {
+    record: vi.fn().mockResolvedValue(undefined),
+  };
   const service = new PlatformAccessService(
     db as unknown as DatabaseService,
     config as unknown as AppConfigService,
     organizations as unknown as OrganizationsService,
     verifier as unknown as PlatformAdminVerifier,
     mail as unknown as MailService,
+    audit as unknown as AuditService,
   );
-  return { service, db, organizations, verifier, mail };
+  return { service, db, organizations, verifier, mail, audit };
 }
 
 describe('PlatformAccessService', () => {
@@ -162,6 +179,13 @@ describe('PlatformAccessService', () => {
         subject: expect.stringContaining('approved'),
       }),
     );
+    expect(approved.audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'admin',
+        action: 'admin.account.approved',
+        resourceId: user.userId,
+      }),
+    );
 
     const revoked = setup('approved');
     await revoked.service.revoke(user.userId, admin);
@@ -169,6 +193,13 @@ describe('PlatformAccessService', () => {
       expect.objectContaining({
         to: user.email,
         subject: expect.stringContaining('revoked'),
+      }),
+    );
+    expect(revoked.audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'admin',
+        action: 'admin.account.revoked',
+        resourceId: user.userId,
       }),
     );
   });

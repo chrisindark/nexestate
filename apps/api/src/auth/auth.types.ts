@@ -18,5 +18,6 @@ export interface AuthenticatedUser {
     id: string;
     actorUserId: string;
     subjectUserId: string;
+    supportTicketId?: string | null;
   };
 }
