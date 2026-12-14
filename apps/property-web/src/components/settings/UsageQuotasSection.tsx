@@ -83,8 +83,13 @@ export function UsageQuotasSection() {
           <h2 className="text-base font-semibold text-zinc-100">Plan & usage</h2>
         </div>
         {usage && (
-          <div className="flex items-center gap-2">
-            <Badge variant="accent">{usage.plan} plan</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="accent">
+              Property: {usage.propertyPlan ?? usage.plan}
+            </Badge>
+            <Badge variant="accent">
+              POS: {usage.posPlan ?? usage.plan}
+            </Badge>
             {usage.billingExempt && (
               <Badge variant="success">Complimentary · unlimited</Badge>
             )}

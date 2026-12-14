@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
-import { limitsForPlan, resolveOrgPlan } from '../quotas/quota.constants.js';
+import {
+  limitsForDualPlans,
+  resolveOrgPlan,
+} from '../quotas/quota.constants.js';
 import {
   ADMIN_ORG_SELECT,
   type AdminOrganizationRow,
@@ -85,9 +88,9 @@ export class AdminOverviewService {
              COUNT(*)::int AS total,
              COUNT(*) FILTER (WHERE created_at > now() - interval '30 days')::int AS "createdLast30Days",
              COUNT(*) FILTER (WHERE billing_exempt)::int AS "billingExempt",
-             COUNT(*) FILTER (WHERE plan = 'free')::int AS free,
-             COUNT(*) FILTER (WHERE plan = 'starter')::int AS starter,
-             COUNT(*) FILTER (WHERE plan = 'pro')::int AS pro
+             COUNT(*) FILTER (WHERE property_plan = 'free')::int AS free,
+             COUNT(*) FILTER (WHERE property_plan = 'starter')::int AS starter,
+             COUNT(*) FILTER (WHERE property_plan = 'pro')::int AS pro
            FROM organizations;`,
         ),
         this.queryAll<{ status: string; cnt: number }>(
@@ -141,7 +144,9 @@ export class AdminOverviewService {
     };
     for (const row of orgRows) {
       const billingExempt = row.billingExempt === true;
-      const limits = limitsForPlan(resolveOrgPlan(row.plan), billingExempt);
+      const propertyPlan = resolveOrgPlan(row.propertyPlan ?? row.plan);
+      const posPlan = resolveOrgPlan(row.posPlan ?? row.plan);
+      const limits = limitsForDualPlans(propertyPlan, posPlan, billingExempt);
       const used = {
         properties: row.propertyCount,
         spaces: row.spaceCount,

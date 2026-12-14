@@ -352,7 +352,12 @@ export async function fetchAdminOverview(): Promise<AdminOverview> {
 
 export async function updateAdminOrganizationQuota(
   orgId: string,
-  data: { plan?: OrgPlan; billingExempt?: boolean },
+  data: {
+    plan?: OrgPlan;
+    propertyPlan?: OrgPlan;
+    posPlan?: OrgPlan;
+    billingExempt?: boolean;
+  },
 ): Promise<AdminOrganization> {
   const res = await apiFetch(
     `${API_BASE}/api/v1/admin/organizations/${encodeURIComponent(orgId)}/quota`,

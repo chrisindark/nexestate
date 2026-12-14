@@ -6,7 +6,7 @@ import {
 import type { PaginatedResult } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
-  limitsForPlan,
+  limitsForDualPlans,
   resolveOrgPlan,
   type OrgPlan,
   type PlanLimits,
@@ -17,6 +17,8 @@ export interface AdminOrganization {
   id: string;
   name: string;
   plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
   billingExempt: boolean;
   limits: PlanLimits;
   usage: {
@@ -34,6 +36,8 @@ export interface AdminOrganizationRow {
   id: string;
   name: string;
   plan: string | null;
+  propertyPlan?: string | null;
+  posPlan?: string | null;
   billingExempt: boolean | null;
   createdAt: string | Date;
   lastActiveAt: string | Date | null;
@@ -52,6 +56,8 @@ export const ADMIN_ORG_SELECT = `
     o.id,
     o.name,
     o.plan,
+    o.property_plan AS "propertyPlan",
+    o.pos_plan AS "posPlan",
     o.billing_exempt AS "billingExempt",
     o.created_at AS "createdAt",
     (SELECT MAX(ts) FROM (
@@ -82,14 +88,18 @@ export class AdminOrganizationsService {
   constructor(private readonly db: DatabaseService) {}
 
   private mapRow(row: AdminOrganizationRow): AdminOrganization {
-    const plan = resolveOrgPlan(row.plan);
+    const propertyPlan = resolveOrgPlan(row.propertyPlan ?? row.plan);
+    const posPlan = resolveOrgPlan(row.posPlan ?? row.plan);
+    const plan = resolveOrgPlan(row.plan ?? propertyPlan);
     const billingExempt = row.billingExempt === true;
     return {
       id: row.id,
       name: row.name,
       plan,
+      propertyPlan,
+      posPlan,
       billingExempt,
-      limits: limitsForPlan(plan, billingExempt),
+      limits: limitsForDualPlans(propertyPlan, posPlan, billingExempt),
       usage: {
         properties: row.propertyCount,
         spaces: row.spaceCount,
@@ -153,17 +163,34 @@ export class AdminOrganizationsService {
     orgId: string,
     dto: UpdateOrganizationQuotaDto,
   ): Promise<AdminOrganization> {
-    if (dto.plan === undefined && dto.billingExempt === undefined) {
+    if (
+      dto.plan === undefined &&
+      dto.propertyPlan === undefined &&
+      dto.posPlan === undefined &&
+      dto.billingExempt === undefined
+    ) {
       throw new BadRequestException(
-        'Provide at least one of plan or billingExempt.',
+        'Provide at least one of propertyPlan, posPlan, plan, or billingExempt.',
       );
     }
 
     const sets: string[] = [];
     const params: unknown[] = [orgId];
-    if (dto.plan !== undefined) {
-      params.push(dto.plan);
+    const nextPropertyPlan = dto.propertyPlan ?? dto.plan;
+    const nextPosPlan = dto.posPlan ?? dto.plan;
+    const nextLegacyPlan = dto.plan ?? dto.propertyPlan;
+
+    if (nextLegacyPlan !== undefined) {
+      params.push(nextLegacyPlan);
       sets.push(`plan = $${params.length}`);
+    }
+    if (nextPropertyPlan !== undefined) {
+      params.push(nextPropertyPlan);
+      sets.push(`property_plan = $${params.length}`);
+    }
+    if (nextPosPlan !== undefined) {
+      params.push(nextPosPlan);
+      sets.push(`pos_plan = $${params.length}`);
     }
     if (dto.billingExempt !== undefined) {
       params.push(dto.billingExempt);

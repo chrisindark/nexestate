@@ -7,6 +7,8 @@ const sampleRow = {
   id: 'org-1',
   name: 'Alpha Portfolio',
   plan: 'starter',
+  propertyPlan: 'starter',
+  posPlan: 'starter',
   billingExempt: false,
   createdAt: '2026-12-01T00:00:00.000Z',
   lastActiveAt: '2026-12-10T05:00:00.000Z',
@@ -53,6 +55,8 @@ describe('AdminOrganizationsService.listOrganizations', () => {
     expect(result.items[0]).toMatchObject({
       id: 'org-1',
       plan: 'starter',
+      propertyPlan: 'starter',
+      posPlan: 'starter',
       billingExempt: false,
       limits: { properties: 3, spaces: 50, seats: 3 },
       usage: {
@@ -69,7 +73,13 @@ describe('AdminOrganizationsService.listOrganizations', () => {
 
   it('billing-exempt organizations report unlimited limits', async () => {
     const { service } = setup({
-      row: { ...sampleRow, plan: 'free', billingExempt: true },
+      row: {
+        ...sampleRow,
+        plan: 'free',
+        propertyPlan: 'free',
+        posPlan: 'free',
+        billingExempt: true,
+      },
     });
     const result = await service.listOrganizations({});
     expect(result.items[0].limits).toEqual({
@@ -83,17 +93,41 @@ describe('AdminOrganizationsService.listOrganizations', () => {
 });
 
 describe('AdminOrganizationsService.updateQuota', () => {
-  it('updates only the provided fields and returns the refreshed row', async () => {
+  it('updates both dual plans when legacy plan is passed and returns refreshed row', async () => {
     const { service, calls } = setup({
-      row: { ...sampleRow, plan: 'pro' },
+      row: { ...sampleRow, plan: 'pro', propertyPlan: 'pro', posPlan: 'pro' },
     });
     const updated = await service.updateQuota('org-1', { plan: 'pro' });
 
     expect(updated.plan).toBe('pro');
+    expect(updated.propertyPlan).toBe('pro');
+    expect(updated.posPlan).toBe('pro');
     const updateCall = calls.find((c) => c.sql.startsWith('UPDATE'));
     expect(updateCall?.sql).toContain('plan = $2');
+    expect(updateCall?.sql).toContain('property_plan = $3');
+    expect(updateCall?.sql).toContain('pos_plan = $4');
     expect(updateCall?.sql).not.toContain('billing_exempt =');
-    expect(updateCall?.params).toEqual(['org-1', 'pro', 'org-1']);
+    expect(updateCall?.params).toEqual(['org-1', 'pro', 'pro', 'pro', 'org-1']);
+  });
+
+  it('updates posPlan independently without altering propertyPlan', async () => {
+    const { service, calls } = setup({
+      row: {
+        ...sampleRow,
+        plan: 'starter',
+        propertyPlan: 'starter',
+        posPlan: 'pro',
+      },
+    });
+    const updated = await service.updateQuota('org-1', { posPlan: 'pro' });
+
+    expect(updated.propertyPlan).toBe('starter');
+    expect(updated.posPlan).toBe('pro');
+    expect(updated.limits.posOrdersPerMonth).toBeNull();
+    expect(updated.limits.properties).toBe(3);
+    const updateCall = calls.find((c) => c.sql.startsWith('UPDATE'));
+    expect(updateCall?.sql).toContain('pos_plan = $2');
+    expect(updateCall?.sql).not.toContain('property_plan =');
   });
 
   it('rejects an empty update', async () => {

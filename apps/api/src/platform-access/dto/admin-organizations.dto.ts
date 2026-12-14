@@ -18,6 +18,14 @@ export class UpdateOrganizationQuotaDto {
   plan?: OrgPlan;
 
   @IsOptional()
+  @IsIn(ORG_PLANS)
+  propertyPlan?: OrgPlan;
+
+  @IsOptional()
+  @IsIn(ORG_PLANS)
+  posPlan?: OrgPlan;
+
+  @IsOptional()
   @IsBoolean()
   billingExempt?: boolean;
 }

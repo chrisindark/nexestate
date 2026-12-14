@@ -25,7 +25,7 @@
 | **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Mail module shipped (`apps/api/src/mail/`, Brevo HTTP API + Supabase Auth SMTP, both delivery-verified 2026-12-14, `docs/mail-setup.md`); support tickets shipped (`apps/api/src/support/`, `024_support_tickets.sql`, `/help` form + `/admin/support` triage) |
 | **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
 | **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
-| **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override; **dual entitlement** (`propertyPlan` + `posPlan`) for the separate POS app |
+| **P1** | `[~] Partial` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Dual-entitlement prep shipped (`027_dual_product_plans.sql`: `property_plan` + `pos_plan`, `limitsForDualPlans` enforcement, `canUseProduct` stub, admin console dual selects); full billing/webhooks await founder provider/pricing/legal decisions |
 | **P1** | `[~] Partial` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export shipped (`026_organization_exports.sql`, `apps/api/src/exports/`, Settings owner card, `docs/data-export-setup.md`; private `org-exports` bucket pending founder creation); irreversible purge stays deferred |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
@@ -181,7 +181,7 @@
 
 ## P1 — Monetization, Data Lifecycle & Launch Readiness
 
-### [ ] P1.1. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
+### [~] P1.1. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
 **Goal:** Put Nexestate behind a paid subscription paywall while preserving complimentary, unrestricted access for the founder and designated co-owners.
 - **Scope:**
   - **Server-Side Paywall:** NestJS entitlement guard/service as the authoritative boundary (`trialing`, `active`, `past_due`, `canceled`, `paused`), with idempotent webhook sync and `apps/property-web` upgrade/billing UI.

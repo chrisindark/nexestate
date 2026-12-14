@@ -37,11 +37,20 @@ pnpm db:set-role-password && \
 pnpm db:status
 ```
 
-`db:migrate` applies `001`–`010`; `db:set-role-password` rotates `APP_DB_ROLE`
+`db:migrate` applies every pending migration in `apps/api/migrations/` in
+order (tracked in `schema_migrations` with checksums — never re-run an applied
+migration file by hand, see the warning in `027_dual_product_plans.sql`);
+`db:set-role-password` rotates `APP_DB_ROLE`
 using `APP_DB_PASSWORD`. `APP_DB_ROLE` must match the role created by migration
 002 — changing it does not rename an existing role. Re-run
 `db:set-role-password` whenever the password changes. Do **not** use a
 transaction-pooler URL for migrations.
+
+**Deploy ordering matters:** apply migrations *before* deploying code that
+reads new columns. Since 027, the API reads `organizations.property_plan` /
+`pos_plan` on every quota check — deploying that code ahead of the migration
+fails quota queries (no rollback risk the other way: previous code ignores
+the new columns).
 
 ## 3. Backend environment variables
 

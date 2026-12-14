@@ -1390,6 +1390,8 @@ export interface ResourceUsage {
 /** Response of GET /organizations/current/usage (settings usage meters). */
 export interface OrgUsage {
   plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
   billingExempt: boolean;
   limits: PlanLimits;
   usage: {
@@ -1440,6 +1442,8 @@ export interface AdminOrganization {
   id: string;
   name: string;
   plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
   billingExempt: boolean;
   limits: PlanLimits;
   usage: {
