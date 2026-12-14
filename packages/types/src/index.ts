@@ -1505,3 +1505,32 @@ export interface InvitationPreview {
   status: 'pending' | 'accepted' | 'revoked' | 'expired';
   expiresAt: string;
 }
+
+export type SupportTicketStatus =
+  | 'open'
+  | 'in_progress'
+  | 'resolved'
+  | 'closed';
+
+export interface SupportTicket {
+  id: string;
+  organizationId: string;
+  userId: string;
+  email: string | null;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  route: string | null;
+  appVersion: string | null;
+  correlationId: string | null;
+  consentSupportAccess: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSupportTicketInput {
+  subject: string;
+  message: string;
+  route?: string;
+  consentSupportAccess?: boolean;
+}

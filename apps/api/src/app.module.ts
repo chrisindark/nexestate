@@ -34,6 +34,7 @@ import { LodgeModule } from './lodge/lodge.module.js';
 import { DormitoryModule } from './dormitory/dormitory.module.js';
 import { QuotasModule } from './quotas/quotas.module.js';
 import { MailModule } from './mail/mail.module.js';
+import { SupportModule } from './support/support.module.js';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { MailModule } from './mail/mail.module.js';
     ExpensesModule,
     QuotasModule,
     MailModule,
+    SupportModule,
   ],
   controllers: [AppController],
   providers: [
