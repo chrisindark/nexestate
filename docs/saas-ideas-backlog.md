@@ -30,7 +30,7 @@
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
 | **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding; includes sample POS catalog |
-| **P1** | `[ ] Not Started` | Scheduler / Cron Infrastructure (Idempotent, Audited) | Prerequisite for P2.3 notifications & P3.3 digests; none exists in `apps/api` yet |
+| **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only); Vercel Cron founder-applied for server-side jobs once exports ships (`docs/observability.md`) |
 | **P1** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | Pairs with `two-factor` account security; cheap via Supabase session management |
 | **P1** | `[ ] Not Started` | Activation Funnel Analytics | signup → first property/business → first rent/sale; proves P1.5 works |
 | **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
@@ -219,8 +219,9 @@
   - **Sample POS catalog:** For POS workspaces, seed a small demo shop (products with barcodes/GTINs, prices, GST rates, one OTC/recipe item) so a trial cashier can scan and check out within minutes — the POS equivalent of the sample portfolio.
 - **Decisions to Confirm:** Separate demo org vs. tagged sample records inside the user's trial org.
 
-### [ ] P1.6. Scheduler / Cron Infrastructure (Idempotent, Audited)
-**Goal:** One trustworthy job runner before building automated notifications/digests on top of it. No scheduler exists in `apps/api` today.
+### [x] P1.6. Scheduler / Cron Infrastructure (Idempotent, Audited)
+**Goal:** One trustworthy job runner before building automated notifications/digests on top of it.
+**Shipped:** `JobRunnerService` over a Postgres audit table (`025_jobs.sql`) behind `POST/GET /internal/jobs/run` — Vercel-Cron-compatible internal HTTP endpoint (no always-on worker on serverless), `Asia/Kolkata` daily idempotency keys, per-job `JOB_<NAME>_DISABLED` kill switch, failed/stale-running (>10m) reclaim-retry under the same key. `backup-artifact-check` is the starter job (local dumps only — never schedule it on Vercel); `export-jobs` registers with the exports slice.
 - **Scope:**
   - Job execution mechanism suited to the Vercel/serverless topology (e.g. pg_cron, Vercel Cron hitting an authenticated internal endpoint, or a queue worker) — decide once, reuse everywhere.
   - Per Roadmap Phase 7 rules: every job defines trigger/schedule, timezone (`Asia/Kolkata`), idempotency/dedupe key, retry + failure handling, disable switch, and an audit/log record of each run.

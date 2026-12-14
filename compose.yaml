@@ -90,6 +90,7 @@ services:
       MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:-}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Nexestate}
       MAIL_REPLY_TO_EMAIL: ${MAIL_REPLY_TO_EMAIL:-}
+      CRON_SECRET: ${CRON_SECRET:-}
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules

@@ -35,6 +35,7 @@ import { DormitoryModule } from './dormitory/dormitory.module.js';
 import { QuotasModule } from './quotas/quotas.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { SupportModule } from './support/support.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { SupportModule } from './support/support.module.js';
     QuotasModule,
     MailModule,
     SupportModule,
+    JobsModule,
   ],
   controllers: [AppController],
   providers: [
