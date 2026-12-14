@@ -94,6 +94,7 @@ must set the database and auth values.
 | `MAIL_FROM_EMAIL`                | empty                         | verified Brevo sender address (single email works pre-domain)                                                                                    |
 | `MAIL_FROM_NAME`                 | `Nexestate`                   | display name for transactional mail                                                                                                              |
 | `MAIL_REPLY_TO_EMAIL`            | empty                         | optional Reply-To for transactional mail                                                                                                          |
+| `CRON_SECRET`                    | empty                         | bearer secret for `POST /internal/jobs/run` (Vercel Cron sends it automatically when set); empty = admin-JWT-only job triggers                 |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.

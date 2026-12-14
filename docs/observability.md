@@ -86,3 +86,60 @@ email alert contact:
 
 Notes: when `apps/pos-web` ships, add a third monitor for it (separate
 project, separate page). Alert routing stays email-only by decision.
+
+## Scheduled / Background Jobs (P1.6)
+
+Nexestate runs on Vercel free-tier serverless functions with no always-on worker
+process and no Redis queue. Scheduled and async jobs execute through
+`JobRunnerService` (`apps/api/src/jobs/job-runner.service.ts`), backed by the
+`public.jobs` audit table (`025_jobs.sql`, unique `idempotency_key` deduplication,
+`Asia/Kolkata` daily keys by default).
+
+- **Endpoint:** `POST /api/v1/internal/jobs/run` (also `GET /api/v1/internal/jobs/run`
+  for Vercel Cron native `GET` invocations) and `GET /api/v1/internal/jobs` for
+  recent run history.
+- **Auth:** `CRON_SECRET` env var (send via `Authorization: Bearer <CRON_SECRET>`
+  or `x-cron-secret: <CRON_SECRET>`), or a verified platform-admin Bearer JWT.
+- **Per-job kill switch:** set `JOB_<UPPER_SNAKE_NAME>_DISABLED=true` (for
+  example `JOB_BACKUP_ARTIFACT_CHECK_DISABLED=true`).
+- **Registered starter job:** `backup-artifact-check` (verifies a local
+  `.dump` or `.dump.enc` + `.sha256` sidecar pair; fails honestly where no
+  local dump storage exists). It is a **local** check — run it against the
+  local API (launchd on the backup Mac), never as a Vercel Cron: serverless
+  filesystems hold no dumps, so on Vercel it would record `failed` every day.
+- **Retry semantics:** the run endpoint always returns HTTP 200 — judge by
+  `results[].status` and the `public.jobs` audit rows. Re-running with the
+  same idempotency key retries a `failed` run and reclaims a `running` row
+  abandoned >10 minutes ago (killed invocation); `succeeded` rows de-dupe.
+  With no `jobName` (all jobs), a supplied `idempotencyKey` is a prefix:
+  each job runs under `{prefix}:{jobName}`.
+
+### Triggering locally
+
+```bash
+curl -sS -X POST http://localhost:4000/api/v1/internal/jobs/run \
+  -H "Authorization: Bearer $CRON_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"jobName":"backup-artifact-check"}'
+```
+
+### Vercel Cron (founder-applied)
+
+How it runs: Vercel Cron is not a worker — on schedule, Vercel sends an HTTP
+`GET` to the configured path on your deployment (which the `vercel.json`
+rewrite routes into the API's serverless function). If the `CRON_SECRET`
+env var is set in the Vercel project, Vercel attaches it automatically as
+`Authorization: Bearer <CRON_SECRET>`, which `InternalJobGuard` verifies;
+the job then executes inside that single short-lived invocation (subject to
+the function's max duration) and records its run in `public.jobs`.
+
+`apps/api/vercel.json` has **no `crons` entry yet — by design.** Add one only
+for server-side jobs (today: none worth scheduling until the exports slice
+registers `export-jobs`), e.g. after exports ships:
+
+```json
+"crons": [{ "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" }]
+```
+
+(Hobby tier allows daily crons.) Do **not** schedule
+`backup-artifact-check` on Vercel — see above; trigger that one locally.

@@ -74,6 +74,9 @@ export interface AppConfiguration {
     fromName: string;
     replyToEmail?: string;
   };
+  jobs: {
+    cronSecret?: string;
+  };
 }
 
 export type SignupGateMode =
@@ -351,6 +354,9 @@ export default function configuration(): AppConfiguration {
       fromEmail: readOptionalString('MAIL_FROM_EMAIL'),
       fromName: readString('MAIL_FROM_NAME', 'Nexestate'),
       replyToEmail: readOptionalString('MAIL_REPLY_TO_EMAIL'),
+    },
+    jobs: {
+      cronSecret: readOptionalString('CRON_SECRET'),
     },
   };
 }

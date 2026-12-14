@@ -129,6 +129,11 @@ export class EnvironmentVariables {
   @IsOptional()
   @TrimOptionalString()
   MAIL_REPLY_TO_EMAIL?: string;
+
+  // Internal cron / scheduled job bearer token (Vercel Cron + launchd/curl).
+  @IsOptional()
+  @TrimOptionalString()
+  CRON_SECRET?: string;
 }
 
 const DEFAULT_APP_DB_PASSWORD = 'nexestate_app';
