@@ -393,7 +393,7 @@ export class RentService {
         created_at AS "createdAt"
       FROM rent_adjustments
       WHERE organization_id = $1 AND charge_id = $2
-      ORDER BY created_at ASC;`,
+      ORDER BY created_at DESC;`,
       [orgId, id],
     );
 

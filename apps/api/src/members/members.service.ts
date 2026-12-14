@@ -77,7 +77,7 @@ export class MembersService {
           updated_at AS "updatedAt"
          FROM organization_members
          WHERE organization_id = $1
-         ORDER BY is_primary_owner DESC, created_at ASC;`,
+         ORDER BY is_primary_owner DESC, created_at DESC;`,
         [orgId],
       ),
       this.db.tenantQuery<ScopeRow>(

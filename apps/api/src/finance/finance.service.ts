@@ -356,7 +356,7 @@ export class FinanceService {
         )::bigint AS "currentBalancePaise"
       FROM finance_accounts fa
       WHERE fa.organization_id = $1
-      ORDER BY fa.created_at ASC, fa.name ASC;`,
+      ORDER BY fa.created_at DESC, fa.name ASC;`,
       [orgId],
     );
     return res.rows.map((r) => this.mapAccountRow(r));
