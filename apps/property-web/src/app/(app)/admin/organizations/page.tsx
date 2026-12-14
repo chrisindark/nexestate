@@ -29,14 +29,19 @@ function formatUsage(used: number, limit: number | null): string {
 function OrganizationRow({
   org,
   busy,
-  onPlanChange,
+  onPropertyPlanChange,
+  onPosPlanChange,
   onExemptChange,
 }: {
   org: AdminOrganization;
   busy: boolean;
-  onPlanChange: (org: AdminOrganization, plan: OrgPlan) => void;
+  onPropertyPlanChange: (org: AdminOrganization, plan: OrgPlan) => void;
+  onPosPlanChange: (org: AdminOrganization, plan: OrgPlan) => void;
   onExemptChange: (org: AdminOrganization, exempt: boolean) => void;
 }) {
+  const propertyPlan = org.propertyPlan ?? org.plan;
+  const posPlan = org.posPlan ?? org.plan;
+
   return (
     <Card padding="lg" className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -44,7 +49,8 @@ function OrganizationRow({
           <div className="flex flex-wrap items-center gap-2">
             <Building2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
             <span className="truncate font-medium text-zinc-100">{org.name}</span>
-            <Badge variant="accent">{org.plan}</Badge>
+            <Badge variant="accent">Property: {propertyPlan}</Badge>
+            <Badge variant="accent">POS: {posPlan}</Badge>
             {org.billingExempt && <Badge variant="success">Complimentary</Badge>}
           </div>
           <p className="mt-1 font-mono text-xs text-zinc-500">{org.id}</p>
@@ -68,15 +74,33 @@ function OrganizationRow({
 
       <div className="flex flex-wrap items-end gap-4">
         <label className="text-xs font-medium text-zinc-400">
-          Plan tier
+          Property plan
           <Select
             className="mt-1 block w-36"
-            value={org.plan}
+            value={propertyPlan}
             disabled={busy || org.billingExempt}
             onChange={(event) =>
-              onPlanChange(org, event.target.value as OrgPlan)
+              onPropertyPlanChange(org, event.target.value as OrgPlan)
             }
-            aria-label={`Plan tier for ${org.name}`}
+            aria-label={`Property plan for ${org.name}`}
+          >
+            {PLAN_OPTIONS.map((plan) => (
+              <option key={plan} value={plan}>
+                {plan}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className="text-xs font-medium text-zinc-400">
+          POS plan
+          <Select
+            className="mt-1 block w-36"
+            value={posPlan}
+            disabled={busy || org.billingExempt}
+            onChange={(event) =>
+              onPosPlanChange(org, event.target.value as OrgPlan)
+            }
+            aria-label={`POS plan for ${org.name}`}
           >
             {PLAN_OPTIONS.map((plan) => (
               <option key={plan} value={plan}>
@@ -95,7 +119,7 @@ function OrganizationRow({
         </label>
         {org.billingExempt && (
           <span className="pb-1 text-xs text-zinc-500">
-            Plan tier applies again once exempt is turned off.
+            Plan tiers apply again once exempt is turned off.
           </span>
         )}
       </div>
@@ -155,7 +179,12 @@ export default function AdminOrganizationsPage() {
 
   const applyUpdate = async (
     org: AdminOrganization,
-    data: { plan?: OrgPlan; billingExempt?: boolean },
+    data: {
+      plan?: OrgPlan;
+      propertyPlan?: OrgPlan;
+      posPlan?: OrgPlan;
+      billingExempt?: boolean;
+    },
     successMessage: string,
   ) => {
     setBusyId(org.id);
@@ -240,8 +269,19 @@ export default function AdminOrganizationsPage() {
                 key={org.id}
                 org={org}
                 busy={busyId === org.id}
-                onPlanChange={(target, plan) =>
-                  void applyUpdate(target, { plan }, `${target.name} moved to the ${plan} plan.`)
+                onPropertyPlanChange={(target, propertyPlan) =>
+                  void applyUpdate(
+                    target,
+                    { propertyPlan },
+                    `${target.name} property plan moved to ${propertyPlan}.`,
+                  )
+                }
+                onPosPlanChange={(target, posPlan) =>
+                  void applyUpdate(
+                    target,
+                    { posPlan },
+                    `${target.name} POS plan moved to ${posPlan}.`,
+                  )
                 }
                 onExemptChange={(target, exempt) =>
                   void applyUpdate(

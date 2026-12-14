@@ -98,12 +98,20 @@ Versioned SQL migrations live in `apps/api/migrations/` and are tracked in `sche
 # Apply pending migrations (uses pg_advisory_lock + bounded lock_timeout)
 pnpm db:migrate
 
+# Apply pending migrations only up to (and including) one migration --
+# e.g. release pending migrations one by one. Accepts a numeric prefix
+# (--to=025), a filename prefix, or the full filename.
+pnpm db:migrate -- --to=025_jobs.sql
+pnpm db:migrate -- --to=025
+
 # Check applied vs pending migrations
 pnpm db:status
 
 # Create a new numbered SQL migration file
 pnpm db:create add_leases_table
 ```
+
+`--to` never skips an earlier pending migration: it applies everything pending up to the target in order and leaves the rest for a later run (already-applied migrations at or before the target are a no-op). Unknown, ambiguous, or mistyped targets fail before connecting to the database.
 
 For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-transaction` on line 1 of the `.sql` file so statements run outside a transaction block. On Supabase in production, set `MIGRATION_DATABASE_URL` (or `DIRECT_URL`) to the direct/session connection string so session advisory locks work reliably.
 

@@ -13,6 +13,8 @@ interface FakeCounts {
 
 function setup(options: {
   plan?: string | null;
+  propertyPlan?: string | null;
+  posPlan?: string | null;
   billingExempt?: boolean;
   counts?: Partial<FakeCounts>;
 }) {
@@ -35,6 +37,8 @@ function setup(options: {
           rows: [
             {
               plan: options.plan ?? 'free',
+              propertyPlan: options.propertyPlan ?? options.plan ?? 'free',
+              posPlan: options.posPlan ?? options.plan ?? 'free',
               billingExempt: options.billingExempt ?? false,
             },
           ],
@@ -216,5 +220,89 @@ describe('QuotasService locking and usage', () => {
       limit: 1024,
       tracked: false,
     });
+  });
+
+  it('resolves property and POS limits independently (dual entitlement)', async () => {
+    // POS-heavy shop (posPlan=pro, propertyPlan=free) is NOT blocked on POS
+    // orders even when property resources are at free limit, and vice versa.
+    const posPro = setup({
+      plan: 'free',
+      propertyPlan: 'free',
+      posPlan: 'pro',
+      counts: { properties: 1, posOrdersPerMonth: 5000 },
+    });
+    await expect(
+      posPro.service.assertCanCreate(
+        'org-1',
+        'posOrdersPerMonth',
+        posPro.client,
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      posPro.service.assertCanCreate('org-1', 'properties', posPro.client),
+    ).rejects.toBeInstanceOf(QuotaExceededException);
+
+    // Property-heavy org (propertyPlan=pro, posPlan=free) is unlimited on
+    // properties/spaces while POS orders remain capped at free (100/mo).
+    const propPro = setup({
+      plan: 'pro',
+      propertyPlan: 'pro',
+      posPlan: 'free',
+      counts: { properties: 25, spaces: 200, posOrdersPerMonth: 100 },
+    });
+    await expect(
+      propPro.service.assertCanCreate('org-1', 'properties', propPro.client),
+    ).resolves.toBeUndefined();
+    const posErr = await propPro.service
+      .assertCanCreate('org-1', 'posOrdersPerMonth', propPro.client)
+      .catch((e: unknown) => e);
+    expect(posErr).toBeInstanceOf(QuotaExceededException);
+    expect((posErr as QuotaExceededException).details.plan).toBe('free');
+
+    // billing_exempt bypasses both products even on free+free.
+    const exempt = setup({
+      propertyPlan: 'free',
+      posPlan: 'free',
+      billingExempt: true,
+      counts: { properties: 99, posOrdersPerMonth: 9999 },
+    });
+    await expect(
+      exempt.service.assertCanCreate('org-1', 'properties', exempt.client),
+    ).resolves.toBeUndefined();
+    await expect(
+      exempt.service.assertCanCreate(
+        'org-1',
+        'posOrdersPerMonth',
+        exempt.client,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('evaluates canUseProduct entitlement stub per product and billing_exempt', () => {
+    const { service } = setup({});
+    expect(
+      service.canUseProduct(
+        { propertyPlan: 'free', posPlan: null, billingExempt: false },
+        'property',
+      ),
+    ).toBe(true);
+    expect(
+      service.canUseProduct(
+        { propertyPlan: 'free', posPlan: null, billingExempt: false },
+        'pos',
+      ),
+    ).toBe(false);
+    expect(
+      service.canUseProduct(
+        { propertyPlan: null, posPlan: null, billingExempt: true },
+        'pos',
+      ),
+    ).toBe(true);
+    expect(
+      service.canUseProduct(
+        { propertyPlan: 'pro', posPlan: 'pro', trialExpired: true },
+        'property',
+      ),
+    ).toBe(false);
   });
 });
