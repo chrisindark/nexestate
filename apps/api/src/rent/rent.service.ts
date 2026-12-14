@@ -278,7 +278,7 @@ export class RentService {
       JOIN leases l ON l.id = rc.lease_id
       JOIN tenants t ON t.id = rc.tenant_id
       WHERE ${whereSql}
-      ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC;`,
+      ORDER BY rc.due_date DESC, rc.period_start DESC, rc.created_at DESC;`,
       params,
     );
 
@@ -338,7 +338,7 @@ export class RentService {
       JOIN leases l ON l.id = rc.lease_id
       JOIN tenants t ON t.id = rc.tenant_id
       WHERE ${whereSql}
-      ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC
+      ORDER BY rc.due_date DESC, rc.period_start DESC, rc.created_at DESC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
       mapRow: (r) => this.mapChargeRow(r, today),
     });
