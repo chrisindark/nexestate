@@ -1535,6 +1535,29 @@ export interface CreateSupportTicketInput {
   consentSupportAccess?: boolean;
 }
 
+export interface ActiveSessionInfo {
+  sessionId: string | null;
+  userId: string;
+  email: string | null;
+  userAgent: string | null;
+  ip: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  current: boolean;
+}
+
+export interface ActiveSessionsResponse {
+  currentSession: ActiveSessionInfo;
+  sessions: ActiveSessionInfo[];
+  otherSessionsListable: boolean;
+  limitation: string;
+}
+
+export interface RevokeOtherSessionsResponse {
+  revoked: boolean;
+  scope: 'others';
+}
+
 export type OrganizationExportStatus =
   | 'pending'
   | 'running'

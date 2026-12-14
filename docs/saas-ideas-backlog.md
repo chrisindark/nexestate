@@ -31,7 +31,7 @@
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
 | **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding; includes sample POS catalog |
 | **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only); Vercel Cron founder-applied for server-side jobs once exports ships (`docs/observability.md`) |
-| **P1** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | Pairs with `two-factor` account security; cheap via Supabase session management |
+| **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
 | **P1** | `[ ] Not Started` | Activation Funnel Analytics | signup → first property/business → first rent/sale; proves P1.5 works |
 | **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
 | **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
@@ -227,7 +227,7 @@
   - Per Roadmap Phase 7 rules: every job defines trigger/schedule, timezone (`Asia/Kolkata`), idempotency/dedupe key, retry + failure handling, disable switch, and an audit/log record of each run.
 - **Unlocks:** P2.3 notifications, P3.3 owner digests, P0.5 backup scheduling checks, subscription grace-period transitions (P1.1).
 
-### [ ] P1.7. Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted)
+### [~] P1.7. Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted)
 **Goal:** Let users view active sessions and revoke compromised or forgotten devices. Promoted from P2 because it is cheap via Supabase Auth session management and directly complements shipped 2FA (S2).
 - **Scope:**
   - Session list & "Revoke other sessions" action in `/settings/two-factor` or security settings using Supabase Auth session management.
