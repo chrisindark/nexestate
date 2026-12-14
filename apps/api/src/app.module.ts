@@ -36,6 +36,7 @@ import { QuotasModule } from './quotas/quotas.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { SupportModule } from './support/support.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
+import { ExportsModule } from './exports/exports.module.js';
 
 @Module({
   imports: [
@@ -69,6 +70,7 @@ import { JobsModule } from './jobs/jobs.module.js';
     MailModule,
     SupportModule,
     JobsModule,
+    ExportsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -91,6 +91,7 @@ import {
   SupportTicket,
   SupportTicketStatus,
   CreateSupportTicketInput,
+  OrganizationExport,
 } from '@nexestate/types';
 
 import {
@@ -2652,4 +2653,28 @@ export async function updateSupportTicketStatus(
     },
   );
   return handleResponse<SupportTicket>(res);
+}
+
+export async function requestOrganizationExport(): Promise<OrganizationExport> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/export`, {
+    method: 'POST',
+  });
+  return handleResponse<OrganizationExport>(res);
+}
+
+export async function fetchOrganizationExports(): Promise<OrganizationExport[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/export`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationExport[]>(res);
+}
+
+export async function fetchOrganizationExport(
+  id: string,
+): Promise<OrganizationExport> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/export/${encodeURIComponent(id)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<OrganizationExport>(res);
 }
