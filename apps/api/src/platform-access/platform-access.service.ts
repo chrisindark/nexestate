@@ -8,6 +8,7 @@ import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { SignupGateMode } from '../config/configuration.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   ACCOUNT_PENDING_APPROVAL,
@@ -51,6 +52,7 @@ export class PlatformAccessService {
     private readonly config: AppConfigService,
     private readonly organizations: OrganizationsService,
     private readonly adminVerifier: PlatformAdminVerifier,
+    private readonly mail: MailService,
   ) {}
 
   /**
@@ -179,6 +181,16 @@ export class PlatformAccessService {
       );
       throw new NotFoundException('Pending account request not found.');
     }
+    // Mail never throws (skipped/error results are logged in MailService),
+    // so a mail outage cannot roll back a completed approval.
+    if (updated.email) {
+      await this.mail.sendTransactional({
+        to: updated.email,
+        subject: 'Your Nexestate account is approved',
+        text: `Hi${updated.fullName ? ` ${updated.fullName}` : ''},\n\nYour Nexestate account has been approved. Sign in to Nexestate to set up your workspace and get started.\n\n— Nexestate`,
+        tags: ['account-approved'],
+      });
+    }
     return updated;
   }
 
@@ -202,6 +214,14 @@ export class PlatformAccessService {
     }
     // Existing Supabase tokens stay valid but every API request is blocked on
     // the next check. Refresh-token revocation is intentionally out of scope.
+    if (updated.email) {
+      await this.mail.sendTransactional({
+        to: updated.email,
+        subject: 'Your Nexestate account access was revoked',
+        text: `Hi${updated.fullName ? ` ${updated.fullName}` : ''},\n\nAccess to your Nexestate account has been revoked by an administrator. If you believe this is a mistake, reply to this email to reach support.\n\n— Nexestate`,
+        tags: ['account-revoked'],
+      });
+    }
     return updated;
   }
 

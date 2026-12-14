@@ -27,7 +27,9 @@
     "db:import-barcodes": "node scripts/import-barcode-reference.mjs",
     "db:sync-barcodes": "node scripts/sync-barcode-reference.mjs",
     "db:backup": "node scripts/db-backup.mjs",
-    "db:restore": "node scripts/db-restore.mjs"
+    "db:restore": "node scripts/db-restore.mjs",
+    "mail:test": "node scripts/send-test-mail.mjs",
+    "mail:test:auth": "node scripts/send-test-auth-mail.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",

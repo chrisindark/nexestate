@@ -22,7 +22,7 @@
 | **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | SDKs + DSNs live (smoke-tested 2026-12-12); web source-map upload wired — alert rules + Vercel token envs pending founder steps (`docs/observability.md`) |
 | **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
 | **P0** | `[~] Partial` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB recorded/displayed but unenforced until Document Vault (P2.4) |
-| **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
+| **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Mail module shipped (`apps/api/src/mail/`, Brevo HTTP API + Supabase Auth SMTP, both delivery-verified 2026-12-14, `docs/mail-setup.md`); support tickets pending |
 | **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
 | **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override; **dual entitlement** (`propertyPlan` + `posPlan`) for the separate POS app |
@@ -56,7 +56,7 @@
 ### Wave 0 — Safety & Launch Plumbing (parallel tracks, start now)
 1. **P0.5 Backups / PITR / restore drill** — first, because nearly everything below adds migrations; want a proven restore before schema-heavy work.
 2. **P0.1 Sentry alerts + source maps, P0.6 uptime alerting** — observability before more surfaces; the future POS app needs its own monitors.
-3. **P0.4 mail module (first half)** — SPF/DKIM/DMARC + custom SMTP; unlocks approval emails, billing receipts, support replies, notifications, digests.
+3. **P0.4 mail module (first half)** — *shipped as Brevo HTTP API (`MailService`, graceful skip when unconfigured; approve/revoke emails wired) + Supabase Auth custom SMTP, both delivery-verified 2026-12-14 (`docs/mail-setup.md`); domain SPF/DKIM/DMARC deferred until a domain exists.* Unlocks approval emails, billing receipts, support replies, notifications, digests.
 4. **P0.2 legal — start Day 1, finish at billing gate** — counsel review is the longest external lead time; blocks payment-gateway approval and paid launch, not coding.
 - **Gate:** restore drill passed/recorded, alerts firing, test mail delivered with DKIM aligned.
 
@@ -156,9 +156,9 @@
 - **Remaining:** Storage MB limits are recorded and displayed but only tracked/enforced once the Document Vault (P2.4) exists; tier changes become self-serve with P1 billing (plan upgrades will be a server-side `organizations.plan` update behind the entitlement guard).
 
 ### [~] P0.4. Transactional Email Support & In-App Customer Support Tickets
-**Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. Dedicated app-mail delivery and customer support ticketing are not yet built.
+**Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. **Mail module shipped 2026-12-12, delivery-verified 2026-12-14:** `apps/api/src/mail/` — global `MailService` over the Brevo HTTP API (fetch, no new dependency), never throws (skipped/error results logged + returned), wired into account approve/revoke emails; Supabase Auth custom SMTP (Brevo SMTP) verified end-to-end via a real magic-link mail in Brevo's transactional log. Customer support ticketing is not yet built in this slice.
 - **Remaining Scope:**
-  - **Transactional Mail Module:** Configure Resend / Postmark / Amazon SES / Brevo with SPF, DKIM, and DMARC, plus custom SMTP for Supabase Auth and an `apps/api` mail module for app notifications (security changes, approval emails, billing receipts, alerts).
+  - **Transactional Mail Module (shipped):** Brevo free tier — `MailService` over the HTTP v3 API (`BREVO_API_KEY` = v3 API key `xkeysib-…`, `MAIL_FROM_EMAIL` = verified sender; graceful skip when unset), approve/revoke emails wired; smoke tests `pnpm --filter api run mail:test -- you@example.com` (app mail) and `pnpm --filter api run mail:test:auth -- <existing account email>` (Supabase Auth SMTP magic link). Setup/runbook: `docs/mail-setup.md`. Remaining: custom-domain SPF/DKIM/DMARC when a domain is bought (best-effort placement until then); later mail flows (billing receipts, security-change notices, alerts) reuse `MailService`.
   - **In-App Support Ticket Submission:** Add a Support form (in `/help` or `/support`) that saves tickets to a `support_tickets` table, auto-attaches safe diagnostics (`organization_id`, `user_id`, route, app version, correlation ID), emails the support inbox (`Reply-To` customer), and links cleanly with **S3 Impersonation**.
 - **Decisions to Confirm:** Email provider choice; optional customer toggle ("Grant temporary support access for this ticket"). Screenshot upload is deferred to the Document Vault (P2.4) to avoid building a second, divergent storage path.
 

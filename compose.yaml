@@ -86,6 +86,10 @@ services:
       SIGNUP_GATE_MODE: ${SIGNUP_GATE_MODE:-approval_required}
       PLATFORM_ADMIN_USER_IDS: ${PLATFORM_ADMIN_USER_IDS:-}
       PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Nexestate}
+      MAIL_REPLY_TO_EMAIL: ${MAIL_REPLY_TO_EMAIL:-}
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules
