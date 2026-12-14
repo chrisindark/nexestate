@@ -33,7 +33,7 @@
 | **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only) + `export-jobs` sweeper (exports slice); Vercel Cron founder-applied for server-side jobs (`docs/observability.md`) |
 | **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
 | **P1** | `[ ] Not Started` | Activation Funnel Analytics | signup → first property/business → first rent/sale; proves P1.5 works |
-| **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
+| **P2** | `[~] Partial` | User-Facing Audit Log Viewer | Recording half shipped (`029_audit_logs.sql`, `apps/api/src/audit/`, auth/quota/admin/export/support events); `/settings` viewer UI arrives in Wave 5 |
 | **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
 | **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
 | **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
@@ -63,10 +63,10 @@
 ### Wave 1 — Shared Platform Foundations
 5. **P1.6 Scheduler / cron** — jumps the queue despite its P1 label: billing grace transitions, async exports, notifications, digests all depend on it.
 6. **P1.7 Active sessions** — quick win; build in the shared auth package so `pos-web` inherits it.
-7. **P0.4 support tickets (second half)** — mail exists now; link impersonation consent (S3).
+7. **P0.4 support tickets (second half)** — mail exists now; link impersonation consent (S3) *(shipped: `028_impersonation_support_ticket.sql`, server-side consent gate + workspace scoping + auto-revoke on resolve/close, `/admin/support` View-as).*
 8. **P1.2 anytime export** — async via scheduler, signed-URL download. Hard-delete purge stays deferred until Document Vault + billing exist.
 9. **Dual-entitlement refactor** (first part of P1.1) — split `OrgPlan` into `propertyPlan` + `posPlan` *before* the POS app gets users.
-- Adopt an **audit-capture convention** now (recording half of P2.1); the viewer UI is Wave 5. Every feature below emits audit events.
+- Adopt an **audit-capture convention** now (recording half of P2.1) *(shipped: `029_audit_logs.sql`, global `AuditService`, auth/quota/admin/export/support events)*; the viewer UI is Wave 5. Every feature below emits audit events.
 
 ### Wave 2 — Activation
 10. **P1.8 funnel events (minimal)** — instrument *as part of* step 11, not after it.
@@ -121,9 +121,8 @@
 - **Future Tie-In:** Can be required as a step-up challenge before **P1 Portfolio Hard Delete** or **P1 Billing** ownership changes. (Optional SMS OTP deferred to **P3**.)
 
 ### [x] S3. Passwordless Scoped User Impersonation ("Login As User")
-- **Implemented:** `apps/api/migrations/018_impersonation_sessions.sql`, `apps/api/src/impersonation/`, `packages/auth/src/impersonation.tsx`, integrated with `SupabaseAuthGuard`, `TwoFactorGuard`, and `/admin/accounts`.
-- **What's Live:** Audited, time-bounded platform-admin impersonation across roles for reproducing customer issues without passwords.
-- **Future Tie-In:** Pairs with **P0 In-App Customer Support Tickets** (linking an impersonation reason directly to a ticket ID and optional customer consent toggle).
+- **Implemented:** `apps/api/migrations/018_impersonation_sessions.sql` + `028_impersonation_support_ticket.sql`, `apps/api/src/impersonation/`, `packages/auth/src/impersonation.tsx`, integrated with `SupabaseAuthGuard`, `TwoFactorGuard`, `/admin/accounts`, and `/admin/support`.
+- **What's Live:** Audited, time-bounded platform-admin impersonation across roles for reproducing customer issues without passwords, with optional ticket-consent linkage (`supportTicketId` enforces `consent_support_access = true`, open/in-progress status, workspace scope, and auto-revokes on ticket resolve/close).
 
 ### [x] S4. Global API Rate Limiting
 - **Implemented:** `apps/api/src/common/throttle/throttle.guard.ts` registered globally via `APP_GUARD` in `apps/api/src/app.module.ts`.
@@ -159,7 +158,7 @@
 **Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. **Mail module shipped 2026-12-12, delivery-verified 2026-12-14:** `apps/api/src/mail/` — global `MailService` over the Brevo HTTP API (fetch, no new dependency), never throws (skipped/error results logged + returned), wired into account approve/revoke emails; Supabase Auth custom SMTP (Brevo SMTP) verified end-to-end via a real magic-link mail in Brevo's transactional log. **Support tickets shipped:** `apps/api/src/support/` + `024_support_tickets.sql` — `/help#support` form (org/user identity from JWT, sanitized route, app version + correlation ID attached, optional support-access consent), email notification to the support inbox with Reply-To = customer (`docs/mail-setup.md`), per-workspace ticket list, and platform-admin list/status updates (`GET /support/admin`, `PATCH /support/:id/status`) with `/admin/support` UI. RLS verified locally (own-org visible, other-org/no-context hidden, platform-admin reads, tenants cannot update status).
 - **Remaining Scope:**
   - **Transactional Mail Module (shipped):** Brevo free tier — `MailService` over the HTTP v3 API (`BREVO_API_KEY` = v3 API key `xkeysib-…`, `MAIL_FROM_EMAIL` = verified sender; graceful skip when unset), approve/revoke emails wired; smoke tests `pnpm --filter api run mail:test -- you@example.com` (app mail) and `pnpm --filter api run mail:test:auth -- <existing account email>` (Supabase Auth SMTP magic link). Setup/runbook: `docs/mail-setup.md`. Remaining: custom-domain SPF/DKIM/DMARC when a domain is bought (best-effort placement until then); later mail flows (billing receipts, security-change notices, alerts) reuse `MailService`.
-  - **In-App Support Ticket Submission (shipped):** as described in Current State. Remaining: screenshot upload stays deferred to the Document Vault (P2.4); support-access consent is recorded per ticket (badge in customer list + admin queue, line in notification email) and the existing audited view-as (impersonation) flow is the access mechanism — consent is currently **record-only**: it does not yet gate or automatically link an impersonation session to the ticket (S3 tie-in).
+  - **In-App Support Ticket Submission (shipped):** as described in Current State; ticket consent (`consent_support_access`) now gates and links ticket-scoped impersonation sessions (`028_impersonation_support_ticket.sql`, `CreateImpersonationDto.supportTicketId`, workspace-scoped in `SupabaseAuthGuard`, auto-revoked when a ticket is resolved/closed, `/admin/support` View-as action). Remaining: screenshot upload stays deferred to the Document Vault (P2.4).
 - **Decisions to Confirm:** Email provider choice; optional customer toggle ("Grant temporary support access for this ticket"). Screenshot upload is deferred to the Document Vault (P2.4) to avoid building a second, divergent storage path.
 
 ### [~] P0.5. Automated Local Backups, PITR Decision & Restore Drills
@@ -244,10 +243,11 @@
 
 ## P2 — Trust, Governance & Customer Retention Multipliers
 
-### [ ] P2.1. User-Facing Audit Log Viewer
+### [~] P2.1. User-Facing Audit Log Viewer
 **Goal:** Build owner confidence when delegating operations to managers, accountants, and cashiers.
-- **Scope:**
-  - Record and surface an immutable, filterable Activity & Audit Log in `/settings` (rent payment edits, POS voids/refunds, lease changes, member/scope changes, data exports, impersonation events).
+- **Implemented (recording half):** `apps/api/migrations/029_audit_logs.sql` (append-only `audit_logs` with tenant + platform-admin RLS, `UPDATE`/`DELETE`/`TRUNCATE` revoked from `nexestate_app`), global `AuditService` (`apps/api/src/audit/`, automatic correlation ID, IP, impersonator attribution, secret-key redaction), emitting events for auth (`auth.totp.*`, `auth.sessions.revoked_others`), quotas (`quota.exceeded`), admin (`admin.organization.quota_updated`, `admin.account.*`), impersonation (`impersonation.*`, recorded atomically with session create/revoke), exports (`export.completed`, `export.failed`), and support (`support.ticket.*`).
+- **Remaining Scope:**
+  - Surface an immutable, filterable Activity & Audit Log viewer in `/settings` (Wave 5) and wire remaining operational modules (rent payment edits, POS voids/refunds, lease changes, member/scope changes).
 
 ### [ ] P2.2. Active Sessions & "Sign Out All Devices" — Promoted to P1.7
 Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 above; this heading is kept so existing references to "P2.2" still resolve.

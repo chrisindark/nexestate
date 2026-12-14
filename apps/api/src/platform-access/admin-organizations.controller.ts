@@ -7,7 +7,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { RequireAuth } from '../auth/auth.decorators.js';
+import { CurrentUser, RequireAuth } from '../auth/auth.decorators.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { IdParamDto } from '../common/dto/params.dto.js';
 import { AdminOrganizationsService } from './admin-organizations.service.js';
 import {
@@ -35,7 +36,8 @@ export class AdminOrganizationsController {
   updateQuota(
     @Param() { id }: IdParamDto,
     @Body() dto: UpdateOrganizationQuotaDto,
+    @CurrentUser() admin?: AuthenticatedUser,
   ) {
-    return this.adminOrgs.updateQuota(id, dto);
+    return this.adminOrgs.updateQuota(id, dto, admin);
   }
 }

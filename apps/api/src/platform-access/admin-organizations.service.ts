@@ -3,6 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { PaginatedResult } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
@@ -85,7 +87,10 @@ export const ADMIN_ORG_SELECT = `
  */
 @Injectable()
 export class AdminOrganizationsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
   private mapRow(row: AdminOrganizationRow): AdminOrganization {
     const propertyPlan = resolveOrgPlan(row.propertyPlan ?? row.plan);
@@ -162,6 +167,7 @@ export class AdminOrganizationsService {
   async updateQuota(
     orgId: string,
     dto: UpdateOrganizationQuotaDto,
+    admin?: AuthenticatedUser,
   ): Promise<AdminOrganization> {
     if (
       dto.plan === undefined &&
@@ -198,22 +204,74 @@ export class AdminOrganizationsService {
     }
     params.push(orgId);
 
-    const updated = await this.db.userContextQuery<{ id: string }>(
+    // Before-read, update, re-read, and audit row commit atomically so the
+    // recorded before/after values always describe the change that landed.
+    return this.db.userContextTransaction<AdminOrganization>(
       { platformAdmin: true },
-      `UPDATE organizations SET ${sets.join(', ')}, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $${params.length}
-       RETURNING id;`,
-      params,
-    );
-    if (!updated.rows[0]) {
-      throw new NotFoundException(`Organization '${orgId}' not found.`);
-    }
+      async (client) => {
+        const beforeRes = await client.query<{
+          plan: string | null;
+          propertyPlan: string | null;
+          posPlan: string | null;
+          billingExempt: boolean | null;
+        }>(
+          `SELECT plan, property_plan AS "propertyPlan", pos_plan AS "posPlan",
+                  billing_exempt AS "billingExempt"
+           FROM organizations
+           WHERE id = $1
+           LIMIT 1;`,
+          [orgId],
+        );
+        const beforeRow = beforeRes.rows[0];
+        if (!beforeRow) {
+          throw new NotFoundException(`Organization '${orgId}' not found.`);
+        }
 
-    const res = await this.db.userContextQuery<AdminOrganizationRow>(
-      { platformAdmin: true },
-      `${ADMIN_ORG_SELECT} WHERE o.id = $1 LIMIT 1;`,
-      [orgId],
+        const updated = await client.query<{ id: string }>(
+          `UPDATE organizations SET ${sets.join(', ')}, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $${params.length}
+           RETURNING id;`,
+          params,
+        );
+        if (!updated.rows[0]) {
+          throw new NotFoundException(`Organization '${orgId}' not found.`);
+        }
+
+        const res = await client.query<AdminOrganizationRow>(
+          `${ADMIN_ORG_SELECT} WHERE o.id = $1 LIMIT 1;`,
+          [orgId],
+        );
+        const result = this.mapRow(res.rows[0]);
+
+        await this.audit.record({
+          category: 'admin',
+          action: 'admin.organization.quota_updated',
+          organizationId: orgId,
+          user: admin ?? null,
+          platformAdmin: true,
+          client,
+          resourceType: 'organization',
+          resourceId: orgId,
+          metadata: {
+            before: {
+              plan: resolveOrgPlan(beforeRow.plan ?? beforeRow.propertyPlan),
+              propertyPlan: resolveOrgPlan(
+                beforeRow.propertyPlan ?? beforeRow.plan,
+              ),
+              posPlan: resolveOrgPlan(beforeRow.posPlan ?? beforeRow.plan),
+              billingExempt: beforeRow.billingExempt === true,
+            },
+            after: {
+              plan: result.plan,
+              propertyPlan: result.propertyPlan,
+              posPlan: result.posPlan,
+              billingExempt: result.billingExempt,
+            },
+          },
+        });
+
+        return result;
+      },
     );
-    return this.mapRow(res.rows[0]);
   }
 }

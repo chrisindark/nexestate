@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ForbiddenException } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { AppConfigService } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
@@ -271,15 +272,19 @@ describe('ExportsService', () => {
         .mockResolvedValue(Boolean(options.isPlatformAdmin)),
     };
 
+    const audit = {
+      record: vi.fn().mockResolvedValue(undefined),
+    };
     const jobRunner = new JobRunnerService(db as unknown as DatabaseService);
     const service = new ExportsService(
       db as unknown as DatabaseService,
       config as unknown as AppConfigService,
       jobRunner,
       platformAccess as unknown as PlatformAccessService,
+      audit as unknown as AuditService,
     );
 
-    return { service, db, exportsByKey };
+    return { service, db, exportsByKey, audit };
   }
 
   it('forbids non-owner workspace members from requesting or viewing exports', async () => {
@@ -314,9 +319,17 @@ describe('ExportsService', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { service, db } = setup();
+    const { service, db, audit } = setup();
     const first = await service.requestExport(ownerUser);
     expect(first.status).toBe('succeeded');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'export',
+        action: 'export.completed',
+        organizationId: 'org-a',
+        resourceId: first.id,
+      }),
+    );
     expect(first.organizationId).toBe('org-a');
     expect(first.rowCounts.properties).toBe(1);
     expect(first.downloadUrl).toBe(
@@ -340,9 +353,17 @@ describe('ExportsService', () => {
       }),
     );
 
-    const { service } = setup();
+    const { service, audit } = setup();
     const failed = await service.requestExport(ownerUser);
     expect(failed.status).toBe('failed');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'export',
+        action: 'export.failed',
+        organizationId: 'org-a',
+        resourceId: failed.id,
+      }),
+    );
     expect(failed.error).toContain('Bucket not found');
     expect(failed.downloadUrl).toBeUndefined();
   });

@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { SignupGateMode } from '../config/configuration.js';
 import { AppConfigService } from '../config/configuration.js';
@@ -53,6 +54,7 @@ export class PlatformAccessService {
     private readonly organizations: OrganizationsService,
     private readonly adminVerifier: PlatformAdminVerifier,
     private readonly mail: MailService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -165,22 +167,41 @@ export class PlatformAccessService {
       fullName: approval.fullName,
     });
 
-    const res = await this.db.userContextQuery<ApprovalRow>(
+    const updated = await this.db.userContextTransaction<ApprovalRow>(
       { platformAdmin: true },
-      `UPDATE public.account_approvals
-       SET status = 'approved', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
-           decision_note = $3, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $1
-       RETURNING ${APPROVAL_COLUMNS};`,
-      [userId, admin.userId, note ?? null],
+      async (client) => {
+        const res = await client.query<ApprovalRow>(
+          `UPDATE public.account_approvals
+           SET status = 'approved', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
+               decision_note = $3, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1
+           RETURNING ${APPROVAL_COLUMNS};`,
+          [userId, admin.userId, note ?? null],
+        );
+        const row = res.rows[0];
+        if (!row) {
+          this.logger.error(
+            `Approval row disappeared after provisioning ${userId}`,
+          );
+          throw new NotFoundException('Pending account request not found.');
+        }
+        await this.audit.record({
+          category: 'admin',
+          action: 'admin.account.approved',
+          organizationId: row.preferredOrganizationId ?? organizationId,
+          user: admin,
+          platformAdmin: true,
+          client,
+          resourceType: 'account_approval',
+          resourceId: userId,
+          metadata: {
+            targetEmail: row.email,
+            decisionNote: note ?? null,
+          },
+        });
+        return row;
+      },
     );
-    const updated = res.rows[0];
-    if (!updated) {
-      this.logger.error(
-        `Approval row disappeared after provisioning ${userId}`,
-      );
-      throw new NotFoundException('Pending account request not found.');
-    }
     // Mail never throws (skipped/error results are logged in MailService),
     // so a mail outage cannot roll back a completed approval.
     if (updated.email) {
@@ -199,19 +220,38 @@ export class PlatformAccessService {
     admin: AuthenticatedUser,
     note?: string,
   ): Promise<ApprovalRow> {
-    const res = await this.db.userContextQuery<ApprovalRow>(
+    const updated = await this.db.userContextTransaction<ApprovalRow>(
       { platformAdmin: true },
-      `UPDATE public.account_approvals
-       SET status = 'revoked', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
-           decision_note = $3, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $1
-       RETURNING ${APPROVAL_COLUMNS};`,
-      [userId, admin.userId, note ?? null],
+      async (client) => {
+        const res = await client.query<ApprovalRow>(
+          `UPDATE public.account_approvals
+           SET status = 'revoked', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
+               decision_note = $3, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1
+           RETURNING ${APPROVAL_COLUMNS};`,
+          [userId, admin.userId, note ?? null],
+        );
+        const row = res.rows[0];
+        if (!row) {
+          throw new NotFoundException('Account request not found.');
+        }
+        await this.audit.record({
+          category: 'admin',
+          action: 'admin.account.revoked',
+          organizationId: row.preferredOrganizationId,
+          user: admin,
+          platformAdmin: true,
+          client,
+          resourceType: 'account_approval',
+          resourceId: userId,
+          metadata: {
+            targetEmail: row.email,
+            decisionNote: note ?? null,
+          },
+        });
+        return row;
+      },
     );
-    const updated = res.rows[0];
-    if (!updated) {
-      throw new NotFoundException('Account request not found.');
-    }
     // Existing Supabase tokens stay valid but every API request is blocked on
     // the next check. Refresh-token revocation is intentionally out of scope.
     if (updated.email) {

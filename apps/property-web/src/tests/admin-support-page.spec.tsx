@@ -8,6 +8,11 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('@/context/auth-context', () => ({
   useAuth: () => ({ profile: authState.profile }),
+  useImpersonation: () => ({
+    impersonation: null,
+    start: vi.fn().mockResolvedValue(undefined),
+    end: vi.fn().mockResolvedValue(undefined),
+  }),
 }));
 
 vi.mock('@/lib/api', () => ({

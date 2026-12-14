@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { requestContextStorage } from '../common/request-context.js';
 import type { AppConfigService } from '../config/configuration.js';
@@ -38,6 +39,18 @@ function setup(mailConfig: Record<string, unknown> = {}) {
       ],
     })),
     userContextQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    userContextTransaction: vi.fn(
+      async (
+        _ctx: unknown,
+        fn: (client: {
+          query: (sql: string, params?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) =>
+        fn({
+          query: (sql: string, params?: unknown[]) =>
+            db.userContextQuery({ platformAdmin: true }, sql, params),
+        }),
+    ),
   };
 
   const mail = {
@@ -61,18 +74,23 @@ function setup(mailConfig: Record<string, unknown> = {}) {
     }),
   };
 
+  const audit = {
+    record: vi.fn().mockResolvedValue(undefined),
+  };
+
   const service = new SupportService(
     db as unknown as DatabaseService,
     mail as unknown as MailService,
     config as unknown as AppConfigService,
+    audit as unknown as AuditService,
   );
 
-  return { service, db, mail, config };
+  return { service, db, mail, config, audit };
 }
 
 describe('SupportService', () => {
   it('attaches server diagnostics and emails support inbox with Reply-To customer email', async () => {
-    const { service, db, mail } = setup();
+    const { service, db, mail, audit } = setup();
 
     const ticket = await requestContextStorage.run(
       {
@@ -127,6 +145,15 @@ describe('SupportService', () => {
         text: expect.stringContaining(
           'Temporary Support Access Consent: Granted',
         ),
+      }),
+    );
+
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'support',
+        action: 'support.ticket.created',
+        organizationId: 'org-1',
+        resourceId: ticket.id,
       }),
     );
   });
@@ -198,8 +225,13 @@ describe('SupportService', () => {
     );
   });
 
-  it('updates ticket status under platformAdmin context and throws NotFound when missing', async () => {
-    const { service, db } = setup();
+  it('updates ticket status under platformAdmin context, revokes linked impersonation on close/resolve, and throws NotFound when missing', async () => {
+    const { service, db, audit } = setup();
+    const admin: AuthenticatedUser = {
+      ...user,
+      userId: 'admin-1',
+      email: 'admin@example.com',
+    };
     db.userContextQuery.mockResolvedValueOnce({
       rows: [
         {
@@ -220,12 +252,47 @@ describe('SupportService', () => {
       ],
     });
 
-    const updated = await service.updateStatus('t-1', 'in_progress');
+    const updated = await service.updateStatus('t-1', 'in_progress', admin);
     expect(updated.status).toBe('in_progress');
     expect(db.userContextQuery).toHaveBeenCalledWith(
       { platformAdmin: true },
       expect.stringContaining('UPDATE public.support_tickets'),
       ['t-1', 'in_progress'],
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'support',
+        action: 'support.ticket.status_updated',
+        organizationId: 'org-1',
+        resourceId: 't-1',
+        metadata: { status: 'in_progress' },
+      }),
+    );
+
+    db.userContextQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: 't-1',
+          organizationId: 'org-1',
+          userId: 'user-1',
+          email: 'owner@example.com',
+          subject: 'Issue',
+          message: 'Details',
+          status: 'resolved',
+          route: '/help',
+          appVersion: '0.1.0',
+          correlationId: 'cid-1',
+          consentSupportAccess: true,
+          createdAt: '2026-12-13T10:00:00.000Z',
+          updatedAt: '2026-12-13T10:06:00.000Z',
+        },
+      ],
+    });
+    await service.updateStatus('t-1', 'resolved', admin);
+    expect(db.userContextQuery).toHaveBeenCalledWith(
+      { platformAdmin: true },
+      expect.stringContaining('UPDATE public.impersonation_sessions'),
+      ['t-1'],
     );
 
     db.userContextQuery.mockResolvedValueOnce({ rows: [] });

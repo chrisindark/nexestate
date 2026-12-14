@@ -9,6 +9,7 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module.js';
+import { AuditService } from './audit/audit.service.js';
 import { trustProxyPeer } from './common/client-ip.js';
 import { buildApiContentSecurityPolicy } from './common/content-security-policy.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
@@ -160,7 +161,11 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
   const httpAdapterHost = app.get(HttpAdapterHost);
   app.useGlobalFilters(
     new AllExceptionsFilter(httpAdapterHost, isProduction),
-    new HttpExceptionFilter(httpAdapterHost),
+    // Lazy app.get: filter is constructed manually, AuditService resolves
+    // from the container at request time for post-rollback quota audits.
+    new HttpExceptionFilter(httpAdapterHost, (input) =>
+      app.get(AuditService).record(input),
+    ),
   );
 
   if (swaggerConfig.enabled) {

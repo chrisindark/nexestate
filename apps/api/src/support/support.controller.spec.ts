@@ -69,7 +69,7 @@ describe('SupportController', () => {
     await controller.list(user);
     expect(service.listForOrganization).toHaveBeenCalledWith('org-1');
 
-    await controller.updateStatus({ id: 't-1' }, { status: 'resolved' });
-    expect(service.updateStatus).toHaveBeenCalledWith('t-1', 'resolved');
+    await controller.updateStatus({ id: 't-1' }, { status: 'resolved' }, user);
+    expect(service.updateStatus).toHaveBeenCalledWith('t-1', 'resolved', user);
   });
 });

@@ -193,11 +193,18 @@ export class QuotasService {
     }
 
     if (used >= limit) {
+      const plan = planForResource(resource, ctx);
+      // No audit write here: this runs inside the caller's transaction, and
+      // the throw rolls it back. HttpExceptionFilter emits `quota.exceeded`
+      // after rollback/release, when a pooled connection is available again
+      // (production runs with poolMax=1 on Vercel — a nested tenantQuery
+      // here would stall until the connection timeout).
       throw new QuotaExceededException({
+        organizationId: orgId,
         resource,
         limit,
         used,
-        plan: planForResource(resource, ctx),
+        plan,
       });
     }
   }

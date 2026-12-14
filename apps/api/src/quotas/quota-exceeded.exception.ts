@@ -22,8 +22,14 @@ export interface QuotaExceededDetails {
  */
 export class QuotaExceededException extends ForbiddenException {
   readonly details: QuotaExceededDetails;
+  /**
+   * Owning organization for post-rollback audit emission by
+   * HttpExceptionFilter. Deliberately kept off `details`/the response body.
+   */
+  readonly organizationId: string;
 
   constructor(details: {
+    organizationId: string;
     resource: QuotaResource;
     limit: number;
     used: number;
@@ -32,7 +38,9 @@ export class QuotaExceededException extends ForbiddenException {
     const message =
       `Quota exceeded for ${RESOURCE_LABELS[details.resource]}: ` +
       `${details.used}/${details.limit} already used on the ${details.plan} plan.`;
-    super({ code: 'QUOTA_EXCEEDED', message, ...details });
-    this.details = { code: 'QUOTA_EXCEEDED', message, ...details };
+    const { organizationId, ...responseDetails } = details;
+    super({ code: 'QUOTA_EXCEEDED', message, ...responseDetails });
+    this.details = { code: 'QUOTA_EXCEEDED', message, ...responseDetails };
+    this.organizationId = organizationId;
   }
 }

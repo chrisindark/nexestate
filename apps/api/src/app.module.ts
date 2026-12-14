@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module.js';
+import { AuditModule } from './audit/audit.module.js';
 import { ThrottlerGuard } from './common/throttle/throttle.guard.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -42,6 +43,7 @@ import { ExportsModule } from './exports/exports.module.js';
   imports: [
     AppConfigModule,
     DatabaseModule,
+    AuditModule,
     AuthModule,
     OrganizationsModule,
     PlatformAccessModule,
