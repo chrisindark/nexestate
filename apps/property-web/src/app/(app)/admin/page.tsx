@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Building2, ShieldCheck } from 'lucide-react';
+import { Building2, LifeBuoy, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { fetchAdminOverview } from '@/lib/api';
 import type { AdminOverview } from '@/types';
@@ -22,6 +22,13 @@ const ADMIN_SECTIONS = [
     title: 'Organizations & quotas',
     description:
       'Manage every workspace plan tier (free / starter / pro), complimentary billing-exempt access, and current usage.',
+  },
+  {
+    href: '/admin/support',
+    icon: LifeBuoy,
+    title: 'Support tickets',
+    description:
+      'Read tickets from every workspace (also delivered by email) and track them from open to resolved.',
   },
 ] as const;
 

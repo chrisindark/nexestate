@@ -23,6 +23,6 @@ import { PlatformAccessService } from './platform-access.service.js';
     AdminOrganizationsService,
     AdminOverviewService,
   ],
-  exports: [PlatformAccessService],
+  exports: [PlatformAccessService, PlatformAdminGuard],
 })
 export class PlatformAccessModule {}

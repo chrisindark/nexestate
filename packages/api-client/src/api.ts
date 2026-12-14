@@ -88,6 +88,9 @@ import {
   AdminOrganization,
   AdminOverview,
   OrgPlan,
+  SupportTicket,
+  SupportTicketStatus,
+  CreateSupportTicketInput,
 } from '@nexestate/types';
 
 import {
@@ -2606,4 +2609,47 @@ export async function fetchActiveImpersonation(): Promise<ActiveImpersonation | 
     cache: 'no-store',
   });
   return handleResponse<ActiveImpersonation | null>(res);
+}
+
+export async function fetchSupportTickets(): Promise<SupportTicket[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/support`, {
+    cache: 'no-store',
+  });
+  return handleResponse<SupportTicket[]>(res);
+}
+
+export async function createSupportTicket(
+  data: CreateSupportTicketInput,
+): Promise<SupportTicket> {
+  const res = await apiFetch(`${API_BASE}/api/v1/support`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<SupportTicket>(res);
+}
+
+export async function fetchAdminSupportTickets(
+  status?: SupportTicketStatus,
+): Promise<SupportTicket[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/support/admin${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<SupportTicket[]>(res);
+}
+
+export async function updateSupportTicketStatus(
+  id: string,
+  status: SupportTicketStatus,
+): Promise<SupportTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/support/${encodeURIComponent(id)}/status`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    },
+  );
+  return handleResponse<SupportTicket>(res);
 }

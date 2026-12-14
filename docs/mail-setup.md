@@ -67,6 +67,8 @@ Test mail sent to you@example.com (messageId <...>).
 
 Verify the email arrives (check Spam if testing without a custom domain) and check Brevo → **Transactional → Logs** for the delivery event.
 
+**Support ticket notifications:** when a user submits a ticket in `/help`, `SupportService` saves it (migration `024_support_tickets.sql`) and emails the support inbox — `MAIL_REPLY_TO_EMAIL`, falling back to `MAIL_FROM_EMAIL` — with Reply-To set to the customer, so replying to the notification answers the customer. Ticket contents (subject, message, org/user IDs, route, app version, correlation ID, support-access consent) are in that email; tickets are also listed per-workspace in `/help` and for platform admins in `/admin/support`. If both mail addresses are unset the ticket is still saved and a warning is logged.
+
 ---
 
 ## 5. Point Supabase Auth Emails at Brevo SMTP
