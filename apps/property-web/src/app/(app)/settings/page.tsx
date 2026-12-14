@@ -29,6 +29,7 @@ import {
 import { WorkspaceSettingsSection } from '@/components/settings/WorkspaceSettingsSection';
 import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSection';
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
+import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { DataExportSection } from '@/components/settings/DataExportSection';
@@ -346,6 +347,7 @@ export default function SettingsPage() {
 
           {/* Account security */}
           <TwoFactorSection />
+          <ActiveSessionsSection />
 
           {/* Workspace Modules */}
           <WorkspaceSettingsSection />

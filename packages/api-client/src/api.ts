@@ -92,6 +92,8 @@ import {
   SupportTicketStatus,
   CreateSupportTicketInput,
   OrganizationExport,
+  ActiveSessionsResponse,
+  RevokeOtherSessionsResponse,
 } from '@nexestate/types';
 
 import {
@@ -2653,6 +2655,20 @@ export async function updateSupportTicketStatus(
     },
   );
   return handleResponse<SupportTicket>(res);
+}
+
+export async function fetchActiveSessions(): Promise<ActiveSessionsResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/auth/sessions`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ActiveSessionsResponse>(res);
+}
+
+export async function revokeOtherSessions(): Promise<RevokeOtherSessionsResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/auth/sessions/revoke-others`, {
+    method: 'POST',
+  });
+  return handleResponse<RevokeOtherSessionsResponse>(res);
 }
 
 export async function requestOrganizationExport(): Promise<OrganizationExport> {
