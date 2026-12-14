@@ -76,13 +76,16 @@ export class OrganizationsService implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     // Only auth-disabled local development needs a shared default org.
     const cfg = this.config.get('app', { infer: true });
-    if (cfg.isProduction || this.config.get('auth.enabled', { infer: true })) return;
+    if (cfg.isProduction || this.config.get('auth.enabled', { infer: true }))
+      return;
 
     try {
       await this.ensureOrganization('org-default', 'My Property Portfolio');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`Could not seed the local default organization: ${message}`);
+      this.logger.warn(
+        `Could not seed the local default organization: ${message}`,
+      );
     }
   }
 
@@ -155,7 +158,7 @@ export class OrganizationsService implements OnModuleInit {
       FROM organization_members m
       JOIN organizations o ON o.id = m.organization_id
       WHERE m.user_id = $1 AND m.status = 'active'
-      ORDER BY m.is_primary_owner DESC, m.created_at ASC;`,
+      ORDER BY m.is_primary_owner DESC, m.created_at DESC;`,
       [userId],
     );
 
@@ -228,11 +231,19 @@ export class OrganizationsService implements OnModuleInit {
         return undefined;
       }
 
-      if (params.requestedOrgId && params.requestedOrgId !== params.fallbackOrgId) {
-        throw new ForbiddenException('You do not have access to the requested workspace.');
+      if (
+        params.requestedOrgId &&
+        params.requestedOrgId !== params.fallbackOrgId
+      ) {
+        throw new ForbiddenException(
+          'You do not have access to the requested workspace.',
+        );
       }
 
-      if (params.email && (await this.hasPendingInvitationForEmail(params.email))) {
+      if (
+        params.email &&
+        (await this.hasPendingInvitationForEmail(params.email))
+      ) {
         return undefined;
       }
 
@@ -254,15 +265,20 @@ export class OrganizationsService implements OnModuleInit {
     }
 
     if (params.requestedOrgId) {
-      const match = workspaces.find((w) => w.organizationId === params.requestedOrgId);
+      const match = workspaces.find(
+        (w) => w.organizationId === params.requestedOrgId,
+      );
       if (!match) {
-        throw new ForbiddenException('You do not have access to the requested workspace.');
+        throw new ForbiddenException(
+          'You do not have access to the requested workspace.',
+        );
       }
       return match;
     }
 
     return (
-      workspaces.find((w) => w.organizationId === params.fallbackOrgId) ?? workspaces[0]
+      workspaces.find((w) => w.organizationId === params.fallbackOrgId) ??
+      workspaces[0]
     );
   }
 
@@ -284,7 +300,9 @@ export class OrganizationsService implements OnModuleInit {
       values.push(updates.name.trim());
     }
     if (updates.enabledModules !== undefined) {
-      const valid = updates.enabledModules.filter((m) => ALL_APP_MODULES.includes(m));
+      const valid = updates.enabledModules.filter((m) =>
+        ALL_APP_MODULES.includes(m),
+      );
       fields.push(`enabled_modules = $${idx++}::jsonb`);
       values.push(JSON.stringify(valid));
     }

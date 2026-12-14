@@ -1534,3 +1534,26 @@ export interface CreateSupportTicketInput {
   route?: string;
   consentSupportAccess?: boolean;
 }
+
+export type OrganizationExportStatus =
+  | 'pending'
+  | 'running'
+  | 'succeeded'
+  | 'failed';
+
+export interface OrganizationExport {
+  id: string;
+  organizationId: string;
+  requestedBy: string;
+  jobId: string | null;
+  status: OrganizationExportStatus;
+  bucketName: string;
+  objectPath: string | null;
+  byteSize: number | null;
+  rowCounts: Record<string, number>;
+  error: string | null;
+  downloadUrl?: string | null;
+  expiresInSeconds?: number;
+  createdAt: string;
+  completedAt: string | null;
+}

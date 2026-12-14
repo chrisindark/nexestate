@@ -26,7 +26,7 @@
 | **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
 | **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
 | **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override; **dual entitlement** (`propertyPlan` + `posPlan`) for the separate POS app |
-| **P1** | `[ ] Not Started` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export first (P1); irreversible purge later / superadmin-assisted |
+| **P1** | `[~] Partial` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export shipped (`026_organization_exports.sql`, `apps/api/src/exports/`, Settings owner card, `docs/data-export-setup.md`; private `org-exports` bucket pending founder creation); irreversible purge stays deferred |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
 | **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding; includes sample POS catalog |
@@ -190,7 +190,7 @@
   - **Money & Tax:** Store amounts as integer paise (`INR`) and handle GST invoice fields if billing Indian customers.
 - **Decisions to Confirm:** Payment provider (Razorpay vs. Stripe vs. Lemon Squeezy/Paddle); pricing model (flat per-org vs. tiered by properties/units vs. per-seat, per product); grace-period read-only mode on expired subscriptions; bundle pricing when both products are active.
 
-### [ ] P1.2. Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred
+### [~] P1.2. Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred
 **Goal:** Customers can export everything they own at any time (portability/trust). Irreversible purge is deliberately deferred behind it.
 - **Scope (P1 — anytime export):**
   - **Self-Serve Export:** Generate a `.zip` archive (JSON + CSV tables for properties, buildings, floors, spaces, businesses, tenants, leases, rent, finance, lodge, dormitory, POS, and audit logs, plus uploaded files) strictly scoped to `organization_id`, downloadable by an owner without contacting support. Reuse this artifact as the pre-delete backup below.
