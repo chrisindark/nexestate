@@ -90,6 +90,10 @@ must set the database and auth values.
 | `SENTRY_TRACES_SAMPLE_RATE`        | `0.1`                         | optional `0`–`1` APM sample rate                                                                                                              |
 | `SENTRY_ERRORS_SAMPLE_RATE`        | `1.0`                         | optional `0`–`1` error sample rate; `1.0` reports every exception                                                                             |
 | `SENTRY_ENVIRONMENT`               | auto                          | set explicitly for `staging` when Vercel env detection is not enough                                                                          |
+| `BREVO_API_KEY`                  | empty                         | transactional mail (`MailService`); empty = mail logged+skipped. Sender must be verified in Brevo                                              |
+| `MAIL_FROM_EMAIL`                | empty                         | verified Brevo sender address (single email works pre-domain)                                                                                    |
+| `MAIL_FROM_NAME`                 | `Nexestate`                   | display name for transactional mail                                                                                                              |
+| `MAIL_REPLY_TO_EMAIL`            | empty                         | optional Reply-To for transactional mail                                                                                                          |
 
 Tenant identity is derived from `app_metadata` or the verified JWT subject —
 never from user-editable `user_metadata`.

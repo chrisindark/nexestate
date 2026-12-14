@@ -68,6 +68,12 @@ export interface AppConfiguration {
     issuer: string;
     grantTtlSeconds: number;
   };
+  mail: {
+    brevoApiKey?: string;
+    fromEmail?: string;
+    fromName: string;
+    replyToEmail?: string;
+  };
 }
 
 export type SignupGateMode =
@@ -335,6 +341,16 @@ export default function configuration(): AppConfiguration {
         300,
         7 * 24 * 60 * 60,
       ),
+    },
+    mail: {
+      // Brevo HTTP API transport. Both values are optional: when unset the
+      // mail service logs and skips (local dev), never failing the caller.
+      // fromEmail must be a sender verified in Brevo (single email is fine
+      // on the free plan until a domain is authenticated).
+      brevoApiKey: readOptionalString('BREVO_API_KEY'),
+      fromEmail: readOptionalString('MAIL_FROM_EMAIL'),
+      fromName: readString('MAIL_FROM_NAME', 'Nexestate'),
+      replyToEmail: readOptionalString('MAIL_REPLY_TO_EMAIL'),
     },
   };
 }
