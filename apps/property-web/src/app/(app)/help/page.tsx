@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Card, GuideSteps, PageHeader } from '@/components/ui';
+import { SupportSection } from '@/components/SupportSection';
 
 const GLOSSARY = [
   {
@@ -222,9 +223,11 @@ export default function HelpPage() {
         </div>
       </Card>
 
+      <SupportSection />
+
       <Card padding="md" className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold text-zinc-100">Still stuck?</p>
+          <p className="text-sm font-semibold text-zinc-100">Back to workspace</p>
           <p className="text-xs text-zinc-400">
             Start on the dashboard and follow the suggested next steps.
           </p>

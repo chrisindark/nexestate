@@ -37,7 +37,7 @@ export class ImpersonationController {
     @CurrentUser() admin: AuthenticatedUser,
     @Param() { id }: IdParamDto,
   ) {
-    const revoked = await this.impersonation.revoke(id, admin.userId);
+    const revoked = await this.impersonation.revoke(id, admin);
     if (!revoked) {
       return { revoked: false };
     }

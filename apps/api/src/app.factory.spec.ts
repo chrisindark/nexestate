@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   InternalServerErrorException,
+  Req,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import {
@@ -20,6 +21,7 @@ import {
   parseBodyLimitBytes,
   resolveCorsCredentials,
 } from './app.factory.js';
+import { trustProxyPeer } from './common/client-ip.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import {
@@ -51,6 +53,11 @@ class ProbeController {
   @Get('unhandled')
   unhandled() {
     throw new Error('Unexpected boom');
+  }
+
+  @Get('ip')
+  ip(@Req() req: { ip?: string }) {
+    return { ip: req.ip ?? null };
   }
 }
 
@@ -103,7 +110,7 @@ describe('app.factory security & Fastify bootstrap', () => {
       }).compile();
 
       app = moduleRef.createNestApplication<NestFastifyApplication>(
-        new FastifyAdapter(),
+        new FastifyAdapter({ trustProxy: trustProxyPeer }),
       );
       app.use(correlationIdMiddleware);
       app.use(userTenantContextMiddleware);
@@ -138,6 +145,24 @@ describe('app.factory security & Fastify bootstrap', () => {
       });
     });
 
+    it('uses a forwarded IP only from a loopback/private proxy peer', async () => {
+      const direct = await app.inject({
+        method: 'GET',
+        url: '/probe/ip',
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        remoteAddress: '203.0.113.9',
+      });
+      expect(direct.json()).toEqual({ ip: '203.0.113.9' });
+
+      const proxied = await app.inject({
+        method: 'GET',
+        url: '/probe/ip',
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        remoteAddress: '127.0.0.1',
+      });
+      expect(proxied.json()).toEqual({ ip: '198.51.100.7' });
+    });
+
     it('handles HttpException via HttpExceptionFilter with correlationId', async () => {
       const res = await app.inject({
         method: 'GET',
@@ -168,6 +193,26 @@ describe('app.factory security & Fastify bootstrap', () => {
         message: 'Internal server error',
         path: '/probe/unhandled',
         correlationId: 'cid-err-500',
+      });
+    });
+
+    it('redacts tokens from exception response paths', async () => {
+      const tokenRes = await app.inject({
+        method: 'GET',
+        url: '/probe/http-error?token=secret123&page=1',
+      });
+      expect(tokenRes.statusCode).toBe(HttpStatus.BAD_REQUEST);
+      expect(tokenRes.json()).toMatchObject({
+        path: '/probe/http-error?token=%5BREDACTED%5D&page=1',
+      });
+
+      const nestedRes = await app.inject({
+        method: 'GET',
+        url: '/probe/unhandled?next=%2Finvite%3Ftoken%3Dsecret123',
+      });
+      expect(nestedRes.statusCode).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
+      expect(nestedRes.json()).toMatchObject({
+        path: '/probe/unhandled?next=%2Finvite%3Ftoken%3D%255BREDACTED%255D',
       });
     });
   });
@@ -201,6 +246,12 @@ describe('app.factory security & Fastify bootstrap', () => {
       );
       expect(rootRes.headers['x-content-type-options']).toBe('nosniff');
       expect(rootRes.headers['referrer-policy']).toBe('no-referrer');
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "default-src 'self'",
+      );
+      expect(rootRes.headers['content-security-policy']).toContain(
+        "frame-ancestors 'none'",
+      );
 
       const fastify = app.getHttpAdapter().getInstance() as {
         hasPlugin?: (name: string) => boolean;
@@ -217,6 +268,9 @@ describe('app.factory security & Fastify bootstrap', () => {
       });
       expect(docsUiRes.statusCode).toBe(200);
       expect(docsUiRes.headers['content-type']).toContain('text/html');
+      expect(docsUiRes.headers['content-security-policy']).toContain(
+        "script-src 'self' 'unsafe-inline'",
+      );
 
       const swaggerRes = await app.inject({
         method: 'GET',

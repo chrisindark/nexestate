@@ -21,7 +21,8 @@ export function normalizeEnabledModules(raw: unknown): AppModuleKey[] {
     return [...ALL_APP_MODULES];
   }
   const filtered = raw.filter(
-    (item): item is AppModuleKey => typeof item === 'string' && VALID_MODULES.has(item),
+    (item): item is AppModuleKey =>
+      typeof item === 'string' && VALID_MODULES.has(item),
   );
   return filtered;
 }
@@ -36,7 +37,9 @@ export function isModuleEnabledForUser(
   return user.enabledModules.includes(module);
 }
 
-export function isOrganizationOwner(user: AuthenticatedUser | undefined): boolean {
+export function isOrganizationOwner(
+  user: AuthenticatedUser | undefined,
+): boolean {
   if (!user?.memberRole) {
     // Legacy/dev auth-disabled calls operate as org owner.
     return true;
@@ -143,7 +146,8 @@ export function assertAnyEntityScope(
       `Organization-wide '${requiredLevel}' access in '${module}' is required for this ${label}.`,
     );
   }
-  if (linked.some((t) => hasScopeAccess(user, module, requiredLevel, t))) return;
+  if (linked.some((t) => hasScopeAccess(user, module, requiredLevel, t)))
+    return;
   throw new ForbiddenException(
     `You do not have '${requiredLevel}' access for this ${label} in '${module}'.`,
   );
@@ -172,7 +176,9 @@ export function assertOrgScope(
   }
 }
 
-export function getAnyBusinessAllowedIds(user: AuthenticatedUser | undefined): 'all' | string[] {
+export function getAnyBusinessAllowedIds(
+  user: AuthenticatedUser | undefined,
+): 'all' | string[] {
   if (!user?.memberRole || user.memberRole === 'owner') {
     return 'all';
   }
@@ -195,11 +201,83 @@ export const BUSINESS_FACING_MODULES: AppModuleKey[] = [
   'finance',
 ];
 
-export function assertCanReadBusinesses(user: AuthenticatedUser | undefined): void {
+export function assertCanReadBusinesses(
+  user: AuthenticatedUser | undefined,
+): void {
   if (!user?.memberRole) return;
-  const hasAny = BUSINESS_FACING_MODULES.some((mod) => isModuleEnabledForUser(user, mod));
+  const hasAny = BUSINESS_FACING_MODULES.some((mod) =>
+    isModuleEnabledForUser(user, mod),
+  );
   if (!hasAny) {
-    throw new ForbiddenException('Businesses access requires an active business-facing module.');
+    throw new ForbiddenException(
+      'Businesses access requires an active business-facing module.',
+    );
+  }
+}
+
+/**
+ * Modules that may *manage* the business registry. Deliberately narrower
+ * than BUSINESS_FACING_MODULES (read visibility): `finance` is read-only
+ * for the registry, so a finance-only manager cannot create/edit/delete
+ * businesses. Mirrored by hasBusinessManageAccess in @nexestate/auth.
+ */
+export const BUSINESS_MANAGE_MODULES: AppModuleKey[] = [
+  'businesses',
+  'pos',
+  'lodge',
+  'dormitory',
+];
+
+/**
+ * Standalone zero-property businesses (e.g. POS-only or Lodge-only workspaces)
+ * must be creatable and editable (GSTIN, address, state) even when `businesses`
+ * isn't separately toggled on in `enabledModules`.
+ */
+export function assertCanManageBusinesses(
+  user: AuthenticatedUser | undefined,
+  target?: { businessId?: string },
+): void {
+  if (!user?.memberRole) return;
+
+  const enabledBusinessModules = BUSINESS_MANAGE_MODULES.filter((mod) =>
+    isModuleEnabledForUser(user, mod),
+  );
+  if (enabledBusinessModules.length === 0) {
+    throw new ForbiddenException(
+      'Managing businesses requires an active business-facing module.',
+    );
+  }
+
+  if (user.memberRole === 'owner') {
+    return;
+  }
+
+  const scopes: MemberScope[] = user.scopes ?? [];
+  const hasOrgManage = enabledBusinessModules.some((mod) =>
+    scopes.some(
+      (s) =>
+        s.module === mod &&
+        s.scopeType === 'organization' &&
+        s.accessLevel === 'manage',
+    ),
+  );
+
+  if (!target?.businessId) {
+    if (!hasOrgManage) {
+      throw new ForbiddenException(
+        "Organization-wide 'manage' access in a business-facing module is required to register a business.",
+      );
+    }
+    return;
+  }
+
+  const hasEntityManage = enabledBusinessModules.some((mod) =>
+    hasScopeAccess(user, mod, 'manage', { businessId: target.businessId }),
+  );
+  if (!hasEntityManage) {
+    throw new ForbiddenException(
+      "You do not have 'manage' access for this business.",
+    );
   }
 }
 
@@ -210,10 +288,14 @@ export function assertModuleReadAccess(
 ): void {
   if (!user) return;
   if (!isModuleEnabledForUser(user, module)) {
-    throw new ForbiddenException(`The '${module}' module is not enabled for this workspace.`);
+    throw new ForbiddenException(
+      `The '${module}' module is not enabled for this workspace.`,
+    );
   }
   if (!hasScopeAccess(user, module, 'read')) {
-    throw new ForbiddenException(`You do not have 'read' permission for '${module}'.`);
+    throw new ForbiddenException(
+      `You do not have 'read' permission for '${module}'.`,
+    );
   }
 }
 
@@ -239,4 +321,3 @@ export function filterByAllowedIds<T>(
     return Boolean(id && allowedSet.has(id));
   });
 }
-

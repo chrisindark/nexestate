@@ -1,9 +1,22 @@
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class CreateImpersonationDto {
+  @ValidateIf((o: CreateImpersonationDto) => !o.supportTicketId)
   @IsString()
   @IsNotEmpty()
-  subjectUserId!: string;
+  subjectUserId?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(36)
+  supportTicketId?: string;
 
   @IsString()
   @IsNotEmpty()
