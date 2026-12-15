@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import { BusinessesService } from './businesses.service.js';
 
 function setup() {
@@ -22,8 +23,11 @@ function setup() {
         fn(client),
     ),
   };
-  const service = new BusinessesService(db as never);
-  return { service, db, client, queries };
+  const funnel = {
+    recordMilestone: vi.fn().mockResolvedValue(undefined),
+  } as unknown as FunnelService;
+  const service = new BusinessesService(db as never, funnel);
+  return { service, db, client, queries, funnel };
 }
 
 describe('BusinessesService space assignment & lease coexistence', () => {

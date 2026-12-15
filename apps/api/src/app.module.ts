@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module.js';
 import { AuditModule } from './audit/audit.module.js';
+import { FunnelModule } from './funnel/funnel.module.js';
 import { ThrottlerGuard } from './common/throttle/throttle.guard.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -38,12 +39,14 @@ import { MailModule } from './mail/mail.module.js';
 import { SupportModule } from './support/support.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { ExportsModule } from './exports/exports.module.js';
+import { DemoModule } from './demo/demo.module.js';
 
 @Module({
   imports: [
     AppConfigModule,
     DatabaseModule,
     AuditModule,
+    FunnelModule,
     AuthModule,
     OrganizationsModule,
     PlatformAccessModule,
@@ -73,6 +76,7 @@ import { ExportsModule } from './exports/exports.module.js';
     SupportModule,
     JobsModule,
     ExportsModule,
+    DemoModule,
   ],
   controllers: [AppController],
   providers: [

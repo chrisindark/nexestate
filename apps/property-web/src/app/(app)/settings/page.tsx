@@ -33,6 +33,7 @@ import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSecti
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { DataExportSection } from '@/components/settings/DataExportSection';
+import { DemoDataSection } from '@/components/settings/DemoDataSection';
 import {
   Badge,
   Button,
@@ -357,6 +358,9 @@ export default function SettingsPage() {
 
           {/* Plan & Usage Quotas */}
           <UsageQuotasSection />
+
+          {/* Sample Workspace Data (owner-only) */}
+          <DemoDataSection />
 
           {/* Self-Serve Workspace Data Export (owner-only) */}
           <DataExportSection />

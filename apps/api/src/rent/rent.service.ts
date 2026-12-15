@@ -36,6 +36,7 @@ import type {
   RentSummary,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
 import { BulkVoidChargesDto } from './dto/bulk-void-charges.dto.js';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
@@ -50,7 +51,10 @@ import { VoidChargeDto } from './dto/void-charge.dto.js';
 
 @Injectable()
 export class RentService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   private asOptionalString(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -1376,6 +1380,11 @@ export class RentService {
           [newlyAllocatedPaise, unallocated, orgId, paymentId],
         );
       }
+    });
+
+    await this.funnel.recordMilestone(orgId, 'first_rent_payment_recorded', {
+      actorUserId: actorId ?? undefined,
+      metadata: { paymentId, amountPaise: dto.amountPaise },
     });
 
     return this.getPaymentById(orgId, paymentId);

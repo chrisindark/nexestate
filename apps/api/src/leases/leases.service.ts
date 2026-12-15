@@ -28,6 +28,7 @@ import type {
   SpaceType,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { CreateLeaseDto } from './dto/create-lease.dto.js';
 import { RecordDepositDto } from './dto/record-deposit.dto.js';
 import { RenewLeaseDto } from './dto/renew-lease.dto.js';
@@ -39,7 +40,10 @@ type LeaseActor = string | AuthenticatedUser | undefined;
 
 @Injectable()
 export class LeasesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   private asOptionalString(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -832,6 +836,11 @@ export class LeasesService {
           dueDay: { from: null, to: dueDay },
         },
       );
+    });
+
+    await this.funnel.recordMilestone(orgId, 'first_tenant_or_lease_created', {
+      actorUserId: actorInfo.userId,
+      metadata: { leaseId },
     });
 
     return this.getLeaseById(orgId, leaseId);

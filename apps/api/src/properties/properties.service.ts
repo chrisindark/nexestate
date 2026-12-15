@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { QuotasService } from '../quotas/quotas.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
@@ -18,6 +19,7 @@ export class PropertiesService {
   constructor(
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
+    private readonly funnel: FunnelService,
   ) {}
 
   private buildPropertiesWhere(
@@ -224,7 +226,7 @@ export class PropertiesService {
     const id = `prop-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'active';
 
-    return this.db.tenantTransaction(orgId, async (client) => {
+    const created = await this.db.tenantTransaction(orgId, async (client) => {
       await this.quotas.lockQuotaSlot(client, orgId, 'properties');
       await this.quotas.assertCanCreate(orgId, 'properties', client);
 
@@ -256,6 +258,10 @@ export class PropertiesService {
 
       return res.rows[0];
     });
+    await this.funnel.recordMilestone(orgId, 'first_property_created', {
+      metadata: { propertyId: created.id },
+    });
+    return created;
   }
 
   async updateProperty(

@@ -25,6 +25,7 @@ import type {
   SalesOrderItem,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { QuotaExceededException } from '../quotas/quota-exceeded.exception.js';
 import { QuotasService } from '../quotas/quotas.service.js';
 import {
@@ -241,6 +242,7 @@ export class PosService {
   constructor(
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
+    private readonly funnel: FunnelService,
   ) {}
 
   async listOtcItems(
@@ -653,7 +655,7 @@ export class PosService {
     actorId?: string,
   ): Promise<SalesOrder> {
     try {
-      return await this.db.tenantTransaction(orgId, async (client) => {
+      const order = await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query<{ id: string; name: string }>(
           'SELECT id, name FROM businesses WHERE organization_id = $1 AND id = $2',
           [orgId, businessId],
@@ -1023,6 +1025,15 @@ export class PosService {
 
         return mapOrder(orderResult.rows[0] as SalesOrderRow, orderItems);
       });
+      await this.funnel.recordMilestone(orgId, 'first_pos_checkout_completed', {
+        actorUserId: actorId ?? undefined,
+        metadata: {
+          orderId: order.id,
+          businessId,
+          totalPaise: order.totalPaise,
+        },
+      });
+      return order;
     } catch (err: unknown) {
       if (
         err instanceof BadRequestException ||
