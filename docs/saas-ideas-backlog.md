@@ -29,10 +29,10 @@
 | **P1** | `[~] Partial` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export shipped (`026_organization_exports.sql`, `apps/api/src/exports/`, Settings owner card, `docs/data-export-setup.md`; private `org-exports` bucket pending founder creation); irreversible purge stays deferred |
 | **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
-| **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding; includes sample POS catalog |
+| **P1** | `[x] Done` | Resettable Demo Portfolio & Guided Onboarding Checklist | `apps/api/src/demo/`, `030_demo_and_activation_funnel.sql`, `GettingStartedCard` + `DemoDataSection` in `/settings`, sample POS catalog with GS1 GTINs & OTC recipe |
 | **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only) + `export-jobs` sweeper (exports slice); Vercel Cron founder-applied for server-side jobs (`docs/observability.md`) |
 | **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
-| **P1** | `[ ] Not Started` | Activation Funnel Analytics | signup → first property/business → first rent/sale; proves P1.5 works |
+| **P1** | `[~] Partial` | Activation Funnel Analytics | `apps/api/src/funnel/`, `030_demo_and_activation_funnel.sql`, `GET /admin/funnel` + `/admin` funnel card; `trial_converted` awaits P1.1 billing |
 | **P2** | `[~] Partial` | User-Facing Audit Log Viewer | Recording half shipped (`029_audit_logs.sql`, `apps/api/src/audit/`, auth/quota/admin/export/support events); `/settings` viewer UI arrives in Wave 5 |
 | **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
 | **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
@@ -69,8 +69,8 @@
 - Adopt an **audit-capture convention** now (recording half of P2.1) *(shipped: `029_audit_logs.sql`, global `AuditService`, auth/quota/admin/export/support events)*; the viewer UI is Wave 5. Every feature below emits audit events.
 
 ### Wave 2 — Activation
-10. **P1.8 funnel events (minimal)** — instrument *as part of* step 11, not after it.
-11. **P1.5 demo portfolio / checklist + sample POS catalog** — fastest time-to-value for both products.
+10. **P1.8 funnel events (minimal)** — instrument *as part of* step 11, not after it *(shipped: `030_demo_and_activation_funnel.sql`, global `FunnelService`, `GET /admin/funnel` + `/admin` overview card; `trial_converted` awaits P1.1).*
+11. **P1.5 demo portfolio / checklist + sample POS catalog** — fastest time-to-value for both products *(shipped: `apps/api/src/demo/`, tracked/resettable `demo_seed_records`, idempotent seeding for full/property/pos modes, `GettingStartedCard` + `DemoDataSection`, What's New).*
 12. **P1.3 CSV importer** — after demo proves value; entity order depends on launch product (POS products first if POS launches first). Then surface funnel in **P1.4**.
 
 ### Wave 3 — POS Standalone App
@@ -211,12 +211,10 @@
 - **Remaining Scope:** MRR and trial-conversion summary — no billing/subscription data source exists until P1.1 ships, so the dashboard shows plan mix + approval funnel instead of invented revenue. Revisit when P1.1 lands.
 - **Decisions to Confirm:** Which metrics need real-time queries vs. cached daily snapshots.
 
-### [ ] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
+### [x] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
 **Goal:** Help new trial signups experience Dashboard, Rentals, Lodge, Dormitory, and POS value within 2 minutes.
-- **Scope:**
-  - One-click "Load Sample Portfolio" (clearly tagged/resettable) or sandbox preview, plus an in-app setup checklist and "What's New" changelog indicator.
-  - **Sample POS catalog:** For POS workspaces, seed a small demo shop (products with barcodes/GTINs, prices, GST rates, one OTC/recipe item) so a trial cashier can scan and check out within minutes — the POS equivalent of the sample portfolio.
-- **Decisions to Confirm:** Separate demo org vs. tagged sample records inside the user's trial org.
+- **Implemented:** `apps/api/src/demo/` (`GET /organizations/current/demo`, `POST /organizations/current/demo/seed`, `POST /organizations/current/demo/reset`), `030_demo_and_activation_funnel.sql` (`demo_seed_records` + `organizations.demo_seeded_at` / `demo_mode`), `GettingStartedCard` + "What's new" toggle on `/dashboard`, and `DemoDataSection` on `/settings`.
+- **What's Live:** Owner-only, quota-checked, idempotent seeding of a sample Indian portfolio (1 property, 2 floors, 5 spaces, tenant + active lease + pending rent bill, lodge room, dorm bed) and a sample POS catalog (standalone GSTIN-ready shop, 5 GS1 EAN-13 products, 1 saved OTC cafe menu item with recipe BOM). Reset removes unreferenced demo records cleanly and soft-archives any item with live downstream transactions.
 
 ### [x] P1.6. Scheduler / Cron Infrastructure (Idempotent, Audited)
 **Goal:** One trustworthy job runner before building automated notifications/digests on top of it.
@@ -232,12 +230,10 @@
   - Session list & "Revoke other sessions" action in `/settings/two-factor` or security settings using Supabase Auth session management.
   - Applies identically in both frontends (property-web and the future POS app) — build against the shared auth package, not per-app.
 
-### [ ] P1.8. Activation Funnel Analytics
+### [~] P1.8. Activation Funnel Analytics
 **Goal:** Measure whether onboarding/demo (P1.5) actually activates trial orgs, instead of guessing.
-- **Scope:**
-  - First-party, privacy-light event log (no third-party trackers): signup approved → onboarding preset chosen → first property/business created → first tenant/lease or first POS product → first rent payment / first POS checkout → trial converted (P1.1).
-  - Surface funnel counts on the superadmin dashboard (P1.4); per-org detail only for platform admins.
-- **Decisions to Confirm:** Event storage (dedicated table vs. derived from existing timestamps) — derived-from-timestamps is sufficient at current scale.
+- **Implemented:** `apps/api/src/funnel/` (`FunnelService`), `030_demo_and_activation_funnel.sql` (append-only `activation_funnel_events` with `UNIQUE (organization_id, event_name)`), wired into account approval, onboarding completion, demo seeding, property/business creation, tenant/lease/product creation, rent payment, and POS checkout; surfaced via `GET /admin/overview`, `GET /admin/funnel`, and `/admin` dashboard.
+- **Remaining:** `trial_converted` milestone once P1.1 billing ships.
 
 ---
 

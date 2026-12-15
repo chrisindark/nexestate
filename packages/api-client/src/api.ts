@@ -87,6 +87,7 @@ import {
   PlatformAccount,
   AdminOrganization,
   AdminOverview,
+  AdminFunnelResponse,
   OrgPlan,
   SupportTicket,
   SupportTicketStatus,
@@ -94,6 +95,10 @@ import {
   OrganizationExport,
   ActiveSessionsResponse,
   RevokeOtherSessionsResponse,
+  DemoMode,
+  DemoStatus,
+  DemoSeedResult,
+  DemoResetResult,
 } from '@nexestate/types';
 
 import {
@@ -348,6 +353,20 @@ export async function fetchAdminOverview(): Promise<AdminOverview> {
     cache: 'no-store',
   });
   return handleResponse<AdminOverview>(res);
+}
+
+export async function fetchAdminFunnel(options?: {
+  page?: number;
+  limit?: number;
+}): Promise<AdminFunnelResponse> {
+  const params = new URLSearchParams();
+  if (options?.page) params.set('page', String(options.page));
+  if (options?.limit) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/funnel${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AdminFunnelResponse>(res);
 }
 
 export async function updateAdminOrganizationQuota(
@@ -2704,4 +2723,37 @@ export async function fetchOrganizationExport(
     { cache: 'no-store' },
   );
   return handleResponse<OrganizationExport>(res);
+}
+
+export async function fetchDemoStatus(): Promise<DemoStatus> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/demo`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DemoStatus>(res);
+}
+
+export async function seedDemoWorkspace(
+  mode?: DemoMode,
+): Promise<DemoSeedResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/demo/seed`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mode ? { mode } : {}),
+    },
+  );
+  const data = await handleResponse<DemoSeedResult>(res);
+  clearApiCache();
+  return data;
+}
+
+export async function resetDemoWorkspace(): Promise<DemoResetResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/demo/reset`,
+    { method: 'POST' },
+  );
+  const data = await handleResponse<DemoResetResult>(res);
+  clearApiCache();
+  return data;
 }

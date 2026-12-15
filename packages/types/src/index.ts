@@ -1403,6 +1403,41 @@ export interface OrgUsage {
   };
 }
 
+export type FunnelEventName =
+  | 'signup_approved'
+  | 'onboarding_completed'
+  | 'demo_seeded'
+  | 'first_property_created'
+  | 'first_business_created'
+  | 'first_tenant_or_lease_created'
+  | 'first_pos_product_created'
+  | 'first_rent_payment_recorded'
+  | 'first_pos_checkout_completed';
+
+export interface ActivationFunnelSummary {
+  signupApproved: number;
+  onboardingCompleted: number;
+  demoSeeded: number;
+  firstPropertyOrBusiness: number;
+  firstCatalogOrLease: number;
+  firstRentOrSale: number;
+}
+
+export interface AdminFunnelOrganization {
+  organizationId: string;
+  organizationName: string;
+  onboardingPreset: string | null;
+  demoSeededAt: string | null;
+  createdAt: string;
+  milestones: Partial<Record<FunnelEventName, string>>;
+}
+
+export interface AdminFunnelResponse {
+  generatedAt: string;
+  summary: ActivationFunnelSummary;
+  organizations: PaginatedResult<AdminFunnelOrganization>;
+}
+
 /** Platform-wide aggregates for the superadmin overview (P1.4). */
 export interface AdminOverview {
   generatedAt: string;
@@ -1435,6 +1470,7 @@ export interface AdminOverview {
       posOrdersPerMonth: number;
     };
   };
+  activationFunnel: ActivationFunnelSummary;
 }
 
 /** One row of the platform-admin organizations & quotas console. */
@@ -1583,4 +1619,48 @@ export interface OrganizationExport {
   expiresInSeconds?: number;
   createdAt: string;
   completedAt: string | null;
+}
+
+export type DemoMode = 'full' | 'property' | 'pos';
+
+export interface DemoCounts {
+  properties: number;
+  spaces: number;
+  businesses: number;
+  products: number;
+  otcItems: number;
+  tenants: number;
+  leases: number;
+  rentCharges: number;
+  lodgeRooms: number;
+  dormBeds: number;
+}
+
+export interface OnboardingChecklistStatus {
+  hasProperty: boolean;
+  hasSpace: boolean;
+  hasBusiness: boolean;
+  hasTenantOrLease: boolean;
+  hasRentPayment: boolean;
+  hasPosProduct: boolean;
+  hasPosCheckout: boolean;
+}
+
+export interface DemoStatus {
+  demoSeeded: boolean;
+  demoSeededAt: string | null;
+  demoMode: DemoMode | null;
+  counts: DemoCounts;
+  checklist: OnboardingChecklistStatus;
+}
+
+export interface DemoSeedResult extends DemoStatus {
+  seededNow: boolean;
+}
+
+export interface DemoResetResult extends DemoStatus {
+  removedCount: number;
+  archivedCount: number;
+  /** Tracked sample records that could neither be removed nor archived. */
+  residualCount: number;
 }

@@ -3,6 +3,7 @@ import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { AppConfigService } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import type { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   ACCOUNT_PENDING_APPROVAL,
@@ -73,6 +74,9 @@ function setup(
   const audit = {
     record: vi.fn().mockResolvedValue(undefined),
   };
+  const funnel = {
+    recordMilestone: vi.fn().mockResolvedValue(undefined),
+  };
   const service = new PlatformAccessService(
     db as unknown as DatabaseService,
     config as unknown as AppConfigService,
@@ -80,8 +84,9 @@ function setup(
     verifier as unknown as PlatformAdminVerifier,
     mail as unknown as MailService,
     audit as unknown as AuditService,
+    funnel as unknown as FunnelService,
   );
-  return { service, db, organizations, verifier, mail, audit };
+  return { service, db, organizations, verifier, mail, audit, funnel };
 }
 
 describe('PlatformAccessService', () => {
@@ -185,6 +190,11 @@ describe('PlatformAccessService', () => {
         action: 'admin.account.approved',
         resourceId: user.userId,
       }),
+    );
+    expect(approved.funnel.recordMilestone).toHaveBeenCalledWith(
+      expect.any(String),
+      'signup_approved',
+      expect.objectContaining({ platformAdmin: true }),
     );
 
     const revoked = setup('approved');

@@ -11,6 +11,7 @@ import {
   parseRupeesInputToPaise,
 } from '../common/csv.util.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import {
   BarcodeKind,
   BarcodeReference,
@@ -266,7 +267,10 @@ function parseNonNegativeInt(
 
 @Injectable()
 export class InventoryService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   getImportTemplateCsv(): string {
     return CSV_TEMPLATE_HEADER;
@@ -446,7 +450,7 @@ export class InventoryService {
 
     const now = new Date().toISOString();
     try {
-      return await this.db.tenantTransaction(orgId, async (client) => {
+      const created = await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query(
           'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
           [orgId, businessId],
@@ -508,6 +512,10 @@ export class InventoryService {
         );
         return mapProduct(result.rows[0] as ProductRow);
       });
+      await this.funnel.recordMilestone(orgId, 'first_pos_product_created', {
+        metadata: { productId: created.id, businessId },
+      });
+      return created;
     } catch (err: unknown) {
       if (isUniqueViolation(err)) {
         throw new BadRequestException(

@@ -9,6 +9,7 @@ import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { SignupGateMode } from '../config/configuration.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
@@ -55,6 +56,7 @@ export class PlatformAccessService {
     private readonly adminVerifier: PlatformAdminVerifier,
     private readonly mail: MailService,
     private readonly audit: AuditService,
+    private readonly funnel: FunnelService,
   ) {}
 
   /**
@@ -212,6 +214,15 @@ export class PlatformAccessService {
         tags: ['account-approved'],
       });
     }
+    await this.funnel.recordMilestone(
+      updated.preferredOrganizationId ?? organizationId,
+      'signup_approved',
+      {
+        actorUserId: admin.userId,
+        platformAdmin: true,
+        metadata: { userId },
+      },
+    );
     return updated;
   }
 

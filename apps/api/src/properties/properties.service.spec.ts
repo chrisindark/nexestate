@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import type { QuotasService } from '../quotas/quotas.service.js';
 import { PropertiesService } from './properties.service.js';
 
@@ -16,8 +17,11 @@ function setup() {
     lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
     assertCanCreate: vi.fn().mockResolvedValue(undefined),
   } as unknown as QuotasService;
-  const service = new PropertiesService(db as never, quotas);
-  return { service, db, queries };
+  const funnel = {
+    recordMilestone: vi.fn().mockResolvedValue(undefined),
+  } as unknown as FunnelService;
+  const service = new PropertiesService(db as never, quotas, funnel);
+  return { service, db, queries, funnel };
 }
 
 describe('PropertiesService pagination and summary', () => {
