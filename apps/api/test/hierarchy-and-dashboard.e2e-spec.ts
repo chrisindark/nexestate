@@ -6,6 +6,7 @@ import {
 } from '@nestjs/platform-fastify';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
+import { DatabaseService } from '../src/database/database.service.js';
 import { OrganizationsService } from '../src/organizations/organizations.service.js';
 
 describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
@@ -42,6 +43,16 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
   });
 
   afterAll(async () => {
+    try {
+      const db = app.get(DatabaseService);
+      await db.tenantQuery(
+        testOrgId,
+        'DELETE FROM organizations WHERE id = $1',
+        [testOrgId],
+      );
+    } catch {
+      // ignore cleanup error
+    }
     await app.close();
   });
 

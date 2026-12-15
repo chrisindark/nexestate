@@ -169,7 +169,9 @@ Vercel projects so events are not labelled `development`.
    pointing at the web domain.
 3. Sign in and confirm the dashboard shows live data.
 4. Run `pnpm test:e2e` against a dedicated test database only — the suites create
-   and delete organizations and run serially with a one-connection pool.
+   and delete organizations and run serially with a one-connection pool. The e2e
+   config refuses non-local database hosts (`apps/api/test/e2e-db-guard.ts`);
+   set `TEST_E2E_ALLOW_REMOTE_DB=true` only for a dedicated staging database.
 
 ## 7. Backups
 
