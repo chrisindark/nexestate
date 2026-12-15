@@ -15,6 +15,7 @@ import {
   Store,
   UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type { Business, PosCashier } from '@nexestate/types';
 import { Badge, Button, LinkButton, Select, TabBar, type TabItem } from '@nexestate/ui';
@@ -44,6 +45,7 @@ export interface PosToolbarProps {
   onOpenCashierPin?: () => void;
   onLockCashier?: () => void;
   onManageCashiers?: () => void;
+  onOpenCustomers?: () => void;
 }
 
 export function PosToolbar({
@@ -62,6 +64,7 @@ export function PosToolbar({
   onOpenCashierPin,
   onLockCashier,
   onManageCashiers,
+  onOpenCustomers,
 }: PosToolbarProps) {
   const currentBusiness = businesses.find((b) => b.id === selectedBusinessId);
   const spaceLabel =
@@ -186,6 +189,19 @@ export function PosToolbar({
                   <span>{requireCashierPin ? 'PIN Required' : 'Cashier PIN'}</span>
                 </Button>
               ) : null)}
+
+            {onOpenCustomers && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onOpenCustomers}
+                title="Customer Udhaar dues, advance deposits & lump-sum settlements"
+              >
+                <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Customers &amp; Udhaar</span>
+              </Button>
+            )}
 
             {onManageCashiers && (
               <Button

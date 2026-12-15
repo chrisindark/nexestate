@@ -34,6 +34,7 @@ import { useAuth } from '@nexestate/auth';
 import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
 import { CashiersManageModal } from './CashiersManageModal';
+import { CustomerKhataModal } from './CustomerKhataModal';
 import { PosToolbar, type PosWorkspaceTab } from './PosToolbar';
 import { PosView } from './PosView';
 import { PosOrdersView } from './PosOrdersView';
@@ -131,6 +132,7 @@ export function PosWorkspaceClient({
   const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
   const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
   const [isManageCashiersOpen, setIsManageCashiersOpen] = useState<boolean>(false);
+  const [isCustomersOpen, setIsCustomersOpen] = useState<boolean>(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -312,6 +314,7 @@ export function PosWorkspaceClient({
               ? () => setIsManageCashiersOpen(true)
               : undefined
           }
+          onOpenCustomers={() => setIsCustomersOpen(true)}
           onEditShop={
             canManageSelectedBusiness
               ? () => {
@@ -543,6 +546,13 @@ export function PosWorkspaceClient({
             businessName={currentBusiness.name}
             onClose={() => setIsManageCashiersOpen(false)}
             onChanged={() => loadCashierContext(currentBusiness.id)}
+          />
+
+          <CustomerKhataModal
+            open={isCustomersOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            onClose={() => setIsCustomersOpen(false)}
           />
         </>
       )}

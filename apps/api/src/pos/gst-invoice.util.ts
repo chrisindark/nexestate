@@ -6,9 +6,14 @@
  * place of supply is the supplier's state, so tax is always split CGST + SGST.
  * The IGST column remains in the summary at zero for schema/exports parity.
  */
+import type pg from 'pg';
 import { getTodayKolkata } from '../common/date.util.js';
 import { paiseToRupees } from '../common/money.util.js';
-import type { GstTaxSummaryLine, SalesOrderItem } from '../common/types.js';
+import type {
+  GstTaxSummaryLine,
+  PosDocumentType,
+  SalesOrderItem,
+} from '../common/types.js';
 
 /** Indian financial year (April–March), e.g. 2026-27 for any date in FY 2026-27. */
 export function indianFinancialYear(date: Date): string {
@@ -193,4 +198,85 @@ export function amountInWords(paise: number): string {
   const paiseWords =
     fraction > 0 ? ` and ${numberToWordsIndian(fraction)} Paise` : '';
   return `${words} ${rupeeLabel}${paiseWords} Only`;
+}
+
+const DOC_TYPE_PREFIX: Record<PosDocumentType, string> = {
+  TAX_INVOICE: 'INV',
+  ESTIMATE: 'EST',
+  CREDIT_NOTE: 'CN',
+  ADVANCE_RECEIPT: 'ADV',
+};
+
+/** Normalize terminal prefix (e.g. "tab-1" -> "TAB1"); empty/blank defaults to ONLINE. */
+export function sanitizeTerminalPrefix(raw?: string | null): string {
+  const cleaned = (raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 16);
+  return cleaned.length > 0 ? cleaned : 'ONLINE';
+}
+
+export function formatDocumentNumber(
+  documentType: PosDocumentType,
+  financialYear: string,
+  sequence: number,
+  terminalPrefix = 'ONLINE',
+): string {
+  const docCode = DOC_TYPE_PREFIX[documentType];
+  const prefix = sanitizeTerminalPrefix(terminalPrefix);
+  const seqStr = String(sequence).padStart(6, '0');
+  return prefix === 'ONLINE'
+    ? `${docCode}-${financialYear}-${seqStr}`
+    : `${docCode}-${prefix}-${financialYear}-${seqStr}`;
+}
+
+/**
+ * Allocate the next sequential document number inside an open DB transaction.
+ * Scoped by (organization_id, business_id, document_type, financial_year, terminal_prefix)
+ * so online counters and offline devices never collide.
+ */
+export async function allocateDocumentNumberInTx(
+  client: pg.PoolClient,
+  orgId: string,
+  businessId: string,
+  documentType: PosDocumentType,
+  date: Date,
+  terminalPrefixInput?: string | null,
+): Promise<{
+  number: string;
+  terminalPrefix: string;
+  financialYear: string;
+  sequence: number;
+}> {
+  const financialYear = indianFinancialYear(date);
+  const terminalPrefix = sanitizeTerminalPrefix(terminalPrefixInput);
+  const result = await client.query<{ last_number: string | number }>(
+    `INSERT INTO pos_invoice_sequences (
+       organization_id, business_id, document_type, financial_year, terminal_prefix, last_number
+     ) VALUES ($1, $2, $3, $4, $5, 1)
+     ON CONFLICT (organization_id, business_id, document_type, financial_year, terminal_prefix)
+     DO UPDATE SET last_number = pos_invoice_sequences.last_number + 1,
+                   updated_at = CURRENT_TIMESTAMP
+     RETURNING last_number`,
+    [orgId, businessId, documentType, financialYear, terminalPrefix],
+  );
+  const sequence = Number(result.rows[0]?.last_number ?? 1);
+  return {
+    number: formatDocumentNumber(
+      documentType,
+      financialYear,
+      sequence,
+      terminalPrefix,
+    ),
+    terminalPrefix,
+    financialYear,
+    sequence,
+  };
+}
+
+/** Signed round-off in paise to nearest ₹1 (100 paise), within [-50, +50]. */
+export function computeRoundOffPaise(rawTotalPaise: number): number {
+  const rounded = Math.round(rawTotalPaise / 100) * 100;
+  return rounded - rawTotalPaise;
 }

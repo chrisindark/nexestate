@@ -2325,6 +2325,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pos/order/{orderId}/payments/{paymentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["PosController_updateOrderPaymentState_v1"];
+        trace?: never;
+    };
+    "/api/v1/pos/order/{id}/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_createPartialReturn_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/held-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosController_listHeldOrders_v1"];
+        put?: never;
+        post: operations["PosController_createHeldOrder_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/held-orders/{holdId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_resumeHeldOrder_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/held-orders/{holdId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["PosController_cancelHeldOrder_v1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosController_listCustomers_v1"];
+        put?: never;
+        post: operations["PosController_createCustomer_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/customers/{customerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["PosController_updateCustomer_v1"];
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/customers/{customerId}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosController_getCustomerLedger_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/customers/{customerId}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_recordCustomerPayment_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/customers/{customerId}/payments/{paymentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["PosController_updateCustomerPaymentState_v1"];
+        trace?: never;
+    };
     "/api/v1/expenses/{businessId}": {
         parameters: {
             query?: never;
@@ -2355,6 +2515,54 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expenses/{businessId}/vendor-bills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ExpensesController_listVendorBills_v1"];
+        put?: never;
+        post: operations["ExpensesController_createVendorBill_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expenses/vendor-bills/{id}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ExpensesController_recordVendorBillPayment_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/expenses/vendor-bills/{billId}/payments/{paymentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["ExpensesController_updateVendorBillPaymentState_v1"];
         trace?: never;
     };
     "/api/v1/support": {
@@ -3379,6 +3587,16 @@ export interface components {
         SetOtcRecipeDto: {
             ingredients: components["schemas"]["RecipeIngredientDto"][];
         };
+        SplitTenderLegDto: {
+            /** @enum {string} */
+            paymentMethod: "CASH" | "UPI" | "CARD" | "CREDIT" | "ADVANCE" | "BANK_TRANSFER" | "OTHER";
+            amountPaise: number;
+            tenderedPaise?: number;
+            /** @enum {string} */
+            paymentState?: "PENDING" | "CAPTURED" | "FAILED";
+            externalReference?: string;
+            financeAccountId?: string;
+        };
         OrderItemDto: {
             productId?: string;
             otcItemId?: string;
@@ -3393,7 +3611,20 @@ export interface components {
         };
         CheckoutDto: {
             /** @enum {string} */
-            paymentMethod: "CASH" | "UPI" | "CARD" | "CREDIT";
+            paymentMethod?: "CASH" | "UPI" | "CARD" | "CREDIT" | "SPLIT" | "ADVANCE";
+            payments?: components["schemas"]["SplitTenderLegDto"][];
+            /** @enum {string} */
+            documentType?: "TAX_INVOICE" | "ESTIMATE";
+            terminalPrefix?: string;
+            clientIdempotencyKey?: string;
+            offlineCreatedAt?: string;
+            customerId?: string;
+            roundOffPaise?: number;
+            autoRoundOff?: boolean;
+            allowPartial?: boolean;
+            discountReason?: string;
+            priceOverrideReason?: string;
+            resumedHoldId?: string;
             cashTenderedPaise?: number;
             discountPaise?: number;
             taxPaise?: number;
@@ -3409,6 +3640,87 @@ export interface components {
             managerOverrideCashierId?: string;
             managerOverridePin?: string;
         };
+        UpdatePaymentStateDto: {
+            /** @enum {string} */
+            paymentState: "CAPTURED" | "FAILED";
+            externalReference?: string;
+            failedReason?: string;
+            financeAccountId?: string;
+        };
+        ReturnLineItemDto: {
+            salesOrderItemId: string;
+            quantity: number;
+            restock?: boolean;
+        };
+        CreateSalesReturnDto: {
+            items: components["schemas"]["ReturnLineItemDto"][];
+            /** @enum {string} */
+            refundMethod: "CASH" | "UPI" | "CARD" | "CREDIT_ADJUSTMENT" | "ADVANCE_CREDIT";
+            roundOffPaise?: number;
+            autoRoundOff?: boolean;
+            financeAccountId?: string;
+            terminalPrefix?: string;
+            reason: string;
+            managerOverrideCashierId?: string;
+            managerOverridePin?: string;
+        };
+        HeldOrderItemInputDto: {
+            productId?: string;
+            otcItemId?: string;
+            /** @enum {string} */
+            itemType?: "inventory" | "custom_otc";
+            customName?: string;
+            unitPricePaise?: number;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            barcode?: string;
+            quantity: number;
+        };
+        CreateHeldOrderDto: {
+            holdLabel?: string;
+            customerId?: string;
+            discountPaise?: number;
+            taxPaise?: number;
+            customerNotes?: string;
+            items: components["schemas"]["HeldOrderItemInputDto"][];
+        };
+        CreatePosCustomerDto: {
+            name: string;
+            phone?: string;
+            email?: string;
+            gstin?: string;
+            address?: string;
+            creditLimitPaise?: number;
+            notes?: string;
+        };
+        UpdatePosCustomerDto: {
+            name?: string;
+            phone?: string;
+            email?: string;
+            gstin?: string;
+            address?: string;
+            creditLimitPaise?: number;
+            notes?: string;
+            isActive?: boolean;
+        };
+        CustomerInvoiceAllocationDto: {
+            salesOrderId: string;
+            amountPaise: number;
+        };
+        RecordCustomerPaymentDto: {
+            amountPaise: number;
+            /** @enum {string} */
+            paymentMethod: "CASH" | "UPI" | "CARD" | "BANK_TRANSFER" | "CHEQUE" | "OTHER";
+            /** @enum {string} */
+            paymentState?: "PENDING" | "CAPTURED";
+            paymentDate?: string;
+            externalReference?: string;
+            financeAccountId?: string;
+            terminalPrefix?: string;
+            notes?: string;
+            autoAllocateOldest?: boolean;
+            allocations?: components["schemas"]["CustomerInvoiceAllocationDto"][];
+        };
         CreateExpenseDto: {
             expenseDate: string;
             /** @enum {string} */
@@ -3418,6 +3730,39 @@ export interface components {
             paymentMode: "CASH" | "UPI";
             payee: string;
             notes?: string;
+        };
+        CreateVendorBillDto: {
+            billNumber: string;
+            vendorName: string;
+            vendorGstin?: string;
+            category?: string;
+            billDate: string;
+            dueDate?: string;
+            subtotalPaise: number;
+            taxPaise?: number;
+            roundOffPaise?: number;
+            autoRoundOff?: boolean;
+            propertyId?: string;
+            notes?: string;
+        };
+        RecordVendorBillPaymentDto: {
+            amountPaise: number;
+            /** @enum {string} */
+            paymentMethod: "CASH" | "UPI" | "CARD" | "BANK_TRANSFER" | "CHEQUE" | "OTHER";
+            /** @enum {string} */
+            paymentState?: "PENDING" | "CAPTURED";
+            paymentDate?: string;
+            externalReference?: string;
+            financeAccountId?: string;
+            postToLedger?: boolean;
+            notes?: string;
+        };
+        UpdateVendorBillPaymentStateDto: {
+            /** @enum {string} */
+            paymentState: "CAPTURED" | "FAILED";
+            externalReference?: string;
+            financeAccountId?: string;
+            postToLedger?: boolean;
         };
         CreateSupportTicketDto: {
             subject: string;
@@ -7661,6 +8006,306 @@ export interface operations {
             };
         };
     };
+    PosController_updateOrderPaymentState_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                orderId: string;
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePaymentStateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_createPartialReturn_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSalesReturnDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_listHeldOrders_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+        };
+    };
+    PosController_createHeldOrder_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHeldOrderDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_resumeHeldOrder_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                holdId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_cancelHeldOrder_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                holdId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_listCustomers_v1: {
+        parameters: {
+            query?: {
+                search?: string;
+            };
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+        };
+    };
+    PosController_createCustomer_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePosCustomerDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_updateCustomer_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePosCustomerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_getCustomerLedger_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_recordCustomerPayment_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordCustomerPaymentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_updateCustomerPaymentState_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+                customerId: string;
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePaymentStateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     ExpensesController_getExpenses_v1: {
         parameters: {
             query?: {
@@ -7722,6 +8367,103 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ExpensesController_listVendorBills_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+        };
+    };
+    ExpensesController_createVendorBill_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVendorBillDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ExpensesController_recordVendorBillPayment_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordVendorBillPaymentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ExpensesController_updateVendorBillPaymentState_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                billId: string;
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateVendorBillPaymentStateDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {

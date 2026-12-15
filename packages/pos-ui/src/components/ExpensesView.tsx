@@ -4,22 +4,31 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   CircleHelp,
+  FileText,
   Plus,
   Receipt,
+  X,
 } from 'lucide-react';
 import type {
   Business,
   DayEndReconciliation,
   ExpenseCategory,
   ShopExpense,
+  VendorBill,
 } from '@nexestate/types';
 import {
   createExpense,
+  createVendorBill,
   fetchDayEndReconciliation,
   fetchExpenses,
+  fetchVendorBills,
   formatPaise,
+  recordVendorBillPayment,
+  rupeesToPaiseExact,
+  updateVendorBillPaymentState,
 } from '@nexestate/api-client';
 import { getTodayIst } from '../lib/date';
 import {
@@ -31,6 +40,7 @@ import {
   InfoHint,
   DateInput,
   Input,
+  Modal,
   Select,
   Skeleton,
   useToast,
@@ -70,15 +80,31 @@ export function ExpensesView({ business, helpHref = '/help' }: ExpensesViewProps
   const [openingFloatRupees, setOpeningFloatRupees] = useState<string>('0');
   const [actualCashRupees, setActualCashRupees] = useState<string>('');
 
+  // Vendor Bills (Partial Settlements & Open Dues)
+  const [vendorBills, setVendorBills] = useState<VendorBill[]>([]);
+  const [isNewBillOpen, setIsNewBillOpen] = useState(false);
+  const [vbNumber, setVbNumber] = useState('');
+  const [vbVendor, setVbVendor] = useState('');
+  const [vbSubtotalRupees, setVbSubtotalRupees] = useState('');
+  const [vbAutoRoundOff, setVbAutoRoundOff] = useState(true);
+  const [vbCreating, setVbCreating] = useState(false);
+  const [payBillTarget, setPayBillTarget] = useState<VendorBill | null>(null);
+  const [payBillRupees, setPayBillRupees] = useState('');
+  const [payBillMethod, setPayBillMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER'>('CASH');
+  const [payBillPending, setPayBillPending] = useState(false);
+  const [payBillSaving, setPayBillSaving] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const floatVal = parseFloat(openingFloatRupees) || 0;
-      const [expData, reconData] = await Promise.all([
+      const [expData, reconData, billsData] = await Promise.all([
         fetchExpenses(business.id, selectedDate),
         fetchDayEndReconciliation(business.id, selectedDate, floatVal),
+        fetchVendorBills(business.id).catch(() => [] as VendorBill[]),
       ]);
       setExpenses(expData);
       setReconciliation(reconData);
+      setVendorBills(billsData);
     } catch (err: unknown) {
       console.error('Error loading expenses:', err);
     } finally {
@@ -92,11 +118,13 @@ export function ExpensesView({ business, helpHref = '/help' }: ExpensesViewProps
     Promise.all([
       fetchExpenses(business.id, selectedDate),
       fetchDayEndReconciliation(business.id, selectedDate, floatVal),
+      fetchVendorBills(business.id).catch(() => [] as VendorBill[]),
     ])
-      .then(([expData, reconData]) => {
+      .then(([expData, reconData, billsData]) => {
         if (!active) return;
         setExpenses(expData);
         setReconciliation(reconData);
+        setVendorBills(billsData);
         setIsLoading(false);
       })
       .catch((err) => {
@@ -547,6 +575,310 @@ export function ExpensesView({ business, helpHref = '/help' }: ExpensesViewProps
           )}
         </Card>
       </div>
+
+      {/* Vendor Bills (Open Dues & Partial Settlements) */}
+      <Card padding="md" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-zinc-100 inline-flex items-center gap-2">
+              <FileText className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              <span>Vendor Bills &amp; Partial Settlements</span>
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Track supplier invoices with open balances (UNPAID / PARTIALLY PAID) and async digital settlements.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setIsNewBillOpen(true)}
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add Vendor Bill</span>
+          </Button>
+        </div>
+
+        {vendorBills.length === 0 ? (
+          <p className="text-xs text-zinc-400">
+            No vendor bills recorded yet for {business.name}.
+          </p>
+        ) : (
+          <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/60 text-xs">
+            {vendorBills.map((vb) => (
+              <div key={vb.id} className="p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold text-zinc-100">
+                      {vb.billNumber}
+                    </span>
+                    <span className="text-zinc-300">{vb.vendorName}</span>
+                    <Badge
+                      variant={
+                        vb.paymentStatus === 'PAID'
+                          ? 'success'
+                          : vb.paymentStatus === 'PARTIALLY_PAID'
+                            ? 'warning'
+                            : 'danger'
+                      }
+                    >
+                      {vb.paymentStatus.replace('_', ' ')}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-2 tabular-nums">
+                    <span className="text-zinc-400">
+                      Paid {formatPaise(vb.paidPaise)} / {formatPaise(vb.totalPaise)}
+                    </span>
+                    {vb.amountDuePaise > 0 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setPayBillTarget(vb);
+                          setPayBillRupees((vb.amountDuePaise / 100).toFixed(2));
+                          setPayBillMethod('CASH');
+                          setPayBillPending(false);
+                        }}
+                      >
+                        Pay Due ({formatPaise(vb.amountDuePaise)})
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {vb.payments && vb.payments.some((p) => p.paymentState === 'PENDING') && (
+                  <div className="flex flex-wrap gap-2">
+                    {vb.payments
+                      .filter((p) => p.paymentState === 'PENDING')
+                      .map((p) => (
+                        <span
+                          key={p.id}
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px]"
+                        >
+                          <span>
+                            Pending {p.paymentMethod} {formatPaise(p.amountPaise)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateVendorBillPaymentState(vb.id, p.id, {
+                                paymentState: 'CAPTURED',
+                              }).then(loadData)
+                            }
+                            className="inline-flex items-center gap-0.5 text-emerald-400 font-semibold hover:underline cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" aria-hidden="true" />
+                            Capture
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateVendorBillPaymentState(vb.id, p.id, {
+                                paymentState: 'FAILED',
+                              }).then(loadData)
+                            }
+                            className="inline-flex items-center gap-0.5 text-rose-400 font-semibold hover:underline cursor-pointer"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                            Fail
+                          </button>
+                        </span>
+                      ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Modal
+        open={isNewBillOpen}
+        onClose={() => setIsNewBillOpen(false)}
+        title="Add Vendor Bill"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setIsNewBillOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="new-vendor-bill-form"
+              variant="primary"
+              loading={vbCreating}
+            >
+              Save Vendor Bill
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="new-vendor-bill-form"
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const paise = rupeesToPaiseExact(vbSubtotalRupees || '0');
+            if (!vbNumber.trim() || !vbVendor.trim() || Number.isNaN(paise) || paise <= 0) {
+              toast.error('Enter bill number, vendor name, and valid amount.');
+              return;
+            }
+            setVbCreating(true);
+            try {
+              await createVendorBill(business.id, {
+                billNumber: vbNumber.trim(),
+                vendorName: vbVendor.trim(),
+                billDate: selectedDate,
+                subtotalPaise: paise,
+                autoRoundOff: vbAutoRoundOff,
+              });
+              setVbNumber('');
+              setVbVendor('');
+              setVbSubtotalRupees('');
+              setIsNewBillOpen(false);
+              toast.success('Vendor bill recorded');
+              await loadData();
+            } catch (err: unknown) {
+              toast.error(
+                'Could not save vendor bill',
+                err instanceof Error ? err.message : 'Request failed.',
+              );
+            } finally {
+              setVbCreating(false);
+            }
+          }}
+        >
+          <Field label="Supplier Invoice / Bill #" required>
+            <Input
+              value={vbNumber}
+              onChange={(e) => setVbNumber(e.target.value)}
+              placeholder="SUP-2026-101"
+              required
+            />
+          </Field>
+          <Field label="Vendor / Supplier Name" required>
+            <Input
+              value={vbVendor}
+              onChange={(e) => setVbVendor(e.target.value)}
+              placeholder="Metro Wholesale"
+              required
+            />
+          </Field>
+          <Field label="Amount (₹)" required>
+            <Input
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={vbSubtotalRupees}
+              onChange={(e) => setVbSubtotalRupees(e.target.value)}
+              placeholder="2500.00"
+              required
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={vbAutoRoundOff}
+              onChange={(e) => setVbAutoRoundOff(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+            />
+            <span>Round off bill total to nearest ₹1</span>
+          </label>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(payBillTarget)}
+        onClose={() => setPayBillTarget(null)}
+        title={`Pay Vendor Bill · ${payBillTarget?.billNumber || ''}`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPayBillTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="pay-vendor-bill-form"
+              variant="primary"
+              loading={payBillSaving}
+            >
+              Record Settlement
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="pay-vendor-bill-form"
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!payBillTarget) return;
+            const amt = rupeesToPaiseExact(payBillRupees || '0');
+            if (Number.isNaN(amt) || amt <= 0) {
+              toast.error('Enter a positive payment amount.');
+              return;
+            }
+            setPayBillSaving(true);
+            try {
+              await recordVendorBillPayment(payBillTarget.id, {
+                amountPaise: amt,
+                paymentMethod: payBillMethod,
+                paymentState:
+                  payBillMethod !== 'CASH' && payBillPending ? 'PENDING' : 'CAPTURED',
+                paymentDate: selectedDate,
+              });
+              setPayBillTarget(null);
+              toast.success('Vendor payment recorded');
+              await loadData();
+            } catch (err: unknown) {
+              toast.error(
+                'Payment failed',
+                err instanceof Error ? err.message : 'Request failed.',
+              );
+            } finally {
+              setPayBillSaving(false);
+            }
+          }}
+        >
+          <Field label="Settlement Amount (₹)" required>
+            <Input
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={payBillRupees}
+              onChange={(e) => setPayBillRupees(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Payment Mode">
+            <Select
+              value={payBillMethod}
+              onChange={(e) =>
+                setPayBillMethod(
+                  e.target.value as 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER',
+                )
+              }
+            >
+              <option value="CASH">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="CARD">Card</option>
+              <option value="BANK_TRANSFER">Bank Transfer</option>
+            </Select>
+          </Field>
+          {payBillMethod !== 'CASH' && (
+            <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={payBillPending}
+                onChange={(e) => setPayBillPending(e.target.checked)}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Save as PENDING (awaiting bank/UPI confirmation)</span>
+            </label>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

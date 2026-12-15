@@ -40,7 +40,7 @@
 | **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
 | **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
 | **P2** | `[ ] Not Started` | Feature Flags / Staged Rollout | `enabledModules` is the crude flag today; formal flags once two apps ship independently |
-| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` + standalone zero-property businesses (Slice 2A), vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B), and Cashier PIN quick-login + manager override + audit identity (`031_pos_cashiers.sql`, Slice 2C) shipped; Vercel project + `CORS_ORIGINS`/Supabase redirect env setup + payments redesign (Slices 2D–2E) queued |
+| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` (Slice 2A), vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B), hardened Cashier PIN (`031`/`032`, Slice 2C), and unified payments redesign (`034_pos_payments_redesign.sql`: split tenders, partial returns/credit notes, held orders, customer advances & Udhaar, vendor bills, document-scoped/terminal-prefixed sequences, round-off, async digital states, offline idempotency — Slice 2D) shipped; IndexedDB offline sync & ESC/POS hardware drawer seam (Slice 2E) queued |
 | **P3** | `[ ] Not Started` | Maintenance & Housekeeping Tickets (Linked to Expenses) | Track repairs/cleaning and post costs to P&L |
 | **P3** | `[ ] Not Started` | Utility Sub-Metering (Electricity / Water) | Meter readings & auto-billed monthly utility charges |
 | **P3** | `[ ] Not Started` | Scheduled Automated Owner Digest Reports | Weekly/monthly email summary of collections & occupancy |
@@ -311,14 +311,16 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 **Goal:** Real counter hardware works, not just browser print.
 - 80mm thermal via browser print exists today; add ESC/POS (USB/Bluetooth/network) where available, cash-drawer kick on cash tender, reprint-with-audit (reprints logged, marked "Duplicate").
 
-### [ ] POS-P1. Split Payments, Partial Returns & Held Orders
-**Goal:** Match real counter flows the current single-method, whole-order-void model cannot express (`CheckoutDto.paymentMethod` is a single enum).
-- Mixed tenders (Cash + UPI + Card) summing to order total; partial-line returns/refunds restocking only returned lines (vs. today's whole-order void reversing the full Finance posting).
-- Held/parked orders per terminal; price-override and discount reason capture for audit.
+### [x] POS-P1. Split Payments, Partial Returns & Held Orders
+- **Slice 2D shipped (`034_pos_payments_redesign.sql`):** Redesigned payments model once across POS, Rent parity & Vendor billing:
+  - **Split tenders + async states:** `sales_order_payments` supports mixed `CASH`/`UPI`/`CARD`/`CREDIT`/`ADVANCE` legs with per-leg `PENDING` / `CAPTURED` / `FAILED` tracking (`PATCH /pos/order/:orderId/payments/:paymentId`), `round_off_paise`, and Finance posting per captured leg (`pos_payment`).
+  - **Partial settlements & open dues:** `UNPAID` / `PARTIALLY_PAID` / `PAID` + `amount_due_paise` across POS orders, `vendor_bills` + `vendor_bill_payments`, and `rent_charges` / `rent_payments` parity columns.
+  - **Document-scoped & device-prefixed numbering + offline idempotency:** `pos_invoice_sequences` scoped by `(document_type, financial_year, terminal_prefix)` for `TAX_INVOICE`, `ESTIMATE`, `CREDIT_NOTE`, and `ADVANCE_RECEIPT`; `sales_orders.client_idempotency_key` deduplicates offline sync replays cleanly.
+  - **Partial returns & Credit Notes:** `sales_returns` + `sales_return_items` restock returned quantities safely (`returned_quantity <= quantity`), issue sequential `CREDIT_NOTE` numbers, adjust Finance/open Udhaar/customer advance, and enforce Shift Manager PIN overrides.
+  - **Held/parked orders:** `pos_held_orders` parks/resumes counter carts via `PosLedgerService`.
 
-### [ ] POS-P2. Customer Credit (Khata) Ledger
-**Goal:** `CREDIT` sales today record no recoverable balance. Standalone shops run on informal credit.
-- Per-customer credit ledger (charges from CREDIT checkouts, collections, aging/outstanding view, polite WhatsApp/email reminders via P2.3), settled into Finance on collection — never double-counted with POS income.
+### [x] POS-P2. Customer Credit (Khata) & Advances Ledger
+- **Slice 2D shipped (`034_pos_payments_redesign.sql`):** `pos_customers`, `pos_customer_payments` (`ADVANCE_RECEIPT`), and `pos_payment_allocations` track open customer Udhaar (`outstanding_credit_paise`), unallocated advance deposits (`advance_balance_paise`), `ADVANCE` redemptions at checkout, and lump-sum multi-invoice credit settlements (auto-oldest FIFO or explicit allocation map) with Finance ledger sync and `CustomerKhataModal` in `packages/pos-ui`.
 
 ### [ ] POS-P2. Shift Open/Close & Barcode Label Printing
 - **Shifts:** Persisted shift record (cashier PIN, opening float, expected vs. counted cash, variance) replacing today's typed-float day-end report (`expenses` day-end reconciliation stays as the reporting view).

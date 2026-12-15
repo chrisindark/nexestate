@@ -110,12 +110,23 @@ export function PrintableReceiptModal({
               )}
             </div>
             <div className="text-left sm:text-right space-y-1 text-[11px]">
-              <div className="font-bold text-base uppercase tracking-widest">Tax Invoice</div>
+              <div className="font-bold text-base uppercase tracking-widest">
+                {receipt.documentTitle ||
+                  (receipt.documentType === 'ESTIMATE'
+                    ? 'Estimate / Non-Tax Bill'
+                    : 'Tax Invoice')}
+              </div>
               <div className="font-semibold text-zinc-900">No: {resolvedInvoiceNumber}</div>
               <div className="text-zinc-600">Date: {receipt.createdAtFormatted}</div>
               <div className="text-zinc-600">
                 Place of supply: {receipt.placeOfSupply || 'Not configured'}
               </div>
+              {receipt.customerName && (
+                <div className="text-zinc-700">
+                  Customer: {receipt.customerName}
+                  {receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}
+                </div>
+              )}
               {receipt.cashierName && (
                 <div className="text-zinc-600">Cashier: {receipt.cashierName}</div>
               )}
@@ -241,10 +252,30 @@ export function PrintableReceiptModal({
                 <span>₹{receipt.igstRupees}</span>
               </div>
             )}
+            {receipt.roundOffRupees && parseFloat(receipt.roundOffRupees) !== 0 && (
+              <div className="flex justify-between">
+                <span className="text-zinc-600">Round-off:</span>
+                <span>
+                  {parseFloat(receipt.roundOffRupees) > 0 ? '+' : ''}₹{receipt.roundOffRupees}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between font-bold text-sm text-zinc-950 border-t-2 border-zinc-800 pt-1.5">
               <span>Grand total:</span>
               <span>₹{receipt.totalRupees}</span>
             </div>
+            {receipt.amountDueRupees && parseFloat(receipt.amountDueRupees) > 0 && (
+              <>
+                <div className="flex justify-between text-zinc-700">
+                  <span>Paid:</span>
+                  <span>₹{receipt.paidRupees ?? '0.00'}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-amber-800">
+                  <span>Balance due:</span>
+                  <span>₹{receipt.amountDueRupees}</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="mt-4 text-[11px]">
@@ -256,6 +287,20 @@ export function PrintableReceiptModal({
             <div>
               <span className="text-zinc-500">Payment mode: </span>
               <span className="font-semibold">{receipt.paymentMethod}</span>
+              {receipt.payments && receipt.payments.length > 1 && (
+                <span className="ml-2 text-zinc-600">
+                  (
+                  {receipt.payments
+                    .map(
+                      (p) =>
+                        `${p.paymentMethod} ₹${p.amountRupees}${
+                          p.paymentState !== 'CAPTURED' ? ` [${p.paymentState}]` : ''
+                        }`,
+                    )
+                    .join(' + ')}
+                  )
+                </span>
+              )}
             </div>
             {receipt.cashTenderedRupees && (
               <div>
@@ -311,8 +356,13 @@ export function PrintableReceiptModal({
               Date: {receipt.createdAtFormatted}
             </div>
             <div className="text-[11px] font-semibold text-zinc-800">
-              Bill No: {receipt.orderNumber}
+              Bill No: {resolvedInvoiceNumber}
             </div>
+            {receipt.customerName && (
+              <div className="text-[11px] text-zinc-700">
+                Customer: {receipt.customerName}
+              </div>
+            )}
             {receipt.cashierName && (
               <div className="text-[11px] text-zinc-700">
                 Cashier: {receipt.cashierName}
@@ -380,10 +430,30 @@ export function PrintableReceiptModal({
                 <span>₹{receipt.includedTaxRupees}</span>
               </div>
             )}
+            {receipt.roundOffRupees && parseFloat(receipt.roundOffRupees) !== 0 && (
+              <div className="flex justify-between text-xs">
+                <span className="text-zinc-600">Round-off:</span>
+                <span>
+                  {parseFloat(receipt.roundOffRupees) > 0 ? '+' : ''}₹{receipt.roundOffRupees}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between font-bold text-sm text-zinc-950 pt-1 border-t border-zinc-300">
               <span>Total:</span>
               <span>₹{receipt.totalRupees}</span>
             </div>
+            {receipt.amountDueRupees && parseFloat(receipt.amountDueRupees) > 0 && (
+              <>
+                <div className="flex justify-between text-xs text-zinc-700">
+                  <span>Paid:</span>
+                  <span>₹{receipt.paidRupees ?? '0.00'}</span>
+                </div>
+                <div className="flex justify-between text-xs font-bold text-amber-800">
+                  <span>Balance due:</span>
+                  <span>₹{receipt.amountDueRupees}</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="py-2.5 border-b border-dashed border-zinc-400 text-[11px] space-y-1 tabular-nums">
@@ -391,6 +461,19 @@ export function PrintableReceiptModal({
               <span className="text-zinc-600">Payment mode:</span>
               <span className="font-bold">{receipt.paymentMethod}</span>
             </div>
+            {receipt.payments && receipt.payments.length > 1 && (
+              <div className="space-y-0.5 text-[10px] text-zinc-700">
+                {receipt.payments.map((p, i) => (
+                  <div key={i} className="flex justify-between">
+                    <span>
+                      {p.paymentMethod}
+                      {p.paymentState !== 'CAPTURED' ? ` (${p.paymentState})` : ''}
+                    </span>
+                    <span>₹{p.amountRupees}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {receipt.cashTenderedRupees && (
               <div className="flex justify-between">
                 <span className="text-zinc-600">Cash received:</span>

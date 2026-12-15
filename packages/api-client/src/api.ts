@@ -21,7 +21,20 @@ import {
   BulkImportProductsResult,
   CopyProductsResult,
   SalesOrder,
+  SalesOrderPayment,
+  SalesReturn,
+  SalesReturnRefundMethod,
+  SplitTenderMethod,
+  OrderDocumentType,
+  OrderPaymentMethod,
+  PaymentState,
+  PosCustomer,
+  PosCustomerLedgerResponse,
+  PosCustomerPayment,
+  PosHeldOrder,
+  PosHeldOrderItem,
   OtcItem,
+  VendorBill,
   PrintableReceipt,
   PosDailySummary,
   ShopExpense,
@@ -973,7 +986,26 @@ export async function fetchInventoryTransactions(
 export async function checkoutOrder(
   businessId: string,
   data: {
-    paymentMethod: PaymentMethod;
+    paymentMethod?: OrderPaymentMethod;
+    payments?: Array<{
+      paymentMethod: SplitTenderMethod;
+      amountPaise: number;
+      tenderedPaise?: number;
+      paymentState?: PaymentState;
+      externalReference?: string;
+      financeAccountId?: string;
+    }>;
+    documentType?: OrderDocumentType;
+    terminalPrefix?: string;
+    clientIdempotencyKey?: string;
+    offlineCreatedAt?: string;
+    customerId?: string;
+    roundOffPaise?: number;
+    autoRoundOff?: boolean;
+    allowPartial?: boolean;
+    discountReason?: string;
+    priceOverrideReason?: string;
+    resumedHoldId?: string;
     cashTenderedPaise?: number;
     discountPaise?: number;
     taxPaise?: number;
@@ -1145,6 +1177,203 @@ export async function lockPosCashier(businessId: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function updateOrderPaymentState(
+  orderId: string,
+  paymentId: string,
+  data: {
+    paymentState: 'CAPTURED' | 'FAILED';
+    externalReference?: string;
+    failedReason?: string;
+    financeAccountId?: string;
+  },
+  businessId?: string,
+): Promise<SalesOrderPayment> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/order/${orderId}/payments/${paymentId}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<SalesOrderPayment>(res);
+}
+
+export async function createPosReturn(
+  orderId: string,
+  data: {
+    items: Array<{ salesOrderItemId: string; quantity: number; restock?: boolean }>;
+    refundMethod: SalesReturnRefundMethod;
+    roundOffPaise?: number;
+    autoRoundOff?: boolean;
+    financeAccountId?: string;
+    terminalPrefix?: string;
+    reason: string;
+    managerOverrideCashierId?: string;
+    managerOverridePin?: string;
+  },
+  businessId?: string,
+): Promise<SalesReturn> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/order/${orderId}/returns`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<SalesReturn>(res);
+}
+
+export async function fetchHeldOrders(businessId: string): Promise<PosHeldOrder[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/held-orders`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PosHeldOrder[]>(res);
+}
+
+export async function createHeldOrder(
+  businessId: string,
+  data: {
+    holdLabel?: string;
+    customerId?: string;
+    discountPaise?: number;
+    taxPaise?: number;
+    customerNotes?: string;
+    items: PosHeldOrderItem[];
+  },
+): Promise<PosHeldOrder> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/held-orders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<PosHeldOrder>(res);
+}
+
+export async function cancelHeldOrder(
+  businessId: string,
+  holdId: string,
+): Promise<PosHeldOrder> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/held-orders/${holdId}`,
+    { method: 'DELETE' },
+  );
+  return handleResponse<PosHeldOrder>(res);
+}
+
+export async function fetchPosCustomers(
+  businessId: string,
+  search?: string,
+): Promise<PosCustomer[]> {
+  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/customers${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosCustomer[]>(res);
+}
+
+export async function createPosCustomer(
+  businessId: string,
+  data: {
+    name: string;
+    phone?: string;
+    email?: string;
+    gstin?: string;
+    address?: string;
+    creditLimitPaise?: number;
+    notes?: string;
+  },
+): Promise<PosCustomer> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/customers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<PosCustomer>(res);
+}
+
+export async function fetchPosCustomerLedger(
+  businessId: string,
+  customerId: string,
+): Promise<PosCustomerLedgerResponse> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/customers/${customerId}/ledger`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosCustomerLedgerResponse>(res);
+}
+
+export async function recordPosCustomerPayment(
+  businessId: string,
+  customerId: string,
+  data: {
+    amountPaise: number;
+    paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'OTHER';
+    paymentState?: 'PENDING' | 'CAPTURED';
+    paymentDate?: string;
+    externalReference?: string;
+    financeAccountId?: string;
+    terminalPrefix?: string;
+    notes?: string;
+    autoAllocateOldest?: boolean;
+    allocations?: Array<{ salesOrderId: string; amountPaise: number }>;
+  },
+): Promise<PosCustomerLedgerResponse> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/customers/${customerId}/payments`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosCustomerLedgerResponse>(res);
+}
+
+export async function updatePosCustomerPaymentState(
+  businessId: string,
+  customerId: string,
+  paymentId: string,
+  data: {
+    paymentState: 'CAPTURED' | 'FAILED';
+    externalReference?: string;
+    failedReason?: string;
+    financeAccountId?: string;
+  },
+): Promise<PosCustomerPayment> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/customers/${customerId}/payments/${paymentId}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosCustomerPayment>(res);
+}
+
 export async function fetchReceipt(orderId: string): Promise<PrintableReceipt> {
   const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/receipt`, { cache: 'no-store' });
   return handleResponse<PrintableReceipt>(res);
@@ -1266,6 +1495,86 @@ export async function fetchDayEndReconciliation(
   const url = `${API_BASE}/api/v1/expenses/${businessId}/reconciliation${query}`;
   const res = await apiFetch(url, { cache: 'no-store' });
   return handleResponse<DayEndReconciliation>(res);
+}
+
+export async function fetchVendorBills(businessId: string): Promise<VendorBill[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/expenses/${businessId}/vendor-bills`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<VendorBill[]>(res);
+}
+
+export async function createVendorBill(
+  businessId: string,
+  data: {
+    billNumber: string;
+    vendorName: string;
+    vendorGstin?: string;
+    category?: string;
+    billDate: string;
+    dueDate?: string;
+    subtotalPaise: number;
+    taxPaise?: number;
+    roundOffPaise?: number;
+    autoRoundOff?: boolean;
+    notes?: string;
+  },
+): Promise<VendorBill> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/expenses/${businessId}/vendor-bills`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<VendorBill>(res);
+}
+
+export async function recordVendorBillPayment(
+  billId: string,
+  data: {
+    amountPaise: number;
+    paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'OTHER';
+    paymentState?: 'PENDING' | 'CAPTURED';
+    paymentDate?: string;
+    externalReference?: string;
+    financeAccountId?: string;
+    postToLedger?: boolean;
+    notes?: string;
+  },
+): Promise<VendorBill> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/expenses/vendor-bills/${billId}/payments`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<VendorBill>(res);
+}
+
+export async function updateVendorBillPaymentState(
+  billId: string,
+  paymentId: string,
+  data: {
+    paymentState: 'CAPTURED' | 'FAILED';
+    externalReference?: string;
+    financeAccountId?: string;
+    postToLedger?: boolean;
+  },
+): Promise<VendorBill> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/expenses/vendor-bills/${billId}/payments/${paymentId}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<VendorBill>(res);
 }
 
 export function formatPaise(paise: number): string {

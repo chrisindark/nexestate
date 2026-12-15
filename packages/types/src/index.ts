@@ -185,6 +185,39 @@ export interface PlatformAccount {
 }
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
+export type OrderPaymentMethod = PaymentMethod | 'SPLIT' | 'ADVANCE';
+export type SplitTenderMethod =
+  | 'CASH'
+  | 'UPI'
+  | 'CARD'
+  | 'CREDIT'
+  | 'ADVANCE'
+  | 'BANK_TRANSFER'
+  | 'OTHER';
+export type PaymentState = 'PENDING' | 'CAPTURED' | 'FAILED';
+export type OrderPaymentStatus =
+  | 'UNPAID'
+  | 'PARTIALLY_PAID'
+  | 'PAID'
+  | 'REFUNDED'
+  | 'VOIDED';
+export type PosDocumentType =
+  | 'TAX_INVOICE'
+  | 'ESTIMATE'
+  | 'CREDIT_NOTE'
+  | 'ADVANCE_RECEIPT';
+export type OrderDocumentType = 'TAX_INVOICE' | 'ESTIMATE';
+export type SalesReturnRefundMethod =
+  | 'CASH'
+  | 'UPI'
+  | 'CARD'
+  | 'CREDIT_ADJUSTMENT'
+  | 'ADVANCE_CREDIT';
+export type VendorBillPaymentStatus =
+  | 'UNPAID'
+  | 'PARTIALLY_PAID'
+  | 'PAID'
+  | 'VOIDED';
 
 export const BARCODE_KINDS = ['gtin', 'custom'] as const;
 export type BarcodeKind = (typeof BARCODE_KINDS)[number];
@@ -336,6 +369,7 @@ export interface SalesOrderItem {
   taxPaise?: number;
   unitPricePaise: number;
   quantity: number;
+  returnedQuantity?: number;
   totalPaise: number;
 }
 
@@ -372,23 +406,221 @@ export interface PosCashierListResponse {
   settings: PosCashierSettings;
 }
 
+export interface SalesOrderPayment {
+  id: string;
+  salesOrderId: string;
+  paymentMethod: SplitTenderMethod;
+  amountPaise: number;
+  tenderedPaise?: number | null;
+  changeReturnedPaise: number;
+  paymentState: PaymentState;
+  externalReference?: string | null;
+  financeAccountId?: string | null;
+  financeTransactionId?: string | null;
+  customerPaymentId?: string | null;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  capturedAt?: string | null;
+  failedReason?: string | null;
+  createdAt: string;
+}
+
+export interface SalesReturnItem {
+  id: string;
+  salesReturnId: string;
+  salesOrderItemId: string;
+  productId?: string | null;
+  productName: string;
+  quantity: number;
+  unitPricePaise: number;
+  taxPaise: number;
+  refundTotalPaise: number;
+  restock: boolean;
+}
+
+export interface SalesReturn {
+  id: string;
+  businessId: string;
+  organizationId: string;
+  salesOrderId: string;
+  creditNoteNumber: string;
+  terminalPrefix: string;
+  subtotalPaise: number;
+  taxPaise: number;
+  roundOffPaise: number;
+  totalRefundPaise: number;
+  refundMethod: SalesReturnRefundMethod;
+  financeTransactionId?: string | null;
+  reason: string;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  overrideByCashierId?: string | null;
+  overrideByCashierName?: string | null;
+  status: 'COMPLETED' | 'VOIDED';
+  createdAt: string;
+  items: SalesReturnItem[];
+}
+
+export interface PosHeldOrderItem {
+  productId?: string;
+  otcItemId?: string;
+  itemType?: 'inventory' | 'custom_otc';
+  customName?: string;
+  unitPricePaise?: number;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  barcode?: string;
+  quantity: number;
+}
+
+export interface PosHeldOrder {
+  id: string;
+  businessId: string;
+  organizationId: string;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  customerId?: string | null;
+  customerName?: string | null;
+  holdLabel?: string | null;
+  items: PosHeldOrderItem[];
+  discountPaise: number;
+  taxPaise: number;
+  customerNotes?: string | null;
+  status: 'HELD' | 'RESUMED' | 'CANCELLED';
+  resumedOrderId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PosCustomer {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  gstin?: string | null;
+  address?: string | null;
+  creditLimitPaise?: number | null;
+  outstandingCreditPaise: number;
+  advanceBalancePaise: number;
+  notes?: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PosPaymentAllocation {
+  id: string;
+  customerPaymentId: string;
+  salesOrderId: string;
+  orderNumber?: string;
+  invoiceNumber?: string | null;
+  amountPaise: number;
+  status: 'ACTIVE' | 'REVERSED';
+  createdAt: string;
+}
+
+export interface PosCustomerPayment {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  customerId: string;
+  receiptNumber: string;
+  documentType: 'ADVANCE_RECEIPT';
+  terminalPrefix: string;
+  paymentDate: string;
+  amountPaise: number;
+  allocatedPaise: number;
+  unallocatedPaise: number;
+  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'OTHER';
+  paymentState: PaymentState;
+  externalReference?: string | null;
+  financeAccountId?: string | null;
+  financeTransactionId?: string | null;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  status: 'POSTED' | 'REVERSED';
+  capturedAt?: string | null;
+  failedReason?: string | null;
+  notes?: string | null;
+  createdAt: string;
+  allocations?: PosPaymentAllocation[];
+}
+
+export interface PosCustomerLedgerResponse {
+  customer: PosCustomer;
+  openOrders: SalesOrder[];
+  payments: PosCustomerPayment[];
+}
+
+export interface VendorBillPayment {
+  id: string;
+  vendorBillId: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'OTHER';
+  paymentState: PaymentState;
+  externalReference?: string | null;
+  financeAccountId?: string | null;
+  financeTransactionId?: string | null;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface VendorBill {
+  id: string;
+  organizationId: string;
+  businessId?: string | null;
+  propertyId?: string | null;
+  billNumber: string;
+  vendorName: string;
+  vendorGstin?: string | null;
+  category: string;
+  billDate: string;
+  dueDate?: string | null;
+  subtotalPaise: number;
+  taxPaise: number;
+  roundOffPaise: number;
+  totalPaise: number;
+  paidPaise: number;
+  amountDuePaise: number;
+  paymentStatus: VendorBillPaymentStatus;
+  notes?: string | null;
+  createdAt: string;
+  payments?: VendorBillPayment[];
+}
+
 export interface SalesOrder {
   id: string;
   businessId: string;
   orderNumber: string;
   invoiceNumber?: string | null;
+  documentType?: OrderDocumentType;
+  terminalPrefix?: string;
   subtotalPaise: number;
   taxPaise: number;
   discountPaise: number;
+  roundOffPaise?: number;
   totalPaise: number;
-  paymentMethod: PaymentMethod;
+  paidPaise?: number;
+  amountDuePaise?: number;
+  returnedPaise?: number;
+  paymentStatus?: OrderPaymentStatus;
+  paymentMethod: OrderPaymentMethod;
   cashTenderedPaise?: number;
   changeReturnedPaise?: number;
   status: 'COMPLETED' | 'VOIDED';
   voidedAt?: string | null;
   voidReason?: string | null;
   financeTransactionId?: string | null;
+  customerId?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
   customerNotes?: string;
+  clientIdempotencyKey?: string | null;
+  discountReason?: string | null;
+  priceOverrideReason?: string | null;
   cashierId?: string | null;
   cashierName?: string | null;
   overrideByCashierId?: string | null;
@@ -397,6 +629,8 @@ export interface SalesOrder {
   voidOverrideByCashierName?: string | null;
   createdAt: string;
   items: SalesOrderItem[];
+  payments?: SalesOrderPayment[];
+  returns?: SalesReturn[];
 }
 
 export interface GstTaxSummaryLine {
@@ -432,11 +666,24 @@ export interface PrintableReceipt {
   taxRupees: string;
   includedTaxRupees?: string;
   discountRupees: string;
+  roundOffRupees?: string;
   totalRupees: string;
-  paymentMethod: PaymentMethod;
+  paidRupees?: string;
+  amountDueRupees?: string;
+  paymentStatus?: OrderPaymentStatus;
+  paymentMethod: OrderPaymentMethod;
+  payments?: Array<{
+    paymentMethod: SplitTenderMethod;
+    amountRupees: string;
+    paymentState: PaymentState;
+    externalReference?: string | null;
+  }>;
   cashTenderedRupees?: string;
   changeReturnedRupees?: string;
   invoiceNumber: string;
+  documentType?: OrderDocumentType;
+  documentTitle?: string;
+  terminalPrefix?: string;
   isTaxInvoice: boolean;
   sellerGstin: string | null;
   sellerAddress: string | null;
@@ -447,6 +694,8 @@ export interface PrintableReceipt {
   taxSummary: GstTaxSummaryLine[];
   amountInWords: string;
   cashierName?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
 }
 
 export interface PosDailySummary {
@@ -795,7 +1044,11 @@ export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
   | 'pos_sale'
+  | 'pos_payment'
+  | 'pos_customer_payment'
+  | 'pos_refund'
   | 'shop_expense'
+  | 'vendor_payment'
   | 'lodge_payment'
   | 'dorm_payment'
   | 'correction'
