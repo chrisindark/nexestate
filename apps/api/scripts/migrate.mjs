@@ -5,6 +5,9 @@ import {
   MIGRATIONS_DIR,
   createMigrationClient,
   listMigrationFiles,
+  parseMigrationArgs,
+  resolveMigrationTarget,
+  selectMigrationsUpTo,
 } from './db-client.mjs';
 
 // Fixed 64-bit advisory lock key unique to Nexestate schema migrations.
@@ -193,8 +196,11 @@ async function printStatus(client) {
   }
 }
 
-async function runMigrations(client) {
-  const files = listMigrationFiles();
+async function runMigrations(client, targetFile = null) {
+  const allFiles = listMigrationFiles();
+  const files = targetFile
+    ? selectMigrationsUpTo(allFiles, targetFile)
+    : allFiles;
   if (files.length === 0) {
     console.log(`No migration files found in ${MIGRATIONS_DIR}`);
     return;
@@ -212,6 +218,12 @@ async function runMigrations(client) {
     await ensureMigrationsTable(client);
     const applied = await fetchAppliedMigrations(client);
     let appliedCount = 0;
+
+    if (targetFile) {
+      console.log(
+        `Applying migrations up to ${targetFile} (${files.length} file(s) in range)...`,
+      );
+    }
 
     for (const file of files) {
       const fullPath = path.join(MIGRATIONS_DIR, file);
@@ -266,9 +278,15 @@ async function runMigrations(client) {
     }
 
     if (appliedCount === 0) {
-      console.log('Database schema is up to date (0 pending migrations).');
+      console.log(
+        targetFile
+          ? `No pending migrations up to ${targetFile}.`
+          : 'Database schema is up to date (0 pending migrations).',
+      );
     } else {
-      console.log(`Successfully applied ${appliedCount} migration(s).`);
+      console.log(
+        `Successfully applied ${appliedCount} migration(s)${targetFile ? ` up to ${targetFile}` : ''}.`,
+      );
     }
   } finally {
     await client.query('SELECT pg_advisory_unlock($1::bigint);', [ADVISORY_LOCK_KEY]).catch(() => {});
@@ -276,17 +294,21 @@ async function runMigrations(client) {
 }
 
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  const isStatusOnly = args.has('--status');
+  const { statusOnly, target } = parseMigrationArgs(process.argv.slice(2));
+  // Resolve/validate the --to target before connecting, so an unknown or
+  // ambiguous target fails fast and can never run every pending migration.
+  const targetFile = target
+    ? resolveMigrationTarget(listMigrationFiles(), target)
+    : null;
 
   const client = createMigrationClient();
   await client.connect();
 
   try {
-    if (isStatusOnly) {
+    if (statusOnly) {
       await printStatus(client);
     } else {
-      await runMigrations(client);
+      await runMigrations(client, targetFile);
     }
   } finally {
     await client.end();

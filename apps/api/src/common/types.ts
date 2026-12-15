@@ -317,6 +317,38 @@ export interface SalesOrderItem {
   totalPaise: number;
 }
 
+export type PosCashierRole = 'cashier' | 'manager';
+
+export interface PosCashier {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  displayName: string;
+  role: PosCashierRole;
+  isActive: boolean;
+  lockedUntil?: string | null;
+  lastUsedAt?: string | null;
+  tokenVersion: number;
+  createdAt: string;
+}
+
+export interface PosCashierSession {
+  token: string;
+  expiresAt: string;
+  cashier: PosCashier;
+}
+
+export interface PosCashierSettings {
+  businessId: string;
+  requireCashierPin: boolean;
+  cashierDiscountLimitBps: number;
+}
+
+export interface PosCashierListResponse {
+  cashiers: PosCashier[];
+  settings: PosCashierSettings;
+}
+
 export interface SalesOrder {
   id: string;
   businessId: string;
@@ -335,6 +367,12 @@ export interface SalesOrder {
   voidReason?: string | null;
   financeTransactionId?: string | null;
   customerNotes?: string;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  overrideByCashierId?: string | null;
+  overrideByCashierName?: string | null;
+  voidOverrideByCashierId?: string | null;
+  voidOverrideByCashierName?: string | null;
   createdAt: string;
   items: SalesOrderItem[];
 }
@@ -386,6 +424,7 @@ export interface PrintableReceipt {
   igstRupees: string;
   taxSummary: GstTaxSummaryLine[];
   amountInWords: string;
+  cashierName?: string | null;
 }
 
 export interface PosDailySummary {
@@ -493,6 +532,8 @@ export const LEASE_BILLING_FREQUENCIES = [
   'annual',
 ] as const;
 export type LeaseBillingFrequency = (typeof LEASE_BILLING_FREQUENCIES)[number];
+export const LEASE_BILLING_TIMINGS = ['prepaid', 'postpaid'] as const;
+export type LeaseBillingTiming = (typeof LEASE_BILLING_TIMINGS)[number];
 export const LEASE_STATUSES = [
   'draft',
   'active',
@@ -556,6 +597,7 @@ export interface LeaseTermHistory {
   securityDepositPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   changeReason?: string | null;
   changedBy?: string | null;
   changedByName?: string | null;
@@ -594,6 +636,7 @@ export interface Lease {
   depositPaidPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   gracePeriodDays: number;
   escalationPercentBps: number;
   status: LeaseStatus;
@@ -763,6 +806,14 @@ export const FINANCE_TRANSACTION_TYPES = [
   'refund',
 ] as const;
 export type FinanceTransactionType = (typeof FINANCE_TRANSACTION_TYPES)[number];
+export const FINANCE_DOMAINS = ['property', 'business', 'all'] as const;
+/**
+ * Presentation partition for the shared finance ledger.
+ * `property` covers rent/property/source records and unallocated manual
+ * entries; `business` covers POS, shop expenses and business-allocated
+ * entries; `all` keeps the legacy combined view.
+ */
+export type FinanceDomain = (typeof FINANCE_DOMAINS)[number];
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -855,6 +906,8 @@ export interface FinanceSummary {
   toDate: string;
   asOfDate: string;
   timezone: 'Asia/Kolkata';
+  domain: FinanceDomain;
+  propertyId?: string | null;
   directIncomePaise: number;
   refundsPaise: number;
   rentIncomePaise: number;
@@ -884,6 +937,8 @@ export interface FinanceReconciliationReport {
   fromDate: string;
   toDate: string;
   asOfDate: string;
+  domain: FinanceDomain;
+  propertyId?: string | null;
   rentPayments: {
     totalCount: number;
     totalPaise: number;

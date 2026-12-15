@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -22,6 +23,13 @@ import {
   BusinessItemParamsDto,
   IdParamDto,
 } from '../common/dto/params.dto.js';
+import {
+  BusinessCashierParamsDto,
+  CreateCashierDto,
+  UpdateCashierDto,
+  UpdateCashierSettingsDto,
+  VerifyCashierPinDto,
+} from './dto/cashier.dto.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 import { CreateOtcItemDto, UpdateOtcItemDto } from './dto/otc-item.dto.js';
 import {
@@ -31,12 +39,101 @@ import {
 } from './dto/pos-query.dto.js';
 import { SetOtcRecipeDto } from './dto/recipe.dto.js';
 import { VoidOrderDto } from './dto/void-order.dto.js';
+import {
+  POS_CASHIER_TOKEN_HEADER,
+  PosCashiersService,
+} from './pos-cashiers.service.js';
 import { PosService } from './pos.service.js';
 
 @RequiresModule('pos')
 @Controller('pos')
 export class PosController {
-  constructor(private readonly posService: PosService) {}
+  constructor(
+    private readonly posService: PosService,
+    private readonly cashiersService: PosCashiersService,
+  ) {}
+
+  @Get(':businessId/cashiers')
+  @RequireAccess('pos', 'read')
+  listCashiers(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+  ) {
+    assertEntityScope(user, 'pos', 'read', { businessId });
+    return this.cashiersService.listCashiersAndSettings(orgId, businessId);
+  }
+
+  @Post(':businessId/cashiers')
+  @RequireAccess('pos', 'manage')
+  createCashier(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: CreateCashierDto,
+  ) {
+    assertEntityScope(user, 'pos', 'manage', { businessId });
+    return this.cashiersService.createCashier(orgId, businessId, dto, user);
+  }
+
+  @Patch(':businessId/cashiers/settings')
+  @RequireAccess('pos', 'manage')
+  updateCashierSettings(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: UpdateCashierSettingsDto,
+  ) {
+    assertEntityScope(user, 'pos', 'manage', { businessId });
+    return this.cashiersService.updateSettings(orgId, businessId, dto, user);
+  }
+
+  @Patch(':businessId/cashiers/:cashierId')
+  @RequireAccess('pos', 'manage')
+  updateCashier(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId, cashierId }: BusinessCashierParamsDto,
+    @Body() dto: UpdateCashierDto,
+  ) {
+    assertEntityScope(user, 'pos', 'manage', { businessId });
+    return this.cashiersService.updateCashier(
+      orgId,
+      businessId,
+      cashierId,
+      dto,
+      user,
+    );
+  }
+
+  @Post(':businessId/cashiers/verify-pin')
+  @RequireAccess('pos', 'operate')
+  verifyCashierPin(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: VerifyCashierPinDto,
+  ) {
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    return this.cashiersService.verifyPin(orgId, businessId, dto, user);
+  }
+
+  @Post(':businessId/cashiers/lock')
+  @RequireAccess('pos', 'operate')
+  lockCashierSession(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    return this.cashiersService.lockCashierSession(
+      orgId,
+      businessId,
+      cashierToken,
+      user,
+    );
+  }
 
   @Get(':businessId/otc-items')
   @RequireAccess('pos', 'read')
@@ -120,9 +217,13 @@ export class PosController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CheckoutDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'operate', { businessId });
-    return this.posService.checkout(orgId, businessId, dto, user?.userId);
+    return this.posService.checkout(orgId, businessId, dto, user?.userId, {
+      cashierToken,
+      user,
+    });
   }
 
   @Get(':businessId/orders')
@@ -168,9 +269,13 @@ export class PosController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { id }: IdParamDto,
     @Body() dto: VoidOrderDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     const order = await this.posService.getOrderById(orgId, id);
     assertEntityScope(user, 'pos', 'manage', { businessId: order.businessId });
-    return this.posService.voidOrder(orgId, id, dto, user?.userId);
+    return this.posService.voidOrder(orgId, id, dto, user?.userId, {
+      cashierToken,
+      user,
+    });
   }
 }

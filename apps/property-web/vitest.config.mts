@@ -24,6 +24,7 @@ export default defineConfig({
         import.meta.dirname,
         '../../packages/auth/src/session-proxy.ts',
       ),
+      '@nexestate/pos-ui': packageSrc('pos-ui'),
       '@nexestate/ui': packageSrc('ui'),
     },
   },
