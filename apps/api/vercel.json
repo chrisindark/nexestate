@@ -9,6 +9,14 @@
       "includeFiles": "dist/**"
     }
   },
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true,
+      "master": true,
+      "staging": true
+    }
+  },
   "rewrites": [
     {
       "source": "/(.*)",

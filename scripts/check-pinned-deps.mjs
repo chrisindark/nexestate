@@ -12,11 +12,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFESTS = [
   'package.json',
   'apps/api/package.json',
+  'apps/pos-web/package.json',
   'apps/property-web/package.json',
   'packages/types/package.json',
   'packages/supabase/package.json',
   'packages/api-client/package.json',
   'packages/auth/package.json',
+  'packages/pos-ui/package.json',
   'packages/ui/package.json',
 ];
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];

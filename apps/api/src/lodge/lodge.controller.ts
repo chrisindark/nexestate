@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   assertAnyEntityScope,
   assertEntityScope,
@@ -7,15 +15,19 @@ import {
   getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type {
-  AccessLevel,
-  LodgeHousekeepingStatus,
-  LodgeOperationalStatus,
-  LodgeReservationStatus,
-} from '../common/types.js';
+import {
+  ChargeIdParamDto,
+  IdParamDto,
+  PaymentIdParamDto,
+} from '../common/dto/params.dto.js';
+import type { AccessLevel } from '../common/types.js';
 import {
   CreateLodgeChargeDto,
   RecordLodgePaymentDto,
@@ -23,6 +35,12 @@ import {
   VoidLodgeChargeDto,
 } from './dto/folio.dto.js';
 import { CreateLodgeGuestDto, UpdateLodgeGuestDto } from './dto/guest.dto.js';
+import {
+  AvailableLodgeRoomsQueryDto,
+  LodgeGuestsQueryDto,
+  LodgeReservationsQueryDto,
+  LodgeRoomsQueryDto,
+} from './dto/lodge-query.dto.js';
 import {
   CancelReservationDto,
   CheckInReservationDto,
@@ -43,29 +61,41 @@ export class LodgeController {
     target: { businessId?: string | null; propertyId?: string | null },
   ): void {
     if (!user?.memberRole || user.memberRole === 'owner') return;
-    if (target.businessId && hasScopeAccess(user, 'lodge', level, { businessId: target.businessId })) {
+    if (
+      target.businessId &&
+      hasScopeAccess(user, 'lodge', level, { businessId: target.businessId })
+    ) {
       return;
     }
-    if (target.propertyId && hasScopeAccess(user, 'lodge', level, { propertyId: target.propertyId })) {
+    if (
+      target.propertyId &&
+      hasScopeAccess(user, 'lodge', level, { propertyId: target.propertyId })
+    ) {
       return;
     }
     if (target.businessId) {
-      assertEntityScope(user, 'lodge', level, { businessId: target.businessId });
+      assertEntityScope(user, 'lodge', level, {
+        businessId: target.businessId,
+      });
       return;
     }
     if (target.propertyId) {
-      assertEntityScope(user, 'lodge', level, { propertyId: target.propertyId });
+      assertEntityScope(user, 'lodge', level, {
+        propertyId: target.propertyId,
+      });
       return;
     }
     assertOrgScope(user, 'lodge', level);
   }
 
-  private filterRoomsByScope<T extends { businessId?: string | null; propertyId: string | null }>(
-    user: AuthenticatedUser | undefined,
-    rooms: T[],
-  ): T[] {
+  private filterRoomsByScope<
+    T extends { businessId?: string | null; propertyId: string | null },
+  >(user: AuthenticatedUser | undefined, rooms: T[]): T[] {
     if (!user?.memberRole || user.memberRole === 'owner') return rooms;
-    const { businessIds, propertyIds } = getBusinessAndPropertyScope(user, 'lodge');
+    const { businessIds, propertyIds } = getBusinessAndPropertyScope(
+      user,
+      'lodge',
+    );
     if (businessIds === 'all' && propertyIds === 'all') return rooms;
     const bizSet = businessIds === 'all' ? null : new Set(businessIds);
     const propSet = propertyIds === 'all' ? null : new Set(propertyIds);
@@ -82,7 +112,10 @@ export class LodgeController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.lodgeService.getSummary(orgId, getBusinessAndPropertyScope(user, 'lodge'));
+    return this.lodgeService.getSummary(
+      orgId,
+      getBusinessAndPropertyScope(user, 'lodge'),
+    );
   }
 
   @Get('rooms/unconfigured')
@@ -95,7 +128,9 @@ export class LodgeController {
     const allowedProps = getAllowedScopeIds(user, 'lodge', 'property', 'read');
     if (allowedProps === 'all') return spaces;
     const propSet = new Set(allowedProps);
-    return spaces.filter((s) => Boolean(s.propertyId && propSet.has(s.propertyId)));
+    return spaces.filter((s) =>
+      Boolean(s.propertyId && propSet.has(s.propertyId)),
+    );
   }
 
   @Get('rooms/available')
@@ -103,10 +138,13 @@ export class LodgeController {
   async getAvailableRooms(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('checkInDate') checkInDate: string,
-    @Query('checkOutDate') checkOutDate: string,
+    @Query() query: AvailableLodgeRoomsQueryDto,
   ) {
-    const rooms = await this.lodgeService.getAvailableRooms(orgId, checkInDate, checkOutDate);
+    const rooms = await this.lodgeService.getAvailableRooms(
+      orgId,
+      query.checkInDate,
+      query.checkOutDate,
+    );
     return this.filterRoomsByScope(user, rooms);
   }
 
@@ -115,19 +153,19 @@ export class LodgeController {
   async getRooms(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('propertyId') propertyId?: string,
-    @Query('businessId') businessId?: string,
-    @Query('operationalStatus') operationalStatus?: LodgeOperationalStatus,
-    @Query('housekeepingStatus') housekeepingStatus?: LodgeHousekeepingStatus,
+    @Query() query: LodgeRoomsQueryDto,
   ) {
-    if (propertyId) assertEntityScope(user, 'lodge', 'read', { propertyId });
-    if (businessId) assertEntityScope(user, 'lodge', 'read', { businessId });
-    const rooms = await this.lodgeService.getRooms(orgId, {
-      propertyId,
-      businessId,
-      operationalStatus,
-      housekeepingStatus,
-    });
+    if (query.propertyId) {
+      assertEntityScope(user, 'lodge', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    if (query.businessId) {
+      assertEntityScope(user, 'lodge', 'read', {
+        businessId: query.businessId,
+      });
+    }
+    const rooms = await this.lodgeService.getRooms(orgId, query);
     return this.filterRoomsByScope(user, rooms);
   }
 
@@ -153,7 +191,7 @@ export class LodgeController {
   async updateRoom(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateLodgeRoomDto,
   ) {
     const scope = await this.lodgeService.getRoomScope(orgId, id);
@@ -170,9 +208,13 @@ export class LodgeController {
   getGuests(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('search') search?: string,
+    @Query() query: LodgeGuestsQueryDto,
   ) {
-    return this.lodgeService.getGuests(orgId, search, getBusinessAndPropertyScope(user, 'lodge'));
+    return this.lodgeService.getGuests(
+      orgId,
+      query.search,
+      getBusinessAndPropertyScope(user, 'lodge'),
+    );
   }
 
   @Post('guests')
@@ -186,7 +228,7 @@ export class LodgeController {
   async updateGuest(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateLodgeGuestDto,
   ) {
     const targets = await this.lodgeService.getGuestScope(orgId, id);
@@ -199,20 +241,15 @@ export class LodgeController {
   getReservations(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('status') status?: LodgeReservationStatus,
-    @Query('roomId') roomId?: string,
-    @Query('guestId') guestId?: string,
-    @Query('fromDate') fromDate?: string,
-    @Query('toDate') toDate?: string,
-    @Query('view') view?: 'arrivals' | 'departures' | 'in_house',
+    @Query() query: LodgeReservationsQueryDto,
   ) {
     return this.lodgeService.getReservations(orgId, {
-      status,
-      roomId,
-      guestId,
-      fromDate,
-      toDate,
-      view,
+      status: query.status,
+      roomId: query.roomId,
+      guestId: query.guestId,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      view: query.view,
       scope: getBusinessAndPropertyScope(user, 'lodge'),
     });
   }
@@ -222,7 +259,7 @@ export class LodgeController {
   async getReservation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const reservation = await this.lodgeService.getReservationById(orgId, id);
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -241,7 +278,10 @@ export class LodgeController {
     this.assertTargetScope(user, 'operate', scope);
     // A guest already staying somewhere else may only be re-booked by someone
     // who can access that stay. Brand-new/unassigned guests can be assigned here.
-    const guestTargets = await this.lodgeService.getGuestScope(orgId, dto.guestId);
+    const guestTargets = await this.lodgeService.getGuestScope(
+      orgId,
+      dto.guestId,
+    );
     if (guestTargets.length > 0) {
       assertAnyEntityScope(user, 'lodge', 'operate', guestTargets, 'guest');
     }
@@ -253,7 +293,7 @@ export class LodgeController {
   async checkInReservation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CheckInReservationDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -266,7 +306,7 @@ export class LodgeController {
   async checkOutReservation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CheckOutReservationDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -279,7 +319,7 @@ export class LodgeController {
   async cancelReservation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CancelReservationDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -292,7 +332,7 @@ export class LodgeController {
   async markNoShow(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CancelReservationDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -305,7 +345,7 @@ export class LodgeController {
   async addFolioCharge(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CreateLodgeChargeDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -318,7 +358,7 @@ export class LodgeController {
   async voidFolioCharge(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('chargeId') chargeId: string,
+    @Param() { chargeId }: ChargeIdParamDto,
     @Body() dto: VoidLodgeChargeDto,
   ) {
     const scope = await this.lodgeService.getChargeScope(orgId, chargeId);
@@ -331,7 +371,7 @@ export class LodgeController {
   async recordPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RecordLodgePaymentDto,
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
@@ -344,11 +384,16 @@ export class LodgeController {
   async reversePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('paymentId') paymentId: string,
+    @Param() { paymentId }: PaymentIdParamDto,
     @Body() dto: ReverseLodgePaymentDto,
   ) {
     const scope = await this.lodgeService.getPaymentScope(orgId, paymentId);
     this.assertTargetScope(user, 'manage', scope);
-    return this.lodgeService.reversePayment(orgId, paymentId, dto, user?.userId);
+    return this.lodgeService.reversePayment(
+      orgId,
+      paymentId,
+      dto,
+      user?.userId,
+    );
   }
 }

@@ -3,9 +3,10 @@ import path from 'node:path';
 import { ConfigService } from '@nestjs/config';
 
 /**
- * Fully resolved application configuration. Every value has a default, so a
- * missing environment variable never prevents the service from starting.
- * Production-specific risks are logged at startup instead of crashing.
+ * Fully resolved application configuration. Every value has a default, so the
+ * service boots in development without environment variables. Production
+ * startup rejects the public development defaults of security-sensitive
+ * secrets instead of starting with a forgeable key (see `validateEnv`).
  */
 export interface AppConfiguration {
   app: {
@@ -54,6 +55,8 @@ export interface AppConfiguration {
     jwksUrl: string;
     audience: string | undefined;
     algorithms: string[];
+    /** Expected `iss` claim; derived from the JWKS/Supabase URL when unset. */
+    issuer: string | undefined;
   };
   platform: {
     signupGateMode: SignupGateMode;
@@ -64,6 +67,15 @@ export interface AppConfiguration {
     secret: string;
     issuer: string;
     grantTtlSeconds: number;
+  };
+  mail: {
+    brevoApiKey?: string;
+    fromEmail?: string;
+    fromName: string;
+    replyToEmail?: string;
+  };
+  jobs: {
+    cronSecret?: string;
   };
 }
 
@@ -77,8 +89,16 @@ export type SignupGateMode =
  */
 export class AppConfigService extends ConfigService<AppConfiguration, true> {}
 
-const LOCAL_DATABASE_URL =
+export const LOCAL_DATABASE_URL =
   'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate';
+
+/**
+ * Public fallbacks committed to this repository. They are convenient in
+ * development, but anyone can forge cookie signatures or 2FA grants with them,
+ * so production startup refuses to boot when either is still in use.
+ */
+export const DEV_COOKIE_SECRET = 'nexestate-dev-only-cookie-secret-change-me';
+export const DEV_TWO_FACTOR_SECRET = 'nexestate-dev-only-totp-secret-change-me';
 
 function readString(key: string, fallback: string): string {
   const value = process.env[key]?.trim();
@@ -132,6 +152,29 @@ function resolveJwksUrl(supabaseUrl: string): string {
   if (explicit) return explicit;
   if (!supabaseUrl) return '';
   return `${supabaseUrl.replace(/\/+$/, '')}/auth/v1/.well-known/jwks.json`;
+}
+
+const JWKS_WELL_KNOWN_SUFFIX = '/.well-known/jwks.json';
+
+/**
+ * Resolve the expected JWT issuer. Supabase signs with
+ * `<project>/auth/v1`, which is the JWKS URL without its well-known suffix.
+ * `SUPABASE_JWT_ISSUER` overrides that for custom auth domains.
+ */
+export function resolveJwtIssuer(
+  jwksUrl: string,
+  supabaseUrl: string,
+  explicitIssuer?: string,
+): string | undefined {
+  const explicit = explicitIssuer?.trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  if (jwksUrl.endsWith(JWKS_WELL_KNOWN_SUFFIX)) {
+    return jwksUrl.slice(0, -JWKS_WELL_KNOWN_SUFFIX.length);
+  }
+  if (supabaseUrl) {
+    return `${supabaseUrl.replace(/\/+$/, '')}/auth/v1`;
+  }
+  return undefined;
 }
 
 /**
@@ -222,10 +265,7 @@ export default function configuration(): AppConfiguration {
       projectName: readString('PROJECT_NAME', 'nexestate'),
       apiPrefix: readString('API_PREFIX', 'api'),
       bodyLimit: readString('BODY_LIMIT', '10mb'),
-      cookieSecret: readString(
-        'COOKIE_SECRET',
-        'nexestate-dev-only-cookie-secret-change-me',
-      ),
+      cookieSecret: readString('COOKIE_SECRET', DEV_COOKIE_SECRET),
       appUrl: readString(
         'APP_URL',
         readString('NEXT_PUBLIC_APP_URL', 'http://localhost:3000'),
@@ -236,7 +276,12 @@ export default function configuration(): AppConfiguration {
       path: readString('SWAGGER_PATH', 'docs').replace(/^\/+|\/+$/g, ''),
     },
     cors: {
-      origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
+      origins: readList(
+        'CORS_ORIGINS',
+        isProduction
+          ? ['http://localhost:3000']
+          : ['http://localhost:3000', 'http://localhost:3001'],
+      ),
       credentials: readBoolean('CORS_ALLOW_CREDENTIALS', true),
     },
     throttle: {
@@ -282,6 +327,11 @@ export default function configuration(): AppConfiguration {
       jwksUrl,
       audience: readOptionalString('SUPABASE_JWT_AUDIENCE') ?? 'authenticated',
       algorithms: readList('SUPABASE_JWT_ALGORITHMS', ['ES256', 'RS256']),
+      issuer: resolveJwtIssuer(
+        jwksUrl,
+        supabaseUrl,
+        readOptionalString('SUPABASE_JWT_ISSUER'),
+      ),
     },
     platform: {
       signupGateMode: readSignupGateMode(),
@@ -291,10 +341,7 @@ export default function configuration(): AppConfiguration {
       ),
     },
     twoFactor: {
-      secret: readString(
-        'TWO_FACTOR_SECRET',
-        'nexestate-dev-only-totp-secret-change-me',
-      ),
+      secret: readString('TWO_FACTOR_SECRET', DEV_TWO_FACTOR_SECRET),
       issuer: readString('TWO_FACTOR_ISSUER', 'Nexestate'),
       grantTtlSeconds: readInteger(
         'TWO_FACTOR_GRANT_TTL_SECONDS',
@@ -302,6 +349,19 @@ export default function configuration(): AppConfiguration {
         300,
         7 * 24 * 60 * 60,
       ),
+    },
+    mail: {
+      // Brevo HTTP API transport. Both values are optional: when unset the
+      // mail service logs and skips (local dev), never failing the caller.
+      // fromEmail must be a sender verified in Brevo (single email is fine
+      // on the free plan until a domain is authenticated).
+      brevoApiKey: readOptionalString('BREVO_API_KEY'),
+      fromEmail: readOptionalString('MAIL_FROM_EMAIL'),
+      fromName: readString('MAIL_FROM_NAME', 'Nexestate'),
+      replyToEmail: readOptionalString('MAIL_REPLY_TO_EMAIL'),
+    },
+    jobs: {
+      cronSecret: readOptionalString('CRON_SECRET'),
     },
   };
 }

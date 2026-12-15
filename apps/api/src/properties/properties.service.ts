@@ -1,12 +1,63 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
-import { Property } from '../common/types.js';
+import { FunnelService } from '../funnel/funnel.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
+import { executePaginatedQuery } from '../common/pagination.util.js';
+import type {
+  PaginatedResult,
+  PropertiesSummary,
+  Property,
+} from '../common/types.js';
 import { CreatePropertyDto } from './dto/create-property.dto.js';
 import { UpdatePropertyDto } from './dto/update-property.dto.js';
 
+export type PropertySortBy =
+  'newest' | 'name-asc' | 'spaces-desc' | 'occupancy-desc';
+
 @Injectable()
 export class PropertiesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+    private readonly funnel: FunnelService,
+  ) {}
+
+  private buildPropertiesWhere(
+    orgId: string,
+    filters?: {
+      search?: string;
+      status?: 'active' | 'inactive' | 'all';
+      allowedPropertyIds?: string[];
+    },
+  ): { whereSql: string; params: unknown[] } {
+    const where: string[] = ['p.organization_id = $1'];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.status === 'active' || filters?.status === 'inactive') {
+      where.push(`p.status = $${idx++}`);
+      params.push(filters.status);
+    } else if (filters?.status !== 'all') {
+      where.push(`p.status != 'inactive'`);
+    }
+
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim()}%`;
+      where.push(
+        `(p.name ILIKE $${idx} OR p.city ILIKE $${idx} OR p.state ILIKE $${idx} OR p.address_line1 ILIKE $${idx} OR p.pincode ILIKE $${idx})`,
+      );
+      params.push(q);
+      idx += 1;
+    }
+
+    if (filters?.allowedPropertyIds) {
+      where.push(`p.id = ANY($${idx}::text[])`);
+      params.push(filters.allowedPropertyIds);
+      idx += 1;
+    }
+
+    return { whereSql: where.join(' AND '), params };
+  }
 
   async getAllProperties(orgId: string): Promise<Property[]> {
     const res = await this.db.tenantQuery<Property>(
@@ -23,7 +74,8 @@ export class PropertiesService {
         p.created_at AS "createdAt",
         p.updated_at AS "updatedAt",
         COUNT(DISTINCT b.id)::int AS "buildingCount",
-        COUNT(DISTINCT s.id)::int AS "spaceCount"
+        COUNT(DISTINCT s.id)::int AS "spaceCount",
+        COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::int AS "occupiedSpaceCount"
       FROM properties p
       LEFT JOIN buildings b ON b.property_id = p.id AND b.status != 'inactive'
       LEFT JOIN floors f ON f.building_id = b.id
@@ -34,6 +86,105 @@ export class PropertiesService {
       [orgId],
     );
     return res.rows;
+  }
+
+  async getPropertiesSummary(
+    orgId: string,
+    allowedPropertyIds?: string[],
+  ): Promise<PropertiesSummary> {
+    if (allowedPropertyIds && allowedPropertyIds.length === 0) {
+      return {
+        totalProperties: 0,
+        totalBuildings: 0,
+        totalSpaces: 0,
+        totalOccupied: 0,
+      };
+    }
+
+    const { whereSql, params } = this.buildPropertiesWhere(orgId, {
+      allowedPropertyIds,
+    });
+    const res = await this.db.tenantQuery<PropertiesSummary>(
+      orgId,
+      `SELECT
+        COUNT(DISTINCT p.id)::int AS "totalProperties",
+        COUNT(DISTINCT b.id)::int AS "totalBuildings",
+        COUNT(DISTINCT s.id)::int AS "totalSpaces",
+        COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::int AS "totalOccupied"
+      FROM properties p
+      LEFT JOIN buildings b ON b.property_id = p.id AND b.status != 'inactive'
+      LEFT JOIN floors f ON f.building_id = b.id
+      LEFT JOIN spaces s ON s.floor_id = f.id AND s.status != 'inactive'
+      WHERE ${whereSql};`,
+      params,
+    );
+
+    return (
+      res.rows[0] ?? {
+        totalProperties: 0,
+        totalBuildings: 0,
+        totalSpaces: 0,
+        totalOccupied: 0,
+      }
+    );
+  }
+
+  async getPropertiesPaginated(
+    orgId: string,
+    filters: {
+      search?: string;
+      status?: 'active' | 'inactive' | 'all';
+      sortBy?: PropertySortBy;
+      allowedPropertyIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Property>> {
+    const { whereSql, params } = this.buildPropertiesWhere(orgId, filters);
+
+    let orderBySql = 'p.created_at DESC';
+    if (filters.sortBy === 'name-asc') {
+      orderBySql = 'p.name ASC, p.created_at DESC';
+    } else if (filters.sortBy === 'spaces-desc') {
+      orderBySql = '"spaceCount" DESC, p.created_at DESC';
+    } else if (filters.sortBy === 'occupancy-desc') {
+      orderBySql =
+        "CASE WHEN COUNT(DISTINCT s.id) > 0 THEN COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::float / COUNT(DISTINCT s.id) ELSE 0 END DESC, p.created_at DESC";
+    }
+
+    return executePaginatedQuery<Property>({
+      db: this.db,
+      orgId,
+      page: filters.page,
+      limit: filters.limit,
+      params,
+      allowedScopeIds: filters.allowedPropertyIds,
+      countSql: `SELECT COUNT(*)::int AS total
+       FROM properties p
+       WHERE ${whereSql};`,
+      buildItemsSql: (limitParam, offsetParam) => `SELECT
+        p.id,
+        p.organization_id AS "organizationId",
+        p.name,
+        p.address_line1 AS "addressLine1",
+        p.city,
+        p.state,
+        p.pincode,
+        p.status,
+        p.created_at AS "createdAt",
+        p.updated_at AS "updatedAt",
+        COUNT(DISTINCT b.id)::int AS "buildingCount",
+        COUNT(DISTINCT s.id)::int AS "spaceCount",
+        COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::int AS "occupiedSpaceCount"
+      FROM properties p
+      LEFT JOIN buildings b ON b.property_id = p.id AND b.status != 'inactive'
+      LEFT JOIN floors f ON f.building_id = b.id
+      LEFT JOIN spaces s ON s.floor_id = f.id AND s.status != 'inactive'
+      WHERE ${whereSql}
+      GROUP BY p.id
+      ORDER BY ${orderBySql}
+      LIMIT ${limitParam} OFFSET ${offsetParam};`,
+    });
   }
 
   async getPropertyById(orgId: string, id: string): Promise<Property> {
@@ -51,7 +202,8 @@ export class PropertiesService {
         p.created_at AS "createdAt",
         p.updated_at AS "updatedAt",
         COUNT(DISTINCT b.id)::int AS "buildingCount",
-        COUNT(DISTINCT s.id)::int AS "spaceCount"
+        COUNT(DISTINCT s.id)::int AS "spaceCount",
+        COUNT(DISTINCT s.id) FILTER (WHERE s.status = 'occupied')::int AS "occupiedSpaceCount"
       FROM properties p
       LEFT JOIN buildings b ON b.property_id = p.id AND b.status != 'inactive'
       LEFT JOIN floors f ON f.building_id = b.id
@@ -67,32 +219,56 @@ export class PropertiesService {
     return res.rows[0];
   }
 
-  async createProperty(orgId: string, dto: CreatePropertyDto): Promise<Property> {
+  async createProperty(
+    orgId: string,
+    dto: CreatePropertyDto,
+  ): Promise<Property> {
     const id = `prop-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'active';
 
-    const res = await this.db.tenantQuery<Property>(
-      orgId,
-      `INSERT INTO properties (id, organization_id, name, address_line1, city, state, pincode, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING
-        id,
-        organization_id AS "organizationId",
-        name,
-        address_line1 AS "addressLine1",
-        city,
-        state,
-        pincode,
-        status,
-        created_at AS "createdAt",
-        updated_at AS "updatedAt";`,
-      [id, orgId, dto.name, dto.addressLine1, dto.city, dto.state, dto.pincode, status],
-    );
+    const created = await this.db.tenantTransaction(orgId, async (client) => {
+      await this.quotas.lockQuotaSlot(client, orgId, 'properties');
+      await this.quotas.assertCanCreate(orgId, 'properties', client);
 
-    return res.rows[0];
+      const res = await client.query<Property>(
+        `INSERT INTO properties (id, organization_id, name, address_line1, city, state, pincode, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING
+          id,
+          organization_id AS "organizationId",
+          name,
+          address_line1 AS "addressLine1",
+          city,
+          state,
+          pincode,
+          status,
+          created_at AS "createdAt",
+          updated_at AS "updatedAt";`,
+        [
+          id,
+          orgId,
+          dto.name,
+          dto.addressLine1,
+          dto.city,
+          dto.state,
+          dto.pincode,
+          status,
+        ],
+      );
+
+      return res.rows[0];
+    });
+    await this.funnel.recordMilestone(orgId, 'first_property_created', {
+      metadata: { propertyId: created.id },
+    });
+    return created;
   }
 
-  async updateProperty(orgId: string, id: string, dto: UpdatePropertyDto): Promise<Property> {
+  async updateProperty(
+    orgId: string,
+    id: string,
+    dto: UpdatePropertyDto,
+  ): Promise<Property> {
     await this.getPropertyById(orgId, id);
 
     const fields: string[] = [];

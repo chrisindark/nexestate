@@ -1,12 +1,20 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import { Space, SpaceType, SpaceStatus } from '../common/types.js';
 import { CreateSpaceDto } from './dto/create-space.dto.js';
 import { UpdateSpaceDto } from './dto/update-space.dto.js';
 
 @Injectable()
 export class SpacesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly quotas: QuotasService,
+  ) {}
 
   async getAllSpaces(
     orgId: string,
@@ -18,7 +26,10 @@ export class SpacesService {
       status?: SpaceStatus;
     },
   ): Promise<Space[]> {
-    const where: string[] = ['s.organization_id = $1', "s.status != 'inactive'"];
+    const where: string[] = [
+      's.organization_id = $1',
+      "s.status != 'inactive'",
+    ];
     const params: any[] = [orgId];
     let idx = 2;
 
@@ -62,17 +73,40 @@ export class SpacesService {
         b.name AS "buildingName",
         p.id AS "propertyId",
         p.name AS "propertyName",
-        biz.id AS "bizId",
-        biz.name AS "bizName",
-        bsa.start_date AS "bizStartDate"
+        ab.id AS "bizId",
+        ab.name AS "bizName",
+        ab.start_date AS "bizStartDate",
+        ab.assignment_type AS "bizAssignmentType",
+        al.id AS "leaseId",
+        al.lease_number AS "leaseNumber",
+        al.tenant_name AS "leaseTenantName",
+        al.start_date AS "leaseStartDate"
       FROM spaces s
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
       JOIN properties p ON p.id = b.property_id
-      LEFT JOIN business_space_assignments bsa
-        ON bsa.space_id = s.id AND bsa.status = 'active'
-      LEFT JOIN businesses biz
-        ON biz.id = bsa.business_id AND biz.status != 'inactive'
+      LEFT JOIN LATERAL (
+        SELECT biz.id, biz.name, bsa.start_date, bsa.assignment_type
+        FROM business_space_assignments bsa
+        JOIN businesses biz ON biz.id = bsa.business_id AND biz.status != 'inactive'
+        WHERE bsa.organization_id = s.organization_id
+          AND bsa.space_id = s.id
+          AND bsa.status = 'active'
+        ORDER BY bsa.created_at DESC
+        LIMIT 1
+      ) ab ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT l.id, l.lease_number, t.name AS tenant_name, l.start_date
+        FROM lease_spaces ls
+        JOIN leases l ON l.id = ls.lease_id
+        JOIN tenants t ON t.id = l.tenant_id
+        WHERE ls.organization_id = s.organization_id
+          AND ls.space_id = s.id
+          AND ls.status = 'active'
+          AND l.status = 'active'
+        ORDER BY l.created_at DESC
+        LIMIT 1
+      ) al ON TRUE
       WHERE ${where.join(' AND ')}
       ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
       params,
@@ -98,6 +132,15 @@ export class SpacesService {
             id: r.bizId,
             name: r.bizName,
             startDate: r.bizStartDate,
+            assignmentType: r.bizAssignmentType,
+          }
+        : null,
+      activeLease: r.leaseId
+        ? {
+            id: r.leaseId,
+            leaseNumber: r.leaseNumber,
+            tenantName: r.leaseTenantName,
+            startDate: r.leaseStartDate,
           }
         : null,
       createdAt: r.createdAt,
@@ -129,17 +172,40 @@ export class SpacesService {
         b.name AS "buildingName",
         p.id AS "propertyId",
         p.name AS "propertyName",
-        biz.id AS "bizId",
-        biz.name AS "bizName",
-        bsa.start_date AS "bizStartDate"
+        ab.id AS "bizId",
+        ab.name AS "bizName",
+        ab.start_date AS "bizStartDate",
+        ab.assignment_type AS "bizAssignmentType",
+        al.id AS "leaseId",
+        al.lease_number AS "leaseNumber",
+        al.tenant_name AS "leaseTenantName",
+        al.start_date AS "leaseStartDate"
       FROM spaces s
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
       JOIN properties p ON p.id = b.property_id
-      LEFT JOIN business_space_assignments bsa
-        ON bsa.space_id = s.id AND bsa.status = 'active'
-      LEFT JOIN businesses biz
-        ON biz.id = bsa.business_id AND biz.status != 'inactive'
+      LEFT JOIN LATERAL (
+        SELECT biz.id, biz.name, bsa.start_date, bsa.assignment_type
+        FROM business_space_assignments bsa
+        JOIN businesses biz ON biz.id = bsa.business_id AND biz.status != 'inactive'
+        WHERE bsa.organization_id = s.organization_id
+          AND bsa.space_id = s.id
+          AND bsa.status = 'active'
+        ORDER BY bsa.created_at DESC
+        LIMIT 1
+      ) ab ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT l.id, l.lease_number, t.name AS tenant_name, l.start_date
+        FROM lease_spaces ls
+        JOIN leases l ON l.id = ls.lease_id
+        JOIN tenants t ON t.id = l.tenant_id
+        WHERE ls.organization_id = s.organization_id
+          AND ls.space_id = s.id
+          AND ls.status = 'active'
+          AND l.status = 'active'
+        ORDER BY l.created_at DESC
+        LIMIT 1
+      ) al ON TRUE
       WHERE s.organization_id = $1 AND s.id = $2 AND s.status != 'inactive';`,
       [orgId, id],
     );
@@ -169,6 +235,15 @@ export class SpacesService {
             id: r.bizId,
             name: r.bizName,
             startDate: r.bizStartDate,
+            assignmentType: r.bizAssignmentType,
+          }
+        : null,
+      activeLease: r.leaseId
+        ? {
+            id: r.leaseId,
+            leaseNumber: r.leaseNumber,
+            tenantName: r.leaseTenantName,
+            startDate: r.leaseStartDate,
           }
         : null,
       createdAt: r.createdAt,
@@ -176,45 +251,65 @@ export class SpacesService {
     };
   }
 
-  async createSpace(orgId: string, floorId: string, dto: CreateSpaceDto): Promise<Space> {
-    // Verify parent floor exists and belongs to this organization
-    const flrCheck = await this.db.tenantQuery(
-      orgId,
-      `SELECT id FROM floors WHERE organization_id = $1 AND id = $2;`,
-      [orgId, floorId],
-    );
-    if (flrCheck.rows.length === 0) {
-      throw new NotFoundException(`Floor with ID '${floorId}' not found`);
-    }
-
-    // Check unique identifier within floor
-    const dupCheck = await this.db.tenantQuery(
-      orgId,
-      `SELECT id FROM spaces WHERE organization_id = $1 AND floor_id = $2 AND identifier = $3 AND status != 'inactive';`,
-      [orgId, floorId, dto.identifier],
-    );
-    if (dupCheck.rows.length > 0) {
-      throw new ConflictException(
-        `Space with identifier '${dto.identifier}' already exists on this floor`,
-      );
-    }
-
+  async createSpace(
+    orgId: string,
+    floorId: string,
+    dto: CreateSpaceDto,
+  ): Promise<Space> {
     const id = `spc-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const status = dto.status ?? 'available';
     const areaSqFt = dto.areaSqFt ?? null;
     const notes = dto.notes ?? null;
 
-    await this.db.tenantQuery(
-      orgId,
-      `INSERT INTO spaces (id, organization_id, floor_id, identifier, display_name, space_type, status, area_sqft, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
-      [id, orgId, floorId, dto.identifier, dto.displayName, dto.spaceType, status, areaSqFt, notes],
-    );
+    await this.db.tenantTransaction(orgId, async (client) => {
+      // Verify parent floor exists and belongs to this organization
+      const flrCheck = await client.query(
+        `SELECT id FROM floors WHERE organization_id = $1 AND id = $2;`,
+        [orgId, floorId],
+      );
+      if (flrCheck.rows.length === 0) {
+        throw new NotFoundException(`Floor with ID '${floorId}' not found`);
+      }
+
+      // Check unique identifier within floor
+      const dupCheck = await client.query(
+        `SELECT id FROM spaces WHERE organization_id = $1 AND floor_id = $2 AND identifier = $3 AND status != 'inactive';`,
+        [orgId, floorId, dto.identifier],
+      );
+      if (dupCheck.rows.length > 0) {
+        throw new ConflictException(
+          `Space with identifier '${dto.identifier}' already exists on this floor`,
+        );
+      }
+
+      await this.quotas.lockQuotaSlot(client, orgId, 'spaces');
+      await this.quotas.assertCanCreate(orgId, 'spaces', client);
+
+      await client.query(
+        `INSERT INTO spaces (id, organization_id, floor_id, identifier, display_name, space_type, status, area_sqft, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+        [
+          id,
+          orgId,
+          floorId,
+          dto.identifier,
+          dto.displayName,
+          dto.spaceType,
+          status,
+          areaSqFt,
+          notes,
+        ],
+      );
+    });
 
     return this.getSpaceById(orgId, id);
   }
 
-  async updateSpace(orgId: string, id: string, dto: UpdateSpaceDto): Promise<Space> {
+  async updateSpace(
+    orgId: string,
+    id: string,
+    dto: UpdateSpaceDto,
+  ): Promise<Space> {
     const existing = await this.getSpaceById(orgId, id);
 
     if (dto.identifier && dto.identifier !== existing.identifier) {
@@ -310,7 +405,10 @@ export class SpacesService {
     );
   }
 
-  async getPropertyIdForFloor(orgId: string, floorId: string): Promise<string | null> {
+  async getPropertyIdForFloor(
+    orgId: string,
+    floorId: string,
+  ): Promise<string | null> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT b.property_id

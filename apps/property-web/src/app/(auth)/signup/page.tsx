@@ -14,14 +14,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { formatAuthError } from '@/lib/auth-errors';
+import { getSafeNextPath } from '@/lib/safe-next';
 import { Button, Card, Field, GuideSteps, Input, LinkButton } from '@/components/ui';
-
-function getSafeNext(nextParam: string | null): string {
-  if (!nextParam || !nextParam.startsWith('/') || nextParam.startsWith('//')) {
-    return '/dashboard';
-  }
-  return nextParam;
-}
 
 function getPasswordStrength(password: string): {
   label: string;
@@ -83,7 +77,7 @@ function GitHubIcon() {
 function SignUpFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = getSafeNext(searchParams.get('next'));
+  const nextPath = getSafeNextPath(searchParams.get('next'));
   const isReauth = searchParams.get('reauth') === '1';
 
   const {
@@ -521,6 +515,18 @@ function SignUpFormContent() {
             >
               {isSubmitting ? 'Creating account...' : 'Create account'}
             </Button>
+
+            <p className="pt-1 text-center text-xs text-zinc-500">
+              Review our{' '}
+              <Link href="/terms" className="text-emerald-400 hover:underline">
+                Terms of Service
+              </Link>{' '}
+              and{' '}
+              <Link href="/privacy" className="text-emerald-400 hover:underline">
+                Privacy Policy
+              </Link>{' '}
+              before signing up.
+            </p>
 
             <p className="pt-1 text-center text-xs text-zinc-400">
               Already have an account?{' '}

@@ -1,3 +1,4 @@
+import './instrument.js';
 import fastifyCookie from '@fastify/cookie';
 import fastifyHelmet from '@fastify/helmet';
 import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
@@ -8,6 +9,9 @@ import {
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module.js';
+import { AuditService } from './audit/audit.service.js';
+import { trustProxyPeer } from './common/client-ip.js';
+import { buildApiContentSecurityPolicy } from './common/content-security-policy.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import {
@@ -83,8 +87,9 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
   const bootstrapConfig = configuration();
   const adapter = new FastifyAdapter({
     bodyLimit: parseBodyLimitBytes(bootstrapConfig.app.bodyLimit),
-    trustProxy:
-      bootstrapConfig.app.isProduction || bootstrapConfig.app.isVercel,
+    // Trust X-Forwarded-For only from a local/private reverse proxy; a direct
+    // public client must not be able to choose its own rate-limit bucket.
+    trustProxy: trustProxyPeer,
   });
 
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -111,10 +116,15 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
     secret: config.get('app.cookieSecret', { infer: true }),
   });
 
+  const swaggerConfig = config.get('swagger', { infer: true });
+
   await app.register(fastifyHelmet, {
     // API may be called cross-origin when NEXT_PUBLIC_API_PROXY=false.
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: buildApiContentSecurityPolicy(swaggerConfig.enabled),
+    },
     referrerPolicy: { policy: 'no-referrer' },
   });
 
@@ -151,10 +161,13 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
   const httpAdapterHost = app.get(HttpAdapterHost);
   app.useGlobalFilters(
     new AllExceptionsFilter(httpAdapterHost, isProduction),
-    new HttpExceptionFilter(httpAdapterHost),
+    // Lazy app.get: filter is constructed manually, AuditService resolves
+    // from the container at request time for post-rollback quota audits.
+    new HttpExceptionFilter(httpAdapterHost, (input) =>
+      app.get(AuditService).record(input),
+    ),
   );
 
-  const swaggerConfig = config.get('swagger', { infer: true });
   if (swaggerConfig.enabled) {
     setupSwagger(app, swaggerConfig.path);
   }

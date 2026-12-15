@@ -12,7 +12,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import type { MemberRole } from '../../common/types.js';
+import { MEMBER_ROLES, type MemberRole } from '../../common/types.js';
 import { MemberScopeDto } from '../../members/dto/update-member.dto.js';
 
 export type InviteRoleTemplate =
@@ -46,7 +46,7 @@ export class CreateInvitationDto {
   roleTemplate?: InviteRoleTemplate;
 
   @IsOptional()
-  @IsIn(['owner', 'partner', 'manager', 'accountant', 'staff'])
+  @IsIn(MEMBER_ROLES)
   invitedRole?: MemberRole;
 
   @IsOptional()

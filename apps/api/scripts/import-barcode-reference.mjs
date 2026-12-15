@@ -1,51 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { parse } from 'csv-parse';
 import { createMigrationClient } from './db-client.mjs';
 
 const BATCH_SIZE = 1000;
+const PROBE_BYTES = 64 * 1024;
 
-function parseDelimitedLine(line, delimiter) {
-  const cells = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    const next = line[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        current += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-      continue;
-    }
-
-    if (ch === delimiter) {
-      cells.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += ch;
+function detectDelimiter(filePath) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(PROBE_BYTES);
+    const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    const firstLine = buffer.toString('utf8', 0, bytesRead).split(/\r?\n/, 1)[0] ?? '';
+    return (firstLine.match(/\t/g)?.length ?? 0) >
+      (firstLine.match(/,/g)?.length ?? 0)
+      ? '\t'
+      : ',';
+  } finally {
+    fs.closeSync(fd);
   }
-
-  cells.push(current.trim());
-  return cells;
 }
 
 function normalizeHeader(header) {
-  return header
+  return String(header)
     .replace(/^\uFEFF/, '')
     .trim()
     .toLowerCase()
@@ -55,8 +33,8 @@ function normalizeHeader(header) {
 
 function pickField(record, keys) {
   for (const key of keys) {
-    const val = record[key];
-    if (val !== undefined && val !== '') return val;
+    const value = record[key];
+    if (value !== undefined && String(value).trim() !== '') return String(value).trim();
   }
   return undefined;
 }
@@ -65,10 +43,15 @@ function cleanCategory(raw) {
   if (!raw) return null;
   const parts = raw
     .split(',')
-    .map((p) => p.trim().replace(/^[a-z]{2}:/i, '').replace(/-/g, ' '))
+    .map((part) => part.trim().replace(/^[a-z]{2}:/i, '').replace(/-/g, ' '))
     .filter(Boolean);
   if (parts.length === 0) return null;
   return parts[parts.length - 1].slice(0, 128);
+}
+
+function clip(value, max = 60) {
+  const text = String(value ?? '');
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 async function flushBatch(client, batchMap) {
@@ -97,28 +80,60 @@ async function flushBatch(client, batchMap) {
        source = EXCLUDED.source,
        updated_at = CURRENT_TIMESTAMP`,
     [
-      items.map((x) => x.barcode),
-      items.map((x) => x.name),
-      items.map((x) => x.brand),
-      items.map((x) => x.packSize),
-      items.map((x) => x.category),
-      items.map((x) => x.source),
+      items.map((item) => item.barcode),
+      items.map((item) => item.name),
+      items.map((item) => item.brand),
+      items.map((item) => item.packSize),
+      items.map((item) => item.category),
+      items.map((item) => item.source),
     ],
   );
 
   return items.length;
 }
 
-async function main() {
+/** Counts skips by cause and keeps short examples so a bad dataset is debuggable. */
+function recordSkip(skips, reason, sample) {
+  const entry = skips.get(reason) ?? { count: 0, examples: [] };
+  entry.count += 1;
+  if (entry.examples.length < 3) entry.examples.push(sample);
+  skips.set(reason, entry);
+}
+
+function printSummary({ totalRead, imported, skips, duplicates, dryRun }) {
+  console.log(
+    `\nDone${dryRun ? ' (dry run — no database writes)' : ''}. ` +
+      `Rows read: ${totalRead}, Imported/Updated: ${imported}, ` +
+      `Skipped: ${Array.from(skips.values()).reduce((sum, s) => sum + s.count, 0)}`,
+  );
+
+  if (skips.size === 0) {
+    console.log('Skip reasons: none.');
+  } else {
+    console.log('Skip reasons:');
+    for (const [reason, { count, examples }] of skips) {
+      console.log(`  ${reason}: ${count} row(s)`);
+      for (const example of examples) console.log(`    e.g. ${example}`);
+    }
+  }
+
+  if (duplicates > 0) {
+    console.log(`Duplicate barcodes collapsed within the file: ${duplicates}`);
+  }
+}
+
+export async function main() {
   const args = process.argv.slice(2);
-  const fileArg = args.find((a) => !a.startsWith('--'));
+  const fileArg = args.find((arg) => !arg.startsWith('--'));
   const indiaOnly = args.includes('--india-only');
-  const sourceArg = args.find((a) => a.startsWith('--source='));
+  const dryRun = args.includes('--dry-run');
+  const sourceArg = args.find((arg) => arg.startsWith('--source='));
   const source = sourceArg ? sourceArg.split('=')[1] : 'openfoodfacts';
 
   if (!fileArg) {
     console.error(
-      'Usage: node scripts/import-barcode-reference.mjs <path-to-csv-or-tsv> [--india-only] [--source=openfoodfacts]',
+      'Usage: node scripts/import-barcode-reference.mjs <path-to-csv-or-tsv> ' +
+        '[--india-only] [--source=openfoodfacts] [--dry-run]',
     );
     process.exitCode = 1;
     return;
@@ -129,81 +144,111 @@ async function main() {
     throw new Error(`File not found: ${resolvedPath}`);
   }
 
-  const client = createMigrationClient();
-  await client.connect();
+  const client = dryRun ? null : createMigrationClient();
+  if (client) await client.connect();
 
-  const stream = fs.createReadStream(resolvedPath, { encoding: 'utf8' });
-  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const parser = fs.createReadStream(resolvedPath, { encoding: 'utf8' }).pipe(
+    parse({
+      bom: true,
+      delimiter: detectDelimiter(resolvedPath),
+      columns: (headers) => headers.map(normalizeHeader),
+      skip_empty_lines: true,
+      relax_column_count: true,
+      trim: true,
+      info: true,
+    }),
+  );
 
-  let headers = null;
-  let delimiter = ',';
   const batch = new Map();
+  const skips = new Map();
   let totalRead = 0;
   let imported = 0;
-  let skipped = 0;
+  let duplicates = 0;
 
   try {
-    for await (const line of rl) {
-      if (!line.trim()) continue;
-
-      if (!headers) {
-        delimiter = (line.match(/\t/g)?.length ?? 0) > (line.match(/,/g)?.length ?? 0) ? '\t' : ',';
-        headers = parseDelimitedLine(line, delimiter).map(normalizeHeader);
-        continue;
-      }
-
+    for await (const { record: rec, info } of parser) {
       totalRead += 1;
-      const cells = parseDelimitedLine(line, delimiter);
-      const rec = {};
-      for (let i = 0; i < headers.length; i += 1) {
-        if (headers[i]) rec[headers[i]] = (cells[i] ?? '').trim();
+      const row = typeof info?.lines === 'number' ? `row ${info.lines}` : `row ${totalRead + 1}`;
+
+      if (!rec || Array.isArray(rec)) {
+        recordSkip(skips, 'malformed_row', row);
+        continue;
       }
 
       if (indiaOnly) {
         const countries = `${rec.countries_tags ?? ''} ${rec.countries ?? ''}`.toLowerCase();
-        if (!countries.includes('india') && !countries.includes('en:india') && !countries.includes('in:')) {
-          skipped += 1;
+        if (
+          !countries.includes('india') &&
+          !countries.includes('en:india') &&
+          !countries.includes('in:')
+        ) {
+          recordSkip(skips, 'non_india_country', `${row}: countries="${clip(countries)}"`);
           continue;
         }
       }
 
-      const barcode = pickField(rec, ['barcode', 'code', 'ean', 'gtin'])?.slice(0, 64);
-      const name = pickField(rec, ['name', 'product_name', 'product_name_en', 'generic_name'])?.slice(
-        0,
-        255,
-      );
+      const rawBarcode = pickField(rec, ['barcode', 'code', 'ean', 'gtin']);
+      const name = pickField(rec, [
+        'name',
+        'product_name',
+        'product_name_en',
+        'generic_name',
+      ]);
+      const barcode = rawBarcode?.slice(0, 64);
+      const displayName = name?.slice(0, 255);
 
-      if (!barcode || !name) {
-        skipped += 1;
+      if (!barcode) {
+        recordSkip(
+          skips,
+          'missing_barcode',
+          `${row}: name="${clip(displayName)}", code="${clip(rawBarcode)}"`,
+        );
+        continue;
+      }
+      if (!displayName) {
+        recordSkip(skips, 'missing_name', `${row}: barcode="${clip(barcode)}"`);
         continue;
       }
 
-      const brand = pickField(rec, ['brand', 'brands'])?.slice(0, 128) ?? null;
-      const packSize =
-        pickField(rec, ['pack_size', 'quantity', 'net_weight', 'size'])?.slice(0, 64) ?? null;
-      const category = cleanCategory(
-        pickField(rec, ['category', 'categories_en', 'categories', 'main_category_en']),
-      );
-
-      batch.set(barcode, { barcode, name, brand, packSize, category, source });
+      if (batch.has(barcode)) duplicates += 1;
+      batch.set(barcode, {
+        barcode,
+        name: displayName,
+        brand: pickField(rec, ['brand', 'brands'])?.slice(0, 128) ?? null,
+        packSize: pickField(rec, ['pack_size', 'quantity', 'net_weight', 'size'])?.slice(0, 64) ?? null,
+        category: cleanCategory(
+          pickField(rec, ['category', 'categories_en', 'categories', 'main_category_en']),
+        ),
+        source,
+      });
 
       if (batch.size >= BATCH_SIZE) {
-        imported += await flushBatch(client, batch);
-        process.stdout.write(`\rImported ${imported} reference barcodes...`);
+        if (dryRun) {
+          imported += batch.size;
+          batch.clear();
+        } else {
+          imported += await flushBatch(client, batch);
+          process.stdout.write(`\rImported ${imported} reference barcodes...`);
+        }
       }
     }
 
-    imported += await flushBatch(client, batch);
-    console.log(
-      `\nDone. Rows read: ${totalRead}, Imported/Updated: ${imported}, Skipped: ${skipped}`,
-    );
+    if (dryRun) {
+      imported += batch.size;
+    } else {
+      imported += await flushBatch(client, batch);
+    }
+
+    printSummary({ totalRead, imported, skips, duplicates, dryRun });
   } finally {
-    rl.close();
-    await client.end();
+    parser.destroy();
+    if (client) await client.end();
   }
 }
 
-main().catch((err) => {
-  console.error('Barcode reference import failed:', err.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error('Barcode reference import failed:', err.message);
+    process.exitCode = 1;
+  });
+}

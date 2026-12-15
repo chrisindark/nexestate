@@ -8,14 +8,14 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { RentChargeType } from '../../common/types.js';
+import { RENT_CHARGE_TYPES, type RentChargeType } from '../../common/types.js';
 
 export class CreateChargeDto {
   @IsString()
   @IsNotEmpty()
   leaseId: string;
 
-  @IsIn(['rent', 'prorated_rent', 'deposit', 'late_fee', 'utility', 'other'])
+  @IsIn(RENT_CHARGE_TYPES)
   chargeType: RentChargeType;
 
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'periodStart must be YYYY-MM-DD' })

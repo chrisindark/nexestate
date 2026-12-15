@@ -10,7 +10,12 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { DormBillingCycle, RentPaymentMethod } from '../../common/types.js';
+import {
+  DORM_BILLING_CYCLES,
+  RENT_PAYMENT_METHODS,
+  type DormBillingCycle,
+  type RentPaymentMethod,
+} from '../../common/types.js';
 
 export class CreateDormAllocationDto {
   @IsString()
@@ -29,7 +34,7 @@ export class CreateDormAllocationDto {
   endDate?: string;
 
   @IsOptional()
-  @IsIn(['monthly', 'weekly', 'daily'])
+  @IsIn(DORM_BILLING_CYCLES)
   billingCycle?: DormBillingCycle;
 
   @IsOptional()
@@ -48,7 +53,7 @@ export class CreateDormAllocationDto {
   depositPaidPaise?: number;
 
   @IsOptional()
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   depositPaymentMethod?: RentPaymentMethod;
 
   @IsOptional()
@@ -92,7 +97,9 @@ export class TransferDormBedDto {
   targetBedId: string;
 
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'transferDate must be YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'transferDate must be YYYY-MM-DD',
+  })
   transferDate?: string;
 
   @IsOptional()

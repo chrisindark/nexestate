@@ -21,5 +21,10 @@ Nexestate uses versioned raw SQL migrations (`apps/api/migrations/*.sql`) execut
 # Run migrations against MIGRATION_DATABASE_URL (direct/session pooler, port 5432):
 pnpm db:migrate
 pnpm db:status
+
+# Release pending migrations one at a time: apply in order only up to and
+# including the target (numeric prefix, filename prefix, or full filename).
+# Never bypass ordering to run a later migration while earlier ones are pending.
+pnpm db:migrate -- --to=025_jobs.sql
 ```
 Never point `MIGRATION_DATABASE_URL` at Supabase's transaction pooler (port `6543`).

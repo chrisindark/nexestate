@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   assertAnyEntityScope,
   assertEntityScope,
@@ -7,16 +15,15 @@ import {
   getBusinessAndPropertyScope,
   hasScopeAccess,
 } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type {
-  AccessLevel,
-  DormAllocationStatus,
-  DormGenderPolicy,
-  DormHousekeepingStatus,
-  DormOperationalStatus,
-} from '../common/types.js';
+import { IdParamDto, PaymentIdParamDto } from '../common/dto/params.dto.js';
+import type { AccessLevel } from '../common/types.js';
 import {
   CancelDormAllocationDto,
   CreateDormAllocationDto,
@@ -25,12 +32,21 @@ import {
 } from './dto/allocation.dto.js';
 import { ConfigureDormBedDto, UpdateDormBedDto } from './dto/bed.dto.js';
 import {
+  AvailableDormBedsQueryDto,
+  DormAllocationsQueryDto,
+  DormBedsQueryDto,
+  DormResidentsQueryDto,
+} from './dto/dormitory-query.dto.js';
+import {
   CreateDormFeeChargeDto,
   RecordDormDepositDto,
   RecordDormPaymentDto,
   ReverseDormPaymentDto,
 } from './dto/fee.dto.js';
-import { CreateDormResidentDto, UpdateDormResidentDto } from './dto/resident.dto.js';
+import {
+  CreateDormResidentDto,
+  UpdateDormResidentDto,
+} from './dto/resident.dto.js';
 import { DormitoryService } from './dormitory.service.js';
 
 @RequiresModule('dormitory')
@@ -46,33 +62,43 @@ export class DormitoryController {
     if (!user?.memberRole || user.memberRole === 'owner') return;
     if (
       target.businessId &&
-      hasScopeAccess(user, 'dormitory', level, { businessId: target.businessId })
+      hasScopeAccess(user, 'dormitory', level, {
+        businessId: target.businessId,
+      })
     ) {
       return;
     }
     if (
       target.propertyId &&
-      hasScopeAccess(user, 'dormitory', level, { propertyId: target.propertyId })
+      hasScopeAccess(user, 'dormitory', level, {
+        propertyId: target.propertyId,
+      })
     ) {
       return;
     }
     if (target.businessId) {
-      assertEntityScope(user, 'dormitory', level, { businessId: target.businessId });
+      assertEntityScope(user, 'dormitory', level, {
+        businessId: target.businessId,
+      });
       return;
     }
     if (target.propertyId) {
-      assertEntityScope(user, 'dormitory', level, { propertyId: target.propertyId });
+      assertEntityScope(user, 'dormitory', level, {
+        propertyId: target.propertyId,
+      });
       return;
     }
     assertOrgScope(user, 'dormitory', level);
   }
 
-  private filterBedsByScope<T extends { businessId?: string | null; propertyId: string | null }>(
-    user: AuthenticatedUser | undefined,
-    beds: T[],
-  ): T[] {
+  private filterBedsByScope<
+    T extends { businessId?: string | null; propertyId: string | null },
+  >(user: AuthenticatedUser | undefined, beds: T[]): T[] {
     if (!user?.memberRole || user.memberRole === 'owner') return beds;
-    const { businessIds, propertyIds } = getBusinessAndPropertyScope(user, 'dormitory');
+    const { businessIds, propertyIds } = getBusinessAndPropertyScope(
+      user,
+      'dormitory',
+    );
     if (businessIds === 'all' && propertyIds === 'all') return beds;
     const bizSet = businessIds === 'all' ? null : new Set(businessIds);
     const propSet = propertyIds === 'all' ? null : new Set(propertyIds);
@@ -89,7 +115,10 @@ export class DormitoryController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.dormitoryService.getSummary(orgId, getBusinessAndPropertyScope(user, 'dormitory'));
+    return this.dormitoryService.getSummary(
+      orgId,
+      getBusinessAndPropertyScope(user, 'dormitory'),
+    );
   }
 
   @Get('beds/unconfigured')
@@ -99,10 +128,17 @@ export class DormitoryController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     const spaces = await this.dormitoryService.getUnconfiguredSpaces(orgId);
-    const allowedProps = getAllowedScopeIds(user, 'dormitory', 'property', 'read');
+    const allowedProps = getAllowedScopeIds(
+      user,
+      'dormitory',
+      'property',
+      'read',
+    );
     if (allowedProps === 'all') return spaces;
     const propSet = new Set(allowedProps);
-    return spaces.filter((s) => Boolean(s.propertyId && propSet.has(s.propertyId)));
+    return spaces.filter((s) =>
+      Boolean(s.propertyId && propSet.has(s.propertyId)),
+    );
   }
 
   @Get('beds/available')
@@ -110,10 +146,13 @@ export class DormitoryController {
   async getAvailableBeds(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('startDate') startDate: string,
-    @Query('endDate') endDate?: string,
+    @Query() query: AvailableDormBedsQueryDto,
   ) {
-    const beds = await this.dormitoryService.getAvailableBeds(orgId, startDate, endDate);
+    const beds = await this.dormitoryService.getAvailableBeds(
+      orgId,
+      query.startDate,
+      query.endDate,
+    );
     return this.filterBedsByScope(user, beds);
   }
 
@@ -122,21 +161,19 @@ export class DormitoryController {
   async getBeds(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('propertyId') propertyId?: string,
-    @Query('businessId') businessId?: string,
-    @Query('operationalStatus') operationalStatus?: DormOperationalStatus,
-    @Query('housekeepingStatus') housekeepingStatus?: DormHousekeepingStatus,
-    @Query('genderPolicy') genderPolicy?: DormGenderPolicy,
+    @Query() query: DormBedsQueryDto,
   ) {
-    if (propertyId) assertEntityScope(user, 'dormitory', 'read', { propertyId });
-    if (businessId) assertEntityScope(user, 'dormitory', 'read', { businessId });
-    const beds = await this.dormitoryService.getBeds(orgId, {
-      propertyId,
-      businessId,
-      operationalStatus,
-      housekeepingStatus,
-      genderPolicy,
-    });
+    if (query.propertyId) {
+      assertEntityScope(user, 'dormitory', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    if (query.businessId) {
+      assertEntityScope(user, 'dormitory', 'read', {
+        businessId: query.businessId,
+      });
+    }
+    const beds = await this.dormitoryService.getBeds(orgId, query);
     return this.filterBedsByScope(user, beds);
   }
 
@@ -162,7 +199,7 @@ export class DormitoryController {
   async updateBed(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateDormBedDto,
   ) {
     const scope = await this.dormitoryService.getBedScope(orgId, id);
@@ -179,14 +216,21 @@ export class DormitoryController {
   getResidents(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('search') search?: string,
+    @Query() query: DormResidentsQueryDto,
   ) {
-    return this.dormitoryService.getResidents(orgId, search, getBusinessAndPropertyScope(user, 'dormitory'));
+    return this.dormitoryService.getResidents(
+      orgId,
+      query.search,
+      getBusinessAndPropertyScope(user, 'dormitory'),
+    );
   }
 
   @Post('residents')
   @RequireAccess('dormitory', 'operate')
-  createResident(@CurrentOrg() orgId: string, @Body() dto: CreateDormResidentDto) {
+  createResident(
+    @CurrentOrg() orgId: string,
+    @Body() dto: CreateDormResidentDto,
+  ) {
     return this.dormitoryService.createResident(orgId, dto);
   }
 
@@ -195,7 +239,7 @@ export class DormitoryController {
   async updateResident(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateDormResidentDto,
   ) {
     const targets = await this.dormitoryService.getResidentScope(orgId, id);
@@ -208,14 +252,12 @@ export class DormitoryController {
   getAllocations(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('status') status?: DormAllocationStatus,
-    @Query('bedId') bedId?: string,
-    @Query('residentId') residentId?: string,
+    @Query() query: DormAllocationsQueryDto,
   ) {
     return this.dormitoryService.getAllocations(orgId, {
-      status,
-      bedId,
-      residentId,
+      status: query.status,
+      bedId: query.bedId,
+      residentId: query.residentId,
       scope: getBusinessAndPropertyScope(user, 'dormitory'),
     });
   }
@@ -225,7 +267,7 @@ export class DormitoryController {
   async getAllocation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const allocation = await this.dormitoryService.getAllocationById(orgId, id);
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
@@ -244,9 +286,18 @@ export class DormitoryController {
     this.assertTargetScope(user, 'operate', scope);
     // A resident already allocated elsewhere may only be re-allocated by someone
     // who can access that allocation. Brand-new/unassigned residents can be placed here.
-    const residentTargets = await this.dormitoryService.getResidentScope(orgId, dto.residentId);
+    const residentTargets = await this.dormitoryService.getResidentScope(
+      orgId,
+      dto.residentId,
+    );
     if (residentTargets.length > 0) {
-      assertAnyEntityScope(user, 'dormitory', 'operate', residentTargets, 'resident');
+      assertAnyEntityScope(
+        user,
+        'dormitory',
+        'operate',
+        residentTargets,
+        'resident',
+      );
     }
     return this.dormitoryService.createAllocation(orgId, dto, user?.userId);
   }
@@ -256,7 +307,7 @@ export class DormitoryController {
   async moveInAllocation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
@@ -268,7 +319,7 @@ export class DormitoryController {
   async moveOutAllocation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: MoveOutDormAllocationDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
@@ -281,12 +332,15 @@ export class DormitoryController {
   async transferBed(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: TransferDormBedDto,
   ) {
     const fromScope = await this.dormitoryService.getAllocationScope(orgId, id);
     this.assertTargetScope(user, 'manage', fromScope);
-    const targetScope = await this.dormitoryService.getBedScope(orgId, dto.targetBedId);
+    const targetScope = await this.dormitoryService.getBedScope(
+      orgId,
+      dto.targetBedId,
+    );
     this.assertTargetScope(user, 'manage', targetScope);
     return this.dormitoryService.transferBed(orgId, id, dto, user?.userId);
   }
@@ -296,7 +350,7 @@ export class DormitoryController {
   async cancelAllocation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CancelDormAllocationDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
@@ -309,7 +363,7 @@ export class DormitoryController {
   async addFeeCharge(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: CreateDormFeeChargeDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
@@ -322,7 +376,7 @@ export class DormitoryController {
   async recordPayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RecordDormPaymentDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
@@ -335,12 +389,17 @@ export class DormitoryController {
   async reversePayment(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('paymentId') paymentId: string,
+    @Param() { paymentId }: PaymentIdParamDto,
     @Body() dto: ReverseDormPaymentDto,
   ) {
     const scope = await this.dormitoryService.getPaymentScope(orgId, paymentId);
     this.assertTargetScope(user, 'manage', scope);
-    return this.dormitoryService.reversePayment(orgId, paymentId, dto, user?.userId);
+    return this.dormitoryService.reversePayment(
+      orgId,
+      paymentId,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('allocations/:id/deposits')
@@ -348,7 +407,7 @@ export class DormitoryController {
   async recordDeposit(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: RecordDormDepositDto,
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
