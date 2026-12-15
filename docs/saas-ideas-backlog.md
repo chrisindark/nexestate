@@ -40,7 +40,7 @@
 | **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
 | **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
 | **P2** | `[ ] Not Started` | Feature Flags / Staged Rollout | `enabledModules` is the crude flag today; formal flags once two apps ship independently |
-| **POS-P1** | `[ ] Not Started` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | See "POS Standalone Product" section; POS-P1 essentials: cashier PIN, offline checkout, printer, split/partial payments |
+| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` + standalone zero-property businesses (Slice 2A) + vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B) shipped; Vercel project + `CORS_ORIGINS`/Supabase redirect env setup + Cashier PIN/payments redesign (Slices 2C–2E) queued |
 | **P3** | `[ ] Not Started` | Maintenance & Housekeeping Tickets (Linked to Expenses) | Track repairs/cleaning and post costs to P&L |
 | **P3** | `[ ] Not Started` | Utility Sub-Metering (Electricity / Water) | Meter readings & auto-billed monthly utility charges |
 | **P3** | `[ ] Not Started` | Scheduled Automated Owner Digest Reports | Weekly/monthly email summary of collections & occupancy |
@@ -294,10 +294,10 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 4. **API-first platform features:** support tickets (P0.4), audit viewer (P2.1), sessions (P1.7), usage/quotas render thin in each app — build once in the API.
 5. **Extraction cost:** POS UI components currently live in `apps/property-web/src/components/` (`PosView`, `PosWorkspaceClient`, …) — move them to a shared package consumed by both apps rather than forking copies.
 
-### [ ] POS-P1. Separate POS Frontend MVP (`apps/pos-web`)
-- New Next.js app reusing `packages/{auth,api-client,supabase,types,ui}`; own `proxy.ts` session routes, landing page, and shop onboarding (business → products/barcodes → first checkout), bypassing the property hierarchy entirely.
-- API changes limited to: second CORS origin + Supabase redirect URL, POS-only org end-to-end test with zero properties.
-- Sentry: separate project (or tagged) per app (P0.1/P0.6 monitors likewise per app).
+### [x] POS-P1. Separate POS Frontend MVP (`apps/pos-web`)
+- **Slice 2A shipped:** Extracted shared POS UI (`PosWorkspaceClient`, `StandaloneCheckoutClient`, `PosToolbar`, `PosView`, `PosOrdersView`, `InventoryView`, `ExpensesView`, `PrintableReceiptModal`, `CameraBarcodeModal`, `BusinessProfileModal`, scanner hook & CSV/quick-picks utils) into `packages/pos-ui` (`@nexestate/pos-ui`) with thin barrels in `apps/property-web`; made standalone zero-property businesses self-contained (`pos`-only owners & `pos:manage` managers can create/update GSTIN, address, state via `BusinessesController` or inline `BusinessProfileModal`, 80mm/tax invoice receipts render shop details cleanly with zero properties).
+- **Slice 2B shipped:** Scaffolded `apps/pos-web` (Next.js 16 on port `3001`, `src/proxy.ts`, `camera=(self)` `Permissions-Policy`, CSP headers, Sentry config, `vercel.json`) sharing the one NestJS API / DB / Supabase Auth project. Includes vouch-gated signup/login/pending-approval/2FA routes, `PosOnboardingGate` (`pos_only` starter shop setup), `/pos`, `/pos/[businessId]`, distraction-free `/checkout`, `/shops` (GSTIN & address), `/import` (CSV/XLSX catalog importer), and `/settings` (quotas, 2FA, active sessions, support tickets).
+- **Release step for founder:** When creating the `pos-web` Vercel project, add its deployment origin to `CORS_ORIGINS` on `apps/api` and register `<pos-web-origin>/auth/callback` in Supabase Auth Redirect URLs.
 
 ### [ ] POS-P1. Cashier PIN Quick-Login & Terminal Sessions
 **Goal:** Shared-device shops can switch cashiers by PIN without full Supabase seats; every void/discount/checkout is attributable to a person on the device.

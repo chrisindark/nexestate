@@ -13,6 +13,7 @@
   "dependencies": {
     "@nexestate/api-client": "workspace:*",
     "@nexestate/auth": "workspace:*",
+    "@nexestate/pos-ui": "workspace:*",
     "@nexestate/supabase": "workspace:*",
     "@nexestate/types": "workspace:*",
     "@nexestate/ui": "workspace:*",

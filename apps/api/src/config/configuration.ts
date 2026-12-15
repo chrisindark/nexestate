@@ -276,7 +276,12 @@ export default function configuration(): AppConfiguration {
       path: readString('SWAGGER_PATH', 'docs').replace(/^\/+|\/+$/g, ''),
     },
     cors: {
-      origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
+      origins: readList(
+        'CORS_ORIGINS',
+        isProduction
+          ? ['http://localhost:3000']
+          : ['http://localhost:3000', 'http://localhost:3001'],
+      ),
       credentials: readBoolean('CORS_ALLOW_CREDENTIALS', true),
     },
     throttle: {
