@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import { TenantsService } from './tenants.service.js';
 
 function setup() {
@@ -11,8 +12,11 @@ function setup() {
       },
     ),
   };
-  const service = new TenantsService(db as never);
-  return { service, db, queries };
+  const funnel = {
+    recordMilestone: vi.fn().mockResolvedValue(undefined),
+  } as unknown as FunnelService;
+  const service = new TenantsService(db as never, funnel);
+  return { service, db, queries, funnel };
 }
 
 describe('TenantsService pagination', () => {

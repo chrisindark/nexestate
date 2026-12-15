@@ -21,6 +21,7 @@ import type {
   Lease,
   LeaseAuditAction,
   LeaseBillingFrequency,
+  LeaseBillingTiming,
   LeaseStatus,
   LeaseType,
   Space,
@@ -94,6 +95,7 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   depositPaidPaise: 'Deposit held',
   billingFrequency: 'Billing frequency',
   dueDay: 'Due day',
+  billingTiming: 'Billing timing',
   gracePeriodDays: 'Grace period',
   escalationPercentBps: 'Escalation',
   notes: 'Notes',
@@ -151,6 +153,7 @@ function LeasesPageContent() {
   const [billingFrequency, setBillingFrequency] =
     useState<LeaseBillingFrequency>('monthly');
   const [dueDay, setDueDay] = useState('5');
+  const [billingTiming, setBillingTiming] = useState<LeaseBillingTiming>('prepaid');
   const [gracePeriodDays, setGracePeriodDays] = useState('0');
   const [leaseNotes, setLeaseNotes] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -172,6 +175,8 @@ function LeasesPageContent() {
   const [editDueDay, setEditDueDay] = useState('5');
   const [editGracePeriodDays, setEditGracePeriodDays] = useState('0');
   const [editFrequency, setEditFrequency] = useState<LeaseBillingFrequency>('monthly');
+  const [editBillingTiming, setEditBillingTiming] =
+    useState<LeaseBillingTiming>('prepaid');
   const [editNotes, setEditNotes] = useState('');
   const [editReason, setEditReason] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -325,6 +330,7 @@ function LeasesPageContent() {
         depositPaidPaise: paidPaise,
         billingFrequency,
         dueDay: Number.parseInt(dueDay, 10) || 5,
+        billingTiming,
         gracePeriodDays: Number.parseInt(gracePeriodDays, 10) || 0,
         notes: leaseNotes.trim() || undefined,
       });
@@ -357,6 +363,7 @@ function LeasesPageContent() {
     setEditDueDay(String(lease.dueDay));
     setEditGracePeriodDays(String(lease.gracePeriodDays));
     setEditFrequency(lease.billingFrequency);
+    setEditBillingTiming(lease.billingTiming ?? 'prepaid');
     setEditNotes(lease.notes || '');
     setEditReason('');
     setEditError(null);
@@ -462,6 +469,7 @@ function LeasesPageContent() {
         dueDay: Number.parseInt(editDueDay, 10) || editTermsLease.dueDay,
         gracePeriodDays: Number.parseInt(editGracePeriodDays, 10) || 0,
         billingFrequency: editFrequency,
+        billingTiming: editBillingTiming,
         endDate: editEndDate || null,
         notes: editNotes.trim() || null,
         changeReason: editReason.trim() || 'Lease updated',
@@ -790,6 +798,7 @@ function LeasesPageContent() {
                     <Badge variant={meta.variant}>{meta.label}</Badge>
                     <Badge variant="neutral">{lease.leaseType}</Badge>
                     <Badge variant="neutral">{lease.billingFrequency}</Badge>
+                    <Badge variant="neutral">{lease.billingTiming ?? 'prepaid'}</Badge>
                   </div>
 
                   <div>
@@ -1095,7 +1104,7 @@ function LeasesPageContent() {
                 />
               </Field>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <Field label="Billing frequency">
                 <Select
                   value={billingFrequency}
@@ -1108,7 +1117,7 @@ function LeasesPageContent() {
               </Field>
               <Field
                 label="Due day of month (1-31)"
-                hint="Due day 5 = rent is due on the 5th. Clamps to month-end (e.g. Feb 28/29)."
+                hint="Prepaid: due on the 5th of the period month. Postpaid: due on the 5th of the following month. Clamps to month-end (e.g. Feb 28/29)."
               >
                 <Input
                   type="number"
@@ -1117,6 +1126,18 @@ function LeasesPageContent() {
                   value={dueDay}
                   onChange={(e) => setDueDay(e.target.value)}
                 />
+              </Field>
+              <Field
+                label="Billing timing"
+                hint="Prepaid = pay during the month of use. Postpaid = pay after the month of use ends."
+              >
+                <Select
+                  value={billingTiming}
+                  onChange={(e) => setBillingTiming(e.target.value as LeaseBillingTiming)}
+                >
+                  <option value="prepaid">Prepaid (in period month)</option>
+                  <option value="postpaid">Postpaid (following month)</option>
+                </Select>
               </Field>
               <Field
                 label="Grace period (days)"
@@ -1271,7 +1292,8 @@ function LeasesPageContent() {
               <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
                 <div className="text-zinc-400">Billing</div>
                 <div className="text-sm font-semibold text-zinc-100 mt-1 capitalize">
-                  {detailLease.billingFrequency} · Day {detailLease.dueDay}
+                  {detailLease.billingFrequency} · Day {detailLease.dueDay} ·{' '}
+                  {detailLease.billingTiming ?? 'prepaid'}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
@@ -1297,7 +1319,8 @@ function LeasesPageContent() {
                         {formatPaise(h.monthlyRentPaise)}/mo
                       </span>{' '}
                       <span className="text-zinc-400">
-                        ({h.billingFrequency}, due day {h.dueDay})
+                        ({h.billingFrequency}, due day {h.dueDay},{' '}
+                        {h.billingTiming ?? 'prepaid'})
                       </span>
                       {(h.changeReason || h.changedByName || h.changedBy) && (
                         <p className="text-zinc-400 mt-0.5">
@@ -1559,7 +1582,7 @@ function LeasesPageContent() {
             </Field>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <Field label="Frequency">
               <Select
                 value={editFrequency}
@@ -1578,6 +1601,17 @@ function LeasesPageContent() {
                 value={editDueDay}
                 onChange={(e) => setEditDueDay(e.target.value)}
               />
+            </Field>
+            <Field label="Billing timing">
+              <Select
+                value={editBillingTiming}
+                onChange={(e) =>
+                  setEditBillingTiming(e.target.value as LeaseBillingTiming)
+                }
+              >
+                <option value="prepaid">Prepaid (in period month)</option>
+                <option value="postpaid">Postpaid (following month)</option>
+              </Select>
             </Field>
             <Field label="Grace period (days)">
               <Input

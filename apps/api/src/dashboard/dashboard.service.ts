@@ -247,6 +247,7 @@ export class DashboardService {
           undefined,
           undefined,
           getBusinessAndPropertyScope(user, 'finance'),
+          'property',
         );
       }
 

@@ -15,8 +15,10 @@ import {
 import { Type } from 'class-transformer';
 import {
   LEASE_BILLING_FREQUENCIES,
+  LEASE_BILLING_TIMINGS,
   LEASE_TYPES,
   type LeaseBillingFrequency,
+  type LeaseBillingTiming,
   type LeaseType,
 } from '../../common/types.js';
 
@@ -86,6 +88,10 @@ export class CreateLeaseDto {
   @Min(1)
   @Max(31)
   dueDay?: number;
+
+  @IsOptional()
+  @IsIn(LEASE_BILLING_TIMINGS)
+  billingTiming?: LeaseBillingTiming;
 
   @IsOptional()
   @IsInt()

@@ -61,7 +61,7 @@ export function clearStoredImpersonationId(): void {
 
 interface ImpersonationContextValue {
   impersonation: ActiveImpersonation | null;
-  start: (subjectUserId: string, reason: string) => Promise<void>;
+  start: (subjectUserId: string, reason: string, supportTicketId?: string) => Promise<void>;
   end: () => Promise<void>;
 }
 
@@ -140,8 +140,8 @@ export function ImpersonationProvider({ children }: { children: React.ReactNode 
   }, [user, sync]);
 
   const start = useCallback(
-    async (subjectUserId: string, reason: string) => {
-      const active = await startImpersonation(subjectUserId, reason);
+    async (subjectUserId: string, reason: string, supportTicketId?: string) => {
+      const active = await startImpersonation(subjectUserId, reason, supportTicketId);
       idRef.current = active.id;
       setImpersonationProvider(() => active.id);
       writeStoredImpersonationId(active.id);
@@ -178,8 +178,11 @@ export function ImpersonationProvider({ children }: { children: React.ReactNode 
           className="fixed inset-x-0 top-0 z-[70] flex items-center justify-center gap-3 bg-amber-500 px-4 py-2 text-center text-xs font-semibold text-amber-950 shadow-lg print:hidden"
         >
           <span>
-            Viewing as {impersonation.subjectEmail || impersonation.subjectUserId}. All actions
-            are audited to your admin account.
+            Viewing as {impersonation.subjectEmail || impersonation.subjectUserId}
+            {impersonation.supportTicketId
+              ? ` (Ticket #${impersonation.supportTicketId.slice(0, 8)})`
+              : ''}
+            . All actions are audited to your admin account.
           </span>
           <button
             type="button"

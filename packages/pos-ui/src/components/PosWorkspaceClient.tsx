@@ -1,0 +1,551 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  AlertCircle,
+  Briefcase,
+  KeyRound,
+  Lock,
+  Plus,
+  ShoppingBag,
+} from 'lucide-react';
+import type {
+  Business,
+  FinanceAccount,
+  OtcItem,
+  PosCashier,
+  PosCashierSettings,
+  Product,
+  Space,
+} from '@nexestate/types';
+import {
+  fetchBusinesses,
+  fetchFinanceAccounts,
+  fetchOtcItems,
+  fetchPosCashiers,
+  fetchProducts,
+  fetchSpaces,
+  clearPosCashierSession,
+  getPosCashierSession,
+  lockPosCashier,
+} from '@nexestate/api-client';
+import { useAuth } from '@nexestate/auth';
+import { BusinessProfileModal } from './BusinessProfileModal';
+import { CashierPinModal } from './CashierPinModal';
+import { CashiersManageModal } from './CashiersManageModal';
+import { PosToolbar, type PosWorkspaceTab } from './PosToolbar';
+import { PosView } from './PosView';
+import { PosOrdersView } from './PosOrdersView';
+import { InventoryView } from './InventoryView';
+import { ExpensesView } from './ExpensesView';
+import {
+  Button,
+  EmptyState,
+  LinkButton,
+  Skeleton,
+} from '@nexestate/ui';
+
+const POS_BUSINESS_STORAGE_KEY = 'nexestate:pos:businessId';
+
+function parseTabParam(raw: string | null): PosWorkspaceTab {
+  if (raw === 'orders' || raw === 'inventory' || raw === 'expenses') {
+    return raw;
+  }
+  return 'pos';
+}
+
+export interface PosWorkspaceClientProps {
+  routeBusinessId?: string;
+  basePath?: string;
+  checkoutPath?: string;
+  businessesHref?: string;
+  helpHref?: string;
+}
+
+export function PosWorkspaceClient({
+  routeBusinessId,
+  basePath = '/pos',
+  checkoutPath = '/pos/checkout',
+  businessesHref = '/businesses',
+  helpHref = '/help',
+}: PosWorkspaceClientProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { profile } = useAuth();
+  const activeTab = parseTabParam(searchParams.get('tab'));
+
+  const normalizedBasePath =
+    basePath === '/' ? '' : basePath.replace(/\/+$/, '');
+
+  const buildBusinessRoute = useCallback(
+    (businessId: string, tab: PosWorkspaceTab = 'pos') => {
+      const prefix = normalizedBasePath
+        ? `${normalizedBasePath}/${encodeURIComponent(businessId)}`
+        : `/${encodeURIComponent(businessId)}`;
+      return tab !== 'pos' ? `${prefix}?tab=${tab}` : prefix;
+    },
+    [normalizedBasePath],
+  );
+
+  const propertiesEnabled =
+    !profile ||
+    !Array.isArray(profile.enabledModules) ||
+    profile.enabledModules.length === 0 ||
+    profile.enabledModules.includes('properties');
+
+  const canManageAnyBusiness = Boolean(
+    !profile?.role ||
+      profile.role === 'owner' ||
+      profile.scopes?.some(
+        (s) =>
+          ['businesses', 'pos', 'lodge', 'dormitory', 'finance'].includes(s.module) &&
+          s.scopeType === 'organization' &&
+          s.accessLevel === 'manage',
+      ),
+  );
+
+  const canManageSelectedBusiness = Boolean(
+    canManageAnyBusiness ||
+      (routeBusinessId &&
+        profile?.scopes?.some(
+          (s) =>
+            ['businesses', 'pos', 'lodge', 'dormitory', 'finance'].includes(s.module) &&
+            s.accessLevel === 'manage' &&
+            s.scopeType === 'business' &&
+            s.scopeId === routeBusinessId,
+        )),
+  );
+
+  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [otcItems, setOtcItems] = useState<OtcItem[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [isShopModalOpen, setIsShopModalOpen] = useState<boolean>(false);
+  const [shopModalBusiness, setShopModalBusiness] = useState<Business | null>(null);
+  const [cashiers, setCashiers] = useState<PosCashier[]>([]);
+  const [cashierSettings, setCashierSettings] = useState<PosCashierSettings | null>(null);
+  const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
+  const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
+  const [isManageCashiersOpen, setIsManageCashiersOpen] = useState<boolean>(false);
+
+  const loadInitial = useCallback(async () => {
+    setIsLoading(true);
+    setApiError(null);
+    try {
+      const [bizList, spaceList, accList] = await Promise.all([
+        fetchBusinesses(),
+        propertiesEnabled
+          ? fetchSpaces().catch(() => [] as Space[])
+          : Promise.resolve([] as Space[]),
+        fetchFinanceAccounts().catch(() => [] as FinanceAccount[]),
+      ]);
+      setBusinesses(bizList);
+      setSpaces(spaceList);
+      setFinanceAccounts(accList);
+
+      if (!routeBusinessId && bizList.length > 0) {
+        const savedId =
+          typeof window !== 'undefined'
+            ? window.localStorage.getItem(POS_BUSINESS_STORAGE_KEY) || ''
+            : '';
+        const targetId =
+          savedId && bizList.some((b) => b.id === savedId)
+            ? savedId
+            : bizList[0].id;
+        router.replace(buildBusinessRoute(targetId, activeTab));
+      }
+    } catch (err: unknown) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load businesses for POS right now.',
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [routeBusinessId, activeTab, router, propertiesEnabled, buildBusinessRoute]);
+
+  useEffect(() => {
+    loadInitial();
+  }, [loadInitial]);
+
+  const currentBusiness = useMemo(() => {
+    if (!routeBusinessId) return undefined;
+    return businesses.find((b) => b.id === routeBusinessId);
+  }, [businesses, routeBusinessId]);
+
+  const loadProducts = useCallback(async (bId: string) => {
+    if (!bId) return;
+    try {
+      const prods = await fetchProducts(bId);
+      setProducts(prods);
+    } catch (err: unknown) {
+      console.error('Error loading products:', err);
+    }
+  }, []);
+
+  const loadOtcItems = useCallback(async (bId: string) => {
+    if (!bId) return;
+    try {
+      const items = await fetchOtcItems(bId);
+      setOtcItems(items);
+    } catch (err: unknown) {
+      console.error('Error loading OTC items:', err);
+    }
+  }, []);
+
+  const loadCashierContext = useCallback(async (bId: string) => {
+    if (!bId) return;
+    const saved = getPosCashierSession(bId);
+    setActiveCashier(saved?.cashier ?? null);
+    try {
+      const res = await fetchPosCashiers(bId);
+      setCashiers(res.cashiers);
+      setCashierSettings(res.settings);
+      if (saved?.cashier) {
+        const fresh = res.cashiers.find(
+          (c) => c.id === saved.cashier.id && c.isActive,
+        );
+        if (fresh) {
+          setActiveCashier(fresh);
+        } else {
+          setActiveCashier(null);
+          await lockPosCashier(bId);
+        }
+      }
+    } catch {
+      setCashiers([]);
+      setCashierSettings(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!currentBusiness) {
+      setProducts([]);
+      setOtcItems([]);
+      setCashiers([]);
+      setCashierSettings(null);
+      setActiveCashier(null);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(POS_BUSINESS_STORAGE_KEY, currentBusiness.id);
+    }
+
+    void loadCashierContext(currentBusiness.id);
+
+    let active = true;
+    Promise.all([
+      fetchProducts(currentBusiness.id),
+      fetchOtcItems(currentBusiness.id).catch(() => [] as OtcItem[]),
+    ])
+      .then(([prods, items]) => {
+        if (!active) return;
+        setProducts(prods);
+        setOtcItems(items);
+      })
+      .catch((err) => {
+        console.error('Error loading products:', err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentBusiness, loadCashierContext]);
+
+  const handleSelectBusiness = (nextId: string) => {
+    if (!nextId || nextId === routeBusinessId) return;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(POS_BUSINESS_STORAGE_KEY, nextId);
+    }
+    router.push(buildBusinessRoute(nextId, activeTab));
+  };
+
+  const handleSelectTab = (nextTab: PosWorkspaceTab) => {
+    if (routeBusinessId) {
+      router.replace(buildBusinessRoute(routeBusinessId, nextTab));
+      return;
+    }
+    const tabQuery = nextTab !== 'pos' ? `?tab=${nextTab}` : '';
+    router.replace(`${basePath}${tabQuery}`);
+  };
+
+  const assignedSpace = useMemo(() => {
+    if (!currentBusiness) return undefined;
+    return spaces.find(
+      (s) =>
+        s.assignedBusiness?.id === currentBusiness.id ||
+        currentBusiness.assignedSpaces?.some((as) => as.id === s.id),
+    );
+  }, [currentBusiness, spaces]);
+
+  const propertyName = assignedSpace?.propertyName ?? null;
+  const isRedirecting = !isLoading && !routeBusinessId && businesses.length > 0;
+
+  return (
+    <div className="flex-1 flex flex-col">
+      {currentBusiness && (
+        <PosToolbar
+          businesses={businesses}
+          selectedBusinessId={currentBusiness.id}
+          onSelectBusiness={handleSelectBusiness}
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          propertyName={propertyName}
+          productCount={products.length}
+          checkoutHref={`${checkoutPath}?businessId=${encodeURIComponent(currentBusiness.id)}`}
+          activeCashier={activeCashier}
+          requireCashierPin={cashierSettings?.requireCashierPin ?? false}
+          hasConfiguredCashiers={cashiers.some((c) => c.isActive)}
+          onOpenCashierPin={() => setIsCashierPinOpen(true)}
+          onLockCashier={() => {
+            void lockPosCashier(currentBusiness.id);
+            setActiveCashier(null);
+          }}
+          onManageCashiers={
+            canManageSelectedBusiness
+              ? () => setIsManageCashiersOpen(true)
+              : undefined
+          }
+          onEditShop={
+            canManageSelectedBusiness
+              ? () => {
+                  setShopModalBusiness(currentBusiness);
+                  setIsShopModalOpen(true);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      <main
+        id="main-content"
+        className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 flex-1 space-y-4"
+      >
+        {apiError && (
+          <div
+            role="alert"
+            className="p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 text-sm flex flex-wrap items-center justify-between gap-3 print:hidden"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+              <span>{apiError}</span>
+            </div>
+            <Button variant="secondary" size="sm" onClick={loadInitial}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {isLoading || isRedirecting ? (
+          <div className="space-y-4">
+            <Skeleton className="h-20 rounded-2xl" />
+            <Skeleton className="h-96 rounded-2xl" />
+          </div>
+        ) : currentBusiness ? (
+          <div className="space-y-4">
+            <h1 className="sr-only">
+              {currentBusiness.name} — POS workspace
+            </h1>
+
+            {cashierSettings?.requireCashierPin && !activeCashier && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    Cashier PIN lock is active on <strong>{currentBusiness.name}</strong>. Unlock with your 4–8 digit staff PIN before billing, voiding bills, or adjusting stock.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsCashierPinOpen(true)}
+                  className="border-amber-500/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unlock with PIN</span>
+                </Button>
+              </div>
+            )}
+
+            {activeTab === 'pos' && (
+              <PosView
+                key={currentBusiness.id}
+                business={currentBusiness}
+                products={products}
+                otcItems={otcItems}
+                financeAccounts={financeAccounts}
+                propertyName={propertyName}
+                activeCashier={activeCashier}
+                cashierSettings={cashierSettings}
+                cashiers={cashiers}
+                onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
+                onCashierSessionExpired={() => {
+                  clearPosCashierSession(currentBusiness.id);
+                  setActiveCashier(null);
+                }}
+                onProductUpdated={() => {
+                  void loadProducts(currentBusiness.id);
+                  fetchFinanceAccounts()
+                    .then(setFinanceAccounts)
+                    .catch(() => {});
+                }}
+                onOtcItemsUpdated={() => {
+                  void loadOtcItems(currentBusiness.id);
+                }}
+                onOpenInventory={() => handleSelectTab('inventory')}
+              />
+            )}
+
+            {activeTab === 'orders' && (
+              <PosOrdersView
+                key={currentBusiness.id}
+                business={currentBusiness}
+                propertyName={propertyName}
+                activeCashier={activeCashier}
+                cashierSettings={cashierSettings}
+                cashiers={cashiers}
+                onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
+                onOrderVoided={() => {
+                  void loadProducts(currentBusiness.id);
+                  fetchFinanceAccounts()
+                    .then(setFinanceAccounts)
+                    .catch(() => {});
+                }}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryView
+                key={currentBusiness.id}
+                business={currentBusiness}
+                businesses={businesses}
+                products={products}
+                onRefresh={() => loadProducts(currentBusiness.id)}
+              />
+            )}
+
+            {activeTab === 'expenses' && (
+              <ExpensesView
+                key={currentBusiness.id}
+                business={currentBusiness}
+                helpHref={helpHref}
+              />
+            )}
+          </div>
+        ) : businesses.length > 0 && routeBusinessId ? (
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-100">
+                POS workspace
+              </h1>
+              <p className="text-sm text-zinc-400">
+                This business link is no longer available.
+              </p>
+            </div>
+            <EmptyState
+              icon={Briefcase}
+              title="Business not found"
+              description={`The business "${routeBusinessId}" may have been removed, renamed, or moved to another organization. Open the POS workspace to choose a current business.`}
+              primaryAction={
+                <LinkButton href={basePath} variant="primary" size="md">
+                  <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+                  <span>Open POS workspace</span>
+                </LinkButton>
+              }
+              secondaryAction={
+                businessesHref ? (
+                  <LinkButton href={businessesHref} variant="secondary" size="md">
+                    <Briefcase className="w-4 h-4" aria-hidden="true" />
+                    <span>View businesses</span>
+                  </LinkButton>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-100">
+                POS workspace
+              </h1>
+              <p className="text-sm text-zinc-400">
+                Billing starts with a registered business—no properties needed.
+              </p>
+            </div>
+            <EmptyState
+              icon={Briefcase}
+              title="No businesses registered yet"
+              description="Register a standalone shop with its GSTIN and address first to use POS billing, track product inventory, and reconcile daily cash."
+              primaryAction={
+                canManageAnyBusiness ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    onClick={() => {
+                      setShopModalBusiness(null);
+                      setIsShopModalOpen(true);
+                    }}
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Register a shop</span>
+                  </Button>
+                ) : businessesHref ? (
+                  <LinkButton href={`${businessesHref}?new=1`} variant="primary" size="md">
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Register a business</span>
+                  </LinkButton>
+                ) : undefined
+              }
+            />
+          </div>
+        )}
+      </main>
+
+      <BusinessProfileModal
+        open={isShopModalOpen}
+        business={shopModalBusiness}
+        onClose={() => setIsShopModalOpen(false)}
+        onSaved={async (saved) => {
+          await loadInitial();
+          if (!routeBusinessId || routeBusinessId !== saved.id) {
+            router.replace(buildBusinessRoute(saved.id, activeTab));
+          }
+        }}
+      />
+
+      {currentBusiness && (
+        <>
+          <CashierPinModal
+            open={isCashierPinOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            cashiers={cashiers}
+            activeCashier={activeCashier}
+            required={cashierSettings?.requireCashierPin ?? false}
+            onClose={() => setIsCashierPinOpen(false)}
+            onUnlocked={(session) => {
+              setActiveCashier(session.cashier);
+              void loadCashierContext(currentBusiness.id);
+            }}
+          />
+
+          <CashiersManageModal
+            open={isManageCashiersOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            onClose={() => setIsManageCashiersOpen(false)}
+            onChanged={() => loadCashierContext(currentBusiness.id)}
+          />
+        </>
+      )}
+    </div>
+  );
+}

@@ -26,6 +26,7 @@ import type {
   Business,
   DashboardSection,
   DashboardSummary,
+  DemoStatus,
   DormitorySummary,
   FinanceSummary,
   LodgeSummary,
@@ -33,7 +34,7 @@ import type {
   RentSummary,
   Space,
 } from '@/types';
-import { fetchDashboardOverview, formatPaise } from '@/lib/api';
+import { fetchDashboardOverview, fetchDemoStatus, formatPaise } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
 import { canViewBusinessesNav, hasModuleAccess } from '@/lib/workspace-access';
 import { GettingStartedCard } from '@/components/GettingStartedCard';
@@ -83,6 +84,7 @@ export default function DashboardPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [spaces, setSpaces] = useState<Space[]>([]);
+  const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [greeting, setGreeting] = useState('Welcome back');
@@ -124,7 +126,10 @@ export default function DashboardPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const overview = await fetchDashboardOverview(sections);
+      const [overview, nextDemoStatus] = await Promise.all([
+        fetchDashboardOverview(sections),
+        fetchDemoStatus().catch(() => null),
+      ]);
       setSummary(overview.summary ?? null);
       setProperties(overview.properties ?? []);
       setBusinesses(overview.businesses ?? []);
@@ -133,6 +138,7 @@ export default function DashboardPage() {
       setFinanceSummary(overview.finance ?? null);
       setLodgeSummary(overview.lodge ?? null);
       setDormSummary(overview.dormitory ?? null);
+      setDemoStatus(nextDemoStatus);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -296,6 +302,8 @@ export default function DashboardPage() {
             profile={profile}
             lodgeSummary={lodgeSummary}
             dormSummary={dormSummary}
+            demoStatus={demoStatus}
+            onDemoChanged={loadData}
           />
           <EmptyState
             icon={Building2}
@@ -318,6 +326,8 @@ export default function DashboardPage() {
             profile={profile}
             lodgeSummary={lodgeSummary}
             dormSummary={dormSummary}
+            demoStatus={demoStatus}
+            onDemoChanged={loadData}
           />
 
           {/* Key Metric Cards */}
