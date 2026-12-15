@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import http from 'node:http';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
@@ -219,6 +219,126 @@ describe('SupabaseAuthService & SupabaseAuthGuard', () => {
     await expect(guard.canActivate(authed.ctx)).resolves.toBe(true);
     expect((authed.req.user as { organizationId: string }).organizationId).toBe(
       sub,
+    );
+  });
+
+  it('scopes ticket-linked impersonation sessions to the ticket workspace', async () => {
+    const { config } = await configureAuth();
+    const resolveUserWorkspace = vi.fn().mockResolvedValue({
+      organizationId: 'org-ticket',
+      role: 'owner',
+      isPrimaryOwner: true,
+      enabledModules: ['rentals'],
+      scopes: [],
+    });
+    const mockOrganizations = {
+      resolveUserWorkspace,
+    } as unknown as OrganizationsService;
+    const mockPlatformAccess = {
+      enforce: vi.fn().mockResolvedValue(undefined),
+      isPlatformAdmin: vi.fn().mockResolvedValue(true),
+    } as unknown as PlatformAccessService;
+    const mockImpersonation = {
+      resolveActive: vi.fn().mockResolvedValue({
+        id: 'imp-ticket-1',
+        actor_user_id: 'admin-1',
+        subject_user_id: 'cust-1',
+        subject_email: 'cust@nexestate.in',
+        subject_full_name: 'Customer',
+        subject_organization_id: 'org-ticket',
+        support_ticket_id: 'ticket-1',
+      }),
+    } as unknown as ImpersonationService;
+
+    const guardModule = await Test.createTestingModule({
+      imports: [AppConfigModule],
+      providers: [
+        Reflector,
+        SupabaseAuthService,
+        { provide: OrganizationsService, useValue: mockOrganizations },
+        { provide: PlatformAccessService, useValue: mockPlatformAccess },
+        { provide: ImpersonationService, useValue: mockImpersonation },
+        SupabaseAuthGuard,
+      ],
+    })
+      .overrideProvider(AppConfigService)
+      .useValue(config)
+      .compile();
+
+    const guard = guardModule.get(SupabaseAuthGuard);
+    const reflector = guardModule.get(Reflector);
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+
+    const token = await new SignJWT({ email: 'admin@nexestate.in' })
+      .setProtectedHeader({ alg: 'ES256', kid: 'test-key-1' })
+      .setSubject('admin-1')
+      .setAudience('authenticated')
+      .setIssuer(issuer)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(privateKey);
+
+    const makeReq = (headers: Record<string, string>) => {
+      const req: Record<string, unknown> = { headers };
+      return {
+        req,
+        ctx: {
+          getHandler: () => ({}),
+          getClass: () => ({}),
+          switchToHttp: () => ({ getRequest: () => req }),
+        } as never,
+      };
+    };
+
+    // A stale/foreign x-organization-id header (e.g. the admin's stored org
+    // on the profile refresh right after start) must not redirect or break
+    // the session: the ticket workspace is forced server-side.
+    const crossOrg = makeReq({
+      authorization: `Bearer ${token}`,
+      'x-impersonation-id': 'imp-ticket-1',
+      'x-organization-id': 'org-other',
+    });
+    await expect(guard.canActivate(crossOrg.ctx)).resolves.toBe(true);
+    expect(resolveUserWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ requestedOrgId: 'org-ticket' }),
+    );
+    expect(crossOrg.req.user).toMatchObject({ organizationId: 'org-ticket' });
+
+    const valid = makeReq({
+      authorization: `Bearer ${token}`,
+      'x-impersonation-id': 'imp-ticket-1',
+    });
+    await expect(guard.canActivate(valid.ctx)).resolves.toBe(true);
+    expect(valid.req.user).toMatchObject({
+      userId: 'cust-1',
+      organizationId: 'org-ticket',
+      impersonation: {
+        id: 'imp-ticket-1',
+        actorUserId: 'admin-1',
+        subjectUserId: 'cust-1',
+        supportTicketId: 'ticket-1',
+      },
+    });
+
+    // If workspace resolution ever lands outside the ticket workspace
+    // (e.g. fallback to another of the subject's workspaces), fail closed.
+    resolveUserWorkspace.mockResolvedValueOnce({
+      organizationId: 'org-other',
+      role: 'owner',
+      isPrimaryOwner: true,
+      enabledModules: ['rentals'],
+      scopes: [],
+    });
+    const leaked = makeReq({
+      authorization: `Bearer ${token}`,
+      'x-impersonation-id': 'imp-ticket-1',
+    });
+    const leakError = await guard
+      .canActivate(leaked.ctx)
+      .catch((err: unknown) => err);
+    expect(leakError).toBeInstanceOf(ForbiddenException);
+    expect((leakError as Error).message).toContain(
+      'scoped to the support ticket workspace',
     );
   });
 });

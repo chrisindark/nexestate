@@ -3,15 +3,21 @@ import type pg from 'pg';
 import { DatabaseService } from '../database/database.service.js';
 import { QuotaExceededException } from './quota-exceeded.exception.js';
 import {
-  limitsForPlan,
+  isKnownOrgPlan,
+  limitsForDualPlans,
+  planForResource,
   resolveOrgPlan,
   type OrgPlan,
   type PlanLimits,
+  type ProductKey,
   type QuotaResource,
 } from './quota.constants.js';
 
 export interface OrgQuotaContext {
+  /** Legacy/primary tier key retained for backwards compatibility. */
   plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
   billingExempt: boolean;
   limits: PlanLimits;
 }
@@ -23,6 +29,8 @@ export interface ResourceUsage {
 
 export interface OrgUsage {
   plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
   billingExempt: boolean;
   limits: PlanLimits;
   usage: {
@@ -34,8 +42,18 @@ export interface OrgUsage {
   };
 }
 
+export interface ProductEntitlementTarget {
+  plan?: string | null;
+  propertyPlan?: string | null;
+  posPlan?: string | null;
+  billingExempt?: boolean | null;
+  trialExpired?: boolean | null;
+}
+
 interface PlanRow {
   plan: string | null;
+  propertyPlan?: string | null;
+  posPlan?: string | null;
   billingExempt: boolean | null;
 }
 
@@ -65,43 +83,58 @@ const PENDING_INVITES_SQL = `SELECT COUNT(*)::int AS cnt FROM organization_invit
                                AND expires_at > now()`;
 
 /**
- * Owns per-organization plan quotas (P0.3).
+ * Owns per-organization dual-product plan quotas (P0.3 + P1.1 prep).
  *
  * Enforcement is check-then-insert inside the caller's tenant
  * transaction, serialized per organization+resource with a
  * transaction-scoped advisory lock so concurrent creates cannot slip
  * past the limit. Billing-exempt organizations (founder/co-owners) are
- * unlimited; plan and the exempt flag are read server-side only and are
- * never writable from client requests.
+ * unlimited on both products; plans and the exempt flag are read
+ * server-side only and are never writable from client requests.
  */
 @Injectable()
 export class QuotasService {
   constructor(private readonly db: DatabaseService) {}
 
+  /**
+   * Entitlement check stub for P1.1 billing: reflects DB plan presence and
+   * complimentary/trial flags without any payment-provider coupling.
+   */
+  canUseProduct(
+    org: ProductEntitlementTarget | null | undefined,
+    product: ProductKey,
+  ): boolean {
+    if (!org) return false;
+    if (org.billingExempt === true) return true;
+    if (org.trialExpired === true) return false;
+
+    const rawPlan =
+      product === 'pos'
+        ? (org.posPlan ?? org.plan)
+        : (org.propertyPlan ?? org.plan);
+    return isKnownOrgPlan(rawPlan);
+  }
+
   async getQuotaContext(
     orgId: string,
     client?: pg.PoolClient,
   ): Promise<OrgQuotaContext> {
-    const run = async (c: pg.PoolClient) =>
-      c.query<PlanRow>(
-        `SELECT plan, billing_exempt AS "billingExempt"
-         FROM organizations WHERE id = $1 LIMIT 1;`,
-        [orgId],
-      );
+    const sql = `SELECT plan, property_plan AS "propertyPlan", pos_plan AS "posPlan", billing_exempt AS "billingExempt"
+                 FROM organizations WHERE id = $1 LIMIT 1;`;
     const res = client
-      ? await run(client)
-      : await this.db.tenantQuery<PlanRow>(
-          orgId,
-          `SELECT plan, billing_exempt AS "billingExempt"
-           FROM organizations WHERE id = $1 LIMIT 1;`,
-          [orgId],
-        );
-    const plan = resolveOrgPlan(res.rows[0]?.plan);
-    const billingExempt = res.rows[0]?.billingExempt === true;
+      ? await client.query<PlanRow>(sql, [orgId])
+      : await this.db.tenantQuery<PlanRow>(orgId, sql, [orgId]);
+    const row = res.rows[0];
+    const propertyPlan = resolveOrgPlan(row?.propertyPlan ?? row?.plan);
+    const posPlan = resolveOrgPlan(row?.posPlan ?? row?.plan);
+    const plan = resolveOrgPlan(row?.plan ?? propertyPlan);
+    const billingExempt = row?.billingExempt === true;
     return {
       plan,
+      propertyPlan,
+      posPlan,
       billingExempt,
-      limits: limitsForPlan(plan, billingExempt),
+      limits: limitsForDualPlans(propertyPlan, posPlan, billingExempt),
     };
   }
 
@@ -137,9 +170,8 @@ export class QuotasService {
 
   /**
    * Throw QuotaExceededException when creating one more `resource` would
-   * exceed the organization's plan limit. `includePendingInvites`
-   * reserves a seat for each outstanding invitation (used when issuing
-   * invitations, so seats cannot be over-promised).
+   * exceed the organization's relevant product plan limit (`propertyPlan`
+   * for properties/spaces/seats, `posPlan` for posOrdersPerMonth).
    */
   async assertCanCreate(
     orgId: string,
@@ -161,11 +193,18 @@ export class QuotasService {
     }
 
     if (used >= limit) {
+      const plan = planForResource(resource, ctx);
+      // No audit write here: this runs inside the caller's transaction, and
+      // the throw rolls it back. HttpExceptionFilter emits `quota.exceeded`
+      // after rollback/release, when a pooled connection is available again
+      // (production runs with poolMax=1 on Vercel — a nested tenantQuery
+      // here would stall until the connection timeout).
       throw new QuotaExceededException({
+        organizationId: orgId,
         resource,
         limit,
         used,
-        plan: ctx.plan,
+        plan,
       });
     }
   }
@@ -195,6 +234,8 @@ export class QuotasService {
 
       return {
         plan: ctx.plan,
+        propertyPlan: ctx.propertyPlan,
+        posPlan: ctx.posPlan,
         billingExempt: ctx.billingExempt,
         limits: ctx.limits,
         usage: {

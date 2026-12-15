@@ -11,11 +11,21 @@ export class ListAdminOrganizationsQueryDto extends PaginationQueryDto {
   search?: string;
 }
 
+export class ListAdminFunnelQueryDto extends PaginationQueryDto {}
+
 /** Server-side only: plan/exempt are never writable by workspace users. */
 export class UpdateOrganizationQuotaDto {
   @IsOptional()
   @IsIn(ORG_PLANS)
   plan?: OrgPlan;
+
+  @IsOptional()
+  @IsIn(ORG_PLANS)
+  propertyPlan?: OrgPlan;
+
+  @IsOptional()
+  @IsIn(ORG_PLANS)
+  posPlan?: OrgPlan;
 
   @IsOptional()
   @IsBoolean()

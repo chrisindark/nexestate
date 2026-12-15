@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type pg from 'pg';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   Business,
@@ -18,7 +19,10 @@ import { AssignSpaceDto } from './dto/assign-space.dto.js';
 
 @Injectable()
 export class BusinessesService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   private buildBusinessesWhere(
     orgId: string,
@@ -334,6 +338,10 @@ export class BusinessesService {
         status,
       ],
     );
+
+    await this.funnel.recordMilestone(orgId, 'first_business_created', {
+      metadata: { businessId: id },
+    });
 
     return this.getBusinessById(orgId, id);
   }

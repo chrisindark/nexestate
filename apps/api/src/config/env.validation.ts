@@ -111,6 +111,29 @@ export class EnvironmentVariables {
   @TrimOptionalString()
   @IsUrl(HTTP_URL_OPTIONS)
   NEXT_PUBLIC_APP_URL?: string;
+
+  // Transactional mail (Brevo). All optional: unset means mail is skipped
+  // (logged), which is the expected local-development state.
+  @IsOptional()
+  @TrimOptionalString()
+  BREVO_API_KEY?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_FROM_EMAIL?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_FROM_NAME?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_REPLY_TO_EMAIL?: string;
+
+  // Internal cron / scheduled job bearer token (Vercel Cron + launchd/curl).
+  @IsOptional()
+  @TrimOptionalString()
+  CRON_SECRET?: string;
 }
 
 const DEFAULT_APP_DB_PASSWORD = 'nexestate_app';

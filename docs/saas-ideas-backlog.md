@@ -1,7 +1,7 @@
 # SaaS & Platform Ideas Backlog
 
 > **Purpose:** Prioritized SaaS commercialization and product-readiness backlog for Nexestate.  
-> **Last Updated:** 2026-12-04  
+> **Last Updated:** 2026-12-11  
 > **Related Roadmap Section:** [roadmap.md — Phase 8: Commercialization](../roadmap.md#phase-8-----commercialization-only-after-internal-use)
 
 ## Status Legend
@@ -19,27 +19,92 @@
 | **Shipped** | `[x] Done` | Two-Factor Authentication (TOTP + Backup Codes + Forced Nudge) | `apps/api/src/two-factor/`, `016_two_factor_totp.sql`, `/settings/two-factor` |
 | **Shipped** | `[x] Done` | Passwordless Scoped User Impersonation (Audited) | `apps/api/src/impersonation/`, `018_impersonation_sessions.sql`, `/admin/accounts` |
 | **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
-| **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | Correlated logging, filters and SDK wiring shipped; alerts/source maps pending |
+| **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | SDKs + DSNs live (smoke-tested 2026-12-12); web source-map upload wired — alert rules + Vercel token envs pending founder steps (`docs/observability.md`) |
 | **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
-| **P0** | `[x] Done` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB enforced with Document Vault (P2.4) |
-| **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Auth/invite resends shipped (`318cd00`); mail module & Support tickets pending |
-| **P1** | `[ ] Not Started` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Core monetization & complimentary override |
-| **P1** | `[ ] Not Started` | Portfolio Hard Delete with Downloadable Posterity Backup | Pre-delete export archive + irreversible purge |
-| **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
+| **P0** | `[~] Partial` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB recorded/displayed but unenforced until Document Vault (P2.4) |
+| **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Mail module shipped (`apps/api/src/mail/`, Brevo HTTP API + Supabase Auth SMTP, both delivery-verified 2026-12-14, `docs/mail-setup.md`); support tickets shipped (`apps/api/src/support/`, `024_support_tickets.sql`, `/help` form + `/admin/support` triage) |
+| **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
+| **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
+| **P1** | `[~] Partial` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Dual-entitlement prep shipped (`027_dual_product_plans.sql`: `property_plan` + `pos_plan`, `limitsForDualPlans` enforcement, `canUseProduct` stub, admin console dual selects); full billing/webhooks await founder provider/pricing/legal decisions |
+| **P1** | `[~] Partial` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export shipped (`026_organization_exports.sql`, `apps/api/src/exports/`, Settings owner card, `docs/data-export-setup.md`; private `org-exports` bucket pending founder creation); irreversible purge stays deferred |
+| **P1** | `[x] Done` | Bulk CSV / Excel Onboarding Importer | `apps/api/src/imports/` (`GET /imports/templates`, `GET /imports/templates/:entityType`, `POST /imports/execute`), zero-dep CSV/XLSX parser/writer (`apps/api/src/common/xlsx.util.ts`), `/import` guided wizard (`properties -> buildings -> spaces -> tenants -> leases -> products`) |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
-| **P1** | `[ ] Not Started` | Resettable Demo Portfolio & Guided Onboarding Checklist | Improves trial activation & self-serve onboarding |
-| **P2** | `[ ] Not Started` | User-Facing Audit Log Viewer | Surfaces immutable activity history in `/settings` |
-| **P2** | `[ ] Not Started` | Active Sessions & "Sign Out All Devices" | Pairs with `two-factor` account security |
+| **P1** | `[x] Done` | Resettable Demo Portfolio & Guided Onboarding Checklist | `apps/api/src/demo/`, `030_demo_and_activation_funnel.sql`, `GettingStartedCard` + `DemoDataSection` in `/settings`, sample POS catalog with GS1 GTINs & OTC recipe |
+| **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only) + `export-jobs` sweeper (exports slice); Vercel Cron founder-applied for server-side jobs (`docs/observability.md`) |
+| **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
+| **P1** | `[~] Partial` | Activation Funnel Analytics | `apps/api/src/funnel/`, `030_demo_and_activation_funnel.sql`, `GET /admin/funnel` + `/admin` funnel card; `trial_converted` awaits P1.1 billing |
+| **P2** | `[~] Partial` | User-Facing Audit Log Viewer | Recording half shipped (`029_audit_logs.sql`, `apps/api/src/audit/`, auth/quota/admin/export/support events); `/settings` viewer UI arrives in Wave 5 |
 | **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
 | **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
 | **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
 | **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
 | **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
+| **P2** | `[ ] Not Started` | Feature Flags / Staged Rollout | `enabledModules` is the crude flag today; formal flags once two apps ship independently |
+| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` + standalone zero-property businesses (Slice 2A), vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B), and Cashier PIN quick-login + manager override + audit identity (`031_pos_cashiers.sql`, Slice 2C) shipped; Vercel project + `CORS_ORIGINS`/Supabase redirect env setup + payments redesign (Slices 2D–2E) queued |
 | **P3** | `[ ] Not Started` | Maintenance & Housekeeping Tickets (Linked to Expenses) | Track repairs/cleaning and post costs to P&L |
 | **P3** | `[ ] Not Started` | Utility Sub-Metering (Electricity / Water) | Meter readings & auto-billed monthly utility charges |
 | **P3** | `[ ] Not Started` | Scheduled Automated Owner Digest Reports | Weekly/monthly email summary of collections & occupancy |
 | **P3** | `[ ] Not Started` | Org-Level Currency & Timezone Settings | Configurable beyond `INR` / `Asia/Kolkata` for global expansion |
-| **P3** | `[ ] Not Started` | Phone / SMS OTP 2FA Evaluation | Optional follow-up to TOTP only if a viable free/low-cost provider exists |
+| **P3 (deferred)** | `[ ] Not Started` | Phone / SMS OTP 2FA Evaluation | Deferred indefinitely: TOTP shipped; India DLT/per-SMS costs make SMS the worst option. Revisit only via WhatsApp OTP |
+
+---
+
+## Execution Sequence
+
+> Priority (P0–P3) is severity, not sequence. Execute in the waves below; several P1 items must jump ahead of unfinished P0s, and P0.2 (legal) only needs to *start* first — it finishes at the billing gate. Within a wave, items marked parallel can run concurrently.
+
+### Wave 0 — Safety & Launch Plumbing (parallel tracks, start now)
+1. **P0.5 Backups / PITR / restore drill** — first, because nearly everything below adds migrations; want a proven restore before schema-heavy work.
+2. **P0.1 Sentry alerts + source maps, P0.6 uptime alerting** — observability before more surfaces; the future POS app needs its own monitors.
+3. **P0.4 mail module (first half)** — *shipped as Brevo HTTP API (`MailService`, graceful skip when unconfigured; approve/revoke emails wired) + Supabase Auth custom SMTP, both delivery-verified 2026-12-14 (`docs/mail-setup.md`); domain SPF/DKIM/DMARC deferred until a domain exists.* Unlocks approval emails, billing receipts, support replies, notifications, digests.
+4. **P0.2 legal — start Day 1, finish at billing gate** — counsel review is the longest external lead time; blocks payment-gateway approval and paid launch, not coding.
+- **Gate:** restore drill passed/recorded, alerts firing, test mail delivered with DKIM aligned.
+
+### Wave 1 — Shared Platform Foundations
+5. **P1.6 Scheduler / cron** — jumps the queue despite its P1 label: billing grace transitions, async exports, notifications, digests all depend on it.
+6. **P1.7 Active sessions** — quick win; build in the shared auth package so `pos-web` inherits it.
+7. **P0.4 support tickets (second half)** — mail exists now; link impersonation consent (S3) *(shipped: `028_impersonation_support_ticket.sql`, server-side consent gate + workspace scoping + auto-revoke on resolve/close, `/admin/support` View-as).*
+8. **P1.2 anytime export** — async via scheduler, signed-URL download. Hard-delete purge stays deferred until Document Vault + billing exist.
+9. **Dual-entitlement refactor** (first part of P1.1) — split `OrgPlan` into `propertyPlan` + `posPlan` *before* the POS app gets users.
+- Adopt an **audit-capture convention** now (recording half of P2.1) *(shipped: `029_audit_logs.sql`, global `AuditService`, auth/quota/admin/export/support events)*; the viewer UI is Wave 5. Every feature below emits audit events.
+
+### Wave 2 — Activation
+10. **P1.8 funnel events (minimal)** — instrument *as part of* step 11, not after it *(shipped: `030_demo_and_activation_funnel.sql`, global `FunnelService`, `GET /admin/funnel` + `/admin` overview card; `trial_converted` awaits P1.1).*
+11. **P1.5 demo portfolio / checklist + sample POS catalog** — fastest time-to-value for both products *(shipped: `apps/api/src/demo/`, tracked/resettable `demo_seed_records`, idempotent seeding for full/property/pos modes, `GettingStartedCard` + `DemoDataSection`, What's New).*
+12. **P1.3 CSV importer** — after demo proves value; entity order depends on launch product (POS products first if POS launches first). Then surface funnel in **P1.4**.
+
+### Wave 3 — POS Standalone App
+13. **POS component extraction + standalone business** — move POS UI to a shared package; shop GSTIN/address self-contained so a POS org runs with zero properties.
+14. **POS-P1 `pos-web` MVP** — can ship as vouch-gated beta (S1 approval + `billing_exempt`) before billing exists.
+15. **Cashier PIN** — before any real multi-cashier pilot; needs Wave-1 seat-metering clarity + audit capture.
+16. **Payments data-model redesign — design once:** split tenders, partial returns, held orders together with offline idempotency/invoice-series design (POS-P1 items in the POS section below). All three reshape the checkout/order schema; sequential migrations would mean rework. Offline *implementation* may lag the contract if pilot shops have reliable connectivity.
+17. **Printer / cash drawer** — independent track, parallelizable after MVP.
+18. **Shifts** — after PIN (needs cashier identity); persisted shift replaces typed-float day-end report.
+
+### Wave 4 — Monetization
+19. **P1.1 billing** — unblocked here: legal (Wave 0), mail receipts (Wave 0), scheduler grace jobs (Wave 1), dual entitlement (Wave 1). If charging from day one, this wave moves before POS *public* launch — but after POS MVP beta.
+20. **P1.4 MRR / trial-conversion completion** — was waiting on billing data.
+
+### Wave 5 — Retention (P2, dependency order)
+21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts.
+22. **P2.1 audit log viewer** — UI over events captured since Wave 1.
+23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Khata reminders (POS-P2) ride on this.
+24. **P2.5 GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked.
+25. **P2.6 payment collection links** — reuses P1.1 provider/webhook machinery; needs P0.2 complete.
+26. **P2.7 tenant self-service portal** — needs Vault (receipts) + mail (magic links).
+27. **P2.8 feature flags** — only once `pos-web` ships independently.
+
+### Wave 6 — Selective P3 + Deferred Items
+28. **P3.3 owner digest** — quick win once scheduler + mail exist; may pull forward after Wave 1.
+29. **P3.1 maintenance tickets** — value rises after P2.7 (tenants submit requests).
+30. **P3.2 utility sub-metering** — independent; build when a property customer asks.
+31. **Hard-delete purge productization** — after export + Vault + billing all exist.
+32. **P3.4 org currency/timezone** — last; only for a first non-India customer.
+33. **P3.5 SMS OTP** — dropped; no sequence position.
+
+**Critical path:** `P0.5 backups → P0.4 mail → P1.6 scheduler → dual entitlement → P1.1 billing → P1.4 MRR`, with POS extraction/MVP (Wave 3) in parallel from Wave 1 and legal (P0.2) as a long-lead parallel track gating Waves 4–5. Longest poles: counsel review and offline-POS design — start both early, finish both late.
+
+**First paid-launch gate (both products):** Waves 0–1 complete, Wave 4 billing live, POS Waves 3 steps 13–15 complete (plus printer if selling to physical counters). Everything in Waves 5–6 can follow with paying customers aboard.
 
 ---
 
@@ -56,9 +121,8 @@
 - **Future Tie-In:** Can be required as a step-up challenge before **P1 Portfolio Hard Delete** or **P1 Billing** ownership changes. (Optional SMS OTP deferred to **P3**.)
 
 ### [x] S3. Passwordless Scoped User Impersonation ("Login As User")
-- **Implemented:** `apps/api/migrations/018_impersonation_sessions.sql`, `apps/api/src/impersonation/`, `packages/auth/src/impersonation.tsx`, integrated with `SupabaseAuthGuard`, `TwoFactorGuard`, and `/admin/accounts`.
-- **What's Live:** Audited, time-bounded platform-admin impersonation across roles for reproducing customer issues without passwords.
-- **Future Tie-In:** Pairs with **P0 In-App Customer Support Tickets** (linking an impersonation reason directly to a ticket ID and optional customer consent toggle).
+- **Implemented:** `apps/api/migrations/018_impersonation_sessions.sql` + `028_impersonation_support_ticket.sql`, `apps/api/src/impersonation/`, `packages/auth/src/impersonation.tsx`, integrated with `SupabaseAuthGuard`, `TwoFactorGuard`, `/admin/accounts`, and `/admin/support`.
+- **What's Live:** Audited, time-bounded platform-admin impersonation across roles for reproducing customer issues without passwords, with optional ticket-consent linkage (`supportTicketId` enforces `consent_support_access = true`, open/in-progress status, workspace scope, and auto-revokes on ticket resolve/close).
 
 ### [x] S4. Global API Rate Limiting
 - **Implemented:** `apps/api/src/common/throttle/throttle.guard.ts` registered globally via `APP_GUARD` in `apps/api/src/app.module.ts`.
@@ -70,11 +134,10 @@
 
 ### [~] P0.1. Sentry Error Tracking & Full-Stack Observability
 **Current State:** Correlated request & auth event logging, filters and `WebDiagnosticsSection` shipped (`ecfd81b`). Sentry SDKs are wired in both apps: API 5xx capture plus service-level capture for locally handled failures, shared API-client capture for browser/server request failures, and browser, server, edge and error-boundary capture in the web app. Reporting is DSN-gated, PII collection is disabled, error events sample at `1.0` by default, traces at `0.1`, and versions are pinned. Alert configuration and source maps remain.
-- **Remaining Scope:**
-  - **Provider & Alerts:** Choose Sentry SaaS or self-hosted, set `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`, and configure alert channels in Sentry (email/Slack/Discord). No DSNs or tokens are committed.
-  - **Source Maps:** Add private source-map upload in CI (requires `SENTRY_AUTH_TOKEN` and `org`/`project` config).
-  - **Environments:** Set `SENTRY_ENVIRONMENT` for `staging`/`production` if Vercel auto-detection is insufficient. Session Replay stays disabled by default for privacy.
-- **Decisions to Confirm:** Provider tier, alert channels, and whether Session Replay should ever be enabled.
+- **Shipped (2026-12-12, ₹0 decisions):** Sentry SaaS (free) confirmed live with two projects (API + web); smoke-test event verified end-to-end from the local stack. Web source-map upload wired via `withSentryConfig` (`@sentry/nextjs/config`) in `next.config.ts` — builds without `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` skip upload and still pass. Alert channel: **email only, instant per new issue** (no Slack/Discord). API source maps deferred. Full runbook in `docs/observability.md`.
+- **Remaining Scope (deferred by founder decision, 2026-12-12):** Auth token, Vercel Sentry envs, and alert rules are **deferred** — founder monitors signups (admin dashboard) and Sentry issues manually for now. Re-enable before external users onboard (checklist in `docs/observability.md`): token (`project:releases`, `project:write`) + `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN` + `SENTRY_ENVIRONMENT=production` in Vercel, new-issue + regression email alerts in both projects.
+  - **Quota Tuning:** Review trace volume after real traffic; lower `SENTRY_TRACES_SAMPLE_RATE` in Vercel envs if it dominates the free quota (founder decision, env-only).
+- **Decisions Confirmed (2026-12-12):** Sentry SaaS free; email-only instant alerts; web-only source maps; traces kept for now pending observed volume. Session Replay stays disabled.
 
 ### [~] P0.2. Legal & Compliance Pages (`(marketing)` & `(auth)`)
 **Goal:** Publish legal pages required for SaaS trust and payment-gateway (Razorpay/Stripe) onboarding approval.
@@ -85,43 +148,61 @@
   - Add links to checkout/billing screens when those screens exist (P1 Billing).
 - **Decisions to Confirm:** Jurisdiction/entity details (India business entity, grievance officer contact, refund window policy).
 
-### [x] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
+### [~] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
 **Goal:** Prevent any single workspace from exhausting shared PostgreSQL rows or Supabase Storage before/after billing launches.
 - **Implemented:** `apps/api/migrations/021_organization_plan_quotas.sql`, `apps/api/src/quotas/` (limits in `quota.constants.ts`), `GET /organizations/current/usage`, usage meters in `/settings` (`UsageQuotasSection`). Enforced with hard-block `403 QUOTA_EXCEEDED` (structured `code/resource/limit/used/plan`) on property create, space create, invitation create (pending invites reserve seats) + accept, member reactivation, and POS checkout (Asia/Kolkata calendar month); each check runs inside the caller's tenant transaction under a per-org advisory lock.
 - **Decisions (confirmed 2026-12-11):** Tiers — free: 1 property / 10 spaces / 1 seat / 100 POS-mo / 100 MB · starter: 3 / 50 / 3 / 1000 / 1 GB · pro: unlimited properties, spaces, POS / 25 seats / 10 GB. `billing_exempt` orgs are unlimited (server-only flag); all orgs existing at migration time were grandfathered exempt, new orgs default to free.
 - **Remaining:** Storage MB limits are recorded and displayed but only tracked/enforced once the Document Vault (P2.4) exists; tier changes become self-serve with P1 billing (plan upgrades will be a server-side `organizations.plan` update behind the entitlement guard).
 
 ### [~] P0.4. Transactional Email Support & In-App Customer Support Tickets
-**Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. Dedicated app-mail delivery and customer support ticketing are not yet built.
+**Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. **Mail module shipped 2026-12-12, delivery-verified 2026-12-14:** `apps/api/src/mail/` — global `MailService` over the Brevo HTTP API (fetch, no new dependency), never throws (skipped/error results logged + returned), wired into account approve/revoke emails; Supabase Auth custom SMTP (Brevo SMTP) verified end-to-end via a real magic-link mail in Brevo's transactional log. **Support tickets shipped:** `apps/api/src/support/` + `024_support_tickets.sql` — `/help#support` form (org/user identity from JWT, sanitized route, app version + correlation ID attached, optional support-access consent), email notification to the support inbox with Reply-To = customer (`docs/mail-setup.md`), per-workspace ticket list, and platform-admin list/status updates (`GET /support/admin`, `PATCH /support/:id/status`) with `/admin/support` UI. RLS verified locally (own-org visible, other-org/no-context hidden, platform-admin reads, tenants cannot update status).
 - **Remaining Scope:**
-  - **Transactional Mail Module:** Configure Resend / Postmark / Amazon SES / Brevo with SPF, DKIM, and DMARC, plus custom SMTP for Supabase Auth and an `apps/api` mail module for app notifications (security changes, approval emails, billing receipts, alerts).
-  - **In-App Support Ticket Submission:** Add a Support form (in `/help` or `/support`) that saves tickets to a `support_tickets` table, auto-attaches safe diagnostics (`organization_id`, `user_id`, route, app version, correlation ID), emails the support inbox (`Reply-To` customer), and links cleanly with **S3 Impersonation**.
-- **Decisions to Confirm:** Email provider choice; whether tickets include screenshot upload; optional customer toggle ("Grant temporary support access for this ticket").
+  - **Transactional Mail Module (shipped):** Brevo free tier — `MailService` over the HTTP v3 API (`BREVO_API_KEY` = v3 API key `xkeysib-…`, `MAIL_FROM_EMAIL` = verified sender; graceful skip when unset), approve/revoke emails wired; smoke tests `pnpm --filter api run mail:test -- you@example.com` (app mail) and `pnpm --filter api run mail:test:auth -- <existing account email>` (Supabase Auth SMTP magic link). Setup/runbook: `docs/mail-setup.md`. Remaining: custom-domain SPF/DKIM/DMARC when a domain is bought (best-effort placement until then); later mail flows (billing receipts, security-change notices, alerts) reuse `MailService`.
+  - **In-App Support Ticket Submission (shipped):** as described in Current State; ticket consent (`consent_support_access`) now gates and links ticket-scoped impersonation sessions (`028_impersonation_support_ticket.sql`, `CreateImpersonationDto.supportTicketId`, workspace-scoped in `SupabaseAuthGuard`, auto-revoked when a ticket is resolved/closed, `/admin/support` View-as action). Remaining: screenshot upload stays deferred to the Document Vault (P2.4).
+- **Decisions to Confirm:** Email provider choice; optional customer toggle ("Grant temporary support access for this ticket"). Screenshot upload is deferred to the Document Vault (P2.4) to avoid building a second, divergent storage path.
+
+### [~] P0.5. Automated Local Backups, PITR Decision & Restore Drills
+**Goal:** No single-point data loss before real customer data exists. Supabase Free tier has no PITR or managed backups (`docs/backups.md:3`).
+- **Current State (2026-12-11, local-first ₹0 variant):** `pnpm db:backup` produces a verified dump (`pg_restore --list`) + `.sha256` sidecar, and in the same run exports Supabase Auth users (`auth-users-<stamp>.json`, password material stripped, ids preserved) via the Admin API. A per-user launchd job (`apps/api/scripts/install-local-backup.sh`, every 6h) runs it automatically; 30-day local retention prunes dumps, sidecars, and Auth exports. First restore drill passed 2026-12-11 (migrate → data-only restore into disposable PG17: row counts matched source exactly, RLS intact, ~3s; logged in `docs/backups.md`).
+- **Remaining Scope:**
+  - **Encrypted offsite copy (GitHub artifact):** `.github/workflows/backup.yml` ships nightly dump + Auth export (AES-256 when `BACKUP_ENCRYPTION_PASSPHRASE` secret is set, 30-day retention). **Verified end-to-end 2026-12-12:** run `48935574932` succeeded (secrets present incl. `SUPABASE_URL` fallback), artifact downloaded, decrypted locally, checksums matched, dump readable (6 Auth users). Google Drive support deferred by founder decision.
+  - **PITR Decision (paid-launch gate):** Confirm Supabase Pro PITR when paying customers exist, or formally accept the documented 6h RPO / measured RTO. True PITR is not available on Free tier at any cadence.
+  - **Drill cadence:** Re-run quarterly and after schema-changing migrations (procedure + log in `docs/backups.md`); scratch must match production PG major (17).
+- **Decisions to Confirm:** Off-site store + encryption/key custody; RPO/RTO targets; PITR upgrade timing tied to first paying customer.
+
+### [~] P0.6. Uptime / Health Alerting
+**Goal:** Know the platform is down before customers report it; Sentry (P0.1) captures errors, not downtime.
+- **Current State (2026-12-12):** Founder configured two UptimeRobot free monitors (production web `/`, API `/api/v1/health`), email alerts — documented in `docs/observability.md`.
+- **Remaining:** Add a monitor for `pos-web` when it ships; status-page decision deferred until paying customers exist.
+- **Note:** With the separate POS frontend (see "POS Standalone Product"), each app and the shared API need independent monitors — a POS outage must not page as a property outage and vice versa.
 
 ---
 
 ## P1 — Monetization, Data Lifecycle & Launch Readiness
 
-### [ ] P1.1. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
+### [~] P1.1. SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass
 **Goal:** Put Nexestate behind a paid subscription paywall while preserving complimentary, unrestricted access for the founder and designated co-owners.
 - **Scope:**
   - **Server-Side Paywall:** NestJS entitlement guard/service as the authoritative boundary (`trialing`, `active`, `past_due`, `canceled`, `paused`), with idempotent webhook sync and `apps/property-web` upgrade/billing UI.
+  - **Dual Product Entitlement (POS split):** The current single `OrgPlan` (`apps/api/src/quotas/quota.constants.ts`) couples property and POS limits (e.g. free = 1 property **and** 100 POS orders/mo). Split into independent `propertyPlan` + `posPlan` entitlements per organization so a standalone POS customer is not metered on properties and vice versa; a bundle discount applies when both are active. `billing_exempt` remains organization-level and bypasses both.
   - **Owner & Co-Owner Paywall Bypass:** Server-enforced `billing_exempt` / `complimentary` flag (at organization and/or internal allowlist level) checked before external subscription checks, never mutable from client signup flows. Co-owners in exempt orgs inherit full access automatically.
   - **Money & Tax:** Store amounts as integer paise (`INR`) and handle GST invoice fields if billing Indian customers.
-- **Decisions to Confirm:** Payment provider (Razorpay vs. Stripe vs. Lemon Squeezy/Paddle); pricing model (flat per-org vs. tiered by properties/units vs. per-seat); grace-period read-only mode on expired subscriptions.
+- **Decisions to Confirm:** Payment provider (Razorpay vs. Stripe vs. Lemon Squeezy/Paddle); pricing model (flat per-org vs. tiered by properties/units vs. per-seat, per product); grace-period read-only mode on expired subscriptions; bundle pricing when both products are active.
 
-### [ ] P1.2. Portfolio Hard Delete with Downloadable Posterity Backup
-**Goal:** Allow an organization owner to permanently purge their portfolio after generating and downloading a complete backup archive.
-- **Scope:**
-  - **Pre-Delete Export:** Generate a `.zip` archive (JSON + CSV tables for properties, buildings, floors, spaces, businesses, tenants, leases, rent, finance, lodge, dormitory, POS, and audit logs, plus uploaded files) strictly scoped to `organization_id`.
+### [~] P1.2. Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred
+**Goal:** Customers can export everything they own at any time (portability/trust). Irreversible purge is deliberately deferred behind it.
+- **Scope (P1 — anytime export):**
+  - **Self-Serve Export:** Generate a `.zip` archive (JSON + CSV tables for properties, buildings, floors, spaces, businesses, tenants, leases, rent, finance, lodge, dormitory, POS, and audit logs, plus uploaded files) strictly scoped to `organization_id`, downloadable by an owner without contacting support. Reuse this artifact as the pre-delete backup below.
+- **Deferred (hard delete):**
   - **Irreversible Purge:** Require step-up 2FA + typed confirmation + backup download acknowledgement; delete all org-scoped DB rows in a transaction, purge Storage objects, cancel any active SaaS subscription, and retain only minimal legal/tax billing records if required.
+  - **Interim:** Until self-serve purge ships, deletion requests are superadmin-assisted (manual, audited via S3 impersonation trail) rather than a product surface.
 - **Decisions to Confirm:** Sync download vs. async background job with signed URL; whether to also delete the Supabase Auth user if they have no other organizations.
 
-### [ ] P1.3. Bulk CSV / Excel Onboarding Importer
+### [x] P1.3. Bulk CSV / Excel Onboarding Importer
 **Goal:** Remove onboarding friction for owners migrating from spreadsheets, Tally, or legacy property registers.
-- **Scope:**
-  - Guided import flow with downloadable CSV/XLSX templates, dry-run validation preview, row-level error reporting, and transactional batch insert for properties/spaces, tenants, active leases, and POS products.
-- **Decisions to Confirm:** Initial entity priority (Properties/Spaces + Tenants/Leases + POS catalog first).
+- **Implemented:** `apps/api/src/imports/` (`GET /imports/templates`, `GET /imports/templates/:entityType?format=csv|xlsx`, `POST /imports/execute`), zero-dependency OOXML `.xlsx` + RFC-4180 CSV parser/writer (`apps/api/src/common/xlsx.util.ts`), and `/import` guided onboarding UI (`GuidedImporter`) linked from `GettingStartedCard`, `/settings`, and `More` nav.
+- **What's Live:** Ordered migration pipeline (`properties -> buildings -> spaces -> tenants -> leases -> products`) with downloadable CSV and Excel `.xlsx` templates, `dryRun` validation preview, row-level error reporting, quota checks (`properties` / `spaces`), transactional batch insert under `nexestate_app` RLS, audit logging (`import.completed`), and activation funnel milestones (`first_property_created`, `first_tenant_or_lease_created`, `first_pos_product_created`).
+- **Decisions:** Unified property hierarchy + POS product importer supports both property-first and POS-first workspaces according to module enablement.
 
 ### [~] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
 **Goal:** Give the founder operational visibility across all tenant organizations inside `/admin`.
@@ -130,25 +211,42 @@
 - **Remaining Scope:** MRR and trial-conversion summary — no billing/subscription data source exists until P1.1 ships, so the dashboard shows plan mix + approval funnel instead of invented revenue. Revisit when P1.1 lands.
 - **Decisions to Confirm:** Which metrics need real-time queries vs. cached daily snapshots.
 
-### [ ] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
+### [x] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
 **Goal:** Help new trial signups experience Dashboard, Rentals, Lodge, Dormitory, and POS value within 2 minutes.
+- **Implemented:** `apps/api/src/demo/` (`GET /organizations/current/demo`, `POST /organizations/current/demo/seed`, `POST /organizations/current/demo/reset`), `030_demo_and_activation_funnel.sql` (`demo_seed_records` + `organizations.demo_seeded_at` / `demo_mode`), `GettingStartedCard` + "What's new" toggle on `/dashboard`, and `DemoDataSection` on `/settings`.
+- **What's Live:** Owner-only, quota-checked, idempotent seeding of a sample Indian portfolio (1 property, 2 floors, 5 spaces, tenant + active lease + pending rent bill, lodge room, dorm bed) and a sample POS catalog (standalone GSTIN-ready shop, 5 GS1 EAN-13 products, 1 saved OTC cafe menu item with recipe BOM). Reset removes unreferenced demo records cleanly and soft-archives any item with live downstream transactions.
+
+### [x] P1.6. Scheduler / Cron Infrastructure (Idempotent, Audited)
+**Goal:** One trustworthy job runner before building automated notifications/digests on top of it.
+**Shipped:** `JobRunnerService` over a Postgres audit table (`025_jobs.sql`) behind `POST/GET /internal/jobs/run` — Vercel-Cron-compatible internal HTTP endpoint (no always-on worker on serverless), `Asia/Kolkata` daily idempotency keys, per-job `JOB_<NAME>_DISABLED` kill switch, failed/stale-running (>10m) reclaim-retry under the same key. `backup-artifact-check` is the starter job (local dumps only — never schedule it on Vercel); `export-jobs` registers with the exports slice.
 - **Scope:**
-  - One-click "Load Sample Portfolio" (clearly tagged/resettable) or sandbox preview, plus an in-app setup checklist and "What's New" changelog indicator.
-- **Decisions to Confirm:** Separate demo org vs. tagged sample records inside the user's trial org.
+  - Job execution mechanism suited to the Vercel/serverless topology (e.g. pg_cron, Vercel Cron hitting an authenticated internal endpoint, or a queue worker) — decide once, reuse everywhere.
+  - Per Roadmap Phase 7 rules: every job defines trigger/schedule, timezone (`Asia/Kolkata`), idempotency/dedupe key, retry + failure handling, disable switch, and an audit/log record of each run.
+- **Unlocks:** P2.3 notifications, P3.3 owner digests, P0.5 backup scheduling checks, subscription grace-period transitions (P1.1).
+
+### [~] P1.7. Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted)
+**Goal:** Let users view active sessions and revoke compromised or forgotten devices. Promoted from P2 because it is cheap via Supabase Auth session management and directly complements shipped 2FA (S2).
+- **Scope:**
+  - Session list & "Revoke other sessions" action in `/settings/two-factor` or security settings using Supabase Auth session management.
+  - Applies identically in both frontends (property-web and the future POS app) — build against the shared auth package, not per-app.
+
+### [~] P1.8. Activation Funnel Analytics
+**Goal:** Measure whether onboarding/demo (P1.5) actually activates trial orgs, instead of guessing.
+- **Implemented:** `apps/api/src/funnel/` (`FunnelService`), `030_demo_and_activation_funnel.sql` (append-only `activation_funnel_events` with `UNIQUE (organization_id, event_name)`), wired into account approval, onboarding completion, demo seeding, property/business creation, tenant/lease/product creation, rent payment, and POS checkout; surfaced via `GET /admin/overview`, `GET /admin/funnel`, and `/admin` dashboard.
+- **Remaining:** `trial_converted` milestone once P1.1 billing ships.
 
 ---
 
 ## P2 — Trust, Governance & Customer Retention Multipliers
 
-### [ ] P2.1. User-Facing Audit Log Viewer
+### [~] P2.1. User-Facing Audit Log Viewer
 **Goal:** Build owner confidence when delegating operations to managers, accountants, and cashiers.
-- **Scope:**
-  - Record and surface an immutable, filterable Activity & Audit Log in `/settings` (rent payment edits, POS voids/refunds, lease changes, member/scope changes, data exports, impersonation events).
+- **Implemented (recording half):** `apps/api/migrations/029_audit_logs.sql` (append-only `audit_logs` with tenant + platform-admin RLS, `UPDATE`/`DELETE`/`TRUNCATE` revoked from `nexestate_app`), global `AuditService` (`apps/api/src/audit/`, automatic correlation ID, IP, impersonator attribution, secret-key redaction), emitting events for auth (`auth.totp.*`, `auth.sessions.revoked_others`), quotas (`quota.exceeded`), admin (`admin.organization.quota_updated`, `admin.account.*`), impersonation (`impersonation.*`, recorded atomically with session create/revoke), exports (`export.completed`, `export.failed`), and support (`support.ticket.*`).
+- **Remaining Scope:**
+  - Surface an immutable, filterable Activity & Audit Log viewer in `/settings` (Wave 5) and wire remaining operational modules (rent payment edits, POS voids/refunds, lease changes, member/scope changes).
 
-### [ ] P2.2. Active Sessions & "Sign Out All Devices"
-**Goal:** Let users view active sessions and revoke compromised or forgotten devices.
-- **Scope:**
-  - Session list & "Revoke other sessions" action in `/settings/two-factor` or security settings using Supabase Auth session management.
+### [ ] P2.2. Active Sessions & "Sign Out All Devices" — Promoted to P1.7
+Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 above; this heading is kept so existing references to "P2.2" still resolve.
 
 ### [ ] P2.3. Automated Tenant & Guest Notifications (WhatsApp + Email)
 **Goal:** Improve rent collection speed and guest professionalism.
@@ -176,6 +274,56 @@
 - **Scope:**
   - Lightweight magic-link portal where tenants can view active lease details, check payment history, download GST/rent receipts, and submit maintenance requests.
 
+### [ ] P2.8. Feature Flags / Staged Rollout
+**Goal:** Ship changes to one app/workspace cohort at a time once the POS frontend exists as an independently deployable app.
+- **Scope:** Per-organization flags evaluated server-side (extend the `enabledModules` pattern rather than adding a vendor initially); kill-switch for a broken release without redeploy.
+- **Defer until:** `apps/pos-web` ships; `enabledModules` + Sentry environments are sufficient before then.
+
+---
+
+## POS Standalone Product — Separate Web App, Shared Backend
+
+> **Decision (2026-12-11):** Build a separate POS frontend (`apps/pos-web`, its own Vercel project/domain and shop-focused onboarding) while keeping **one** NestJS API, one Supabase database/Auth project, and one organization per customer. Do not split the backend or database.
+
+**Why this is cheap now:** POS/Inventory/Expenses are already gated behind the `pos` module (`@RequiresModule('pos')`), a `pos_only` onboarding preset with only `['pos']` enabled is shipped and e2e-tested, member scopes are business-scoped, and auth/api-client/supabase/types/ui are already shared `packages/*`. Checkout posting atomically to the Finance ledger (`finance_transaction_id`, `source_type = 'pos_sale'`) is the core property↔POS integration and stays free.
+
+**Integration contract:**
+1. **One identity, one org:** same Supabase user → `organization_members` + `member_scopes` drive access in both apps; a POS-only cashier sees only their business. Cross-app product switcher deep-links with org context (`switchOrganization` already exists).
+2. **Dual entitlement:** billing/quotas split into `propertyPlan` + `posPlan` per org (see P1.1); `billing_exempt` stays org-level.
+3. **Business stands alone:** a POS org must run with zero properties — shop GSTIN/address must be self-contained on `businesses` (receipt currently surfaces `spaceIdentifier`; lodge/dorm solved the equivalent in migration `014`). Property app Finance (business domain) automatically shows POS income via the shared ledger.
+4. **API-first platform features:** support tickets (P0.4), audit viewer (P2.1), sessions (P1.7), usage/quotas render thin in each app — build once in the API.
+5. **Extraction cost:** POS UI components currently live in `apps/property-web/src/components/` (`PosView`, `PosWorkspaceClient`, …) — move them to a shared package consumed by both apps rather than forking copies.
+
+### [x] POS-P1. Separate POS Frontend MVP (`apps/pos-web`)
+- **Slice 2A shipped:** Extracted shared POS UI (`PosWorkspaceClient`, `StandaloneCheckoutClient`, `PosToolbar`, `PosView`, `PosOrdersView`, `InventoryView`, `ExpensesView`, `PrintableReceiptModal`, `CameraBarcodeModal`, `BusinessProfileModal`, scanner hook & CSV/quick-picks utils) into `packages/pos-ui` (`@nexestate/pos-ui`) with thin barrels in `apps/property-web`; made standalone zero-property businesses self-contained (`pos`-only owners & `pos:manage` managers can create/update GSTIN, address, state via `BusinessesController` or inline `BusinessProfileModal`, 80mm/tax invoice receipts render shop details cleanly with zero properties).
+- **Slice 2B shipped:** Scaffolded `apps/pos-web` (Next.js 16 on port `3001`, `src/proxy.ts`, `camera=(self)` `Permissions-Policy`, CSP headers, Sentry config, `vercel.json`) sharing the one NestJS API / DB / Supabase Auth project. Includes vouch-gated signup/login/pending-approval/2FA routes, `PosOnboardingGate` (`pos_only` starter shop setup), `/pos`, `/pos/[businessId]`, distraction-free `/checkout`, `/shops` (GSTIN & address), `/import` (CSV/XLSX catalog importer), and `/settings` (quotas, 2FA, active sessions, support tickets).
+- **Release step for founder:** When creating the `pos-web` Vercel project, add its deployment origin to `CORS_ORIGINS` on `apps/api` and register `<pos-web-origin>/auth/callback` in Supabase Auth Redirect URLs.
+
+### [x] POS-P1. Cashier PIN Quick-Login & Terminal Sessions
+- **Slice 2C shipped:** Added `031_pos_cashiers.sql` (`pos_cashiers` table with `scrypt` per-business PIN hashes + lockout columns, `businesses.require_cashier_pin` & `businesses.cashier_discount_limit_bps`, plus `cashier_id` / `cashier_name` / `override_by_cashier_id` / `override_by_cashier_name` attribution on `sales_orders`) and `032_pos_cashier_hardening.sql` (HMAC `pin_fingerprint` blind index enforcing per-shop PIN uniqueness among active cashiers, `token_version` for server-side session revocation, `DELETE` grant revoked). `PosCashiersService` issues 8h HS256 `X-Pos-Cashier-Token` sessions without consuming P0.3 workspace member seat quotas (`organization_members`); PIN unlock requires staff selection (no anonymous auto-match) with 5-attempt per-profile lockouts, and terminal lock / PIN reset / deactivation revoke outstanding tokens via `token_version`. Shift Manager overrides (selected manager + PIN, with their own 5-attempt lockout) are required for bill voids and discounts above `cashierDiscountLimitBps` whenever an active manager profile exists. Stock adjustments are attributed in `InventoryService`, cashier name prints on invoices/receipts, and `pos.*` audit events (`pos.cashier.*`, `pos.checkout.completed`, `pos.order.voided`, `pos.stock.adjusted`, `pos.manager_override.*`) are written atomically with checkout/void/stock mutations. Shared `CashierPinModal`, `CashiersManageModal`, toolbar badges, and override prompts live in `packages/pos-ui` across both `apps/property-web` and `apps/pos-web`.
+
+### [ ] POS-P1. Offline Checkout Queue & Sync
+**Goal:** Billing continues through internet/power interruptions — the norm, not the exception, for Indian retail.
+- Queue completed checkouts locally (IndexedDB), sync on reconnect with idempotency keys; define GST invoice-number strategy so offline sales never collide with online series (see `pos_invoice_sequences`).
+- Stock deduction and Finance posting happen authoritatively on sync; UI shows pending-sync state unambiguously.
+
+### [ ] POS-P1. Receipt Printer & Cash Drawer Integration
+**Goal:** Real counter hardware works, not just browser print.
+- 80mm thermal via browser print exists today; add ESC/POS (USB/Bluetooth/network) where available, cash-drawer kick on cash tender, reprint-with-audit (reprints logged, marked "Duplicate").
+
+### [ ] POS-P1. Split Payments, Partial Returns & Held Orders
+**Goal:** Match real counter flows the current single-method, whole-order-void model cannot express (`CheckoutDto.paymentMethod` is a single enum).
+- Mixed tenders (Cash + UPI + Card) summing to order total; partial-line returns/refunds restocking only returned lines (vs. today's whole-order void reversing the full Finance posting).
+- Held/parked orders per terminal; price-override and discount reason capture for audit.
+
+### [ ] POS-P2. Customer Credit (Khata) Ledger
+**Goal:** `CREDIT` sales today record no recoverable balance. Standalone shops run on informal credit.
+- Per-customer credit ledger (charges from CREDIT checkouts, collections, aging/outstanding view, polite WhatsApp/email reminders via P2.3), settled into Finance on collection — never double-counted with POS income.
+
+### [ ] POS-P2. Shift Open/Close & Barcode Label Printing
+- **Shifts:** Persisted shift record (cashier PIN, opening float, expected vs. counted cash, variance) replacing today's typed-float day-end report (`expenses` day-end reconciliation stays as the reporting view).
+- **Labels:** Barcode shelf-label printing from product data; product CSV import is covered by P1.3.
+
 ---
 
 ## P3 — Operational Differentiators & Higher-Tier Upsells
@@ -192,5 +340,5 @@
 ### [ ] P3.4. Organization-Level Currency & Timezone Settings
 - Move `INR` and `Asia/Kolkata` from hardcoded defaults into per-organization configuration to support international property owners later.
 
-### [ ] P3.5. Phone / SMS OTP 2FA Evaluation
-- Re-evaluate SMS OTP as a secondary 2FA option only if a viable zero/low-cost provider (accounting for Indian DLT rules and per-SMS cost) is justified beyond **S2 TOTP**.
+### [ ] P3.5. Phone / SMS OTP 2FA Evaluation — Deferred Indefinitely
+- Deferred: TOTP (S2) is shipped; Indian DLT registration and per-SMS costs make SMS the most expensive, weakest option. Revisit only as WhatsApp-based OTP if a user segment demonstrably cannot use TOTP.

@@ -68,6 +68,15 @@ export interface AppConfiguration {
     issuer: string;
     grantTtlSeconds: number;
   };
+  mail: {
+    brevoApiKey?: string;
+    fromEmail?: string;
+    fromName: string;
+    replyToEmail?: string;
+  };
+  jobs: {
+    cronSecret?: string;
+  };
 }
 
 export type SignupGateMode =
@@ -267,7 +276,12 @@ export default function configuration(): AppConfiguration {
       path: readString('SWAGGER_PATH', 'docs').replace(/^\/+|\/+$/g, ''),
     },
     cors: {
-      origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
+      origins: readList(
+        'CORS_ORIGINS',
+        isProduction
+          ? ['http://localhost:3000']
+          : ['http://localhost:3000', 'http://localhost:3001'],
+      ),
       credentials: readBoolean('CORS_ALLOW_CREDENTIALS', true),
     },
     throttle: {
@@ -335,6 +349,19 @@ export default function configuration(): AppConfiguration {
         300,
         7 * 24 * 60 * 60,
       ),
+    },
+    mail: {
+      // Brevo HTTP API transport. Both values are optional: when unset the
+      // mail service logs and skips (local dev), never failing the caller.
+      // fromEmail must be a sender verified in Brevo (single email is fine
+      // on the free plan until a domain is authenticated).
+      brevoApiKey: readOptionalString('BREVO_API_KEY'),
+      fromEmail: readOptionalString('MAIL_FROM_EMAIL'),
+      fromName: readString('MAIL_FROM_NAME', 'Nexestate'),
+      replyToEmail: readOptionalString('MAIL_REPLY_TO_EMAIL'),
+    },
+    jobs: {
+      cronSecret: readOptionalString('CRON_SECRET'),
     },
   };
 }

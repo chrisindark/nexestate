@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
 import { buildContentSecurityPolicy } from "./src/lib/csp";
 
 const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000")
@@ -23,6 +24,7 @@ const nextConfig: NextConfig = {
     "@nexestate/supabase",
     "@nexestate/api-client",
     "@nexestate/auth",
+    "@nexestate/pos-ui",
     "@nexestate/ui",
   ],
   cacheComponents: true,
@@ -60,4 +62,12 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Source-map upload happens only when SENTRY_ORG / SENTRY_PROJECT /
+// SENTRY_AUTH_TOKEN are set (Vercel production envs); local and CI builds
+// without them skip upload and still succeed. See docs/observability.md.
+export default withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  silent: !process.env.CI,
+});

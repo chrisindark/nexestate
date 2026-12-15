@@ -1,12 +1,24 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { DatabaseService } from '../database/database.service.js';
 import { AdminOrganizationsService } from './admin-organizations.service.js';
+
+const adminUser: AuthenticatedUser = {
+  userId: 'admin-1',
+  organizationId: 'org-admin',
+  email: 'admin@example.com',
+  fullName: 'Admin',
+  role: 'authenticated',
+};
 
 const sampleRow = {
   id: 'org-1',
   name: 'Alpha Portfolio',
   plan: 'starter',
+  propertyPlan: 'starter',
+  posPlan: 'starter',
   billingExempt: false,
   createdAt: '2026-12-01T00:00:00.000Z',
   lastActiveAt: '2026-12-10T05:00:00.000Z',
@@ -29,6 +41,21 @@ function setup(options?: { updateFound?: boolean; row?: unknown }) {
         if (sql.startsWith('SELECT COUNT(*)')) {
           return { rows: [{ total: 1 }] };
         }
+        if (sql.includes('SELECT plan, property_plan')) {
+          return {
+            rows:
+              options?.updateFound === false
+                ? []
+                : [
+                    {
+                      plan: 'starter',
+                      propertyPlan: 'starter',
+                      posPlan: 'starter',
+                      billingExempt: false,
+                    },
+                  ],
+          };
+        }
         if (sql.startsWith('UPDATE organizations')) {
           return {
             rows: options?.updateFound === false ? [] : [{ id: 'org-1' }],
@@ -37,11 +64,27 @@ function setup(options?: { updateFound?: boolean; row?: unknown }) {
         return { rows: [options?.row ?? sampleRow] };
       },
     ),
+    userContextTransaction: vi.fn(
+      async (
+        _ctx: unknown,
+        fn: (client: {
+          query: (sql: string, params?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) =>
+        fn({
+          query: (sql: string, params?: unknown[]) =>
+            db.userContextQuery({ platformAdmin: true }, sql, params),
+        }),
+    ),
+  };
+  const audit = {
+    record: vi.fn().mockResolvedValue(undefined),
   };
   const service = new AdminOrganizationsService(
     db as unknown as DatabaseService,
+    audit as unknown as AuditService,
   );
-  return { service, calls };
+  return { service, calls, audit };
 }
 
 describe('AdminOrganizationsService.listOrganizations', () => {
@@ -53,6 +96,8 @@ describe('AdminOrganizationsService.listOrganizations', () => {
     expect(result.items[0]).toMatchObject({
       id: 'org-1',
       plan: 'starter',
+      propertyPlan: 'starter',
+      posPlan: 'starter',
       billingExempt: false,
       limits: { properties: 3, spaces: 50, seats: 3 },
       usage: {
@@ -69,7 +114,13 @@ describe('AdminOrganizationsService.listOrganizations', () => {
 
   it('billing-exempt organizations report unlimited limits', async () => {
     const { service } = setup({
-      row: { ...sampleRow, plan: 'free', billingExempt: true },
+      row: {
+        ...sampleRow,
+        plan: 'free',
+        propertyPlan: 'free',
+        posPlan: 'free',
+        billingExempt: true,
+      },
     });
     const result = await service.listOrganizations({});
     expect(result.items[0].limits).toEqual({
@@ -83,17 +134,69 @@ describe('AdminOrganizationsService.listOrganizations', () => {
 });
 
 describe('AdminOrganizationsService.updateQuota', () => {
-  it('updates only the provided fields and returns the refreshed row', async () => {
+  it('updates both dual plans when legacy plan is passed and returns refreshed row', async () => {
     const { service, calls } = setup({
-      row: { ...sampleRow, plan: 'pro' },
+      row: { ...sampleRow, plan: 'pro', propertyPlan: 'pro', posPlan: 'pro' },
     });
     const updated = await service.updateQuota('org-1', { plan: 'pro' });
 
     expect(updated.plan).toBe('pro');
+    expect(updated.propertyPlan).toBe('pro');
+    expect(updated.posPlan).toBe('pro');
     const updateCall = calls.find((c) => c.sql.startsWith('UPDATE'));
     expect(updateCall?.sql).toContain('plan = $2');
+    expect(updateCall?.sql).toContain('property_plan = $3');
+    expect(updateCall?.sql).toContain('pos_plan = $4');
     expect(updateCall?.sql).not.toContain('billing_exempt =');
-    expect(updateCall?.params).toEqual(['org-1', 'pro', 'org-1']);
+    expect(updateCall?.params).toEqual(['org-1', 'pro', 'pro', 'pro', 'org-1']);
+  });
+
+  it('updates posPlan independently without altering propertyPlan and records audit event', async () => {
+    const { service, calls, audit } = setup({
+      row: {
+        ...sampleRow,
+        plan: 'starter',
+        propertyPlan: 'starter',
+        posPlan: 'pro',
+      },
+    });
+    const updated = await service.updateQuota(
+      'org-1',
+      { posPlan: 'pro' },
+      adminUser,
+    );
+
+    expect(updated.propertyPlan).toBe('starter');
+    expect(updated.posPlan).toBe('pro');
+    expect(updated.limits.posOrdersPerMonth).toBeNull();
+    expect(updated.limits.properties).toBe(3);
+    const updateCall = calls.find((c) => c.sql.startsWith('UPDATE'));
+    expect(updateCall?.sql).toContain('pos_plan = $2');
+    expect(updateCall?.sql).not.toContain('property_plan =');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'admin',
+        action: 'admin.organization.quota_updated',
+        organizationId: 'org-1',
+        user: adminUser,
+        platformAdmin: true,
+        resourceId: 'org-1',
+        metadata: {
+          before: {
+            plan: 'starter',
+            propertyPlan: 'starter',
+            posPlan: 'starter',
+            billingExempt: false,
+          },
+          after: {
+            plan: 'starter',
+            propertyPlan: 'starter',
+            posPlan: 'pro',
+            billingExempt: false,
+          },
+        },
+      }),
+    );
   });
 
   it('rejects an empty update', async () => {

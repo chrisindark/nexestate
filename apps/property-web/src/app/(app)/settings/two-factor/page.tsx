@@ -34,6 +34,7 @@ import {
   Skeleton,
   useToast,
 } from '@/components/ui';
+import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 
 type Step = 'guide' | 'enroll' | 'done';
 
@@ -336,6 +337,8 @@ function TwoFactorSetupContent() {
           </div>
         </Card>
       )}
+
+      <ActiveSessionsSection />
 
       <Card padding="md" className="text-xs leading-relaxed text-zinc-400">
         <p className="font-semibold text-zinc-200">Need help?</p>

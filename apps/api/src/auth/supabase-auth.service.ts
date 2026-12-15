@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from './auth.types.js';
 interface SupabaseJwtPayload extends JWTPayload {
   email?: string;
   role?: string;
+  session_id?: string;
   user_metadata?: {
     full_name?: string;
     name?: string;
@@ -89,6 +90,18 @@ export class SupabaseAuthService {
         email: payload.email ? String(payload.email) : null,
         fullName: userMeta.full_name || userMeta.name || null,
         role: payload.role ? String(payload.role) : null,
+        sessionId:
+          typeof payload.session_id === 'string' && payload.session_id
+            ? payload.session_id
+            : undefined,
+        issuedAt:
+          typeof payload.iat === 'number'
+            ? new Date(payload.iat * 1000).toISOString()
+            : undefined,
+        expiresAt:
+          typeof payload.exp === 'number'
+            ? new Date(payload.exp * 1000).toISOString()
+            : undefined,
       };
     } catch (error) {
       if (error instanceof UnauthorizedException) throw error;

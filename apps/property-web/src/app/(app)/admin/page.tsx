@@ -2,10 +2,10 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Building2, ShieldCheck } from 'lucide-react';
+import { Building2, LifeBuoy, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
-import { fetchAdminOverview } from '@/lib/api';
-import type { AdminOverview } from '@/types';
+import { fetchAdminFunnel, fetchAdminOverview } from '@/lib/api';
+import type { AdminFunnelResponse, AdminOverview } from '@/types';
 import { Badge, Card, Skeleton } from '@/components/ui';
 
 const ADMIN_SECTIONS = [
@@ -22,6 +22,13 @@ const ADMIN_SECTIONS = [
     title: 'Organizations & quotas',
     description:
       'Manage every workspace plan tier (free / starter / pro), complimentary billing-exempt access, and current usage.',
+  },
+  {
+    href: '/admin/support',
+    icon: LifeBuoy,
+    title: 'Support tickets',
+    description:
+      'Read tickets from every workspace (also delivered by email) and track them from open to resolved.',
   },
 ] as const;
 
@@ -84,12 +91,18 @@ function AdoptionBar({
 export default function AdminDashboardPage() {
   const { profile } = useAuth();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [funnel, setFunnel] = useState<AdminFunnelResponse | null>(null);
   const [overviewError, setOverviewError] = useState(false);
 
   const loadOverview = useCallback(async () => {
     try {
       setOverviewError(false);
-      setOverview(await fetchAdminOverview());
+      const [ov, fn] = await Promise.all([
+        fetchAdminOverview(),
+        fetchAdminFunnel({ limit: 15 }).catch(() => null),
+      ]);
+      setOverview(ov);
+      setFunnel(fn);
     } catch {
       setOverviewError(true);
     }
@@ -258,6 +271,53 @@ export default function AdminDashboardPage() {
                   {overview.organizations.byPlan.starter} starter ·{' '}
                   {overview.organizations.byPlan.pro} pro.
                 </p>
+              </Card>
+
+              <Card padding="lg" className="space-y-3">
+                <h3 className="text-base font-semibold text-zinc-100">Activation funnel</h3>
+                <div className="space-y-2 text-xs">
+                  {[
+                    ['Signup approved', overview.activationFunnel.signupApproved],
+                    ['Onboarding completed', overview.activationFunnel.onboardingCompleted],
+                    ['Demo seeded', overview.activationFunnel.demoSeeded],
+                    ['First property / business', overview.activationFunnel.firstPropertyOrBusiness],
+                    ['First lease / POS item', overview.activationFunnel.firstCatalogOrLease],
+                    ['First rent / POS sale', overview.activationFunnel.firstRentOrSale],
+                  ].map(([label, count]) => (
+                    <div
+                      key={String(label)}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/70 bg-zinc-950/60 px-3 py-1.5"
+                    >
+                      <span className="text-zinc-300">{label}</span>
+                      <span className="font-semibold tabular-nums text-emerald-400">
+                        {count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {funnel && funnel.organizations.items.length > 0 && (
+                  <details className="pt-1 text-xs text-zinc-400">
+                    <summary className="cursor-pointer text-emerald-400 hover:underline">
+                      Recent workspaces ({funnel.organizations.items.length})
+                    </summary>
+                    <ul className="mt-2 space-y-1.5">
+                      {funnel.organizations.items.slice(0, 8).map((org) => (
+                        <li
+                          key={org.organizationId}
+                          className="flex items-center justify-between gap-2 rounded-md border border-zinc-800/60 px-2.5 py-1.5"
+                        >
+                          <span className="truncate text-zinc-200">
+                            {org.organizationName}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] text-zinc-400">
+                            {Object.keys(org.milestones).length} milestones
+                            {org.demoSeededAt ? ' · demo' : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </Card>
 
               <Card padding="lg" className="space-y-3">

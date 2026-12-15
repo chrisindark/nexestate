@@ -1,5 +1,11 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  assertCanManageBusinesses,
+  assertCanReadBusinesses,
+} from '../auth/access-control.util.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import { BusinessesService } from './businesses.service.js';
 
 function setup() {
@@ -22,8 +28,12 @@ function setup() {
         fn(client),
     ),
   };
-  const service = new BusinessesService(db as never);
-  return { service, db, client, queries };
+  const recordMilestone = vi.fn().mockResolvedValue(undefined);
+  const funnel = {
+    recordMilestone,
+  } as unknown as FunnelService;
+  const service = new BusinessesService(db as never, funnel);
+  return { service, db, client, queries, funnel, recordMilestone };
 }
 
 describe('BusinessesService space assignment & lease coexistence', () => {
@@ -256,5 +266,133 @@ describe('BusinessesService space assignment & lease coexistence', () => {
         startDate: '2026-12-01',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('creates a standalone business with self-contained GSTIN, address, and state with zero properties', async () => {
+    const { service, db, recordMilestone } = setup();
+    db.tenantQuery.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({
+      rows: [
+        {
+          id: 'biz-new',
+          organizationId: 'org-1',
+          name: 'Indiranagar Kirana',
+          businessType: 'retail_fmcg',
+          gstin: '29AABCU9603R1ZM',
+          address: '100 Feet Road, Indiranagar, Bengaluru 560038',
+          stateName: 'Karnataka',
+          status: 'active',
+          assignedSpaces: [],
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    });
+
+    const created = await service.createBusiness('org-1', {
+      name: 'Indiranagar Kirana',
+      businessType: 'retail_fmcg',
+      gstin: '29aabcu9603r1zm',
+      address: ' 100 Feet Road, Indiranagar, Bengaluru 560038 ',
+      stateName: ' Karnataka ',
+    });
+
+    expect(created.gstin).toBe('29AABCU9603R1ZM');
+    expect(created.assignedSpaces).toEqual([]);
+    const insertCall = db.tenantQuery.mock.calls.find(([, sql]) =>
+      sql.startsWith('INSERT INTO businesses'),
+    );
+    expect(insertCall?.[2]?.[6]).toBe('29AABCU9603R1ZM');
+    expect(insertCall?.[2]?.[7]).toBe(
+      '100 Feet Road, Indiranagar, Bengaluru 560038',
+    );
+    expect(insertCall?.[2]?.[8]).toBe('Karnataka');
+    expect(recordMilestone).toHaveBeenCalledWith(
+      'org-1',
+      'first_business_created',
+      expect.any(Object),
+    );
+  });
+
+  it('allows pos-only owners and pos:manage staff to manage standalone businesses while blocking cashiers', () => {
+    const posOwner: AuthenticatedUser = {
+      userId: 'u-1',
+      email: 'owner@shop.in',
+      organizationId: 'org-1',
+      memberRole: 'owner',
+      enabledModules: ['pos'],
+      scopes: [],
+    };
+    expect(() => assertCanManageBusinesses(posOwner)).not.toThrow();
+    expect(() =>
+      assertCanManageBusinesses(posOwner, { businessId: 'biz-1' }),
+    ).not.toThrow();
+
+    const posManager: AuthenticatedUser = {
+      userId: 'u-2',
+      email: 'mgr@shop.in',
+      organizationId: 'org-1',
+      memberRole: 'staff',
+      enabledModules: ['pos'],
+      scopes: [
+        {
+          scopeType: 'business',
+          scopeId: 'biz-1',
+          module: 'pos',
+          accessLevel: 'manage',
+        },
+      ],
+    };
+    expect(() =>
+      assertCanManageBusinesses(posManager, { businessId: 'biz-1' }),
+    ).not.toThrow();
+    expect(() => assertCanManageBusinesses(posManager)).toThrow(
+      ForbiddenException,
+    );
+
+    const posCashier: AuthenticatedUser = {
+      userId: 'u-3',
+      email: 'cashier@shop.in',
+      organizationId: 'org-1',
+      memberRole: 'staff',
+      enabledModules: ['pos'],
+      scopes: [
+        {
+          scopeType: 'organization',
+          scopeId: null,
+          module: 'pos',
+          accessLevel: 'operate',
+        },
+      ],
+    };
+    expect(() =>
+      assertCanManageBusinesses(posCashier, { businessId: 'biz-1' }),
+    ).toThrow(ForbiddenException);
+  });
+
+  it('denies finance-only managers business management but allows reads', () => {
+    const financeManager: AuthenticatedUser = {
+      userId: 'u-4',
+      email: 'fin@shop.in',
+      organizationId: 'org-1',
+      memberRole: 'staff',
+      enabledModules: ['finance'],
+      scopes: [
+        {
+          id: 'scope-fin-1',
+          module: 'finance',
+          scopeType: 'organization',
+          scopeId: null,
+          accessLevel: 'manage',
+        },
+      ],
+    };
+
+    expect(() => assertCanReadBusinesses(financeManager)).not.toThrow();
+    expect(() => assertCanManageBusinesses(financeManager)).toThrow(
+      ForbiddenException,
+    );
+    expect(() =>
+      assertCanManageBusinesses(financeManager, { businessId: 'biz-1' }),
+    ).toThrow(ForbiddenException);
   });
 });

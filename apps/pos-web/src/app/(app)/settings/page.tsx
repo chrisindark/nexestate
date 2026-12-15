@@ -1,0 +1,28 @@
+'use client';
+
+import React from 'react';
+import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
+import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
+import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
+import { SupportSection } from '@/components/SupportSection';
+import { PageHeader } from '@/components/ui';
+
+export default function PosSettingsPage() {
+  return (
+    <main id="main-content" className="max-w-4xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6">
+      <PageHeader
+        title="Account & Counter Settings"
+        description="Manage workspace plan limits, two-factor security, active devices, and support tickets."
+        breadcrumbs={[
+          { label: 'POS Counter', href: '/pos' },
+          { label: 'Settings' },
+        ]}
+      />
+
+      <UsageQuotasSection />
+      <TwoFactorSection />
+      <ActiveSessionsSection />
+      <SupportSection />
+    </main>
+  );
+}

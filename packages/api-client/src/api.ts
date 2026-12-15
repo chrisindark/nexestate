@@ -34,6 +34,7 @@ import {
   Lease,
   LeaseType,
   LeaseBillingFrequency,
+  LeaseBillingTiming,
   LeaseStatus,
   RentCharge,
   RentChargeType,
@@ -87,7 +88,29 @@ import {
   PlatformAccount,
   AdminOrganization,
   AdminOverview,
+  AdminFunnelResponse,
   OrgPlan,
+  SupportTicket,
+  SupportTicketStatus,
+  CreateSupportTicketInput,
+  OrganizationExport,
+  ActiveSessionsResponse,
+  RevokeOtherSessionsResponse,
+  DemoMode,
+  DemoStatus,
+  DemoSeedResult,
+  DemoResetResult,
+  ImportEntityType,
+  ImportFileFormat,
+  ImportDuplicateMode,
+  ImportStockMode,
+  ImportExecutionResult,
+  ImportTemplateMetadata,
+  PosCashier,
+  PosCashierListResponse,
+  PosCashierRole,
+  PosCashierSession,
+  PosCashierSettings,
 } from '@nexestate/types';
 
 import {
@@ -96,6 +119,11 @@ import {
   logWebEvent,
 } from '@nexestate/supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
+import {
+  clearPosCashierSession,
+  getPosCashierToken,
+  setPosCashierSession,
+} from './pos-cashier-token';
 import { captureApiError } from './sentry';
 import { clearTwoFactorGrant, getTwoFactorGrant } from './two-factor-grant';
 
@@ -344,9 +372,28 @@ export async function fetchAdminOverview(): Promise<AdminOverview> {
   return handleResponse<AdminOverview>(res);
 }
 
+export async function fetchAdminFunnel(options?: {
+  page?: number;
+  limit?: number;
+}): Promise<AdminFunnelResponse> {
+  const params = new URLSearchParams();
+  if (options?.page) params.set('page', String(options.page));
+  if (options?.limit) params.set('limit', String(options.limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/funnel${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AdminFunnelResponse>(res);
+}
+
 export async function updateAdminOrganizationQuota(
   orgId: string,
-  data: { plan?: OrgPlan; billingExempt?: boolean },
+  data: {
+    plan?: OrgPlan;
+    propertyPlan?: OrgPlan;
+    posPlan?: OrgPlan;
+    billingExempt?: boolean;
+  },
 ): Promise<AdminOrganization> {
   const res = await apiFetch(
     `${API_BASE}/api/v1/admin/organizations/${encodeURIComponent(orgId)}/quota`,
@@ -891,9 +938,13 @@ export async function adjustStock(
     notes?: string;
   },
 ): Promise<{ product: Product }> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/adjust-stock`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<{ product: Product }>(res);
@@ -929,6 +980,8 @@ export async function checkoutOrder(
     customerNotes?: string;
     postToLedger?: boolean;
     financeAccountId?: string;
+    managerOverrideCashierId?: string;
+    managerOverridePin?: string;
     items: Array<{
       productId?: string;
       otcItemId?: string;
@@ -942,9 +995,13 @@ export async function checkoutOrder(
     }>;
   },
 ): Promise<SalesOrder> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/checkout`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<SalesOrder>(res);
@@ -973,13 +1030,119 @@ export async function fetchPosDailySummary(
   return handleResponse<PosDailySummary>(res);
 }
 
-export async function voidPosOrder(orderId: string, reason: string): Promise<SalesOrder> {
+export async function voidPosOrder(
+  orderId: string,
+  reason: string,
+  options?: {
+    businessId?: string;
+    managerOverrideCashierId?: string;
+    managerOverridePin?: string;
+  },
+): Promise<SalesOrder> {
+  const cashierToken = getPosCashierToken(options?.businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/void`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+    body: JSON.stringify({
+      reason,
+      ...(options?.managerOverrideCashierId
+        ? { managerOverrideCashierId: options.managerOverrideCashierId }
+        : {}),
+      ...(options?.managerOverridePin
+        ? { managerOverridePin: options.managerOverridePin }
+        : {}),
+    }),
   });
   return handleResponse<SalesOrder>(res);
+}
+
+export async function fetchPosCashiers(
+  businessId: string,
+): Promise<PosCashierListResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PosCashierListResponse>(res);
+}
+
+export async function createPosCashier(
+  businessId: string,
+  input: { displayName: string; role?: PosCashierRole; pin: string },
+): Promise<PosCashier> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return handleResponse<PosCashier>(res);
+}
+
+export async function updatePosCashier(
+  businessId: string,
+  cashierId: string,
+  input: {
+    displayName?: string;
+    role?: PosCashierRole;
+    pin?: string;
+    isActive?: boolean;
+    unlock?: boolean;
+  },
+): Promise<PosCashier> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/${cashierId}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return handleResponse<PosCashier>(res);
+}
+
+export async function updatePosCashierSettings(
+  businessId: string,
+  input: { requireCashierPin?: boolean; cashierDiscountLimitBps?: number },
+): Promise<PosCashierSettings> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/settings`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return handleResponse<PosCashierSettings>(res);
+}
+
+export async function verifyPosCashierPin(
+  businessId: string,
+  input: { cashierId: string; pin: string; terminalLabel?: string },
+): Promise<PosCashierSession> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/verify-pin`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  const session = await handleResponse<PosCashierSession>(res);
+  setPosCashierSession(businessId, session);
+  return session;
+}
+
+export async function lockPosCashier(businessId: string): Promise<void> {
+  const cashierToken = getPosCashierToken(businessId);
+  clearPosCashierSession(businessId);
+  await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers/lock`, {
+    method: 'POST',
+    headers: {
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+  }).catch(() => {});
 }
 
 export async function fetchReceipt(orderId: string): Promise<PrintableReceipt> {
@@ -1268,6 +1431,7 @@ export async function createLease(data: {
   depositPaidPaise?: number;
   billingFrequency?: LeaseBillingFrequency;
   dueDay?: number;
+  billingTiming?: LeaseBillingTiming;
   gracePeriodDays?: number;
   notes?: string;
 }): Promise<Lease> {
@@ -1291,6 +1455,7 @@ export async function updateLease(
     securityDepositPaise: number;
     billingFrequency: LeaseBillingFrequency;
     dueDay: number;
+    billingTiming: LeaseBillingTiming;
     gracePeriodDays: number;
     escalationPercentBps: number;
     effectiveFrom: string;
@@ -1315,6 +1480,7 @@ export async function renewLease(
     securityDepositPaise?: number;
     billingFrequency?: LeaseBillingFrequency;
     dueDay?: number;
+    billingTiming?: LeaseBillingTiming;
     gracePeriodDays?: number;
     notes?: string;
   },
@@ -2578,6 +2744,7 @@ export interface ActiveImpersonation {
   id: string;
   subjectUserId: string;
   subjectEmail: string | null;
+  supportTicketId?: string | null;
   expiresAt: string;
   reason: string;
 }
@@ -2585,11 +2752,16 @@ export interface ActiveImpersonation {
 export async function startImpersonation(
   subjectUserId: string,
   reason: string,
+  supportTicketId?: string,
 ): Promise<ActiveImpersonation> {
   const res = await apiFetch(`${API_BASE}/api/v1/admin/impersonations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subjectUserId, reason }),
+    body: JSON.stringify({
+      subjectUserId,
+      reason,
+      ...(supportTicketId ? { supportTicketId } : {}),
+    }),
   });
   return handleResponse<ActiveImpersonation>(res);
 }
@@ -2606,4 +2778,164 @@ export async function fetchActiveImpersonation(): Promise<ActiveImpersonation | 
     cache: 'no-store',
   });
   return handleResponse<ActiveImpersonation | null>(res);
+}
+
+export async function fetchSupportTickets(): Promise<SupportTicket[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/support`, {
+    cache: 'no-store',
+  });
+  return handleResponse<SupportTicket[]>(res);
+}
+
+export async function createSupportTicket(
+  data: CreateSupportTicketInput,
+): Promise<SupportTicket> {
+  const res = await apiFetch(`${API_BASE}/api/v1/support`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<SupportTicket>(res);
+}
+
+export async function fetchAdminSupportTickets(
+  status?: SupportTicketStatus,
+): Promise<SupportTicket[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/support/admin${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<SupportTicket[]>(res);
+}
+
+export async function updateSupportTicketStatus(
+  id: string,
+  status: SupportTicketStatus,
+): Promise<SupportTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/support/${encodeURIComponent(id)}/status`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    },
+  );
+  return handleResponse<SupportTicket>(res);
+}
+
+export async function fetchActiveSessions(): Promise<ActiveSessionsResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/auth/sessions`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ActiveSessionsResponse>(res);
+}
+
+export async function revokeOtherSessions(): Promise<RevokeOtherSessionsResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/auth/sessions/revoke-others`, {
+    method: 'POST',
+  });
+  return handleResponse<RevokeOtherSessionsResponse>(res);
+}
+
+export async function requestOrganizationExport(): Promise<OrganizationExport> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/export`, {
+    method: 'POST',
+  });
+  return handleResponse<OrganizationExport>(res);
+}
+
+export async function fetchOrganizationExports(): Promise<OrganizationExport[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/export`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationExport[]>(res);
+}
+
+export async function fetchOrganizationExport(
+  id: string,
+): Promise<OrganizationExport> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/export/${encodeURIComponent(id)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<OrganizationExport>(res);
+}
+
+export async function fetchDemoStatus(): Promise<DemoStatus> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/demo`, {
+    cache: 'no-store',
+  });
+  return handleResponse<DemoStatus>(res);
+}
+
+export async function seedDemoWorkspace(
+  mode?: DemoMode,
+): Promise<DemoSeedResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/demo/seed`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mode ? { mode } : {}),
+    },
+  );
+  const data = await handleResponse<DemoSeedResult>(res);
+  clearApiCache();
+  return data;
+}
+
+export async function resetDemoWorkspace(): Promise<DemoResetResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/demo/reset`,
+    { method: 'POST' },
+  );
+  const data = await handleResponse<DemoResetResult>(res);
+  clearApiCache();
+  return data;
+}
+
+export async function fetchImportTemplates(): Promise<ImportTemplateMetadata[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/imports/templates`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ImportTemplateMetadata[]>(res);
+}
+
+export async function downloadImportTemplate(
+  entityType: ImportEntityType,
+  format: ImportFileFormat = 'csv',
+): Promise<Blob> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/imports/templates/${encodeURIComponent(entityType)}?format=${encodeURIComponent(format)}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) {
+    throw new ApiError(
+      `Template download failed (${res.status})`,
+      res.status,
+    );
+  }
+  return res.blob();
+}
+
+export async function executeBulkImport(input: {
+  entityType: ImportEntityType;
+  format?: ImportFileFormat;
+  csvText?: string;
+  xlsxBase64?: string;
+  dryRun?: boolean;
+  mode?: ImportDuplicateMode;
+  stockMode?: ImportStockMode;
+  businessId?: string;
+}): Promise<ImportExecutionResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/imports/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await handleResponse<ImportExecutionResult>(res);
+  if (!data.dryRun && (data.createdCount > 0 || data.updatedCount > 0)) {
+    clearApiCache();
+  }
+  return data;
 }
