@@ -18,12 +18,14 @@ import {
 } from '../common/csv.util.js';
 import {
   LEASE_BILLING_FREQUENCIES,
+  LEASE_BILLING_TIMINGS,
   LEASE_TYPES,
   SPACE_STATUSES,
   SPACE_TYPES,
   TENANT_TYPES,
   type AppModuleKey,
   type LeaseBillingFrequency,
+  type LeaseBillingTiming,
   type LeaseType,
   type SpaceStatus,
   type SpaceType,
@@ -1868,6 +1870,10 @@ export class ImportsService {
           'frequency',
         ])?.toLowerCase() ?? 'monthly') as LeaseBillingFrequency;
         const dueDayRaw = firstPresentValue(v, ['due_day']);
+        const billingTimingRaw = (firstPresentValue(v, [
+          'billing_timing',
+          'timing',
+        ])?.toLowerCase() ?? 'prepaid') as LeaseBillingTiming;
         const graceDaysRaw = firstPresentValue(v, [
           'grace_period_days',
           'grace_days',
@@ -2109,6 +2115,13 @@ export class ImportsService {
           );
           continue;
         }
+        if (!LEASE_BILLING_TIMINGS.includes(billingTimingRaw)) {
+          fail(
+            'billing_timing',
+            `Invalid billing_timing '${billingTimingRaw}' (use prepaid or postpaid).`,
+          );
+          continue;
+        }
         if (!LEASE_ALLOWED_IMPORT_STATUSES.includes(statusRaw)) {
           fail(
             'status',
@@ -2191,9 +2204,9 @@ export class ImportsService {
             `INSERT INTO public.leases (
                id, organization_id, tenant_id, lease_number, lease_type,
                start_date, end_date, monthly_rent_paise, security_deposit_paise,
-               deposit_paid_paise, billing_frequency, due_day, grace_period_days,
+               deposit_paid_paise, billing_frequency, due_day, billing_timing, grace_period_days,
                escalation_percent_bps, status, notes
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);`,
             [
               leaseId,
               orgId,
@@ -2207,6 +2220,7 @@ export class ImportsService {
               depositPaidPaise,
               billingFreqRaw,
               dueDay,
+              billingTimingRaw,
               gracePeriodDays,
               escalationPercentBps,
               statusRaw,
@@ -2256,8 +2270,8 @@ export class ImportsService {
           await client.query(
             `INSERT INTO public.lease_term_history (
                id, organization_id, lease_id, effective_from, monthly_rent_paise,
-               security_deposit_paise, billing_frequency, due_day, change_reason, changed_by
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'CSV/Excel bulk import', $9);`,
+               security_deposit_paise, billing_frequency, due_day, billing_timing, change_reason, changed_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'CSV/Excel bulk import', $10);`,
             [
               shortId('lth-'),
               orgId,
@@ -2267,6 +2281,7 @@ export class ImportsService {
               securityDepositPaise,
               billingFreqRaw,
               dueDay,
+              billingTimingRaw,
               user.userId,
             ],
           );

@@ -3187,6 +3187,8 @@ export interface components {
             /** @enum {string} */
             billingFrequency?: "monthly" | "quarterly" | "annual";
             dueDay?: number;
+            /** @enum {string} */
+            billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
             /** @enum {string} */
@@ -3206,6 +3208,8 @@ export interface components {
             /** @enum {string} */
             billingFrequency?: "monthly" | "quarterly" | "annual";
             dueDay?: number;
+            /** @enum {string} */
+            billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
             notes?: string;
@@ -3220,6 +3224,8 @@ export interface components {
             /** @enum {string} */
             billingFrequency?: "monthly" | "quarterly" | "annual";
             dueDay?: number;
+            /** @enum {string} */
+            billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
             spaceIds?: string[];

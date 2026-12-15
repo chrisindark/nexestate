@@ -532,6 +532,8 @@ export const LEASE_BILLING_FREQUENCIES = [
   'annual',
 ] as const;
 export type LeaseBillingFrequency = (typeof LEASE_BILLING_FREQUENCIES)[number];
+export const LEASE_BILLING_TIMINGS = ['prepaid', 'postpaid'] as const;
+export type LeaseBillingTiming = (typeof LEASE_BILLING_TIMINGS)[number];
 export const LEASE_STATUSES = [
   'draft',
   'active',
@@ -595,6 +597,7 @@ export interface LeaseTermHistory {
   securityDepositPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   changeReason?: string | null;
   changedBy?: string | null;
   changedByName?: string | null;
@@ -633,6 +636,7 @@ export interface Lease {
   depositPaidPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   gracePeriodDays: number;
   escalationPercentBps: number;
   status: LeaseStatus;

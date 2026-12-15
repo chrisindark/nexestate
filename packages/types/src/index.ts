@@ -545,6 +545,7 @@ export interface Tenant {
 
 export type LeaseType = 'residential' | 'commercial';
 export type LeaseBillingFrequency = 'monthly' | 'quarterly' | 'annual';
+export type LeaseBillingTiming = 'prepaid' | 'postpaid';
 export type LeaseStatus =
   | 'draft'
   | 'active'
@@ -605,6 +606,7 @@ export interface LeaseTermHistory {
   securityDepositPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   changeReason?: string | null;
   changedBy?: string | null;
   changedByName?: string | null;
@@ -651,6 +653,7 @@ export interface Lease {
   depositPaidPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   gracePeriodDays: number;
   escalationPercentBps: number;
   status: LeaseStatus;

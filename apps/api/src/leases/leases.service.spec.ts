@@ -29,6 +29,7 @@ function makeLease(overrides: Partial<Lease> = {}): Lease {
     depositPaidPaise: 0,
     billingFrequency: 'monthly',
     dueDay: 5,
+    billingTiming: 'prepaid',
     gracePeriodDays: 0,
     escalationPercentBps: 0,
     status: 'draft',
