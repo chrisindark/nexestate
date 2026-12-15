@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -20,7 +20,7 @@ import type { Tenant, TenantStatus, TenantType } from '@/types';
 import {
   createTenant,
   deleteTenant,
-  fetchTenants,
+  fetchTenantsPage,
   formatPaise,
   updateTenant,
 } from '@/lib/api';
@@ -36,6 +36,7 @@ import {
   LinkButton,
   Modal,
   PageHeader,
+  Pagination,
   Select,
   Skeleton,
   Textarea,
@@ -56,10 +57,15 @@ function TenantsPageContent() {
   const confirm = useConfirm();
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
 
@@ -81,20 +87,41 @@ function TenantsPageContent() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await fetchTenants(
-        statusFilter === 'all' ? undefined : { status: statusFilter },
-      );
-      setTenants(data);
+      const pageData = await fetchTenantsPage({
+        page,
+        limit: pageSize,
+        status: statusFilter,
+        tenantType: typeFilter === 'all' ? undefined : typeFilter,
+        search: debouncedSearch || undefined,
+      });
+      setTenants(pageData.items);
+      setTotal(pageData.total);
+      setTotalPages(pageData.totalPages);
+      if (pageData.page !== page) {
+        setPage(pageData.page);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to load tenants right now.');
     } finally {
       setIsLoading(false);
     }
-  }, [statusFilter]);
+  }, [page, pageSize, statusFilter, typeFilter, debouncedSearch]);
 
   useEffect(() => {
     loadData();
@@ -217,19 +244,8 @@ function TenantsPageContent() {
     }
   };
 
-  const filteredTenants = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return tenants.filter((t) => {
-      if (typeFilter !== 'all' && t.tenantType !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        (t.contactPerson || '').toLowerCase().includes(q) ||
-        (t.phone || '').toLowerCase().includes(q) ||
-        (t.email || '').toLowerCase().includes(q)
-      );
-    });
-  }, [tenants, typeFilter, searchQuery]);
+  const hasActiveFilters =
+    debouncedSearch !== '' || typeFilter !== 'all' || statusFilter !== 'active';
 
   return (
     <main
@@ -289,7 +305,10 @@ function TenantsPageContent() {
           />
           <Input
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search by name, contact person, phone, or email..."
             className="pl-10"
             aria-label="Search tenants"
@@ -298,7 +317,10 @@ function TenantsPageContent() {
         <div className="flex gap-2">
           <Select
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+            onChange={(e) => {
+              setTypeFilter(e.target.value as TypeFilter);
+              setPage(1);
+            }}
             aria-label="Filter by tenant type"
             className="sm:w-44"
           >
@@ -308,7 +330,10 @@ function TenantsPageContent() {
           </Select>
           <Select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as StatusFilter);
+              setPage(1);
+            }}
             aria-label="Filter by status"
             className="sm:w-36"
           >
@@ -325,27 +350,42 @@ function TenantsPageContent() {
             <Skeleton key={i} className="h-48 rounded-2xl" />
           ))}
         </div>
-      ) : filteredTenants.length === 0 ? (
+      ) : tenants.length === 0 ? (
         <EmptyState
           icon={Users}
-          title={tenants.length === 0 ? 'No tenants added yet' : 'No matching tenants'}
+          title={!hasActiveFilters ? 'No tenants added yet' : 'No matching tenants'}
           description={
-            tenants.length === 0
+            !hasActiveFilters
               ? 'Add residential residents or commercial business tenants before creating leases and tracking rent.'
               : 'Try adjusting your search or filter criteria.'
           }
           primaryAction={
-            tenants.length === 0 ? (
+            !hasActiveFilters ? (
               <Button variant="primary" size="lg" onClick={openCreateModal}>
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Add your first tenant</span>
               </Button>
-            ) : undefined
+            ) : (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDebouncedSearch('');
+                  setTypeFilter('all');
+                  setStatusFilter('active');
+                  setPage(1);
+                }}
+              >
+                Clear filters
+              </Button>
+            )
           }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredTenants.map((t) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {tenants.map((t) => {
             const outstanding = t.outstandingPaise ?? 0;
             return (
               <Card
@@ -441,6 +481,20 @@ function TenantsPageContent() {
               </Card>
             );
           })}
+          </div>
+
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            itemLabel="Tenants per page"
+          />
         </div>
       )}
 

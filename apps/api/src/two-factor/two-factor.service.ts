@@ -11,8 +11,12 @@ import {
 import crypto from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { generateSecret, generateURI, verify as verifyOtp } from 'otplib';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
-import { AppConfigService } from '../config/configuration.js';
+import {
+  AppConfigService,
+  DEV_TWO_FACTOR_SECRET,
+} from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
   TWO_FACTOR_INVALID_CODE,
@@ -54,7 +58,6 @@ const TOTP_PERIOD_SECONDS = 30;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
 const RECOVERY_CODE_COUNT = 8;
-const DEV_SECRET = 'nexestate-dev-only-totp-secret-change-me';
 
 const ROW_COLUMNS = `
   user_id AS "userId",
@@ -92,6 +95,7 @@ export class TwoFactorService implements OnModuleInit {
   constructor(
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
+    private readonly audit: AuditService,
   ) {
     const cfg = this.config.get('twoFactor', { infer: true });
     this.encryptionKey = crypto.createSecretKey(
@@ -106,7 +110,7 @@ export class TwoFactorService implements OnModuleInit {
     const cfg = this.config.get('twoFactor', { infer: true });
     if (
       this.config.get('app.isProduction', { infer: true }) &&
-      cfg.secret === DEV_SECRET
+      cfg.secret === DEV_TWO_FACTOR_SECRET
     ) {
       this.logger.error(
         'TWO_FACTOR_SECRET is unset in production; set a long random value before enabling 2FA.',
@@ -208,7 +212,7 @@ export class TwoFactorService implements OnModuleInit {
     const cfg = this.config.get('twoFactor', { infer: true });
     if (
       this.config.get('app.isProduction', { infer: true }) &&
-      cfg.secret === DEV_SECRET
+      cfg.secret === DEV_TWO_FACTOR_SECRET
     ) {
       throw new ServiceUnavailableException(
         'Two-factor authentication is not configured on this server.',
@@ -222,7 +226,10 @@ export class TwoFactorService implements OnModuleInit {
     }
   }
 
-  private async registerFailure(row: TwoFactorRow): Promise<never> {
+  private async registerFailure(
+    row: TwoFactorRow,
+    user?: AuthenticatedUser,
+  ): Promise<never> {
     const attempts = row.failedAttempts + 1;
     const lockedUntil =
       attempts >= MAX_FAILED_ATTEMPTS
@@ -240,6 +247,16 @@ export class TwoFactorService implements OnModuleInit {
       enabledAt: asDate(row.enabledAt),
     });
     if (lockedUntil) {
+      await this.audit.record({
+        category: 'auth',
+        action: 'auth.totp.locked',
+        organizationId: user?.organizationId ?? null,
+        user: user ?? null,
+        actorUserId: row.userId,
+        resourceType: 'two_factor',
+        resourceId: row.userId,
+        metadata: { lockMinutes: LOCK_MINUTES },
+      });
       throw new ForbiddenException(TWO_FACTOR_LOCKED);
     }
     throw new UnauthorizedException(TWO_FACTOR_INVALID_CODE);
@@ -357,7 +374,7 @@ export class TwoFactorService implements OnModuleInit {
       code,
     );
     if (!confirmed.valid) {
-      return this.registerFailure(row);
+      return this.registerFailure(row, user);
     }
 
     const plaintext: string[] = [];
@@ -378,6 +395,14 @@ export class TwoFactorService implements OnModuleInit {
       lastTotpStep: confirmed.timeStep,
       skippedAt: null,
       enabledAt: new Date(),
+    });
+    await this.audit.record({
+      category: 'auth',
+      action: 'auth.totp.enabled',
+      organizationId: user.organizationId,
+      user,
+      resourceType: 'two_factor',
+      resourceId: user.userId,
     });
     return {
       enabled: true,
@@ -403,6 +428,14 @@ export class TwoFactorService implements OnModuleInit {
       lastTotpStep: null,
       skippedAt: new Date(),
       enabledAt: null,
+    });
+    await this.audit.record({
+      category: 'auth',
+      action: 'auth.totp.skipped',
+      organizationId: user.organizationId,
+      user,
+      resourceType: 'two_factor',
+      resourceId: user.userId,
     });
     return { skipped: true };
   }
@@ -444,9 +477,18 @@ export class TwoFactorService implements OnModuleInit {
         skippedAt: asDate(row.skippedAt),
         enabledAt: asDate(row.enabledAt),
       });
+      await this.audit.record({
+        category: 'auth',
+        action: 'auth.totp.verified',
+        organizationId: user.organizationId,
+        user,
+        resourceType: 'two_factor',
+        resourceId: user.userId,
+        metadata: { method: recoveryCode ? 'recovery_code' : 'totp' },
+      });
       return { token: await this.createGrant(user) };
     }
-    return this.registerFailure(row);
+    return this.registerFailure(row, user);
   }
 
   async disable(
@@ -466,7 +508,7 @@ export class TwoFactorService implements OnModuleInit {
       code,
     );
     if (!verified.valid) {
-      return this.registerFailure(row);
+      return this.registerFailure(row, user);
     }
     await this.saveRow({
       userId: user.userId,
@@ -478,6 +520,14 @@ export class TwoFactorService implements OnModuleInit {
       lastTotpStep: null,
       skippedAt: null,
       enabledAt: null,
+    });
+    await this.audit.record({
+      category: 'auth',
+      action: 'auth.totp.disabled',
+      organizationId: user.organizationId,
+      user,
+      resourceType: 'two_factor',
+      resourceId: user.userId,
     });
     return { disabled: true };
   }

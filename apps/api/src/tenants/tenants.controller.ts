@@ -10,12 +10,21 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { assertAnyEntityScope, getAllowedScopeIds } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  assertAnyEntityScope,
+  getAllowedScopeIds,
+} from '../auth/access-control.util.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
-import type { AccessLevel, TenantStatus } from '../common/types.js';
+import type { AccessLevel } from '../common/types.js';
+import { IdParamDto } from '../common/dto/params.dto.js';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { TenantsQueryDto } from './dto/tenants-query.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { TenantsService } from './tenants.service.js';
 
@@ -30,7 +39,8 @@ export class TenantsController {
     propertyIds: string[],
   ): void {
     if (!user?.memberRole || user.memberRole === 'owner') return;
-    if (getAllowedScopeIds(user, 'tenancy', 'property', level) === 'all') return;
+    if (getAllowedScopeIds(user, 'tenancy', 'property', level) === 'all')
+      return;
     assertAnyEntityScope(
       user,
       'tenancy',
@@ -45,15 +55,23 @@ export class TenantsController {
   async findAll(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query('status') status?: TenantStatus,
-    @Query('search') search?: string,
+    @Query() query: TenantsQueryDto,
   ) {
     const allowed = getAllowedScopeIds(user, 'tenancy', 'property', 'read');
-    return this.tenantsService.getAllTenants(orgId, {
-      status,
-      search,
+    const filters = {
+      status: query.status,
+      tenantType: query.tenantType,
+      search: query.search,
       allowedPropertyIds: allowed === 'all' ? undefined : allowed,
-    });
+    };
+    if (query.page !== undefined || query.limit !== undefined) {
+      return this.tenantsService.getTenantsPaginated(orgId, {
+        ...filters,
+        page: query.page ?? 1,
+        limit: query.limit ?? 25,
+      });
+    }
+    return this.tenantsService.getAllTenants(orgId, filters);
   }
 
   @Get(':id')
@@ -61,10 +79,13 @@ export class TenantsController {
   async findOne(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
     const tenant = await this.tenantsService.getTenantById(orgId, id);
-    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(orgId, id);
+    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
+      orgId,
+      id,
+    );
     this.assertTenantScope(user, 'read', propertyIds);
     return tenant;
   }
@@ -80,10 +101,13 @@ export class TenantsController {
   async update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
     @Body() dto: UpdateTenantDto,
   ) {
-    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(orgId, id);
+    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
+      orgId,
+      id,
+    );
     this.assertTenantScope(user, 'manage', propertyIds);
     return this.tenantsService.updateTenant(orgId, id, dto);
   }
@@ -94,9 +118,12 @@ export class TenantsController {
   async remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('id') id: string,
+    @Param() { id }: IdParamDto,
   ) {
-    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(orgId, id);
+    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
+      orgId,
+      id,
+    );
     this.assertTenantScope(user, 'manage', propertyIds);
     return this.tenantsService.deleteTenant(orgId, id);
   }

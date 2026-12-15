@@ -10,7 +10,9 @@ import {
 } from './date.util.js';
 
 export type BillingFrequency = 'monthly' | 'quarterly' | 'annual';
-export type RentChargeStatus = 'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
+export type BillingTiming = 'prepaid' | 'postpaid';
+export type RentChargeStatus =
+  'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
 
 export interface DerivedRentPeriod {
   chargeType: 'rent' | 'prorated_rent';
@@ -26,6 +28,7 @@ export interface LeaseTermSnapshot {
   monthlyRentPaise: number;
   billingFrequency: BillingFrequency;
   dueDay: number;
+  billingTiming?: BillingTiming;
 }
 
 /**
@@ -50,7 +53,10 @@ export function computeProratedAmountPaise(
 /**
  * Computes exact net charge amount (base + adjustments), clamped at 0.
  */
-export function computeNetChargePaise(baseAmountPaise: number, adjustmentPaise: number): number {
+export function computeNetChargePaise(
+  baseAmountPaise: number,
+  adjustmentPaise: number,
+): number {
   const sum = baseAmountPaise + adjustmentPaise;
   return sum > 0 ? sum : 0;
 }
@@ -62,7 +68,9 @@ export function deriveChargeStatus(
 ): RentChargeStatus {
   if (currentStatus === 'void') return 'void';
   if (netAmountPaise === 0) {
-    return currentStatus === 'waived' || paidAmountPaise === 0 ? 'waived' : 'paid';
+    return currentStatus === 'waived' || paidAmountPaise === 0
+      ? 'waived'
+      : 'paid';
   }
   if (paidAmountPaise >= netAmountPaise) return 'paid';
   if (paidAmountPaise > 0) return 'partially_paid';
@@ -118,6 +126,14 @@ function resolveActiveTerm(
  * Generates reproducible rent billing periods up to `upToDate` (inclusive of period start)
  * using calendar-month boundaries, clamped month-end due dates, integer-paise proration,
  * and historical lease term snapshots when terms change mid-lease.
+ *
+ * Due-date anchoring depends on billing timing (default prepaid):
+ * - prepaid: `dueDay` falls in the first month of the billing cycle
+ *   (pay for the current month during that month).
+ * - postpaid: `dueDay` falls in the month after the period ends
+ *   (pay for a used month after that month concludes).
+ * Overdue status is unchanged: it derives from the stored due date plus
+ * grace, so a postpaid charge is never overdue during its own period.
  */
 export function deriveLeaseRentPeriods(params: {
   startDate: string;
@@ -125,6 +141,7 @@ export function deriveLeaseRentPeriods(params: {
   monthlyRentPaise: number;
   billingFrequency: BillingFrequency;
   dueDay: number;
+  billingTiming?: BillingTiming;
   upToDate: string;
   termHistory?: LeaseTermSnapshot[];
 }): DerivedRentPeriod[] {
@@ -134,6 +151,7 @@ export function deriveLeaseRentPeriods(params: {
     monthlyRentPaise,
     billingFrequency,
     dueDay,
+    billingTiming,
     upToDate,
     termHistory,
   } = params;
@@ -148,6 +166,7 @@ export function deriveLeaseRentPeriods(params: {
     monthlyRentPaise,
     billingFrequency,
     dueDay,
+    billingTiming: billingTiming ?? 'prepaid',
   };
   const terms =
     termHistory && termHistory.length > 0 ? termHistory : [fallbackTerm];
@@ -159,7 +178,8 @@ export function deriveLeaseRentPeriods(params: {
 
   while (true) {
     const periodMonthStart = formatYmd(cursorYm.year, cursorYm.month, 1);
-    const periodStart = periodMonthStart < startDate ? startDate : periodMonthStart;
+    const periodStart =
+      periodMonthStart < startDate ? startDate : periodMonthStart;
     if (periodStart > effectiveHorizon) {
       break;
     }
@@ -172,21 +192,43 @@ export function deriveLeaseRentPeriods(params: {
           ? 3
           : 1;
 
-    const endAnchorYm = addMonthsToYm(cursorYm.year, cursorYm.month, stepMonths - 1);
+    const endAnchorYm = addMonthsToYm(
+      cursorYm.year,
+      cursorYm.month,
+      stepMonths - 1,
+    );
     const naturalPeriodEnd = formatYmd(
       endAnchorYm.year,
       endAnchorYm.month,
       daysInMonth(endAnchorYm.year, endAnchorYm.month),
     );
-    const periodEnd = endDate && endDate < naturalPeriodEnd ? endDate : naturalPeriodEnd;
+    const periodEnd =
+      endDate && endDate < naturalPeriodEnd ? endDate : naturalPeriodEnd;
 
     if (periodEnd < periodStart) {
       break;
     }
 
-    // Clamp due_day into the first month of the billing cycle, never earlier than periodStart
-    const clampedDue = clampDueDate(cursorYm.year, cursorYm.month, cycleTerm.dueDay);
-    const dueDate = clampedDue < periodStart ? periodStart : clampedDue;
+    // Anchor due_day by billing timing, clamped into the anchor month:
+    // prepaid -> first month of the cycle, never earlier than periodStart;
+    // postpaid -> month after periodEnd (always after the period itself).
+    let dueDate: string;
+    if (cycleTerm.billingTiming === 'postpaid') {
+      const periodEndParts = parseYmd(periodEnd);
+      const anchorYm = addMonthsToYm(
+        periodEndParts.year,
+        periodEndParts.month,
+        1,
+      );
+      dueDate = clampDueDate(anchorYm.year, anchorYm.month, cycleTerm.dueDay);
+    } else {
+      const clampedDue = clampDueDate(
+        cursorYm.year,
+        cursorYm.month,
+        cycleTerm.dueDay,
+      );
+      dueDate = clampedDue < periodStart ? periodStart : clampedDue;
+    }
 
     // Sum exact monthly rent or prorate partial edge months / mid-month term changes cleanly without floats
     let baseAmountPaise = 0;
@@ -212,7 +254,10 @@ export function deriveLeaseRentPeriods(params: {
       // Split month overlap at any term effectiveFrom boundary inside (overlapStart, overlapEnd]
       const boundaries = new Set<string>([overlapStart]);
       for (const term of terms) {
-        if (term.effectiveFrom > overlapStart && term.effectiveFrom <= overlapEnd) {
+        if (
+          term.effectiveFrom > overlapStart &&
+          term.effectiveFrom <= overlapEnd
+        ) {
           boundaries.add(term.effectiveFrom);
         }
       }
@@ -221,7 +266,9 @@ export function deriveLeaseRentPeriods(params: {
       for (let i = 0; i < sortedStarts.length; i++) {
         const segStart = sortedStarts[i];
         const segEnd =
-          i + 1 < sortedStarts.length ? addDaysYmd(sortedStarts[i + 1], -1) : overlapEnd;
+          i + 1 < sortedStarts.length
+            ? addDaysYmd(sortedStarts[i + 1], -1)
+            : overlapEnd;
         if (segEnd < segStart) continue;
 
         const segTerm = resolveActiveTerm(terms, segStart, cycleTerm);

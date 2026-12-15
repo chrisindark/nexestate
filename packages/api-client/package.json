@@ -6,9 +6,15 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "generate": "pnpm --filter api run build && node ../../apps/api/scripts/generate-openapi.mjs && openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts && rm -f ../../apps/api/openapi.json"
+  },
   "dependencies": {
     "@nexestate/supabase": "workspace:*",
     "@nexestate/types": "workspace:*",
     "@sentry/browser": "11.23.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
   }
 }

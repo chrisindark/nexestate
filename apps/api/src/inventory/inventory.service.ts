@@ -1,25 +1,35 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import type pg from 'pg';
 import {
-  cleanOpenFoodFactsCategory,
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { PosCashiersService } from '../pos/pos-cashiers.service.js';
+import {
   firstPresentValue,
   parseBooleanFlag,
   parseCsvRecords,
   parseRupeesInputToPaise,
 } from '../common/csv.util.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import {
+  BarcodeKind,
   BarcodeReference,
   InventoryTransaction,
   Product,
 } from '../common/types.js';
-import { BulkImportProductsDto, BulkProductRowDto } from './dto/bulk-import-products.dto.js';
+import {
+  BulkImportProductsDto,
+  BulkProductRowDto,
+} from './dto/bulk-import-products.dto.js';
 import { CopyProductsDto } from './dto/copy-products.dto.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
-import { ImportBarcodeReferenceDto } from './dto/import-barcode-reference.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AdjustStockDto } from './dto/adjust-stock.dto.js';
+import { autoDetectBarcodeKind, isValidGtin } from './barcode.util.js';
 
 interface ProductRow {
   id: string;
@@ -28,6 +38,7 @@ interface ProductRow {
   name: string;
   sku: string;
   barcode: string | null;
+  barcode_kind: BarcodeKind | null;
   category: string;
   cost_price_paise: number;
   mrp_paise: number | null;
@@ -84,7 +95,12 @@ export interface BulkImportProductsResult {
   updatedCount: number;
   skippedCount: number;
   failedCount: number;
+  dryRun?: boolean;
   errors: BulkImportRowError[];
+  rowOutcomes?: Array<{
+    rowNumber: number;
+    action: 'create' | 'update' | 'skip';
+  }>;
 }
 
 export interface CopyProductsResult {
@@ -98,27 +114,20 @@ export interface CopyProductsResult {
   errors: Array<{ productId: string; sku?: string; message: string }>;
 }
 
-export interface ImportBarcodeReferenceResult {
-  totalRows: number;
-  importedCount: number;
-  skippedCount: number;
-  errors: Array<{ rowNumber: number; barcode?: string; message: string }>;
-}
-
 export type BarcodeScanResult =
   | { status: 'found_in_inventory'; product: Product }
   | { status: 'found_in_reference'; reference: BarcodeReference }
   | { status: 'not_found'; barcode: string };
 
 const PRODUCT_SELECT_COLS = `
-  id, business_id, organization_id, name, sku, barcode, category,
+  id, business_id, organization_id, name, sku, barcode, barcode_kind, category,
   cost_price_paise, mrp_paise, selling_price_paise, gst_rate_bps,
   tax_inclusive, hsn_sac_code, brand, pack_size,
   current_stock, low_stock_threshold, unit, is_active, created_at, updated_at
 `;
 
 const CSV_TEMPLATE_HEADER =
-  'name,sku,barcode,category,unit,brand,pack_size,cost_price_rupees,mrp_rupees,selling_price_rupees,gst_percent,tax_inclusive,hsn_sac_code,current_stock,low_stock_threshold\n';
+  'name,sku,barcode,barcode_kind,category,unit,brand,pack_size,cost_price_rupees,mrp_rupees,selling_price_rupees,gst_percent,tax_inclusive,hsn_sac_code,current_stock,low_stock_threshold\n';
 
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : value;
@@ -132,9 +141,13 @@ function mapProduct(row: ProductRow): Product {
     name: row.name,
     sku: row.sku,
     barcode: row.barcode ?? undefined,
+    barcodeKind: row.barcode_kind ?? null,
     category: row.category,
     costPricePaise: Number(row.cost_price_paise),
-    mrpPaise: row.mrp_paise !== null && row.mrp_paise !== undefined ? Number(row.mrp_paise) : null,
+    mrpPaise:
+      row.mrp_paise !== null && row.mrp_paise !== undefined
+        ? Number(row.mrp_paise)
+        : null,
     sellingPricePaise: Number(row.selling_price_paise),
     gstRateBps: Number(row.gst_rate_bps ?? 0),
     taxInclusive: row.tax_inclusive ?? true,
@@ -162,7 +175,33 @@ function mapBarcodeReference(row: BarcodeReferenceRow): BarcodeReference {
   };
 }
 
-function mapInventoryTransaction(row: InventoryTransactionRow): InventoryTransaction {
+/**
+ * Classifies a barcode at the write boundary. A user may force "custom" for an
+ * internal code, but cannot claim a non-GTIN value is shared catalog data.
+ */
+function resolveBarcodeKindForWrite(
+  barcode: string | null,
+  requested?: BarcodeKind,
+): BarcodeKind | null {
+  if (!barcode) {
+    if (requested) {
+      throw new BadRequestException(
+        'Choose a barcode before setting its kind.',
+      );
+    }
+    return null;
+  }
+  if (requested === 'gtin' && !isValidGtin(barcode)) {
+    throw new BadRequestException(
+      `Barcode '${barcode}' is not a valid GTIN. Choose "custom" for an internal code.`,
+    );
+  }
+  return requested ?? autoDetectBarcodeKind(barcode);
+}
+
+function mapInventoryTransaction(
+  row: InventoryTransactionRow,
+): InventoryTransaction {
   return {
     id: row.id,
     businessId: row.business_id,
@@ -205,23 +244,23 @@ function sanitizeSkuFromText(raw: string): string {
 }
 
 function normalizeSku(raw: string): string {
-  return raw
-    .trim()
-    .replace(/\s+/g, '-')
-    .toUpperCase()
-    .slice(0, 64);
+  return raw.trim().replace(/\s+/g, '-').toUpperCase().slice(0, 64);
 }
 
 function parseGstPercentToBps(raw: string | number | undefined): number | null {
   if (raw === undefined) return 0;
-  const str = typeof raw === 'number' ? String(raw) : raw.trim().replace(/%/g, '');
+  const str =
+    typeof raw === 'number' ? String(raw) : raw.trim().replace(/%/g, '');
   if (!str) return 0;
   const pct = Number(str);
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
   return Math.round(pct * 100);
 }
 
-function parseNonNegativeInt(raw: string | number | undefined, fallback: number): number | null {
+function parseNonNegativeInt(
+  raw: string | number | undefined,
+  fallback: number,
+): number | null {
   if (raw === undefined) return fallback;
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw < 0) return null;
@@ -236,18 +275,23 @@ function parseNonNegativeInt(raw: string | number | undefined, fallback: number)
 
 @Injectable()
 export class InventoryService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+    private readonly cashiers: PosCashiersService,
+    private readonly audit: AuditService,
+  ) {}
 
-    getImportTemplateCsv(): string {
+  getImportTemplateCsv(): string {
     return CSV_TEMPLATE_HEADER;
   }
 
-    async getProducts(
+  async getProducts(
     orgId: string,
     businessId: string,
     query?: { search?: string; category?: string; barcode?: string },
   ): Promise<Product[]> {
-        const params: unknown[] = [orgId, businessId];
+    const params: unknown[] = [orgId, businessId];
     let sql = `
       SELECT ${PRODUCT_SELECT_COLS}
       FROM products
@@ -285,7 +329,7 @@ export class InventoryService {
   }
 
   async getProductById(orgId: string, id: string): Promise<Product> {
-        const result = await this.db.tenantQuery(
+    const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -305,7 +349,7 @@ export class InventoryService {
     businessId: string,
     barcode: string,
   ): Promise<Product> {
-        const result = await this.db.tenantQuery(
+    const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -322,148 +366,20 @@ export class InventoryService {
     return mapProduct(row);
   }
 
-    private async syncBarcodedProductsTx(
-    client: pg.PoolClient,
-    products: Array<{
-      barcode?: string | null;
-      name: string;
-      brand?: string | null;
-      packSize?: string | null;
-      category?: string | null;
-    }>,
-  ): Promise<number> {
-    const deduped = new Map<
-      string,
-      {
-        barcode: string;
-        name: string;
-        brand: string | null;
-        packSize: string | null;
-        category: string | null;
-      }
-    >();
-
-    for (const p of products) {
-      const barcode = p.barcode?.trim().slice(0, 64);
-      const name = p.name.trim().slice(0, 255);
-      if (!barcode || !name) continue;
-      deduped.set(barcode, {
-        barcode,
-        name,
-        brand: p.brand?.trim().slice(0, 128) || null,
-        packSize: p.packSize?.trim().slice(0, 64) || null,
-        category: p.category?.trim().slice(0, 128) || null,
-      });
-    }
-
-    const items = Array.from(deduped.values());
-    if (items.length === 0) return 0;
-
-    const batchSize = 500;
-    for (let i = 0; i < items.length; i += batchSize) {
-      const chunk = items.slice(i, i + batchSize);
-      await client.query(
-        `INSERT INTO public.barcode_reference (
-           barcode, name, brand, pack_size, category, source, created_at, updated_at
-         )
-         SELECT u.barcode, u.name, u.brand, u.pack_size, u.category, 'merchant_catalog', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-         FROM UNNEST(
-           $1::varchar[],
-           $2::varchar[],
-           $3::varchar[],
-           $4::varchar[],
-           $5::varchar[]
-         ) AS u(barcode, name, brand, pack_size, category)
-         ON CONFLICT (barcode) DO UPDATE SET
-           name = EXCLUDED.name,
-           brand = COALESCE(EXCLUDED.brand, barcode_reference.brand),
-           pack_size = COALESCE(EXCLUDED.pack_size, barcode_reference.pack_size),
-           category = COALESCE(
-             NULLIF(EXCLUDED.category, 'General'),
-             barcode_reference.category,
-             EXCLUDED.category
-           ),
-           source = CASE
-             WHEN barcode_reference.source = 'openfoodfacts' THEN barcode_reference.source
-             ELSE 'merchant_catalog'
-           END,
-           updated_at = CURRENT_TIMESTAMP`,
-        [
-          chunk.map((item) => item.barcode),
-          chunk.map((item) => item.name),
-          chunk.map((item) => item.brand),
-          chunk.map((item) => item.packSize),
-          chunk.map((item) => item.category),
-        ],
-      );
-    }
-
-    return items.length;
-  }
-
-  async syncBusinessCatalogToBarcodeReference(
-    orgId: string,
-    businessId: string,
-  ): Promise<{ syncedCount: number; totalReferenceCount: number }> {
-        return this.db.tenantTransaction(orgId, async (client) => {
-      const bizRes = await client.query(
-        'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
-        [orgId, businessId],
-      );
-      if (!bizRes.rows[0]) {
-        throw new NotFoundException(`Business '${businessId}' not found`);
-      }
-
-      const prodRes = await client.query<{
-        barcode: string;
-        name: string;
-        brand: string | null;
-        pack_size: string | null;
-        category: string | null;
-      }>(
-        `SELECT barcode, name, brand, pack_size, category
-         FROM products
-         WHERE organization_id = $1
-           AND business_id = $2
-           AND is_active = TRUE
-           AND barcode IS NOT NULL
-           AND TRIM(barcode) <> ''`,
-        [orgId, businessId],
-      );
-
-      const syncedCount = await this.syncBarcodedProductsTx(
-        client,
-        prodRes.rows.map((r) => ({
-          barcode: r.barcode,
-          name: r.name,
-          brand: r.brand,
-          packSize: r.pack_size,
-          category: r.category,
-        })),
-      );
-
-      const countRes = await client.query<{ cnt: string | number }>(
-        'SELECT COUNT(*)::int AS cnt FROM barcode_reference',
-      );
-
-      return {
-        syncedCount,
-        totalReferenceCount: Number(countRes.rows[0]?.cnt ?? 0),
-      };
-    });
-  }
-
   async getBarcodeReferenceStats(orgId: string): Promise<{ count: number }> {
-        const result = await this.db.tenantQuery<{ cnt: string | number }>(
+    const result = await this.db.tenantQuery<{ cnt: string | number }>(
       orgId,
       'SELECT COUNT(*)::int AS cnt FROM barcode_reference',
     );
     return { count: Number(result.rows[0]?.cnt ?? 0) };
   }
 
-  async getBarcodeReference(orgId: string, barcode: string): Promise<BarcodeReference> {
+  async getBarcodeReference(
+    orgId: string,
+    barcode: string,
+  ): Promise<BarcodeReference> {
     const code = barcode.trim();
-        const result = await this.db.tenantQuery<BarcodeReferenceRow>(
+    const result = await this.db.tenantQuery<BarcodeReferenceRow>(
       orgId,
       `SELECT barcode, name, brand, pack_size, category, source, updated_at
        FROM barcode_reference
@@ -472,7 +388,9 @@ export class InventoryService {
     );
     const row = result.rows[0];
     if (!row) {
-      throw new NotFoundException(`Barcode '${code}' not found in reference catalog`);
+      throw new NotFoundException(
+        `Barcode '${code}' not found in reference catalog`,
+      );
     }
     return mapBarcodeReference(row);
   }
@@ -487,7 +405,7 @@ export class InventoryService {
       throw new BadRequestException('Barcode is required.');
     }
 
-        const productResult = await this.db.tenantQuery<ProductRow>(
+    const productResult = await this.db.tenantQuery<ProductRow>(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products
@@ -496,7 +414,10 @@ export class InventoryService {
       [orgId, businessId, code],
     );
     if (productResult.rows[0]) {
-      return { status: 'found_in_inventory', product: mapProduct(productResult.rows[0]) };
+      return {
+        status: 'found_in_inventory',
+        product: mapProduct(productResult.rows[0]),
+      };
     }
 
     const refResult = await this.db.tenantQuery<BarcodeReferenceRow>(
@@ -516,153 +437,16 @@ export class InventoryService {
     return { status: 'not_found', barcode: code };
   }
 
-  async importBarcodeReference(
-    orgId: string,
-    dto: ImportBarcodeReferenceDto,
-  ): Promise<ImportBarcodeReferenceResult> {
-    const source = dto.source?.trim() || 'openfoodfacts';
-    const errors: Array<{ rowNumber: number; barcode?: string; message: string }> = [];
-    const deduped = new Map<string, BarcodeReference>();
-
-    let totalRows = 0;
-
-    if (dto.csvText && dto.csvText.trim()) {
-      const records = parseCsvRecords(dto.csvText);
-      totalRows = records.length;
-
-      for (const rec of records) {
-        const barcode = firstPresentValue(rec.values, ['barcode', 'code', 'ean', 'gtin'])?.slice(
-          0,
-          64,
-        );
-        const name = firstPresentValue(rec.values, [
-          'name',
-          'product_name',
-          'product_name_en',
-          'generic_name',
-        ])?.slice(0, 255);
-        const brand = firstPresentValue(rec.values, ['brand', 'brands'])?.slice(0, 128) ?? null;
-        const packSize =
-          firstPresentValue(rec.values, ['pack_size', 'quantity', 'net_weight', 'size'])?.slice(
-            0,
-            64,
-          ) ?? null;
-        const rawCategory = firstPresentValue(rec.values, [
-          'category',
-          'categories_en',
-          'categories',
-          'main_category_en',
-        ]);
-        const category = cleanOpenFoodFactsCategory(rawCategory) ?? null;
-
-        if (!barcode) {
-          errors.push({ rowNumber: rec.rowNumber, message: 'Missing barcode / code column.' });
-          continue;
-        }
-        if (!name) {
-          errors.push({
-            rowNumber: rec.rowNumber,
-            barcode,
-            message: 'Missing product name.',
-          });
-          continue;
-        }
-
-        deduped.set(barcode, {
-          barcode,
-          name,
-          brand,
-          packSize,
-          category,
-          source,
-        });
-      }
-    } else if (dto.rows && dto.rows.length > 0) {
-      totalRows = dto.rows.length;
-      dto.rows.forEach((row, index) => {
-        const barcode = row.barcode?.trim().slice(0, 64);
-        const name = row.name?.trim().slice(0, 255);
-        if (!barcode || !name) {
-          errors.push({
-            rowNumber: index + 1,
-            barcode,
-            message: 'Both barcode and name are required.',
-          });
-          return;
-        }
-        deduped.set(barcode, {
-          barcode,
-          name,
-          brand: row.brand?.trim().slice(0, 128) || null,
-          packSize: row.packSize?.trim().slice(0, 64) || null,
-          category: row.category?.trim().slice(0, 128) || null,
-          source,
-        });
-      });
-    } else {
-      throw new BadRequestException('Provide csvText or rows to import into barcode reference.');
-    }
-
-    const items = Array.from(deduped.values());
-    if (items.length === 0) {
-      return {
-        totalRows,
-        importedCount: 0,
-        skippedCount: totalRows,
-        errors,
-      };
-    }
-
-        const batchSize = 1000;
-    await this.db.tenantTransaction(orgId, async (client) => {
-      for (let i = 0; i < items.length; i += batchSize) {
-        const chunk = items.slice(i, i + batchSize);
-        await client.query(
-          `INSERT INTO public.barcode_reference (
-             barcode, name, brand, pack_size, category, source, created_at, updated_at
-           )
-           SELECT u.barcode, u.name, u.brand, u.pack_size, u.category, u.source, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-           FROM UNNEST(
-             $1::varchar[],
-             $2::varchar[],
-             $3::varchar[],
-             $4::varchar[],
-             $5::varchar[],
-             $6::varchar[]
-           ) AS u(barcode, name, brand, pack_size, category, source)
-           ON CONFLICT (barcode) DO UPDATE SET
-             name = EXCLUDED.name,
-             brand = COALESCE(EXCLUDED.brand, barcode_reference.brand),
-             pack_size = COALESCE(EXCLUDED.pack_size, barcode_reference.pack_size),
-             category = COALESCE(EXCLUDED.category, barcode_reference.category),
-             source = EXCLUDED.source,
-             updated_at = CURRENT_TIMESTAMP`,
-          [
-            chunk.map((item) => item.barcode),
-            chunk.map((item) => item.name),
-            chunk.map((item) => item.brand ?? null),
-            chunk.map((item) => item.packSize ?? null),
-            chunk.map((item) => item.category ?? null),
-            chunk.map((item) => item.source),
-          ],
-        );
-      }
-    });
-
-    return {
-      totalRows,
-      importedCount: items.length,
-      skippedCount: totalRows - items.length,
-      errors,
-    };
-  }
-
   async createProduct(
     orgId: string,
     businessId: string,
     dto: CreateProductDto,
   ): Promise<Product> {
     const cleanBarcode = dto.barcode?.trim() || undefined;
+    const barcodeKind = resolveBarcodeKindForWrite(
+      cleanBarcode ?? null,
+      dto.barcodeKind,
+    );
     const normalizedSku = normalizeSku(dto.sku);
     if (!normalizedSku) {
       throw new BadRequestException('SKU code is required.');
@@ -674,9 +458,9 @@ export class InventoryService {
     const packSize = dto.packSize?.trim() || null;
     const mrpPaise = dto.mrpPaise ?? null;
 
-        const now = new Date().toISOString();
+    const now = new Date().toISOString();
     try {
-      return await this.db.tenantTransaction(orgId, async (client) => {
+      const created = await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query(
           'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
           [orgId, businessId],
@@ -700,15 +484,15 @@ export class InventoryService {
 
         const result = await client.query(
           `INSERT INTO products (
-             id, business_id, organization_id, name, sku, barcode, category,
+             id, business_id, organization_id, name, sku, barcode, barcode_kind, category,
              cost_price_paise, mrp_paise, selling_price_paise, gst_rate_bps,
              tax_inclusive, hsn_sac_code, brand, pack_size,
              current_stock, low_stock_threshold, unit, is_active, created_at, updated_at
            ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7,
-             $8, $9, $10, $11,
-             $12, $13, $14, $15,
-             $16, $17, $18, $19, $20, $21
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18, $19, $20, $21, $22
            )
            RETURNING ${PRODUCT_SELECT_COLS}`,
           [
@@ -718,6 +502,7 @@ export class InventoryService {
             dto.name.trim(),
             normalizedSku,
             cleanBarcode ?? null,
+            barcodeKind,
             dto.category.trim(),
             dto.costPricePaise,
             mrpPaise,
@@ -735,12 +520,12 @@ export class InventoryService {
             now,
           ],
         );
-        const created = mapProduct(result.rows[0] as ProductRow);
-        if (created.barcode) {
-          await this.syncBarcodedProductsTx(client, [created]);
-        }
-        return created;
+        return mapProduct(result.rows[0] as ProductRow);
       });
+      await this.funnel.recordMilestone(orgId, 'first_pos_product_created', {
+        metadata: { productId: created.id, businessId },
+      });
+      return created;
     } catch (err: unknown) {
       if (isUniqueViolation(err)) {
         throw new BadRequestException(
@@ -755,9 +540,17 @@ export class InventoryService {
     orgId: string,
     businessId: string,
     dto: BulkImportProductsDto,
+    options?: {
+      dryRun?: boolean;
+      preParsedRecords?: Array<{
+        rowNumber: number;
+        values: Record<string, string>;
+      }>;
+    },
   ): Promise<BulkImportProductsResult> {
     const mode = dto.mode ?? 'upsert';
     const stockMode = dto.stockMode ?? 'set';
+    const dryRun = options?.dryRun === true;
     const errors: BulkImportRowError[] = [];
 
     interface ParsedCandidate {
@@ -765,15 +558,18 @@ export class InventoryService {
       name?: string;
       sku?: string;
       barcode?: string;
+      barcodeKind: BarcodeKind | null;
       category?: string;
-      unit: string;
+      unit?: string;
       brand?: string | null;
       packSize?: string | null;
-      costPricePaise: number;
+      costPricePaise: number | null;
       mrpPaise: number | null;
       sellingPricePaise: number | null;
-      gstRateBps: number;
-      taxInclusive: boolean;
+      gstRateBps: number | null;
+      taxInclusive: boolean | null;
+      stockProvided: boolean;
+      lowStockProvided: boolean;
       hsnSacCode: string | null;
       currentStock: number;
       lowStockThreshold: number;
@@ -781,16 +577,32 @@ export class InventoryService {
 
     const candidates: ParsedCandidate[] = [];
 
-    if (dto.csvText && dto.csvText.trim()) {
-      const records = parseCsvRecords(dto.csvText);
+    if (
+      (options?.preParsedRecords && options.preParsedRecords.length > 0) ||
+      (dto.csvText && dto.csvText.trim())
+    ) {
+      const records = options?.preParsedRecords
+        ? options.preParsedRecords
+        : parseCsvRecords(dto.csvText ?? '');
       for (const rec of records) {
         const v = rec.values;
-        const barcode = firstPresentValue(v, ['barcode', 'ean', 'upc', 'gtin', 'code'])?.slice(
-          0,
-          64,
-        );
+        const barcode = firstPresentValue(v, [
+          'barcode',
+          'ean',
+          'upc',
+          'gtin',
+          'code',
+        ])?.slice(0, 64);
+        const barcodeKindRaw = firstPresentValue(v, [
+          'barcode_kind',
+          'barcode_type',
+        ]);
         const rawSku = firstPresentValue(v, ['sku', 'sku_code', 'item_code']);
-        const name = firstPresentValue(v, ['name', 'product_name', 'item_name'])?.slice(0, 255);
+        const name = firstPresentValue(v, [
+          'name',
+          'product_name',
+          'item_name',
+        ])?.slice(0, 255);
         const sku = rawSku
           ? normalizeSku(rawSku)
           : barcode
@@ -799,21 +611,30 @@ export class InventoryService {
               ? sanitizeSkuFromText(name)
               : undefined;
 
-        const category = firstPresentValue(v, ['category', 'product_category', 'group'])?.slice(
-          0,
-          100,
-        );
+        const category = firstPresentValue(v, [
+          'category',
+          'product_category',
+          'group',
+        ])?.slice(0, 100);
         const unit =
-          firstPresentValue(v, ['unit', 'uom'])?.slice(0, 32) || 'piece';
-        const brand = firstPresentValue(v, ['brand', 'brands'])?.slice(0, 128) ?? null;
+          firstPresentValue(v, ['unit', 'uom'])?.slice(0, 32) || undefined;
+        const brand =
+          firstPresentValue(v, ['brand', 'brands'])?.slice(0, 128) ?? null;
         const packSize =
-          firstPresentValue(v, ['pack_size', 'quantity', 'net_weight', 'size'])?.slice(0, 64) ??
-          null;
+          firstPresentValue(v, [
+            'pack_size',
+            'quantity',
+            'net_weight',
+            'size',
+          ])?.slice(0, 64) ?? null;
         const hsnSacCode =
-          firstPresentValue(v, ['hsn_sac_code', 'hsn_code', 'hsn', 'sac', 'sac_code'])?.slice(
-            0,
-            16,
-          ) ?? null;
+          firstPresentValue(v, [
+            'hsn_sac_code',
+            'hsn_code',
+            'hsn',
+            'sac',
+            'sac_code',
+          ])?.slice(0, 16) ?? null;
 
         const costRaw = firstPresentValue(v, [
           'cost_price_rupees',
@@ -830,8 +651,17 @@ export class InventoryService {
           'rate',
           'price',
         ]);
-        const gstRaw = firstPresentValue(v, ['gst_percent', 'gst', 'tax_percent', 'gst_rate']);
-        const taxIncRaw = firstPresentValue(v, ['tax_inclusive', 'gst_inclusive', 'inclusive']);
+        const gstRaw = firstPresentValue(v, [
+          'gst_percent',
+          'gst',
+          'tax_percent',
+          'gst_rate',
+        ]);
+        const taxIncRaw = firstPresentValue(v, [
+          'tax_inclusive',
+          'gst_inclusive',
+          'inclusive',
+        ]);
         const stockRaw = firstPresentValue(v, [
           'current_stock',
           'opening_stock',
@@ -839,15 +669,54 @@ export class InventoryService {
           'qty',
           'quantity_in_stock',
         ]);
-        const lowStockRaw = firstPresentValue(v, ['low_stock_threshold', 'reorder_level']);
+        const lowStockRaw = firstPresentValue(v, [
+          'low_stock_threshold',
+          'reorder_level',
+        ]);
 
-        const costPricePaise = costRaw ? parseRupeesInputToPaise(costRaw) : 0;
+        const costPricePaise = costRaw
+          ? parseRupeesInputToPaise(costRaw)
+          : null;
         const mrpPaise = mrpRaw ? parseRupeesInputToPaise(mrpRaw) : null;
-        const parsedSelling = sellingRaw ? parseRupeesInputToPaise(sellingRaw) : null;
+        const parsedSelling = sellingRaw
+          ? parseRupeesInputToPaise(sellingRaw)
+          : null;
         const sellingPricePaise = parsedSelling ?? mrpPaise;
-        const gstRateBps = parseGstPercentToBps(gstRaw);
+        const gstRateBps =
+          gstRaw !== undefined ? parseGstPercentToBps(gstRaw) : null;
         const currentStock = parseNonNegativeInt(stockRaw, 0);
         const lowStockThreshold = parseNonNegativeInt(lowStockRaw, 10);
+
+        const requestedKind = barcodeKindRaw?.trim().toLowerCase();
+        if (
+          requestedKind &&
+          requestedKind !== 'auto' &&
+          requestedKind !== 'gtin' &&
+          requestedKind !== 'custom'
+        ) {
+          errors.push({
+            rowNumber: rec.rowNumber,
+            barcode,
+            message: `Invalid barcode_kind "${barcodeKindRaw}" (use gtin, custom, or auto).`,
+          });
+          continue;
+        }
+        let barcodeKind: BarcodeKind | null;
+        try {
+          barcodeKind = resolveBarcodeKindForWrite(
+            barcode ?? null,
+            requestedKind === 'gtin' || requestedKind === 'custom'
+              ? requestedKind
+              : undefined,
+          );
+        } catch (err: unknown) {
+          errors.push({
+            rowNumber: rec.rowNumber,
+            barcode,
+            message: err instanceof Error ? err.message : 'Invalid barcode.',
+          });
+          continue;
+        }
 
         if (!sku) {
           errors.push({
@@ -857,7 +726,7 @@ export class InventoryService {
           });
           continue;
         }
-        if (costPricePaise === null) {
+        if (costRaw && costPricePaise === null) {
           errors.push({
             rowNumber: rec.rowNumber,
             sku,
@@ -884,16 +753,9 @@ export class InventoryService {
           });
           continue;
         }
-        if (sellingPricePaise === null) {
-          errors.push({
-            rowNumber: rec.rowNumber,
-            sku,
-            barcode,
-            message: 'Selling price or MRP is required.',
-          });
-          continue;
-        }
-        if (gstRateBps === null) {
+        // Selling-price presence is enforced in-transaction, where an
+        // existing product's price can satisfy an upsert row that omits it.
+        if (gstRaw !== undefined && gstRateBps === null) {
           errors.push({
             rowNumber: rec.rowNumber,
             sku,
@@ -907,7 +769,8 @@ export class InventoryService {
             rowNumber: rec.rowNumber,
             sku,
             barcode,
-            message: 'Stock and low-stock threshold must be non-negative integers.',
+            message:
+              'Stock and low-stock threshold must be non-negative integers.',
           });
           continue;
         }
@@ -917,6 +780,7 @@ export class InventoryService {
           name,
           sku,
           barcode,
+          barcodeKind,
           category,
           unit,
           brand,
@@ -925,10 +789,13 @@ export class InventoryService {
           mrpPaise,
           sellingPricePaise,
           gstRateBps,
-          taxInclusive: parseBooleanFlag(taxIncRaw, true),
+          taxInclusive:
+            taxIncRaw !== undefined ? parseBooleanFlag(taxIncRaw, true) : null,
           hsnSacCode,
           currentStock,
           lowStockThreshold,
+          stockProvided: stockRaw !== undefined,
+          lowStockProvided: lowStockRaw !== undefined,
         });
       }
     } else if (dto.rows && dto.rows.length > 0) {
@@ -950,7 +817,24 @@ export class InventoryService {
         const sellingPricePaise = row.sellingPricePaise ?? mrpPaise;
         const gstRateBps =
           row.gstRateBps ??
-          (row.gstPercent !== undefined ? Math.round(row.gstPercent * 100) : 0);
+          (row.gstPercent !== undefined
+            ? Math.round(row.gstPercent * 100)
+            : null);
+
+        let barcodeKind: BarcodeKind | null;
+        try {
+          barcodeKind = resolveBarcodeKindForWrite(
+            barcode ?? null,
+            row.barcodeKind,
+          );
+        } catch (err: unknown) {
+          errors.push({
+            rowNumber,
+            barcode,
+            message: err instanceof Error ? err.message : 'Invalid barcode.',
+          });
+          continue;
+        }
 
         if (!sku) {
           errors.push({
@@ -960,16 +844,16 @@ export class InventoryService {
           });
           continue;
         }
-        if (sellingPricePaise === null || sellingPricePaise < 0) {
+        if (sellingPricePaise !== null && sellingPricePaise < 0) {
           errors.push({
             rowNumber,
             sku,
             barcode,
-            message: 'Selling price or MRP is required.',
+            message: 'Selling price cannot be negative.',
           });
           continue;
         }
-        if (gstRateBps < 0 || gstRateBps > 10000) {
+        if (gstRateBps !== null && (gstRateBps < 0 || gstRateBps > 10000)) {
           errors.push({
             rowNumber,
             sku,
@@ -984,22 +868,27 @@ export class InventoryService {
           name,
           sku,
           barcode,
+          barcodeKind,
           category: row.category?.trim().slice(0, 100),
-          unit: row.unit?.trim().slice(0, 32) || 'piece',
+          unit: row.unit?.trim().slice(0, 32) || undefined,
           brand: row.brand?.trim().slice(0, 128) || null,
           packSize: row.packSize?.trim().slice(0, 64) || null,
-          costPricePaise: row.costPricePaise ?? 0,
+          costPricePaise: row.costPricePaise ?? null,
           mrpPaise,
           sellingPricePaise,
           gstRateBps,
-          taxInclusive: row.taxInclusive ?? true,
+          taxInclusive: row.taxInclusive ?? null,
           hsnSacCode: row.hsnSacCode?.trim().slice(0, 16) || null,
           currentStock: row.currentStock ?? 0,
           lowStockThreshold: row.lowStockThreshold ?? 10,
+          stockProvided: row.currentStock !== undefined,
+          lowStockProvided: row.lowStockThreshold !== undefined,
         });
       }
     } else {
-      throw new BadRequestException('Provide csvText or rows to bulk import products.');
+      throw new BadRequestException(
+        'Provide csvText or rows to bulk import products.',
+      );
     }
 
     const totalRows = candidates.length + errors.length;
@@ -1010,11 +899,12 @@ export class InventoryService {
         updatedCount: 0,
         skippedCount: 0,
         failedCount: errors.length,
+        dryRun,
         errors,
       };
     }
 
-        return this.db.tenantTransaction(orgId, async (client) => {
+    const result = await this.db.tenantTransaction(orgId, async (client) => {
       const businessRes = await client.query(
         'SELECT id FROM businesses WHERE organization_id = $1 AND id = $2',
         [orgId, businessId],
@@ -1028,21 +918,71 @@ export class InventoryService {
         id: string;
         sku: string;
         barcode: string | null;
+        barcodeKind: BarcodeKind | null;
+        name: string;
+        category: string;
+        unit: string;
+        brand: string | null;
+        packSize: string | null;
+        costPricePaise: number;
+        mrpPaise: number | null;
+        sellingPricePaise: number;
+        gstRateBps: number;
+        taxInclusive: boolean;
+        hsnSacCode: string | null;
         current_stock: number;
+        lowStockThreshold: number;
       }>(
-        `SELECT id, sku, barcode, current_stock
+        `SELECT id, sku, barcode, barcode_kind AS "barcodeKind", name, category,
+                unit, brand, pack_size AS "packSize",
+                cost_price_paise AS "costPricePaise", mrp_paise AS "mrpPaise",
+                selling_price_paise AS "sellingPricePaise",
+                gst_rate_bps AS "gstRateBps", tax_inclusive AS "taxInclusive",
+                hsn_sac_code AS "hsnSacCode", current_stock,
+                low_stock_threshold AS "lowStockThreshold"
          FROM products
          WHERE organization_id = $1 AND business_id = $2`,
         [orgId, businessId],
       );
 
-      const bySku = new Map<string, { id: string; barcode: string | null; currentStock: number }>();
+      interface ExistingProduct {
+        id: string;
+        barcode: string | null;
+        barcodeKind: BarcodeKind | null;
+        name: string;
+        category: string;
+        unit: string;
+        brand: string | null;
+        packSize: string | null;
+        costPricePaise: number;
+        mrpPaise: number | null;
+        sellingPricePaise: number;
+        gstRateBps: number;
+        taxInclusive: boolean;
+        hsnSacCode: string | null;
+        currentStock: number;
+        lowStockThreshold: number;
+      }
+      const bySku = new Map<string, ExistingProduct>();
       const byBarcode = new Map<string, { id: string; sku: string }>();
       for (const row of existingProductsRes.rows) {
         bySku.set(row.sku, {
           id: row.id,
           barcode: row.barcode,
+          barcodeKind: row.barcodeKind,
+          name: row.name,
+          category: row.category,
+          unit: row.unit,
+          brand: row.brand,
+          packSize: row.packSize,
+          costPricePaise: Number(row.costPricePaise),
+          mrpPaise: row.mrpPaise === null ? null : Number(row.mrpPaise),
+          sellingPricePaise: Number(row.sellingPricePaise),
+          gstRateBps: Number(row.gstRateBps),
+          taxInclusive: row.taxInclusive,
+          hsnSacCode: row.hsnSacCode,
           currentStock: Number(row.current_stock),
+          lowStockThreshold: Number(row.lowStockThreshold),
         });
         if (row.barcode) {
           byBarcode.set(row.barcode, { id: row.id, sku: row.sku });
@@ -1051,7 +991,11 @@ export class InventoryService {
 
       // Preload matching barcode_reference records in one query for enrichment
       const candidateBarcodes = Array.from(
-        new Set(candidates.map((c) => c.barcode).filter((b): b is string => Boolean(b))),
+        new Set(
+          candidates
+            .map((c) => c.barcode)
+            .filter((b): b is string => Boolean(b)),
+        ),
       );
       const refMap = new Map<string, BarcodeReference>();
       if (candidateBarcodes.length > 0) {
@@ -1069,36 +1013,39 @@ export class InventoryService {
       let createdCount = 0;
       let updatedCount = 0;
       let skippedCount = 0;
-      const nowIso = new Date().toISOString();
-      const importedForRefSync: Array<{
-        barcode?: string | null;
-        name: string;
-        brand?: string | null;
-        packSize?: string | null;
-        category?: string | null;
+      const rowOutcomes: Array<{
+        rowNumber: number;
+        action: 'create' | 'update' | 'skip';
       }> = [];
+      const nowIso = new Date().toISOString();
 
       for (const c of candidates) {
         const ref = c.barcode ? refMap.get(c.barcode) : undefined;
-        const resolvedName = c.name || ref?.name;
-        const resolvedCategory = c.category || ref?.category || 'General';
-        const resolvedBrand = c.brand ?? ref?.brand ?? null;
-        const resolvedPackSize = c.packSize ?? ref?.packSize ?? null;
+        const existing = bySku.get(c.sku!);
+        // Row values win, then the workspace's existing product (upsert
+        // merge: absent columns must not wipe stored data), then the
+        // barcode reference catalog.
+        const resolvedName = c.name || existing?.name || ref?.name;
+        const resolvedCategory =
+          c.category || existing?.category || ref?.category || 'General';
+        const resolvedBrand = c.brand ?? existing?.brand ?? ref?.brand ?? null;
+        const resolvedPackSize =
+          c.packSize ?? existing?.packSize ?? ref?.packSize ?? null;
 
         if (!resolvedName) {
           errors.push({
             rowNumber: c.rowNumber,
             sku: c.sku,
             barcode: c.barcode,
-            message: 'Product name is required (not found in barcode reference).',
+            message:
+              'Product name is required (not found in barcode reference).',
           });
           continue;
         }
-
-        const existing = bySku.get(c.sku!);
         if (existing) {
           if (mode === 'skip_existing') {
             skippedCount += 1;
+            rowOutcomes.push({ rowNumber: c.rowNumber, action: 'skip' });
             continue;
           }
 
@@ -1113,91 +1060,130 @@ export class InventoryService {
             continue;
           }
 
-          const nextStock =
-            stockMode === 'add'
+          const resolvedCostPricePaise =
+            c.costPricePaise ?? existing.costPricePaise;
+          const resolvedMrpPaise = c.mrpPaise ?? existing.mrpPaise;
+          const resolvedSellingPricePaise =
+            c.sellingPricePaise ?? existing.sellingPricePaise;
+          if (resolvedSellingPricePaise === null) {
+            errors.push({
+              rowNumber: c.rowNumber,
+              sku: c.sku,
+              barcode: c.barcode,
+              message:
+                'Selling price or MRP is required (none in row or existing product).',
+            });
+            continue;
+          }
+          const resolvedGstRateBps = c.gstRateBps ?? existing.gstRateBps;
+          const resolvedTaxInclusive = c.taxInclusive ?? existing.taxInclusive;
+          const resolvedUnit = c.unit ?? existing.unit;
+          const resolvedHsnSacCode = c.hsnSacCode ?? existing.hsnSacCode;
+          const resolvedBarcode = c.barcode ?? existing.barcode;
+          const resolvedBarcodeKind = c.barcode
+            ? c.barcodeKind
+            : existing.barcodeKind;
+          const resolvedLowStockThreshold = c.lowStockProvided
+            ? c.lowStockThreshold
+            : existing.lowStockThreshold;
+
+          const nextStock = !c.stockProvided
+            ? existing.currentStock
+            : stockMode === 'add'
               ? existing.currentStock + c.currentStock
               : c.currentStock;
           const stockDelta = nextStock - existing.currentStock;
 
-          await client.query(
-            `UPDATE products
-             SET name = $3,
-                 barcode = $4,
-                 category = $5,
-                 unit = $6,
-                 brand = $7,
-                 pack_size = $8,
-                 cost_price_paise = $9,
-                 mrp_paise = $10,
-                 selling_price_paise = $11,
-                 gst_rate_bps = $12,
-                 tax_inclusive = $13,
-                 hsn_sac_code = $14,
-                 current_stock = $15,
-                 low_stock_threshold = $16,
-                 is_active = TRUE,
-                 updated_at = $17
-             WHERE organization_id = $1 AND id = $2`,
-            [
-              orgId,
-              existing.id,
-              resolvedName,
-              c.barcode ?? null,
-              resolvedCategory,
-              c.unit,
-              resolvedBrand,
-              resolvedPackSize,
-              c.costPricePaise,
-              c.mrpPaise,
-              c.sellingPricePaise!,
-              c.gstRateBps,
-              c.taxInclusive,
-              c.hsnSacCode,
-              nextStock,
-              c.lowStockThreshold,
-              nowIso,
-            ],
-          );
-
-          if (stockDelta !== 0) {
+          if (!dryRun) {
             await client.query(
-              `INSERT INTO inventory_transactions (
-                 id, business_id, product_id, type, quantity, balance_after, notes, created_at
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              `UPDATE products
+               SET name = $3,
+                   barcode = $4,
+                   barcode_kind = $5,
+                   category = $6,
+                   unit = $7,
+                   brand = $8,
+                   pack_size = $9,
+                   cost_price_paise = $10,
+                   mrp_paise = $11,
+                   selling_price_paise = $12,
+                   gst_rate_bps = $13,
+                   tax_inclusive = $14,
+                   hsn_sac_code = $15,
+                   current_stock = $16,
+                   low_stock_threshold = $17,
+                   is_active = TRUE,
+                   updated_at = $18
+               WHERE organization_id = $1 AND id = $2`,
               [
-                shortId('tx-', 33),
-                businessId,
+                orgId,
                 existing.id,
-                stockDelta > 0 && stockMode === 'add' ? 'STOCK_IN' : 'ADJUSTMENT',
-                stockDelta,
+                resolvedName,
+                resolvedBarcode,
+                resolvedBarcodeKind,
+                resolvedCategory,
+                resolvedUnit,
+                resolvedBrand,
+                resolvedPackSize,
+                resolvedCostPricePaise,
+                resolvedMrpPaise,
+                resolvedSellingPricePaise,
+                resolvedGstRateBps,
+                resolvedTaxInclusive,
+                resolvedHsnSacCode,
                 nextStock,
-                `CSV bulk import (${stockMode})`,
+                resolvedLowStockThreshold,
                 nowIso,
               ],
             );
+
+            if (stockDelta !== 0) {
+              await client.query(
+                `INSERT INTO inventory_transactions (
+                   id, business_id, product_id, type, quantity, balance_after, notes, created_at
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                [
+                  shortId('tx-', 33),
+                  businessId,
+                  existing.id,
+                  stockDelta > 0 && stockMode === 'add'
+                    ? 'STOCK_IN'
+                    : 'ADJUSTMENT',
+                  stockDelta,
+                  nextStock,
+                  `CSV bulk import (${stockMode})`,
+                  nowIso,
+                ],
+              );
+            }
           }
 
-          if (existing.barcode && existing.barcode !== c.barcode) {
+          if (existing.barcode && existing.barcode !== resolvedBarcode) {
             byBarcode.delete(existing.barcode);
           }
-          if (c.barcode) {
-            byBarcode.set(c.barcode, { id: existing.id, sku: c.sku! });
+          if (resolvedBarcode) {
+            byBarcode.set(resolvedBarcode, { id: existing.id, sku: c.sku! });
           }
           bySku.set(c.sku!, {
             id: existing.id,
-            barcode: c.barcode ?? null,
+            barcode: resolvedBarcode,
+            barcodeKind: resolvedBarcodeKind,
+            name: resolvedName,
+            category: resolvedCategory,
+            unit: resolvedUnit,
+            brand: resolvedBrand,
+            packSize: resolvedPackSize,
+            costPricePaise: resolvedCostPricePaise,
+            mrpPaise: resolvedMrpPaise,
+            sellingPricePaise: resolvedSellingPricePaise,
+            gstRateBps: resolvedGstRateBps,
+            taxInclusive: resolvedTaxInclusive,
+            hsnSacCode: resolvedHsnSacCode,
             currentStock: nextStock,
+            lowStockThreshold: resolvedLowStockThreshold,
           });
-          if (c.barcode) {
-            importedForRefSync.push({
-              barcode: c.barcode,
-              name: resolvedName,
-              brand: resolvedBrand,
-              packSize: resolvedPackSize,
-              category: resolvedCategory,
-            });
-          }
           updatedCount += 1;
+          rowOutcomes.push({ rowNumber: c.rowNumber, action: 'update' });
         } else {
           const barcodeOwner = c.barcode ? byBarcode.get(c.barcode) : undefined;
           if (barcodeOwner) {
@@ -1210,81 +1196,97 @@ export class InventoryService {
             continue;
           }
 
-          const newId = shortId('prod-', 31);
-          await client.query(
-            `INSERT INTO products (
-               id, business_id, organization_id, name, sku, barcode, category,
-               cost_price_paise, mrp_paise, selling_price_paise, gst_rate_bps,
-               tax_inclusive, hsn_sac_code, brand, pack_size,
-               current_stock, low_stock_threshold, unit, is_active, created_at, updated_at
-             ) VALUES (
-               $1, $2, $3, $4, $5, $6, $7,
-               $8, $9, $10, $11,
-               $12, $13, $14, $15,
-               $16, $17, $18, TRUE, $19, $20
-             )`,
-            [
-              newId,
-              businessId,
-              orgId,
-              resolvedName,
-              c.sku!,
-              c.barcode ?? null,
-              resolvedCategory,
-              c.costPricePaise,
-              c.mrpPaise,
-              c.sellingPricePaise!,
-              c.gstRateBps,
-              c.taxInclusive,
-              c.hsnSacCode,
-              resolvedBrand,
-              resolvedPackSize,
-              c.currentStock,
-              c.lowStockThreshold,
-              c.unit,
-              nowIso,
-              nowIso,
-            ],
-          );
+          if (c.sellingPricePaise === null) {
+            errors.push({
+              rowNumber: c.rowNumber,
+              sku: c.sku,
+              barcode: c.barcode,
+              message: 'Selling price or MRP is required.',
+            });
+            continue;
+          }
 
-          if (c.currentStock > 0) {
+          const newId = shortId('prod-', 31);
+          if (!dryRun) {
             await client.query(
-              `INSERT INTO inventory_transactions (
-                 id, business_id, product_id, type, quantity, balance_after, notes, created_at
-               ) VALUES ($1, $2, $3, 'STOCK_IN', $4, $5, $6, $7)`,
+              `INSERT INTO products (
+                 id, business_id, organization_id, name, sku, barcode, barcode_kind, category,
+                 cost_price_paise, mrp_paise, selling_price_paise, gst_rate_bps,
+                 tax_inclusive, hsn_sac_code, brand, pack_size,
+                 current_stock, low_stock_threshold, unit, is_active, created_at, updated_at
+               ) VALUES (
+                 $1, $2, $3, $4, $5, $6, $7, $8,
+                 $9, $10, $11, $12,
+                 $13, $14, $15, $16,
+                 $17, $18, $19, TRUE, $20, $21
+               )`,
               [
-                shortId('tx-', 33),
-                businessId,
                 newId,
+                businessId,
+                orgId,
+                resolvedName,
+                c.sku!,
+                c.barcode ?? null,
+                c.barcodeKind,
+                resolvedCategory,
+                c.costPricePaise ?? 0,
+                c.mrpPaise,
+                c.sellingPricePaise,
+                c.gstRateBps ?? 0,
+                c.taxInclusive ?? true,
+                c.hsnSacCode,
+                resolvedBrand,
+                resolvedPackSize,
                 c.currentStock,
-                c.currentStock,
-                'Opening stock via CSV bulk import',
+                c.lowStockThreshold,
+                c.unit ?? 'piece',
+                nowIso,
                 nowIso,
               ],
             );
+
+            if (c.currentStock > 0) {
+              await client.query(
+                `INSERT INTO inventory_transactions (
+                   id, business_id, product_id, type, quantity, balance_after, notes, created_at
+                 ) VALUES ($1, $2, $3, 'STOCK_IN', $4, $5, $6, $7)`,
+                [
+                  shortId('tx-', 33),
+                  businessId,
+                  newId,
+                  c.currentStock,
+                  c.currentStock,
+                  'Opening stock via CSV bulk import',
+                  nowIso,
+                ],
+              );
+            }
           }
 
           bySku.set(c.sku!, {
             id: newId,
             barcode: c.barcode ?? null,
+            barcodeKind: c.barcodeKind,
+            name: resolvedName,
+            category: resolvedCategory,
+            unit: c.unit ?? 'piece',
+            brand: resolvedBrand,
+            packSize: resolvedPackSize,
+            costPricePaise: c.costPricePaise ?? 0,
+            mrpPaise: c.mrpPaise,
+            sellingPricePaise: c.sellingPricePaise,
+            gstRateBps: c.gstRateBps ?? 0,
+            taxInclusive: c.taxInclusive ?? true,
+            hsnSacCode: c.hsnSacCode,
             currentStock: c.currentStock,
+            lowStockThreshold: c.lowStockThreshold,
           });
           if (c.barcode) {
             byBarcode.set(c.barcode, { id: newId, sku: c.sku! });
-            importedForRefSync.push({
-              barcode: c.barcode,
-              name: resolvedName,
-              brand: resolvedBrand,
-              packSize: resolvedPackSize,
-              category: resolvedCategory,
-            });
           }
           createdCount += 1;
+          rowOutcomes.push({ rowNumber: c.rowNumber, action: 'create' });
         }
-      }
-
-      if (importedForRefSync.length > 0) {
-        await this.syncBarcodedProductsTx(client, importedForRefSync);
       }
 
       return {
@@ -1293,21 +1295,57 @@ export class InventoryService {
         updatedCount,
         skippedCount,
         failedCount: errors.length,
+        dryRun,
         errors,
+        rowOutcomes,
       };
     });
+
+    if (!dryRun && result.createdCount > 0) {
+      await this.funnel.recordMilestone(orgId, 'first_pos_product_created', {
+        metadata: {
+          businessId,
+          createdCount: result.createdCount,
+          source: 'bulk_import',
+        },
+      });
+    }
+
+    return result;
   }
 
-  async updateProduct(orgId: string, id: string, dto: UpdateProductDto): Promise<Product> {
-    const normalizedSku = dto.sku !== undefined ? normalizeSku(dto.sku) : undefined;
+  async updateProduct(
+    orgId: string,
+    id: string,
+    dto: UpdateProductDto,
+  ): Promise<Product> {
+    const normalizedSku =
+      dto.sku !== undefined ? normalizeSku(dto.sku) : undefined;
     if (dto.sku !== undefined && !normalizedSku) {
       throw new BadRequestException('SKU code cannot be empty.');
     }
 
-        const current = await this.getProductById(orgId, id);
+    const current = await this.getProductById(orgId, id);
     const nextSku = normalizedSku ?? current.sku;
     const nextBarcode =
-      dto.barcode !== undefined ? dto.barcode.trim() || null : (current.barcode ?? null);
+      dto.barcode !== undefined
+        ? dto.barcode.trim() || null
+        : (current.barcode ?? null);
+    const barcodeChanged = nextBarcode !== (current.barcode ?? null);
+    let nextBarcodeKind: BarcodeKind | null;
+    if (dto.barcodeKind !== undefined) {
+      nextBarcodeKind = resolveBarcodeKindForWrite(
+        nextBarcode,
+        dto.barcodeKind,
+      );
+    } else if (!nextBarcode) {
+      nextBarcodeKind = null;
+    } else if (barcodeChanged) {
+      nextBarcodeKind = autoDetectBarcodeKind(nextBarcode);
+    } else {
+      nextBarcodeKind =
+        current.barcodeKind ?? autoDetectBarcodeKind(nextBarcode);
+    }
 
     try {
       return await this.db.tenantTransaction(orgId, async (client) => {
@@ -1326,29 +1364,34 @@ export class InventoryService {
 
         const result = await client.query(
           `UPDATE products
-           SET name = $2, sku = $3, barcode = $4, category = $5,
-               cost_price_paise = $6, mrp_paise = $7, selling_price_paise = $8,
-               gst_rate_bps = $9, tax_inclusive = $10, hsn_sac_code = $11,
-               brand = $12, pack_size = $13,
-               low_stock_threshold = $14, unit = $15, is_active = $16,
+           SET name = $2, sku = $3, barcode = $4, barcode_kind = $5, category = $6,
+               cost_price_paise = $7, mrp_paise = $8, selling_price_paise = $9,
+               gst_rate_bps = $10, tax_inclusive = $11, hsn_sac_code = $12,
+               brand = $13, pack_size = $14,
+               low_stock_threshold = $15, unit = $16, is_active = $17,
                updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $17
+           WHERE organization_id = $1 AND id = $18
            RETURNING ${PRODUCT_SELECT_COLS}`,
           [
             orgId,
             dto.name !== undefined ? dto.name.trim() : current.name,
             nextSku,
             nextBarcode,
+            nextBarcodeKind,
             dto.category !== undefined ? dto.category.trim() : current.category,
             dto.costPricePaise ?? current.costPricePaise,
-            dto.mrpPaise !== undefined ? dto.mrpPaise : (current.mrpPaise ?? null),
+            dto.mrpPaise !== undefined
+              ? dto.mrpPaise
+              : (current.mrpPaise ?? null),
             dto.sellingPricePaise ?? current.sellingPricePaise,
             dto.gstRateBps ?? current.gstRateBps ?? 0,
             dto.taxInclusive ?? current.taxInclusive ?? true,
             dto.hsnSacCode !== undefined
               ? dto.hsnSacCode.trim() || null
               : (current.hsnSacCode ?? null),
-            dto.brand !== undefined ? dto.brand.trim() || null : (current.brand ?? null),
+            dto.brand !== undefined
+              ? dto.brand.trim() || null
+              : (current.brand ?? null),
             dto.packSize !== undefined
               ? dto.packSize.trim() || null
               : (current.packSize ?? null),
@@ -1358,11 +1401,7 @@ export class InventoryService {
             id,
           ],
         );
-        const updated = mapProduct(result.rows[0] as ProductRow);
-        if (updated.isActive && updated.barcode) {
-          await this.syncBarcodedProductsTx(client, [updated]);
-        }
-        return updated;
+        return mapProduct(result.rows[0] as ProductRow);
       });
     } catch (err: unknown) {
       if (isUniqueViolation(err)) {
@@ -1384,19 +1423,24 @@ export class InventoryService {
       throw new BadRequestException('Target business is required.');
     }
     if (targetBusinessId === sourceBusinessId) {
-      throw new BadRequestException('Source and target business must be different.');
+      throw new BadRequestException(
+        'Source and target business must be different.',
+      );
     }
 
     const onConflict = dto.onConflict ?? 'skip';
     const copyStock = dto.copyStock ?? false;
-    const uniqueIds = Array.from(new Set(dto.productIds.map((id) => id.trim()).filter(Boolean)));
+    const uniqueIds = Array.from(
+      new Set(dto.productIds.map((id) => id.trim()).filter(Boolean)),
+    );
     if (uniqueIds.length === 0) {
       throw new BadRequestException('Select at least one product to copy.');
     }
 
-    const errors: Array<{ productId: string; sku?: string; message: string }> = [];
+    const errors: Array<{ productId: string; sku?: string; message: string }> =
+      [];
 
-        return this.db.tenantTransaction(orgId, async (client) => {
+    return this.db.tenantTransaction(orgId, async (client) => {
       const bizRes = await client.query<{ id: string; name: string }>(
         `SELECT id, name FROM businesses
          WHERE organization_id = $1 AND id = ANY($2::text[])`,
@@ -1405,10 +1449,14 @@ export class InventoryService {
       const sourceBiz = bizRes.rows.find((b) => b.id === sourceBusinessId);
       const targetBiz = bizRes.rows.find((b) => b.id === targetBusinessId);
       if (!sourceBiz) {
-        throw new NotFoundException(`Source business '${sourceBusinessId}' not found`);
+        throw new NotFoundException(
+          `Source business '${sourceBusinessId}' not found`,
+        );
       }
       if (!targetBiz) {
-        throw new NotFoundException(`Target business '${targetBusinessId}' not found`);
+        throw new NotFoundException(
+          `Target business '${targetBusinessId}' not found`,
+        );
       }
 
       const sourceRes = await client.query<ProductRow>(
@@ -1418,7 +1466,9 @@ export class InventoryService {
            AND id = ANY($3::text[]) AND is_active = TRUE`,
         [orgId, sourceBusinessId, uniqueIds],
       );
-      const sourceById = new Map(sourceRes.rows.map((r) => [r.id, mapProduct(r)]));
+      const sourceById = new Map(
+        sourceRes.rows.map((r) => [r.id, mapProduct(r)]),
+      );
 
       const targetRes = await client.query<{
         id: string;
@@ -1430,7 +1480,10 @@ export class InventoryService {
          WHERE organization_id = $1 AND business_id = $2`,
         [orgId, targetBusinessId],
       );
-      const targetBySku = new Map<string, { id: string; barcode: string | null }>();
+      const targetBySku = new Map<
+        string,
+        { id: string; barcode: string | null }
+      >();
       const targetByBarcode = new Map<string, { id: string; sku: string }>();
       for (const row of targetRes.rows) {
         targetBySku.set(row.sku, { id: row.id, barcode: row.barcode });
@@ -1447,13 +1500,20 @@ export class InventoryService {
       for (const id of uniqueIds) {
         const src = sourceById.get(id);
         if (!src) {
-          errors.push({ productId: id, message: 'Product not found in source business.' });
+          errors.push({
+            productId: id,
+            message: 'Product not found in source business.',
+          });
           continue;
         }
 
         const sku = normalizeSku(src.sku);
         const existingSku = targetBySku.get(sku);
-        const existingBarcode = src.barcode ? targetByBarcode.get(src.barcode) : undefined;
+        const existingBarcode = src.barcode
+          ? targetByBarcode.get(src.barcode)
+          : undefined;
+        const copyBarcodeKind =
+          src.barcodeKind ?? autoDetectBarcodeKind(src.barcode);
 
         if (existingSku) {
           if (onConflict === 'skip') {
@@ -1473,25 +1533,27 @@ export class InventoryService {
             `UPDATE products
              SET name = $3,
                  barcode = $4,
-                 category = $5,
-                 unit = $6,
-                 brand = $7,
-                 pack_size = $8,
-                 cost_price_paise = $9,
-                 mrp_paise = $10,
-                 selling_price_paise = $11,
-                 gst_rate_bps = $12,
-                 tax_inclusive = $13,
-                 hsn_sac_code = $14,
-                 low_stock_threshold = $15,
+                 barcode_kind = $5,
+                 category = $6,
+                 unit = $7,
+                 brand = $8,
+                 pack_size = $9,
+                 cost_price_paise = $10,
+                 mrp_paise = $11,
+                 selling_price_paise = $12,
+                 gst_rate_bps = $13,
+                 tax_inclusive = $14,
+                 hsn_sac_code = $15,
+                 low_stock_threshold = $16,
                  is_active = TRUE,
-                 updated_at = $16
+                 updated_at = $17
              WHERE organization_id = $1 AND id = $2`,
             [
               orgId,
               existingSku.id,
               src.name,
               src.barcode ?? null,
+              copyBarcodeKind,
               src.category,
               src.unit,
               src.brand ?? null,
@@ -1513,7 +1575,10 @@ export class InventoryService {
           if (src.barcode) {
             targetByBarcode.set(src.barcode, { id: existingSku.id, sku });
           }
-          targetBySku.set(sku, { id: existingSku.id, barcode: src.barcode ?? null });
+          targetBySku.set(sku, {
+            id: existingSku.id,
+            barcode: src.barcode ?? null,
+          });
           updatedCount += 1;
           continue;
         }
@@ -1536,15 +1601,15 @@ export class InventoryService {
 
         await client.query(
           `INSERT INTO products (
-             id, business_id, organization_id, name, sku, barcode, category,
+             id, business_id, organization_id, name, sku, barcode, barcode_kind, category,
              cost_price_paise, mrp_paise, selling_price_paise, gst_rate_bps,
              tax_inclusive, hsn_sac_code, brand, pack_size,
              current_stock, low_stock_threshold, unit, is_active, created_at, updated_at
            ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7,
-             $8, $9, $10, $11,
-             $12, $13, $14, $15,
-             $16, $17, $18, TRUE, $19, $20
+             $1, $2, $3, $4, $5, $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15, $16,
+             $17, $18, $19, TRUE, $20, $21
            )`,
           [
             newId,
@@ -1553,6 +1618,7 @@ export class InventoryService {
             src.name,
             sku,
             src.barcode ?? null,
+            copyBarcodeKind,
             src.category,
             src.costPricePaise,
             src.mrpPaise ?? null,
@@ -1611,8 +1677,22 @@ export class InventoryService {
     orgId: string,
     businessId: string,
     dto: AdjustStockDto,
+    options?: {
+      cashierToken?: string;
+      user?: AuthenticatedUser;
+    },
   ): Promise<{ product: Product; transaction: InventoryTransaction }> {
-        return this.db.tenantTransaction(orgId, async (client) => {
+    const out = await this.db.tenantTransaction(orgId, async (client) => {
+      const ctx = await this.cashiers.resolveOptionalCashierInTx(
+        client,
+        orgId,
+        businessId,
+        options?.cashierToken,
+        true,
+      );
+      const resolvedCashierId = ctx.cashier?.cashierId ?? null;
+      const resolvedCashierName = ctx.cashier?.displayName ?? null;
+
       const productResult = await client.query(
         `SELECT ${PRODUCT_SELECT_COLS}
          FROM products
@@ -1627,7 +1707,10 @@ export class InventoryService {
         );
       }
 
-      const newStock = Math.max(0, Number(productRow.current_stock) + dto.quantityDelta);
+      const newStock = Math.max(
+        0,
+        Number(productRow.current_stock) + dto.quantityDelta,
+      );
       const now = new Date().toISOString();
 
       const updatedResult = await client.query(
@@ -1660,8 +1743,29 @@ export class InventoryService {
         ],
       );
 
+      const mappedProduct = mapProduct(updatedResult.rows[0] as ProductRow);
+
+      // Atomic with the adjustment so the cashier identity cannot be lost.
+      await this.audit.record({
+        client,
+        category: 'pos',
+        action: 'pos.stock.adjusted',
+        organizationId: orgId,
+        user: options?.user,
+        resourceType: 'product',
+        resourceId: mappedProduct.id,
+        metadata: {
+          businessId,
+          type: dto.type,
+          quantityDelta: dto.quantityDelta,
+          balanceAfter: mappedProduct.currentStock,
+          cashierId: resolvedCashierId,
+          cashierName: resolvedCashierName,
+        },
+      });
+
       return {
-        product: mapProduct(updatedResult.rows[0] as ProductRow),
+        product: mappedProduct,
         transaction: mapInventoryTransaction({
           ...(transactionResult.rows[0] as InventoryTransactionRow),
           product_name: productRow.name,
@@ -1669,6 +1773,8 @@ export class InventoryService {
         }),
       };
     });
+
+    return out;
   }
 
   async getTransactions(
@@ -1712,8 +1818,11 @@ export class InventoryService {
     return (res.rows as InventoryTransactionRow[]).map(mapInventoryTransaction);
   }
 
-  async getLowStockProducts(orgId: string, businessId: string): Promise<Product[]> {
-        const result = await this.db.tenantQuery(
+  async getLowStockProducts(
+    orgId: string,
+    businessId: string,
+  ): Promise<Product[]> {
+    const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
        FROM products

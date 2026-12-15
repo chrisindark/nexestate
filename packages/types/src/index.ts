@@ -27,8 +27,16 @@ export interface Property {
   status: 'active' | 'inactive';
   buildingCount?: number;
   spaceCount?: number;
+  occupiedSpaceCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PropertiesSummary {
+  totalProperties: number;
+  totalBuildings: number;
+  totalSpaces: number;
+  totalOccupied: number;
 }
 
 export interface Building {
@@ -74,6 +82,13 @@ export interface Space {
     id: string;
     name: string;
     startDate: string;
+    assignmentType?: 'lease' | 'internal_operation';
+  } | null;
+  activeLease?: {
+    id: string;
+    leaseNumber: string;
+    tenantName: string;
+    startDate: string;
   } | null;
   createdAt: string;
   updatedAt: string;
@@ -104,6 +119,13 @@ export interface Business {
   }>;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface BusinessesSummary {
+  totalBusinesses: number;
+  activeCount: number;
+  assignedCount: number;
+  assignmentPairs: Array<{ businessName: string; identifier: string }>;
 }
 
 export interface DashboardSummary {
@@ -164,12 +186,16 @@ export interface PlatformAccount {
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'CREDIT';
 
+export const BARCODE_KINDS = ['gtin', 'custom'] as const;
+export type BarcodeKind = (typeof BARCODE_KINDS)[number];
+
 export interface Product {
   id: string;
   businessId: string;
   name: string;
   sku: string;
   barcode?: string;
+  barcodeKind?: BarcodeKind | null;
   category: string;
   costPricePaise: number;
   mrpPaise?: number | null;
@@ -214,13 +240,6 @@ export interface BulkImportProductsResult {
   skippedCount: number;
   failedCount: number;
   errors: BulkImportRowError[];
-}
-
-export interface ImportBarcodeReferenceResult {
-  totalRows: number;
-  importedCount: number;
-  skippedCount: number;
-  errors: Array<{ rowNumber: number; barcode?: string; message: string }>;
 }
 
 export interface CopyProductsResult {
@@ -283,6 +302,13 @@ export interface OtcItem {
   updatedAt?: string;
 }
 
+export interface BusinessesSummary {
+  totalBusinesses: number;
+  activeCount: number;
+  assignedCount: number;
+  assignmentPairs: Array<{ businessName: string; identifier: string }>;
+}
+
 export interface CartItem {
   key: string;
   itemType: 'inventory' | 'custom_otc';
@@ -313,6 +339,39 @@ export interface SalesOrderItem {
   totalPaise: number;
 }
 
+export type PosCashierRole = 'cashier' | 'manager';
+
+export interface PosCashier {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  displayName: string;
+  role: PosCashierRole;
+  isActive: boolean;
+  lockedUntil?: string | null;
+  lastUsedAt?: string | null;
+  /** Server-side session version; bumped on PIN reset/deactivation/lock. */
+  tokenVersion?: number;
+  createdAt?: string;
+}
+
+export interface PosCashierSession {
+  token: string;
+  expiresAt: string;
+  cashier: PosCashier;
+}
+
+export interface PosCashierSettings {
+  businessId: string;
+  requireCashierPin: boolean;
+  cashierDiscountLimitBps: number;
+}
+
+export interface PosCashierListResponse {
+  cashiers: PosCashier[];
+  settings: PosCashierSettings;
+}
+
 export interface SalesOrder {
   id: string;
   businessId: string;
@@ -330,6 +389,12 @@ export interface SalesOrder {
   voidReason?: string | null;
   financeTransactionId?: string | null;
   customerNotes?: string;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  overrideByCashierId?: string | null;
+  overrideByCashierName?: string | null;
+  voidOverrideByCashierId?: string | null;
+  voidOverrideByCashierName?: string | null;
   createdAt: string;
   items: SalesOrderItem[];
 }
@@ -381,6 +446,7 @@ export interface PrintableReceipt {
   igstRupees: string;
   taxSummary: GstTaxSummaryLine[];
   amountInWords: string;
+  cashierName?: string | null;
 }
 
 export interface PosDailySummary {
@@ -479,7 +545,41 @@ export interface Tenant {
 
 export type LeaseType = 'residential' | 'commercial';
 export type LeaseBillingFrequency = 'monthly' | 'quarterly' | 'annual';
-export type LeaseStatus = 'draft' | 'active' | 'expired' | 'terminated' | 'renewed';
+export type LeaseBillingTiming = 'prepaid' | 'postpaid';
+export type LeaseStatus =
+  | 'draft'
+  | 'active'
+  | 'expired'
+  | 'terminated'
+  | 'renewed'
+  | 'void';
+
+export type LeaseAuditAction =
+  | 'created'
+  | 'updated'
+  | 'activated'
+  | 'expired'
+  | 'terminated'
+  | 'renewed'
+  | 'voided'
+  | 'deposit_recorded';
+
+export interface LeaseAuditDiffValue {
+  from: unknown;
+  to: unknown;
+}
+
+export interface LeaseAuditLog {
+  id: string;
+  leaseId: string;
+  action: LeaseAuditAction;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  reason?: string | null;
+  changes: Record<string, LeaseAuditDiffValue>;
+  createdAt: string;
+}
 
 export interface LeaseSpace {
   id: string;
@@ -506,8 +606,10 @@ export interface LeaseTermHistory {
   securityDepositPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   changeReason?: string | null;
   changedBy?: string | null;
+  changedByName?: string | null;
   createdAt: string;
 }
 
@@ -551,15 +653,22 @@ export interface Lease {
   depositPaidPaise: number;
   billingFrequency: LeaseBillingFrequency;
   dueDay: number;
+  billingTiming: LeaseBillingTiming;
   gracePeriodDays: number;
   escalationPercentBps: number;
   status: LeaseStatus;
   terminationDate?: string | null;
   terminationReason?: string | null;
+  voidedAt?: string | null;
+  voidedBy?: string | null;
+  voidReason?: string | null;
   notes?: string | null;
+  canEditIdentity?: boolean;
+  canVoid?: boolean;
   spaces?: LeaseSpace[];
   termHistory?: LeaseTermHistory[];
   depositTransactions?: DepositTransaction[];
+  auditLogs?: LeaseAuditLog[];
   outstandingPaise?: number;
   createdAt: string;
   updatedAt: string;
@@ -609,6 +718,19 @@ export interface RentCharge {
   adjustments?: RentAdjustment[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BulkVoidChargesResult {
+  voidedCount: number;
+  charges: RentCharge[];
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
 }
 
 export interface RentPaymentAllocation {
@@ -668,6 +790,7 @@ export type FinanceAccountType = 'cash' | 'bank' | 'upi' | 'card_terminal' | 'ot
 export type FinanceAccountStatus = 'active' | 'archived';
 export type FinanceCategoryKind = 'income' | 'expense';
 export type FinanceTransactionType = 'income' | 'expense' | 'transfer' | 'refund';
+export type FinanceDomain = 'property' | 'business' | 'all';
 export type FinanceSourceType =
   | 'manual'
   | 'rent_payment'
@@ -760,6 +883,8 @@ export interface FinanceSummary {
   toDate: string;
   asOfDate: string;
   timezone: 'Asia/Kolkata';
+  domain: FinanceDomain;
+  propertyId?: string | null;
   directIncomePaise: number;
   refundsPaise: number;
   rentIncomePaise: number;
@@ -789,6 +914,8 @@ export interface FinanceReconciliationReport {
   fromDate: string;
   toDate: string;
   asOfDate: string;
+  domain: FinanceDomain;
+  propertyId?: string | null;
   rentPayments: {
     totalCount: number;
     totalPaise: number;
@@ -1287,6 +1414,127 @@ export interface OrganizationSettings {
   createdBusinessId?: string | null;
 }
 
+/** Quota tier keys (P0.3); mirrors apps/api/src/quotas/quota.constants.ts. */
+export type OrgPlan = 'free' | 'starter' | 'pro';
+
+export interface PlanLimits {
+  properties: number | null;
+  spaces: number | null;
+  seats: number | null;
+  posOrdersPerMonth: number | null;
+  storageMb: number | null;
+}
+
+export interface ResourceUsage {
+  used: number | null;
+  limit: number | null;
+}
+
+/** Response of GET /organizations/current/usage (settings usage meters). */
+export interface OrgUsage {
+  plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
+  billingExempt: boolean;
+  limits: PlanLimits;
+  usage: {
+    properties: ResourceUsage;
+    spaces: ResourceUsage;
+    seats: ResourceUsage & { pendingInvites: number };
+    posOrdersPerMonth: ResourceUsage & { month: string };
+    storageMb: ResourceUsage & { tracked: false };
+  };
+}
+
+export type FunnelEventName =
+  | 'signup_approved'
+  | 'onboarding_completed'
+  | 'demo_seeded'
+  | 'first_property_created'
+  | 'first_business_created'
+  | 'first_tenant_or_lease_created'
+  | 'first_pos_product_created'
+  | 'first_rent_payment_recorded'
+  | 'first_pos_checkout_completed';
+
+export interface ActivationFunnelSummary {
+  signupApproved: number;
+  onboardingCompleted: number;
+  demoSeeded: number;
+  firstPropertyOrBusiness: number;
+  firstCatalogOrLease: number;
+  firstRentOrSale: number;
+}
+
+export interface AdminFunnelOrganization {
+  organizationId: string;
+  organizationName: string;
+  onboardingPreset: string | null;
+  demoSeededAt: string | null;
+  createdAt: string;
+  milestones: Partial<Record<FunnelEventName, string>>;
+}
+
+export interface AdminFunnelResponse {
+  generatedAt: string;
+  summary: ActivationFunnelSummary;
+  organizations: PaginatedResult<AdminFunnelOrganization>;
+}
+
+/** Platform-wide aggregates for the superadmin overview (P1.4). */
+export interface AdminOverview {
+  generatedAt: string;
+  organizations: {
+    total: number;
+    byPlan: { free: number; starter: number; pro: number };
+    billingExempt: number;
+    createdLast30Days: number;
+  };
+  accounts: { pending: number; approved: number; revoked: number };
+  platformTotals: {
+    properties: number;
+    spaces: number;
+    activeSeats: number;
+    posOrdersThisMonth: number;
+    databaseSizeBytes: number;
+  };
+  moduleAdoption: {
+    rentals: number;
+    lodge: number;
+    dormitory: number;
+    pos: number;
+  };
+  quotaRisk: {
+    organizationsAtLimit: number;
+    byResource: {
+      properties: number;
+      spaces: number;
+      seats: number;
+      posOrdersPerMonth: number;
+    };
+  };
+  activationFunnel: ActivationFunnelSummary;
+}
+
+/** One row of the platform-admin organizations & quotas console. */
+export interface AdminOrganization {
+  id: string;
+  name: string;
+  plan: OrgPlan;
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
+  billingExempt: boolean;
+  limits: PlanLimits;
+  usage: {
+    properties: number;
+    spaces: number;
+    seats: number;
+    posOrdersPerMonth: number;
+  };
+  createdAt: string;
+  lastActiveAt: string | null;
+}
+
 export interface OrganizationMember {
   id: string;
   organizationId: string;
@@ -1339,4 +1587,185 @@ export interface InvitationPreview {
   roleTemplate: InviteRoleTemplate;
   status: 'pending' | 'accepted' | 'revoked' | 'expired';
   expiresAt: string;
+}
+
+export type SupportTicketStatus =
+  | 'open'
+  | 'in_progress'
+  | 'resolved'
+  | 'closed';
+
+export interface SupportTicket {
+  id: string;
+  organizationId: string;
+  userId: string;
+  email: string | null;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  route: string | null;
+  appVersion: string | null;
+  correlationId: string | null;
+  consentSupportAccess: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSupportTicketInput {
+  subject: string;
+  message: string;
+  route?: string;
+  consentSupportAccess?: boolean;
+}
+
+export interface ActiveSessionInfo {
+  sessionId: string | null;
+  userId: string;
+  email: string | null;
+  userAgent: string | null;
+  ip: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  current: boolean;
+}
+
+export interface ActiveSessionsResponse {
+  currentSession: ActiveSessionInfo;
+  sessions: ActiveSessionInfo[];
+  otherSessionsListable: boolean;
+  limitation: string;
+}
+
+export interface RevokeOtherSessionsResponse {
+  revoked: boolean;
+  scope: 'others';
+}
+
+export type OrganizationExportStatus =
+  | 'pending'
+  | 'running'
+  | 'succeeded'
+  | 'failed';
+
+export interface OrganizationExport {
+  id: string;
+  organizationId: string;
+  requestedBy: string;
+  jobId: string | null;
+  status: OrganizationExportStatus;
+  bucketName: string;
+  objectPath: string | null;
+  byteSize: number | null;
+  rowCounts: Record<string, number>;
+  error: string | null;
+  downloadUrl?: string | null;
+  expiresInSeconds?: number;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export type DemoMode = 'full' | 'property' | 'pos';
+
+export interface DemoCounts {
+  properties: number;
+  spaces: number;
+  businesses: number;
+  products: number;
+  otcItems: number;
+  tenants: number;
+  leases: number;
+  rentCharges: number;
+  lodgeRooms: number;
+  dormBeds: number;
+}
+
+export interface OnboardingChecklistStatus {
+  hasProperty: boolean;
+  hasSpace: boolean;
+  hasBusiness: boolean;
+  hasTenantOrLease: boolean;
+  hasRentPayment: boolean;
+  hasPosProduct: boolean;
+  hasPosCheckout: boolean;
+}
+
+export interface DemoStatus {
+  demoSeeded: boolean;
+  demoSeededAt: string | null;
+  demoMode: DemoMode | null;
+  counts: DemoCounts;
+  checklist: OnboardingChecklistStatus;
+}
+
+export interface DemoSeedResult extends DemoStatus {
+  seededNow: boolean;
+}
+
+export interface DemoResetResult extends DemoStatus {
+  removedCount: number;
+  archivedCount: number;
+  /** Tracked sample records that could neither be removed nor archived. */
+  residualCount: number;
+}
+
+export type ImportEntityType =
+  | 'properties'
+  | 'buildings'
+  | 'spaces'
+  | 'tenants'
+  | 'leases'
+  | 'products';
+
+export type ImportFileFormat = 'csv' | 'xlsx';
+export type ImportDuplicateMode = 'skip_existing' | 'upsert';
+export type ImportStockMode = 'set' | 'add';
+
+export interface ImportRowError {
+  rowNumber: number;
+  identifier?: string;
+  field?: string;
+  message: string;
+}
+
+export interface ImportPreviewRow {
+  rowNumber: number;
+  action: 'create' | 'update' | 'skip' | 'error';
+  identifier: string;
+  summary: string;
+  error?: string;
+}
+
+export interface ImportQuotaSummary {
+  resource: 'properties' | 'spaces' | null;
+  used: number;
+  limit: number | null;
+  requestedNew: number;
+  exceeded: boolean;
+}
+
+export interface ImportExecutionResult {
+  entityType: ImportEntityType;
+  format: ImportFileFormat;
+  dryRun: boolean;
+  mode: ImportDuplicateMode;
+  totalRows: number;
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: ImportRowError[];
+  previewRows: ImportPreviewRow[];
+  quotaCheck: ImportQuotaSummary | null;
+}
+
+export interface ImportTemplateMetadata {
+  entityType: ImportEntityType;
+  stepOrder: number;
+  label: string;
+  description: string;
+  requiredModule: AppModuleKey;
+  dependsOn: ImportEntityType[];
+  requiredColumns: string[];
+  optionalColumns: string[];
+  sampleCsv: string;
 }

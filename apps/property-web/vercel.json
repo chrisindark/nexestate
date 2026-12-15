@@ -1,5 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "installCommand": "pnpm install --filter property-web..."
+  "installCommand": "pnpm install --filter property-web...",
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true,
+      "master": true,
+      "staging": true
+    }
+  }
 }

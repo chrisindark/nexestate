@@ -1,67 +1,22 @@
-import {
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
-import type { LeaseBillingFrequency, LeaseType } from '../../common/types.js';
+import { OmitType, PartialType } from '@nestjs/swagger';
+import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { CreateLeaseDto } from './create-lease.dto.js';
 
-export class UpdateLeaseDto {
+export class UpdateLeaseDto extends PartialType(
+  OmitType(CreateLeaseDto, [
+    'leaseNumber',
+    'depositPaidPaise',
+    'status',
+  ] as const),
+) {
   @IsOptional()
-  @IsIn(['residential', 'commercial'])
-  leaseType?: LeaseType;
-
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDate must be YYYY-MM-DD' })
-  endDate?: string | null;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  monthlyRentPaise?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  securityDepositPaise?: number;
-
-  @IsOptional()
-  @IsIn(['monthly', 'quarterly', 'annual'])
-  billingFrequency?: LeaseBillingFrequency;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(31)
-  dueDay?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(90)
-  gracePeriodDays?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(10000)
-  escalationPercentBps?: number;
-
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'effectiveFrom must be YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'effectiveFrom must be YYYY-MM-DD',
+  })
   effectiveFrom?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(500)
   changeReason?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(2000)
-  notes?: string | null;
 }

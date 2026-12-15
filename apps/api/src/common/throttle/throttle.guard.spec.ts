@@ -2,7 +2,11 @@ import { ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfigService } from '../../config/configuration.js';
-import { SKIP_THROTTLE_KEY, ThrottlerGuard } from './throttle.guard.js';
+import {
+  MAX_THROTTLE_BUCKETS,
+  SKIP_THROTTLE_KEY,
+  ThrottlerGuard,
+} from './throttle.guard.js';
 
 function createContext(
   ip: string,
@@ -118,4 +122,77 @@ describe('ThrottlerGuard', () => {
     expect(guard.canActivate(createContext('203.0.113.1').ctx)).toBe(true);
     expect(guard.canActivate(createContext('203.0.113.2').ctx)).toBe(true);
   });
+
+  it('ignores client-supplied forwarding headers when req.ip is known', () => {
+    const guard = createGuard({ limit: 1 });
+    expect(
+      guard.canActivate(
+        createContext('203.0.113.20', 'handle', {
+          'x-forwarded-for': '198.51.100.1',
+        }).ctx,
+      ),
+    ).toBe(true);
+    expect(() =>
+      guard.canActivate(
+        createContext('203.0.113.20', 'handle', {
+          'x-forwarded-for': '198.51.100.2',
+        }).ctx,
+      ),
+    ).toThrow(HttpException);
+  });
+
+  it('shares the rate limit across addresses inside one IPv6 /64', () => {
+    const guard = createGuard({ limit: 1 });
+    expect(guard.canActivate(createContext('2001:db8:1:2:aaaa::1').ctx)).toBe(
+      true,
+    );
+    expect(() =>
+      guard.canActivate(createContext('2001:db8:1:2:bbbb::2').ctx),
+    ).toThrow(HttpException);
+    expect(guard.canActivate(createContext('2001:db8:1:3::1').ctx)).toBe(true);
+  });
+
+  it('does not evict live buckets to make room for new keys', () => {
+    const guard = createGuard({ limit: 1, ttlMs: 60_000 });
+    expect(guard.canActivate(createContext('203.0.113.50').ctx)).toBe(true);
+
+    fillBucketMap(guard);
+
+    expect(() => guard.canActivate(createContext('203.0.113.50').ctx)).toThrow(
+      HttpException,
+    );
+  });
+
+  it('fails closed for untracked clients once the bucket map is full', () => {
+    const guard = createGuard({ limit: 2, ttlMs: 60_000 });
+    fillBucketMap(guard);
+
+    expect(guard.canActivate(createContext('192.0.2.1').ctx)).toBe(true);
+    expect(guard.canActivate(createContext('192.0.2.2').ctx)).toBe(true);
+    expect(() => guard.canActivate(createContext('192.0.2.3').ctx)).toThrow(
+      HttpException,
+    );
+  });
+
+  it('reclaims expired buckets instead of failing closed', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T00:00:00.000Z'));
+
+    const guard = createGuard({ limit: 1, ttlMs: 1000 });
+    fillBucketMap(guard);
+
+    vi.advanceTimersByTime(1001);
+    expect(guard.canActivate(createContext('192.0.2.9').ctx)).toBe(true);
+  });
 });
+
+function fillBucketMap(guard: ThrottlerGuard): void {
+  for (let i = 0; i < MAX_THROTTLE_BUCKETS; i += 1) {
+    const ip = `10.${(i >> 16) & 0xff}.${(i >> 8) & 0xff}.${i & 0xff}`;
+    try {
+      guard.canActivate(createContext(ip).ctx);
+    } catch {
+      // The overflow budget rejects some of these once the map is full.
+    }
+  }
+}

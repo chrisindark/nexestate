@@ -11,25 +11,31 @@ import {
   Briefcase,
   Building2,
   DoorOpen,
+  FileText,
   Link2,
   Link2Off,
+  MapPin,
   Pencil,
   Phone,
   Plus,
   PowerOff,
   Search,
   ShoppingBag,
+  Store,
   User,
   Utensils,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import type { Business, BusinessType, Space } from '@/types';
+import { useAuth } from '@/context/auth-context';
+import { hasBusinessManageAccess, isModuleEnabled } from '@/lib/workspace-access';
+import type { Business, BusinessesSummary, BusinessType, Space } from '@/types';
 import {
   assignSpaceToBusiness,
   createBusiness,
   deleteBusiness,
-  fetchBusinesses,
+  fetchBusinessesPage,
+  fetchBusinessesSummary,
   fetchSpaces,
   terminateSpaceAssignment,
   updateBusiness,
@@ -46,6 +52,7 @@ import {
   LinkButton,
   Modal,
   PageHeader,
+  Pagination,
   Select,
   Skeleton,
   useConfirm,
@@ -103,8 +110,19 @@ function BusinessesPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const confirm = useConfirm();
+  const { profile } = useAuth();
+
+  const propertiesEnabled = isModuleEnabled(profile, 'properties');
+  const tenancyEnabled = isModuleEnabled(profile, 'tenancy');
+  const businessesModuleEnabled = isModuleEnabled(profile, 'businesses');
+  const canCreateBusiness = hasBusinessManageAccess(profile);
 
   const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [summary, setSummary] = useState<BusinessesSummary | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [allSpaces, setAllSpaces] = useState<Space[]>([]);
   const [availableSpaces, setAvailableSpaces] = useState<Space[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -112,6 +130,7 @@ function BusinessesPageContent() {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -138,17 +157,48 @@ function BusinessesPageContent() {
   const [assignError, setAssignError] = useState<string | null>(null);
   const [isAssigning, setIsAssigning] = useState(false);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [bizList, availSpaces, fullSpaces] = await Promise.all([
-        fetchBusinesses(),
-        fetchSpaces({ status: 'available' }).catch(() => [] as Space[]),
-        fetchSpaces().catch(() => [] as Space[]),
+      const [summaryData, bizPage, fullSpaces] = await Promise.all([
+        fetchBusinessesSummary(),
+        fetchBusinessesPage({
+          page,
+          limit: pageSize,
+          search: debouncedSearch || undefined,
+          businessType: typeFilter === 'all' ? undefined : typeFilter,
+          status: statusFilter,
+        }),
+        propertiesEnabled ? fetchSpaces().catch(() => [] as Space[]) : Promise.resolve([] as Space[]),
       ]);
-      setBusinesses(bizList);
-      setAvailableSpaces(availSpaces);
+      const assignableSpaces = fullSpaces.filter(
+        (sp) =>
+          !sp.assignedBusiness &&
+          sp.status !== 'inactive' &&
+          sp.status !== 'maintenance' &&
+          !(sp.activeLease && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
+      );
+      setSummary(summaryData);
+      setBusinesses(bizPage.items);
+      setTotal(bizPage.total);
+      setTotalPages(bizPage.totalPages);
+      if (bizPage.page !== page) {
+        setPage(bizPage.page);
+      }
+      setAvailableSpaces(assignableSpaces);
       setAllSpaces(fullSpaces);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load businesses';
@@ -156,7 +206,7 @@ function BusinessesPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, pageSize, debouncedSearch, typeFilter, statusFilter, propertiesEnabled]);
 
   useEffect(() => {
     setStartDate(new Date().toISOString().split('T')[0]);
@@ -220,51 +270,20 @@ function BusinessesPageContent() {
     return map;
   }, [allSpaces]);
 
-  // Summary metrics
-  const summaryStats = useMemo(() => {
-    const activeCount = businesses.filter((b) => b.status === 'active').length;
-    const assignedCount = businesses.reduce(
-      (acc, b) => acc + (b.assignedSpaces?.length ?? 0),
-      0,
-    );
-    return {
-      totalBusinesses: businesses.length,
-      activeCount,
-      assignedCount,
+  const summaryStats = useMemo(
+    () => ({
+      totalBusinesses: summary?.totalBusinesses ?? 0,
+      activeCount: summary?.activeCount ?? 0,
+      assignedCount: summary?.assignedCount ?? 0,
       availableCount: availableSpaces.length,
-    };
-  }, [businesses, availableSpaces.length]);
-
-  // Concrete "Business → Space" pairings for the summary strip
-  const assignmentPairs = useMemo(
-    () =>
-      businesses.flatMap((b) =>
-        (b.assignedSpaces ?? []).map((s) => ({
-          businessName: b.name,
-          identifier: s.identifier,
-        })),
-      ),
-    [businesses],
+    }),
+    [summary, availableSpaces.length],
   );
 
-  const filteredBusinesses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return businesses.filter((b) => {
-      if (statusFilter !== 'all' && b.status !== statusFilter) return false;
-      if (typeFilter !== 'all' && b.businessType !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        b.name.toLowerCase().includes(q) ||
-        (b.contactName && b.contactName.toLowerCase().includes(q)) ||
-        (b.contactPhone && b.contactPhone.toLowerCase().includes(q)) ||
-        (b.assignedSpaces ?? []).some(
-          (s) =>
-            s.identifier.toLowerCase().includes(q) ||
-            s.displayName.toLowerCase().includes(q),
-        )
-      );
-    });
-  }, [businesses, searchQuery, typeFilter, statusFilter]);
+  const assignmentPairs = useMemo(
+    () => summary?.assignmentPairs ?? [],
+    [summary],
+  );
 
   const filteredAvailableSpaces = useMemo(() => {
     const q = spaceSearch.trim().toLowerCase();
@@ -428,37 +447,45 @@ function BusinessesPageContent() {
   return (
     <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
       <PageHeader
-        title="Businesses & Space Assignments"
-        description="Register tenant or owner-operated businesses and link them to physical property spaces."
+        title={propertiesEnabled ? 'Businesses & Space Assignments' : 'Shops & Businesses'}
+        description={
+          propertiesEnabled
+            ? 'Register tenant or owner-operated businesses, manage GST details, and link spaces.'
+            : 'Register standalone shops with self-contained GSTIN and registered addresses—no properties required.'
+        }
         actions={
-          <Button variant="primary" size="md" onClick={openRegisterModal}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Register business</span>
-          </Button>
+          canCreateBusiness ? (
+            <Button variant="primary" size="md" onClick={openRegisterModal}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Register business</span>
+            </Button>
+          ) : undefined
         }
       />
 
       {/* B1: Which list should I use? */}
-      <Card
-        padding="sm"
-        className="border-emerald-500/20 bg-emerald-500/[0.04]"
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-zinc-200 leading-relaxed">
-            <span className="font-semibold text-zinc-100">Use Businesses</span> for shops you
-            operate. <span className="font-semibold text-zinc-100">Use Tenants</span> for
-            people/companies that rent from you.
-          </p>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <LinkButton href="/businesses" variant="secondary" size="sm">
-              Businesses
-            </LinkButton>
-            <LinkButton href="/tenants" variant="secondary" size="sm">
-              Tenants
-            </LinkButton>
+      {tenancyEnabled && (
+        <Card
+          padding="sm"
+          className="border-emerald-500/20 bg-emerald-500/[0.04]"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-zinc-200 leading-relaxed">
+              <span className="font-semibold text-zinc-100">Use Businesses</span> for shops you
+              operate. <span className="font-semibold text-zinc-100">Use Tenants</span> for
+              people/companies that rent from you.
+            </p>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <LinkButton href="/businesses" variant="secondary" size="sm">
+                Businesses
+              </LinkButton>
+              <LinkButton href="/tenants" variant="secondary" size="sm">
+                Tenants
+              </LinkButton>
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {error && (
         <div
@@ -477,7 +504,7 @@ function BusinessesPageContent() {
 
       {/* Summary Strip */}
       {!isLoading && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className={`grid grid-cols-1 ${propertiesEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 sm:gap-4`}>
           <Card padding="sm">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="text-xs font-medium">Businesses</span>
@@ -491,72 +518,89 @@ function BusinessesPageContent() {
             </p>
           </Card>
 
-          <Card padding="sm">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs font-medium">Assigned spaces</span>
-              <Link2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.assignedCount}
-            </div>
-            {assignmentPairs.length > 0 ? (
-              <div className="mt-1.5 space-y-1">
-                {assignmentPairs.slice(0, 2).map((pair, index) => (
-                  <div
-                    key={`${pair.businessName}-${pair.identifier}-${index}`}
-                    className="flex items-center gap-1.5 text-xs text-zinc-300"
-                  >
-                    <span className="truncate max-w-[110px]">{pair.businessName}</span>
-                    <ArrowRight className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
-                    <span className="font-mono font-semibold text-emerald-300">
-                      {pair.identifier}
-                    </span>
+          {!propertiesEnabled ? (
+            <Card padding="sm">
+              <div className="flex items-center justify-between text-zinc-400">
+                <span className="text-xs font-medium">GSTIN Configured</span>
+                <Store className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              </div>
+              <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                {businesses.filter((b) => Boolean(b.gstin)).length}
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Standalone tax invoice ready
+              </p>
+            </Card>
+          ) : (
+            <>
+              <Card padding="sm">
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span className="text-xs font-medium">Assigned spaces</span>
+                  <Link2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                  {summaryStats.assignedCount}
+                </div>
+                {assignmentPairs.length > 0 ? (
+                  <div className="mt-1.5 space-y-1">
+                    {assignmentPairs.slice(0, 2).map((pair, index) => (
+                      <div
+                        key={`${pair.businessName}-${pair.identifier}-${index}`}
+                        className="flex items-center gap-1.5 text-xs text-zinc-300"
+                      >
+                        <span className="truncate max-w-[110px]">{pair.businessName}</span>
+                        <ArrowRight className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
+                        <span className="font-mono font-semibold text-emerald-300">
+                          {pair.identifier}
+                        </span>
+                      </div>
+                    ))}
+                    {assignmentPairs.length > 2 && (
+                      <p className="text-[11px] text-zinc-500">
+                        +{assignmentPairs.length - 2} more pairing(s)
+                      </p>
+                    )}
                   </div>
-                ))}
-                {assignmentPairs.length > 2 && (
-                  <p className="text-[11px] text-zinc-500">
-                    +{assignmentPairs.length - 2} more pairing(s)
-                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-zinc-400">Occupied by businesses</p>
                 )}
-              </div>
-            ) : (
-              <p className="mt-0.5 text-xs text-zinc-400">Occupied by businesses</p>
-            )}
-          </Card>
+              </Card>
 
-          <Card padding="sm">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs font-medium">Available spaces</span>
-              <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.availableCount}
-            </div>
-            {availableSpaces.length > 0 ? (
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {availableSpaces.slice(0, 3).map((s) => (
-                  <span
-                    key={s.id}
-                    className="px-1.5 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-200"
-                  >
-                    {s.identifier}
-                  </span>
-                ))}
-                {availableSpaces.length > 3 && (
-                  <span className="text-[11px] text-zinc-500">
-                    +{availableSpaces.length - 3} more
-                  </span>
+              <Card padding="sm">
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span className="text-xs font-medium">Available spaces</span>
+                  <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                  {summaryStats.availableCount}
+                </div>
+                {availableSpaces.length > 0 ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {availableSpaces.slice(0, 3).map((s) => (
+                      <span
+                        key={s.id}
+                        className="px-1.5 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-200"
+                      >
+                        {s.identifier}
+                      </span>
+                    ))}
+                    {availableSpaces.length > 3 && (
+                      <span className="text-[11px] text-zinc-500">
+                        +{availableSpaces.length - 3} more
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-0.5 text-xs text-zinc-400">Ready for assignment</p>
                 )}
-              </div>
-            ) : (
-              <p className="mt-0.5 text-xs text-zinc-400">Ready for assignment</p>
-            )}
-          </Card>
+              </Card>
+            </>
+          )}
         </div>
       )}
 
       {/* Search & Filter Toolbar */}
-      {!isLoading && businesses.length > 0 && (
+      {!isLoading && (summaryStats.totalBusinesses > 0 || businesses.length > 0 || hasActiveFilters) && (
         <search>
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
             <div className="relative flex-1">
@@ -567,7 +611,10 @@ function BusinessesPageContent() {
               <Input
                 type="search"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Search by business, contact, or assigned space..."
                 aria-label="Search businesses"
                 className="pl-10"
@@ -578,7 +625,10 @@ function BusinessesPageContent() {
               <Select
                 aria-label="Filter by business type"
                 value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value as TypeFilter);
+                  setPage(1);
+                }}
                 className="sm:w-48"
               >
                 <option value="all">All types</option>
@@ -593,7 +643,10 @@ function BusinessesPageContent() {
               <Select
                 aria-label="Filter by status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as StatusFilter);
+                  setPage(1);
+                }}
                 className="sm:w-36"
               >
                 <option value="all">All statuses</option>
@@ -612,19 +665,25 @@ function BusinessesPageContent() {
             <Skeleton key={i} className="h-60 rounded-2xl" />
           ))}
         </div>
-      ) : businesses.length === 0 ? (
+      ) : summaryStats.totalBusinesses === 0 && businesses.length === 0 && !hasActiveFilters ? (
         <EmptyState
           icon={Briefcase}
           title="No businesses registered yet"
-          description="Register shops, food outlets, lodges, or tenant operations to assign them to your physical spaces."
+          description={
+            propertiesEnabled
+              ? 'Register shops, food outlets, lodges, or tenant operations to assign them to your physical spaces.'
+              : 'Register a standalone shop with its GSTIN and address—no property setup needed.'
+          }
           primaryAction={
-            <Button variant="primary" size="md" onClick={openRegisterModal}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Register your first business</span>
-            </Button>
+            canCreateBusiness ? (
+              <Button variant="primary" size="md" onClick={openRegisterModal}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Register your first business</span>
+              </Button>
+            ) : undefined
           }
         />
-      ) : filteredBusinesses.length === 0 ? (
+      ) : businesses.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching businesses"
@@ -635,8 +694,10 @@ function BusinessesPageContent() {
               size="md"
               onClick={() => {
                 setSearchQuery('');
+                setDebouncedSearch('');
                 setTypeFilter('all');
                 setStatusFilter('all');
+                setPage(1);
               }}
             >
               Clear filters
@@ -644,8 +705,9 @@ function BusinessesPageContent() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {filteredBusinesses.map((biz) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {businesses.map((biz) => {
             const typeMeta =
               BUSINESS_TYPE_META[biz.businessType] || BUSINESS_TYPE_META.other;
             const TypeIcon = typeMeta.icon;
@@ -681,62 +743,105 @@ function BusinessesPageContent() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <IconButton
-                        aria-label={`Edit ${biz.name}`}
-                        variant="secondary"
-                        onClick={() => openEditModal(biz)}
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </IconButton>
-                      {biz.status === 'active' && (
+                    {hasBusinessManageAccess(profile, biz.id) && (
+                      <div className="flex items-center gap-1 shrink-0">
                         <IconButton
-                          aria-label={`Deactivate ${biz.name}`}
-                          variant="danger"
-                          onClick={() => handleDeactivateBusiness(biz)}
+                          aria-label={`Edit ${biz.name}`}
+                          variant="secondary"
+                          onClick={() => openEditModal(biz)}
                         >
-                          <PowerOff className="w-4 h-4" aria-hidden="true" />
+                          <Pencil className="w-4 h-4" aria-hidden="true" />
                         </IconButton>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Contact Details */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
-                    {biz.contactName ? (
-                      <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                        <User className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
-                        <span>{biz.contactName}</span>
-                      </span>
-                    ) : null}
-                    {biz.contactPhone ? (
-                      <span className="inline-flex items-center gap-1.5 font-mono text-zinc-300 tabular-nums">
-                        <Phone className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
-                        <span>{biz.contactPhone}</span>
-                      </span>
-                    ) : null}
-                    {!biz.contactName && !biz.contactPhone && (
-                      <span className="text-zinc-500">No contact details saved</span>
+                        {biz.status === 'active' && (
+                          <IconButton
+                            aria-label={`Deactivate ${biz.name}`}
+                            variant="danger"
+                            onClick={() => handleDeactivateBusiness(biz)}
+                          >
+                            <PowerOff className="w-4 h-4" aria-hidden="true" />
+                          </IconButton>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  {/* Assigned Spaces */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-zinc-300 tabular-nums">
-                        Assigned spaces ({assignedSpaces.length})
-                      </span>
-                      {biz.status === 'active' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openAssignModal(biz)}
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Assign space</span>
-                        </Button>
+                  {/* Contact & Self-Contained Invoice Details */}
+                  <div className="space-y-1.5 text-xs text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      {biz.contactName ? (
+                        <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                          <User className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                          <span>{biz.contactName}</span>
+                        </span>
+                      ) : null}
+                      {biz.contactPhone ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-zinc-300 tabular-nums">
+                          <Phone className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                          <span>{biz.contactPhone}</span>
+                        </span>
+                      ) : null}
+                      {!biz.contactName && !biz.contactPhone && (
+                        <span className="text-zinc-500">No contact details saved</span>
                       )}
                     </div>
+
+                    {(biz.gstin || biz.address || biz.stateName) && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+                        {biz.gstin && (
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                            <FileText className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                            <span>GSTIN {biz.gstin}</span>
+                          </span>
+                        )}
+                        {(biz.address || biz.stateName) && (
+                          <span className="inline-flex items-center gap-1 text-zinc-400">
+                            <MapPin className="w-3 h-3 text-zinc-500 shrink-0" aria-hidden="true" />
+                            <span>
+                              {[biz.address, biz.stateName].filter(Boolean).join(', ')}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Assigned Spaces (shown when Properties module or assignments exist) */}
+                  {(propertiesEnabled || assignedSpaces.length > 0) ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-zinc-300 tabular-nums">
+                          Assigned spaces ({assignedSpaces.length})
+                        </span>
+                        {businessesModuleEnabled && hasBusinessManageAccess(profile, biz.id) && (
+                          biz.status === 'active' ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openAssignModal(biz)}
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Assign space</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled
+                              title="Activate this business to assign spaces"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Assign space</span>
+                            </Button>
+                          )
+                        )}
+                      </div>
+
+                    {biz.status !== 'active' && (
+                      <p className="text-[11px] text-zinc-500">
+                        Inactive businesses cannot take new spaces. Activate
+                        this business to assign.
+                      </p>
+                    )}
 
                     {assignedSpaces.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-4 py-4 text-center text-xs text-zinc-400">
@@ -804,18 +909,37 @@ function BusinessesPageContent() {
                         })}
                       </div>
                     )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-zinc-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Store className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>Standalone shop (no property space linked)</span>
+                      </span>
+                      <LinkButton href={`/pos/${encodeURIComponent(biz.id)}`} variant="secondary" size="sm">
+                        Open POS
+                      </LinkButton>
+                    </div>
+                  )}
                 </div>
               </Card>
             );
           })}
-        </div>
-      )}
+          </div>
 
-      {!isLoading && hasActiveFilters && filteredBusinesses.length > 0 && (
-        <p className="text-xs text-zinc-400 tabular-nums">
-          Showing {filteredBusinesses.length} of {businesses.length} businesses
-        </p>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            itemLabel="Businesses per page"
+          />
+        </div>
       )}
 
       {/* Modal: Register / Edit Business */}
@@ -1098,7 +1222,11 @@ function BusinessesPageContent() {
                   filteredAvailableSpaces.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.identifier} — {s.displayName} ({s.propertyName || 'Property'} ·{' '}
-                      {s.floorName || 'Floor'})
+                      {s.floorName || 'Floor'}
+                      {s.activeLease
+                        ? ` · Active lease ${s.activeLease.leaseNumber} (${s.activeLease.tenantName})`
+                        : ''}
+                      )
                     </option>
                   ))
                 )}

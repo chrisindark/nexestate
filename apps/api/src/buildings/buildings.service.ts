@@ -8,7 +8,10 @@ import { UpdateBuildingDto } from './dto/update-building.dto.js';
 export class BuildingsService {
   constructor(private readonly db: DatabaseService) {}
 
-  async getBuildingsByProperty(orgId: string, propertyId: string): Promise<Building[]> {
+  async getBuildingsByProperty(
+    orgId: string,
+    propertyId: string,
+  ): Promise<Building[]> {
     const res = await this.db.tenantQuery<Building>(
       orgId,
       `SELECT
@@ -26,7 +29,7 @@ export class BuildingsService {
       LEFT JOIN spaces s ON s.floor_id = f.id AND s.status != 'inactive'
       WHERE b.organization_id = $1 AND b.property_id = $2 AND b.status != 'inactive'
       GROUP BY b.id
-      ORDER BY b.created_at ASC;`,
+      ORDER BY b.created_at DESC;`,
       [orgId, propertyId],
     );
     return res.rows;
@@ -95,7 +98,11 @@ export class BuildingsService {
     return res.rows[0];
   }
 
-  async updateBuilding(orgId: string, id: string, dto: UpdateBuildingDto): Promise<Building> {
+  async updateBuilding(
+    orgId: string,
+    id: string,
+    dto: UpdateBuildingDto,
+  ): Promise<Building> {
     await this.getBuildingById(orgId, id);
 
     const fields: string[] = [];

@@ -1,10 +1,19 @@
 import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
 import { assertEntityScope } from '../auth/access-control.util.js';
-import { CurrentUser, RequireAccess, RequiresModule } from '../auth/auth.decorators.js';
+import {
+  CurrentUser,
+  RequireAccess,
+  RequiresModule,
+} from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
+import { BusinessIdParamDto } from '../common/dto/params.dto.js';
 import { ExpensesService } from './expenses.service.js';
 import { CreateExpenseDto } from './dto/create-expense.dto.js';
+import {
+  ExpenseReconciliationQueryDto,
+  ExpensesQueryDto,
+} from './dto/expenses-query.dto.js';
 
 @RequiresModule('pos')
 @Controller('expenses')
@@ -16,11 +25,11 @@ export class ExpensesController {
   getExpenses(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Query('date') date?: string,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Query() query: ExpensesQueryDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.expensesService.getExpenses(orgId, businessId, date);
+    return this.expensesService.getExpenses(orgId, businessId, query.date);
   }
 
   @Post(':businessId')
@@ -28,7 +37,7 @@ export class ExpensesController {
   createExpense(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
+    @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CreateExpenseDto,
   ) {
     assertEntityScope(user, 'pos', 'operate', { businessId });
@@ -40,16 +49,16 @@ export class ExpensesController {
   getDayEndReconciliation(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Param('businessId') businessId: string,
-    @Query('date') date?: string,
-    @Query('openingCash') openingCash?: string,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Query() query: ExpenseReconciliationQueryDto,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    const openingCashPaise = openingCash ? Math.round(parseFloat(openingCash) * 100) : 0;
+    const openingCashPaise =
+      query.openingCash !== undefined ? Math.round(query.openingCash * 100) : 0;
     return this.expensesService.getDayEndReconciliation(
       orgId,
       businessId,
-      date,
+      query.date,
       openingCashPaise,
     );
   }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateSync } from 'otplib';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { AppConfigService } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
@@ -78,8 +79,15 @@ function setup() {
       return undefined;
     }),
   } as unknown as AppConfigService;
-  const service = new TwoFactorService(db, config);
-  return { service, db, getRow: () => row };
+  const audit = {
+    record: vi.fn().mockResolvedValue(undefined),
+  };
+  const service = new TwoFactorService(
+    db,
+    config,
+    audit as unknown as AuditService,
+  );
+  return { service, db, audit, getRow: () => row };
 }
 
 describe('TwoFactorService (TOTP)', () => {
@@ -98,7 +106,7 @@ describe('TwoFactorService (TOTP)', () => {
   });
 
   it('confirms enrollment with a valid code and issues one-time recovery codes', async () => {
-    const { service } = setup();
+    const { service, audit } = setup();
     const pending = await service.startSetup(user);
     const result = await service.confirmSetup(
       user,
@@ -107,6 +115,14 @@ describe('TwoFactorService (TOTP)', () => {
     expect(result.enabled).toBe(true);
     expect(result.recoveryCodes).toHaveLength(8);
     expect(result.token).toBeTruthy();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.totp.enabled',
+        organizationId: 'org-1',
+        resourceId: 'user-1',
+      }),
+    );
 
     const state = await service.getState(user.userId, false);
     expect(state).toMatchObject({
@@ -117,7 +133,7 @@ describe('TwoFactorService (TOTP)', () => {
   });
 
   it('rejects a wrong code and locks after repeated failures', async () => {
-    const { service } = setup();
+    const { service, audit } = setup();
     await service.startSetup(user);
     for (let i = 0; i < 4; i += 1) {
       await expect(service.confirmSetup(user, '000000')).rejects.toThrow(
@@ -126,6 +142,14 @@ describe('TwoFactorService (TOTP)', () => {
     }
     await expect(service.confirmSetup(user, '000000')).rejects.toThrow(
       TWO_FACTOR_LOCKED,
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.totp.locked',
+        organizationId: 'org-1',
+        resourceId: 'user-1',
+      }),
     );
   });
 
@@ -169,8 +193,14 @@ describe('TwoFactorService (TOTP)', () => {
   });
 
   it('skips enrollment and disables with a valid TOTP code', async () => {
-    const { service } = setup();
+    const { service, audit } = setup();
     await service.skipSetup(user);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.totp.skipped',
+      }),
+    );
     const skipped = await service.getState(user.userId, false);
     expect(skipped).toMatchObject({ enabled: false, skipped: true });
     await expect(service.startSetup(user)).resolves.toBeTruthy();
@@ -181,6 +211,12 @@ describe('TwoFactorService (TOTP)', () => {
       TWO_FACTOR_INVALID_CODE,
     );
     await service.disable(user, generateSync({ secret: pending.secret }));
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.totp.disabled',
+      }),
+    );
     expect((await service.getState(user.userId, false)).enabled).toBe(false);
   });
 });

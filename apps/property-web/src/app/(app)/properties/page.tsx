@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -17,12 +17,12 @@ import {
   PowerOff,
   Search,
 } from 'lucide-react';
-import type { Property, Space } from '@/types';
+import type { PropertiesSummary, Property } from '@/types';
 import {
   createProperty,
   deleteProperty,
-  fetchProperties,
-  fetchSpaces,
+  fetchPropertiesPage,
+  fetchPropertiesSummary,
   updateProperty,
 } from '@/lib/api';
 import {
@@ -39,6 +39,7 @@ import {
   MenuLink,
   Modal,
   PageHeader,
+  Pagination,
   Select,
   Skeleton,
   useConfirm,
@@ -120,12 +121,17 @@ function PropertiesPageContent() {
   const confirm = useConfirm();
 
   const [properties, setProperties] = useState<Property[]>([]);
-  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [summary, setSummary] = useState<PropertiesSummary | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
 
@@ -137,23 +143,46 @@ function PropertiesPageContent() {
   const [pincodeError, setPincodeError] = useState<string | null>(null);
   const [formData, setFormData] = useState<PropertyFormState>(EMPTY_FORM);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const [propData, spaceData] = await Promise.all([
-        fetchProperties(),
-        fetchSpaces().catch(() => [] as Space[]),
+      const [summaryData, pageData] = await Promise.all([
+        fetchPropertiesSummary(),
+        fetchPropertiesPage({
+          page,
+          limit: pageSize,
+          search: debouncedSearch || undefined,
+          status: statusFilter,
+          sortBy,
+        }),
       ]);
-      setProperties(propData);
-      setSpaces(spaceData);
+      setSummary(summaryData);
+      setProperties(pageData.items);
+      setTotal(pageData.total);
+      setTotalPages(pageData.totalPages);
+      if (pageData.page !== page) {
+        setPage(pageData.page);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load properties';
       setError(msg);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, pageSize, debouncedSearch, statusFilter, sortBy]);
 
   useEffect(() => {
     loadData();
@@ -188,84 +217,12 @@ function PropertiesPageContent() {
     }
   }, [searchParams, openCreateModal, router]);
 
-  // Occupancy metrics per property from active spaces
-  const occupancyByProperty = useMemo(() => {
-    const map = new Map<string, { occupied: number; total: number }>();
-    for (const space of spaces) {
-      if (!space.propertyId || space.status === 'inactive') continue;
-      const entry = map.get(space.propertyId) ?? { occupied: 0, total: 0 };
-      entry.total += 1;
-      if (space.status === 'occupied') {
-        entry.occupied += 1;
-      }
-      map.set(space.propertyId, entry);
-    }
-    return map;
-  }, [spaces]);
-
-  const summaryStats = useMemo(() => {
-    const totalProperties = properties.length;
-    const totalBuildings = properties.reduce((acc, p) => acc + (p.buildingCount ?? 0), 0);
-    const totalSpaces = properties.reduce((acc, p) => acc + (p.spaceCount ?? 0), 0);
-    const totalOccupied = Array.from(occupancyByProperty.values()).reduce(
-      (acc, v) => acc + v.occupied,
-      0,
-    );
-    const occupancyPct =
-      totalSpaces > 0 ? Math.round((totalOccupied / totalSpaces) * 100) : 0;
-
-    return {
-      totalProperties,
-      totalBuildings,
-      totalSpaces,
-      totalOccupied,
-      occupancyPct,
-    };
-  }, [properties, occupancyByProperty]);
-
-  const filteredProperties = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-
-    const list = properties.filter((p) => {
-      if (statusFilter !== 'all' && p.status !== statusFilter) {
-        return false;
-      }
-      if (!query) return true;
-      return (
-        p.name.toLowerCase().includes(query) ||
-        p.city.toLowerCase().includes(query) ||
-        p.state.toLowerCase().includes(query) ||
-        p.addressLine1.toLowerCase().includes(query) ||
-        p.pincode.toLowerCase().includes(query)
-      );
-    });
-
-    const sorted = [...list];
-    sorted.sort((a, b) => {
-      if (sortBy === 'name-asc') {
-        return a.name.localeCompare(b.name);
-      }
-      if (sortBy === 'spaces-desc') {
-        return (b.spaceCount ?? 0) - (a.spaceCount ?? 0);
-      }
-      if (sortBy === 'occupancy-desc') {
-        const occA = occupancyByProperty.get(a.id);
-        const occB = occupancyByProperty.get(b.id);
-        const pctA =
-          (a.spaceCount ?? 0) > 0 && occA
-            ? occA.occupied / (a.spaceCount ?? 1)
-            : 0;
-        const pctB =
-          (b.spaceCount ?? 0) > 0 && occB
-            ? occB.occupied / (b.spaceCount ?? 1)
-            : 0;
-        return pctB - pctA;
-      }
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    });
-
-    return sorted;
-  }, [properties, searchQuery, statusFilter, sortBy, occupancyByProperty]);
+  const totalProperties = summary?.totalProperties ?? 0;
+  const totalBuildings = summary?.totalBuildings ?? 0;
+  const totalSpaces = summary?.totalSpaces ?? 0;
+  const totalOccupied = summary?.totalOccupied ?? 0;
+  const occupancyPct =
+    totalSpaces > 0 ? Math.round((totalOccupied / totalSpaces) * 100) : 0;
 
   const handleSubmitProperty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -379,7 +336,7 @@ function PropertiesPageContent() {
       )}
 
       {/* Portfolio Summary Strip */}
-      {!isLoading && properties.length > 0 && (
+      {!isLoading && (totalProperties > 0 || properties.length > 0) && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Card padding="sm">
             <div className="flex items-center justify-between text-zinc-400">
@@ -387,7 +344,7 @@ function PropertiesPageContent() {
               <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
             </div>
             <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.totalProperties}
+              {totalProperties}
             </div>
             <p className="mt-0.5 text-xs text-zinc-400">Active properties</p>
           </Card>
@@ -398,7 +355,7 @@ function PropertiesPageContent() {
               <Layers className="w-4 h-4 text-emerald-400" aria-hidden="true" />
             </div>
             <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.totalBuildings}
+              {totalBuildings}
             </div>
             <p className="mt-0.5 text-xs text-zinc-400">e.g. blocks or wings</p>
           </Card>
@@ -409,10 +366,10 @@ function PropertiesPageContent() {
               <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
             </div>
             <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.totalSpaces}
+              {totalSpaces}
             </div>
             <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
-              {summaryStats.totalOccupied} occupied
+              {totalOccupied} occupied
             </p>
           </Card>
 
@@ -422,17 +379,17 @@ function PropertiesPageContent() {
               <PieChart className="w-4 h-4 text-emerald-400" aria-hidden="true" />
             </div>
             <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.occupancyPct}%
+              {occupancyPct}%
             </div>
             <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
-              {summaryStats.totalOccupied} / {summaryStats.totalSpaces} spaces
+              {totalOccupied} / {totalSpaces} spaces
             </p>
           </Card>
         </div>
       )}
 
       {/* Search, Filter & Sort Toolbar */}
-      {!isLoading && properties.length > 0 && (
+      {!isLoading && (totalProperties > 0 || properties.length > 0 || hasActiveFilters) && (
         <search>
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
             <div className="relative flex-1">
@@ -443,7 +400,10 @@ function PropertiesPageContent() {
               <Input
                 type="search"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Search by property name, city, or PIN code..."
                 aria-label="Search properties"
                 className="pl-10"
@@ -462,7 +422,10 @@ function PropertiesPageContent() {
               <Select
                 aria-label="Filter by status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as StatusFilter);
+                  setPage(1);
+                }}
                 className="w-full sm:w-36"
               >
                 <option value="all">All statuses</option>
@@ -473,7 +436,10 @@ function PropertiesPageContent() {
               <Select
                 aria-label="Sort properties"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                onChange={(e) => {
+                  setSortBy(e.target.value as SortOption);
+                  setPage(1);
+                }}
                 className="w-full sm:w-44"
               >
                 <option value="newest">Newest first</option>
@@ -493,7 +459,7 @@ function PropertiesPageContent() {
             <Skeleton key={i} className="h-56 rounded-2xl" />
           ))}
         </div>
-      ) : properties.length === 0 ? (
+      ) : totalProperties === 0 && properties.length === 0 && !hasActiveFilters ? (
         <EmptyState
           icon={Building2}
           title="No properties registered yet"
@@ -505,7 +471,7 @@ function PropertiesPageContent() {
             </Button>
           }
         />
-      ) : filteredProperties.length === 0 ? (
+      ) : properties.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching properties"
@@ -516,7 +482,9 @@ function PropertiesPageContent() {
               size="md"
               onClick={() => {
                 setSearchQuery('');
+                setDebouncedSearch('');
                 setStatusFilter('all');
+                setPage(1);
               }}
             >
               Clear filters
@@ -524,13 +492,15 @@ function PropertiesPageContent() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProperties.map((property) => {
-            const totalSpaces = property.spaceCount ?? 0;
-            const occStats = occupancyByProperty.get(property.id);
-            const occupiedCount = occStats?.occupied ?? 0;
-            const occPct =
-              totalSpaces > 0 ? Math.round((occupiedCount / totalSpaces) * 100) : 0;
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {properties.map((property) => {
+              const totalPropertySpaces = property.spaceCount ?? 0;
+              const occupiedCount = property.occupiedSpaceCount ?? 0;
+              const occPct =
+                totalPropertySpaces > 0
+                  ? Math.round((occupiedCount / totalPropertySpaces) * 100)
+                  : 0;
 
             return (
               <Card
@@ -581,7 +551,7 @@ function PropertiesPageContent() {
                       <div>
                         <span className="text-zinc-400 block">Spaces</span>
                         <span className="mt-0.5 block text-base font-semibold text-zinc-100 tabular-nums">
-                          {totalSpaces}
+                          {totalPropertySpaces}
                         </span>
                       </div>
                     </div>
@@ -590,13 +560,13 @@ function PropertiesPageContent() {
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-zinc-400">Occupancy</span>
                         <span className="text-zinc-200 font-medium tabular-nums">
-                          {occupiedCount} / {totalSpaces} ({occPct}%)
+                          {occupiedCount} / {totalPropertySpaces} ({occPct}%)
                         </span>
                       </div>
                       <progress
                         className="nx-progress w-full h-1.5"
                         value={occupiedCount}
-                        max={Math.max(totalSpaces, 1)}
+                        max={Math.max(totalPropertySpaces, 1)}
                         aria-label={`${property.name} occupancy`}
                       />
                     </div>
@@ -632,13 +602,21 @@ function PropertiesPageContent() {
               </Card>
             );
           })}
-        </div>
-      )}
+          </div>
 
-      {!isLoading && hasActiveFilters && filteredProperties.length > 0 && (
-        <p className="text-xs text-zinc-400 tabular-nums">
-          Showing {filteredProperties.length} of {properties.length} properties
-        </p>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            itemLabel="Properties per page"
+          />
+        </div>
       )}
 
       {/* Create / Edit Property Modal */}

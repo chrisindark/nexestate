@@ -108,13 +108,21 @@ describe('Date & Rent Calculator Utilities (Phase 2)', () => {
     expect(deriveChargeStatus(0, 0)).toBe('waived');
 
     // Due Nov 5 with 3-day grace -> overdue starting Nov 9
-    expect(isChargeOverdue('2026-11-05', 3, 'pending', '2026-11-08')).toBe(false);
-    expect(isChargeOverdue('2026-11-05', 3, 'pending', '2026-11-09')).toBe(true);
-    expect(daysOverdue('2026-11-05', 3, 'partially_paid', '2026-11-12')).toBe(4);
+    expect(isChargeOverdue('2026-11-05', 3, 'pending', '2026-11-08')).toBe(
+      false,
+    );
+    expect(isChargeOverdue('2026-11-05', 3, 'pending', '2026-11-09')).toBe(
+      true,
+    );
+    expect(daysOverdue('2026-11-05', 3, 'partially_paid', '2026-11-12')).toBe(
+      4,
+    );
     expect(isChargeOverdue('2026-11-05', 0, 'paid', '2026-11-20')).toBe(false);
 
     // Asia/Kolkata boundary check: 2026-11-26T19:00:00Z is 2026-11-27 00:30 IST
-    expect(getTodayKolkata(new Date('2026-11-26T19:00:00.000Z'))).toBe('2026-11-27');
+    expect(getTodayKolkata(new Date('2026-11-26T19:00:00.000Z'))).toBe(
+      '2026-11-27',
+    );
   });
 
   it('derives annual schedules, leap-year proration, and historical lease term changes', () => {
@@ -167,5 +175,94 @@ describe('Date & Rent Calculator Utilities (Phase 2)', () => {
     expect(withTerms[1].baseAmountPaise).toBe(3_550_000);
     // Dec 1..31 full month at new rent = 4,000,000
     expect(withTerms[2].baseAmountPaise).toBe(4_000_000);
+  });
+
+  it('anchors postpaid due dates in the month after the period, never during it', () => {
+    const postpaid = deriveLeaseRentPeriods({
+      startDate: '2026-11-16',
+      endDate: '2027-01-10',
+      monthlyRentPaise: 3_000_000,
+      billingFrequency: 'monthly',
+      dueDay: 5,
+      billingTiming: 'postpaid',
+      upToDate: '2027-02-01',
+    });
+
+    expect(postpaid).toHaveLength(3);
+    // Nov 16..30 prorated, due in December (after the used period ends)
+    expect(postpaid[0].dueDate).toBe('2026-12-05');
+    // Dec full month due Jan 5, so mid-December it cannot be overdue
+    expect(postpaid[1].dueDate).toBe('2027-01-05');
+    expect(postpaid[1].periodEnd).toBe('2026-12-31');
+    expect(
+      isChargeOverdue(postpaid[1].dueDate, 0, 'pending', '2026-12-15'),
+    ).toBe(false);
+    expect(
+      isChargeOverdue(postpaid[1].dueDate, 0, 'pending', '2027-01-06'),
+    ).toBe(true);
+    // Jan 1..10 prorated tail, due Feb 5
+    expect(postpaid[2].dueDate).toBe('2027-02-05');
+
+    // Quarterly postpaid: Jan..Mar quarter due in April
+    const quarterly = deriveLeaseRentPeriods({
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+      monthlyRentPaise: 1_000_000,
+      billingFrequency: 'quarterly',
+      dueDay: 7,
+      billingTiming: 'postpaid',
+      upToDate: '2026-06-30',
+    });
+    expect(quarterly.map((p) => p.dueDate)).toEqual([
+      '2026-04-07',
+      '2026-07-07',
+    ]);
+
+    // Postpaid dueDay=31 clamps into the following month (Feb 2027 -> 28th)
+    const clamped = deriveLeaseRentPeriods({
+      startDate: '2027-01-01',
+      endDate: '2027-01-31',
+      monthlyRentPaise: 1_000_000,
+      billingFrequency: 'monthly',
+      dueDay: 31,
+      billingTiming: 'postpaid',
+      upToDate: '2027-01-31',
+    });
+    expect(clamped[0].dueDate).toBe('2027-02-28');
+  });
+
+  it('honours a prepaid -> postpaid switch from term history snapshots', () => {
+    const switched = deriveLeaseRentPeriods({
+      startDate: '2026-10-01',
+      endDate: '2026-12-31',
+      monthlyRentPaise: 4_000_000,
+      billingFrequency: 'monthly',
+      dueDay: 5,
+      upToDate: '2026-12-31',
+      termHistory: [
+        {
+          effectiveFrom: '2026-10-01',
+          effectiveTo: '2026-12-01',
+          monthlyRentPaise: 4_000_000,
+          billingFrequency: 'monthly',
+          dueDay: 5,
+          billingTiming: 'prepaid',
+        },
+        {
+          effectiveFrom: '2026-12-01',
+          effectiveTo: null,
+          monthlyRentPaise: 4_000_000,
+          billingFrequency: 'monthly',
+          dueDay: 5,
+          billingTiming: 'postpaid',
+        },
+      ],
+    });
+
+    expect(switched.map((p) => p.dueDate)).toEqual([
+      '2026-10-05',
+      '2026-11-05',
+      '2027-01-05',
+    ]);
   });
 });

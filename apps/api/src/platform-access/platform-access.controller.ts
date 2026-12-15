@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -10,16 +9,11 @@ import {
 } from '@nestjs/common';
 import { CurrentUser, RequireAuth } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { UserIdParamDto } from '../common/dto/params.dto.js';
 import { DecisionDto } from './dto/decision.dto.js';
+import { ListPlatformAccountsQueryDto } from './dto/platform-access-query.dto.js';
 import { PlatformAdminGuard } from './platform-admin.guard.js';
 import { PlatformAccessService } from './platform-access.service.js';
-import type { AccountApprovalStatus } from './platform-access.constants.js';
-
-const VALID_STATUSES: AccountApprovalStatus[] = [
-  'pending',
-  'approved',
-  'revoked',
-];
 
 @Controller('admin/accounts')
 @RequireAuth()
@@ -28,18 +22,13 @@ export class PlatformAccessController {
   constructor(private readonly access: PlatformAccessService) {}
 
   @Get()
-  list(@Query('status') status?: string) {
-    if (status && !VALID_STATUSES.includes(status as AccountApprovalStatus)) {
-      throw new BadRequestException(`Unknown status: ${status}`);
-    }
-    return this.access.listApprovals(
-      status as AccountApprovalStatus | undefined,
-    );
+  list(@Query() { status }: ListPlatformAccountsQueryDto) {
+    return this.access.listApprovals(status);
   }
 
   @Post(':userId/accept')
   accept(
-    @Param('userId') userId: string,
+    @Param() { userId }: UserIdParamDto,
     @CurrentUser() admin: AuthenticatedUser,
     @Body() dto: DecisionDto,
   ) {
@@ -48,7 +37,7 @@ export class PlatformAccessController {
 
   @Post(':userId/revoke')
   revoke(
-    @Param('userId') userId: string,
+    @Param() { userId }: UserIdParamDto,
     @CurrentUser() admin: AuthenticatedUser,
     @Body() dto: DecisionDto,
   ) {

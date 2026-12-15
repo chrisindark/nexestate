@@ -1,4 +1,11 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { PartialType } from '@nestjs/swagger';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateDormResidentDto {
   @IsString()
@@ -52,58 +59,7 @@ export class CreateDormResidentDto {
   notes?: string;
 }
 
-export class UpdateDormResidentDto {
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(255)
-  name?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(32)
-  phone?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  email?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  idProofType?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  idProofNumber?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  emergencyContactName?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(32)
-  emergencyContactPhone?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  guardianOrOrg?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(1000)
-  permanentAddress?: string | null;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(2000)
-  notes?: string | null;
-
+export class UpdateDormResidentDto extends PartialType(CreateDormResidentDto) {
   @IsOptional()
   @IsIn(['active', 'inactive'])
   status?: 'active' | 'inactive';

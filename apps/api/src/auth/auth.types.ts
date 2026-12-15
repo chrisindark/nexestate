@@ -10,10 +10,14 @@ export interface AuthenticatedUser {
   isPrimaryOwner?: boolean;
   enabledModules?: AppModuleKey[];
   scopes?: MemberScope[];
+  sessionId?: string;
+  issuedAt?: string;
+  expiresAt?: string;
   /** Present when this request is being viewed under an admin impersonation. */
   impersonation?: {
     id: string;
     actorUserId: string;
     subjectUserId: string;
+    supportTicketId?: string | null;
   };
 }

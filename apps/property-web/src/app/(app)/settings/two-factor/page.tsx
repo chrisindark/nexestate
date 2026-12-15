@@ -19,6 +19,7 @@ import {
   setupTwoFactor,
   type TwoFactorSetup,
 } from '@/lib/two-factor-api';
+import { getSafeNextPath } from '@/lib/safe-next';
 import {
   formatRecoveryCodesFile,
   RECOVERY_CODES_FILENAME,
@@ -33,6 +34,7 @@ import {
   Skeleton,
   useToast,
 } from '@/components/ui';
+import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 
 type Step = 'guide' | 'enroll' | 'done';
 
@@ -56,9 +58,7 @@ function TwoFactorSetupContent() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const rawNext = searchParams.get('next') ?? '/settings';
-  const next =
-    rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/settings';
+  const next = getSafeNextPath(searchParams.get('next'), '/settings');
 
   const currentStep = step === 'guide' ? 0 : step === 'enroll' ? 1 : 2;
 
@@ -337,6 +337,8 @@ function TwoFactorSetupContent() {
           </div>
         </Card>
       )}
+
+      <ActiveSessionsSection />
 
       <Card padding="md" className="text-xs leading-relaxed text-zinc-400">
         <p className="font-semibold text-zinc-200">Need help?</p>

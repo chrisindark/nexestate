@@ -7,7 +7,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  ACCESS_LEVELS,
   ALL_APP_MODULES,
+  MEMBER_ROLES,
+  SCOPE_TYPES,
   type AccessLevel,
   type AppModuleKey,
   type MemberRole,
@@ -18,20 +21,20 @@ export class MemberScopeDto {
   @IsIn(ALL_APP_MODULES)
   module!: AppModuleKey;
 
-  @IsIn(['organization', 'property', 'business'])
+  @IsIn(SCOPE_TYPES)
   scopeType!: ScopeType;
 
   @IsOptional()
   @IsString()
   scopeId?: string | null;
 
-  @IsIn(['read', 'operate', 'manage'])
+  @IsIn(ACCESS_LEVELS)
   accessLevel!: AccessLevel;
 }
 
 export class UpdateMemberDto {
   @IsOptional()
-  @IsIn(['owner', 'partner', 'manager', 'accountant', 'staff'])
+  @IsIn(MEMBER_ROLES)
   role?: MemberRole;
 
   @IsOptional()
