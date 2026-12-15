@@ -22,6 +22,7 @@ import {
   deriveLeaseRentPeriods,
   isChargeOverdue,
   type BillingFrequency,
+  type BillingTiming,
 } from '../common/rent-calculator.util.js';
 import type {
   BulkVoidChargesResult,
@@ -430,10 +431,10 @@ export class RentService {
 
     await this.db.tenantTransaction(orgId, async (client) => {
       const leaseQuery = dto.leaseId
-        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM leases
            WHERE organization_id = $1 AND id = $2 AND status = 'active';`
-        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM leases
            WHERE organization_id = $1 AND status = 'active';`;
 
@@ -460,6 +461,8 @@ export class RentService {
         const monthlyRentPaise = Number(lease.monthly_rent_paise);
         const billingFrequency = lease.billing_frequency as BillingFrequency;
         const dueDay = Number(lease.due_day);
+        const billingTiming =
+          (lease.billing_timing as BillingTiming) ?? 'prepaid';
 
         const termHistoryRes = await client.query<{
           effective_from: string | Date;
@@ -467,8 +470,9 @@ export class RentService {
           monthly_rent_paise: string | number;
           billing_frequency: BillingFrequency;
           due_day: number;
+          billing_timing: BillingTiming;
         }>(
-          `SELECT effective_from, effective_to, monthly_rent_paise, billing_frequency, due_day
+          `SELECT effective_from, effective_to, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM lease_term_history
            WHERE organization_id = $1 AND lease_id = $2
            ORDER BY effective_from ASC, created_at ASC;`,
@@ -481,6 +485,7 @@ export class RentService {
           monthlyRentPaise: Number(h.monthly_rent_paise),
           billingFrequency: h.billing_frequency,
           dueDay: Number(h.due_day),
+          billingTiming: h.billing_timing ?? 'prepaid',
         }));
 
         const periods = deriveLeaseRentPeriods({
@@ -489,6 +494,7 @@ export class RentService {
           monthlyRentPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           upToDate,
           termHistory,
         });

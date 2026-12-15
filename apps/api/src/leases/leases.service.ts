@@ -20,6 +20,7 @@ import type {
   LeaseAuditDiffValue,
   LeaseAuditLog,
   LeaseBillingFrequency,
+  LeaseBillingTiming,
   LeaseSpace,
   LeaseStatus,
   LeaseTermHistory,
@@ -197,6 +198,8 @@ export class LeasesService {
       depositPaidPaise: Number(row.depositPaidPaise ?? 0),
       billingFrequency: row.billingFrequency as LeaseBillingFrequency,
       dueDay: Number(row.dueDay ?? 5),
+      billingTiming:
+        (row.billingTiming as LeaseBillingTiming | undefined) ?? 'prepaid',
       gracePeriodDays: Number(row.gracePeriodDays ?? 0),
       escalationPercentBps: Number(row.escalationPercentBps ?? 0),
       status,
@@ -388,6 +391,7 @@ export class LeasesService {
         l.deposit_paid_paise AS "depositPaidPaise",
         l.billing_frequency AS "billingFrequency",
         l.due_day AS "dueDay",
+        l.billing_timing AS "billingTiming",
         l.grace_period_days AS "gracePeriodDays",
         l.escalation_percent_bps AS "escalationPercentBps",
         l.status,
@@ -475,6 +479,7 @@ export class LeasesService {
         l.deposit_paid_paise AS "depositPaidPaise",
         l.billing_frequency AS "billingFrequency",
         l.due_day AS "dueDay",
+        l.billing_timing AS "billingTiming",
         l.grace_period_days AS "gracePeriodDays",
         l.escalation_percent_bps AS "escalationPercentBps",
         l.status,
@@ -559,6 +564,7 @@ export class LeasesService {
           lth.security_deposit_paise AS "securityDepositPaise",
           lth.billing_frequency AS "billingFrequency",
           lth.due_day AS "dueDay",
+          lth.billing_timing AS "billingTiming",
           lth.change_reason AS "changeReason",
           lth.changed_by AS "changedBy",
           COALESCE(om.full_name, om.email) AS "changedByName",
@@ -621,6 +627,8 @@ export class LeasesService {
       securityDepositPaise: Number(h.securityDepositPaise),
       billingFrequency: h.billingFrequency as LeaseBillingFrequency,
       dueDay: Number(h.dueDay),
+      billingTiming:
+        (h.billingTiming as LeaseBillingTiming | undefined) ?? 'prepaid',
       changeReason: (h.changeReason as string | null) ?? null,
       changedBy: (h.changedBy as string | null) ?? null,
       changedByName: (h.changedByName as string | null) ?? null,
@@ -690,6 +698,7 @@ export class LeasesService {
     const depositPaidPaise = dto.depositPaidPaise ?? 0;
     const billingFrequency = dto.billingFrequency ?? 'monthly';
     const dueDay = dto.dueDay ?? 5;
+    const billingTiming = dto.billingTiming ?? 'prepaid';
     const gracePeriodDays = dto.gracePeriodDays ?? 0;
     const escalationPercentBps = dto.escalationPercentBps ?? 0;
 
@@ -723,10 +732,10 @@ export class LeasesService {
         `INSERT INTO leases (
           id, organization_id, tenant_id, lease_number, lease_type,
           start_date, end_date, monthly_rent_paise, security_deposit_paise, deposit_paid_paise,
-          billing_frequency, due_day, grace_period_days, escalation_percent_bps,
+          billing_frequency, due_day, billing_timing, grace_period_days, escalation_percent_bps,
           status, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);`,
         [
           leaseId,
           orgId,
@@ -740,6 +749,7 @@ export class LeasesService {
           depositPaidPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           gracePeriodDays,
           escalationPercentBps,
           status,
@@ -778,10 +788,10 @@ export class LeasesService {
       await client.query(
         `INSERT INTO lease_term_history (
           id, organization_id, lease_id, effective_from,
-          monthly_rent_paise, security_deposit_paise, billing_frequency, due_day,
+          monthly_rent_paise, security_deposit_paise, billing_frequency, due_day, billing_timing,
           change_reason, changed_by
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
         [
           `lth-${crypto.randomUUID().slice(0, 12)}`,
           orgId,
@@ -791,6 +801,7 @@ export class LeasesService {
           securityDepositPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           'Initial lease terms',
           actorInfo.userId,
         ],
@@ -834,6 +845,7 @@ export class LeasesService {
           depositPaidPaise: { from: null, to: depositPaidPaise },
           billingFrequency: { from: null, to: billingFrequency },
           dueDay: { from: null, to: dueDay },
+          billingTiming: { from: null, to: billingTiming },
         },
       );
     });
@@ -897,6 +909,7 @@ export class LeasesService {
       dto.securityDepositPaise ?? existing.securityDepositPaise;
     const nextFreq = dto.billingFrequency ?? existing.billingFrequency;
     const nextDueDay = dto.dueDay ?? existing.dueDay;
+    const nextBillingTiming = dto.billingTiming ?? existing.billingTiming;
     const nextGracePeriod = dto.gracePeriodDays ?? existing.gracePeriodDays;
     const nextEscalationBps =
       dto.escalationPercentBps ?? existing.escalationPercentBps;
@@ -909,7 +922,8 @@ export class LeasesService {
       nextMonthlyRent !== existing.monthlyRentPaise ||
       nextDeposit !== existing.securityDepositPaise ||
       nextFreq !== existing.billingFrequency ||
-      nextDueDay !== existing.dueDay;
+      nextDueDay !== existing.dueDay ||
+      nextBillingTiming !== existing.billingTiming;
 
     const effectiveFrom = dto.effectiveFrom ?? getTodayKolkata();
     const allocationMap = new Map<string, number>();
@@ -1027,11 +1041,12 @@ export class LeasesService {
            security_deposit_paise = $6,
            billing_frequency = $7,
            due_day = $8,
-           grace_period_days = $9,
-           escalation_percent_bps = $10,
-           notes = $11,
+           billing_timing = $9,
+           grace_period_days = $10,
+           escalation_percent_bps = $11,
+           notes = $12,
            updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $12 AND id = $13;`,
+         WHERE organization_id = $13 AND id = $14;`,
         [
           nextTenantId,
           nextLeaseType,
@@ -1041,6 +1056,7 @@ export class LeasesService {
           nextDeposit,
           nextFreq,
           nextDueDay,
+          nextBillingTiming,
           nextGracePeriod,
           nextEscalationBps,
           nextNotes,
@@ -1068,15 +1084,17 @@ export class LeasesService {
                security_deposit_paise = $3,
                billing_frequency = $4,
                due_day = $5,
-               change_reason = $6,
-               changed_by = $7
-             WHERE organization_id = $8 AND id = $9;`,
+               billing_timing = $6,
+               change_reason = $7,
+               changed_by = $8
+             WHERE organization_id = $9 AND id = $10;`,
             [
               nextStartDate,
               nextMonthlyRent,
               nextDeposit,
               nextFreq,
               nextDueDay,
+              nextBillingTiming,
               dto.changeReason?.trim() ||
                 (existing.status === 'draft'
                   ? 'Draft lease updated'
@@ -1105,10 +1123,10 @@ export class LeasesService {
             await client.query(
               `INSERT INTO lease_term_history (
                 id, organization_id, lease_id, effective_from,
-                monthly_rent_paise, security_deposit_paise, billing_frequency, due_day,
+                monthly_rent_paise, security_deposit_paise, billing_frequency, due_day, billing_timing,
                 change_reason, changed_by
               )
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
               [
                 `lth-${crypto.randomUUID().slice(0, 12)}`,
                 orgId,
@@ -1118,6 +1136,7 @@ export class LeasesService {
                 nextDeposit,
                 nextFreq,
                 nextDueDay,
+                nextBillingTiming,
                 dto.changeReason?.trim() || 'Lease terms updated',
                 actorInfo.userId,
               ],
@@ -1136,10 +1155,10 @@ export class LeasesService {
         await client.query(
           `INSERT INTO lease_term_history (
             id, organization_id, lease_id, effective_from,
-            monthly_rent_paise, security_deposit_paise, billing_frequency, due_day,
+            monthly_rent_paise, security_deposit_paise, billing_frequency, due_day, billing_timing,
             change_reason, changed_by
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
           [
             `lth-${crypto.randomUUID().slice(0, 12)}`,
             orgId,
@@ -1149,6 +1168,7 @@ export class LeasesService {
             nextDeposit,
             nextFreq,
             nextDueDay,
+            nextBillingTiming,
             dto.changeReason?.trim() || 'Lease terms updated',
             actorInfo.userId,
           ],
@@ -1191,6 +1211,12 @@ export class LeasesService {
       }
       if (nextDueDay !== existing.dueDay)
         changes.dueDay = { from: existing.dueDay, to: nextDueDay };
+      if (nextBillingTiming !== existing.billingTiming) {
+        changes.billingTiming = {
+          from: existing.billingTiming,
+          to: nextBillingTiming,
+        };
+      }
       if (nextGracePeriod !== existing.gracePeriodDays) {
         changes.gracePeriodDays = {
           from: existing.gracePeriodDays,
@@ -1295,6 +1321,7 @@ export class LeasesService {
       const billingFrequency =
         dto.billingFrequency ?? existing.billingFrequency;
       const dueDay = dto.dueDay ?? existing.dueDay;
+      const billingTiming = dto.billingTiming ?? existing.billingTiming;
       const gracePeriodDays = dto.gracePeriodDays ?? existing.gracePeriodDays;
       const escalationPercentBps =
         dto.escalationPercentBps ?? existing.escalationPercentBps;
@@ -1303,10 +1330,10 @@ export class LeasesService {
         `INSERT INTO leases (
           id, organization_id, tenant_id, lease_number, lease_type, previous_lease_id,
           start_date, end_date, monthly_rent_paise, security_deposit_paise, deposit_paid_paise,
-          billing_frequency, due_day, grace_period_days, escalation_percent_bps,
+          billing_frequency, due_day, billing_timing, grace_period_days, escalation_percent_bps,
           status, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'active', $16);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active', $17);`,
         [
           newLeaseId,
           orgId,
@@ -1321,6 +1348,7 @@ export class LeasesService {
           existing.depositPaidPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           gracePeriodDays,
           escalationPercentBps,
           dto.notes?.trim() || `Renewed from ${existing.leaseNumber}`,
@@ -1353,10 +1381,10 @@ export class LeasesService {
       await client.query(
         `INSERT INTO lease_term_history (
           id, organization_id, lease_id, effective_from,
-          monthly_rent_paise, security_deposit_paise, billing_frequency, due_day,
+          monthly_rent_paise, security_deposit_paise, billing_frequency, due_day, billing_timing,
           change_reason, changed_by
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
         [
           `lth-${crypto.randomUUID().slice(0, 12)}`,
           orgId,
@@ -1366,6 +1394,7 @@ export class LeasesService {
           securityDepositPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           `Renewed from lease ${existing.leaseNumber}`,
           actorInfo.userId,
         ],

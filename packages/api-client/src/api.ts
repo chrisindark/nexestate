@@ -34,6 +34,7 @@ import {
   Lease,
   LeaseType,
   LeaseBillingFrequency,
+  LeaseBillingTiming,
   LeaseStatus,
   RentCharge,
   RentChargeType,
@@ -1430,6 +1431,7 @@ export async function createLease(data: {
   depositPaidPaise?: number;
   billingFrequency?: LeaseBillingFrequency;
   dueDay?: number;
+  billingTiming?: LeaseBillingTiming;
   gracePeriodDays?: number;
   notes?: string;
 }): Promise<Lease> {
@@ -1453,6 +1455,7 @@ export async function updateLease(
     securityDepositPaise: number;
     billingFrequency: LeaseBillingFrequency;
     dueDay: number;
+    billingTiming: LeaseBillingTiming;
     gracePeriodDays: number;
     escalationPercentBps: number;
     effectiveFrom: string;
@@ -1477,6 +1480,7 @@ export async function renewLease(
     securityDepositPaise?: number;
     billingFrequency?: LeaseBillingFrequency;
     dueDay?: number;
+    billingTiming?: LeaseBillingTiming;
     gracePeriodDays?: number;
     notes?: string;
   },
