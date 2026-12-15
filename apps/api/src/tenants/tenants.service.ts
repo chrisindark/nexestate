@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
 import type {
   PaginatedResult,
@@ -17,7 +18,10 @@ import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 
 @Injectable()
 export class TenantsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   private buildTenantsWhere(
     orgId: string,
@@ -301,6 +305,10 @@ export class TenantsService {
         status,
       ],
     );
+
+    await this.funnel.recordMilestone(orgId, 'first_tenant_or_lease_created', {
+      metadata: { tenantId: id },
+    });
 
     return this.getTenantById(orgId, id);
   }

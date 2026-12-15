@@ -1,4 +1,11 @@
-import { Body, Controller, ForbiddenException, Get, Post, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Post,
+  Put,
+} from '@nestjs/common';
 import crypto from 'node:crypto';
 import { isOrganizationOwner } from '../auth/access-control.util.js';
 import { CurrentUser } from '../auth/auth.decorators.js';
@@ -11,6 +18,7 @@ import {
   type OnboardingPreset,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import {
   CompleteOnboardingDto,
   UpdateOrganizationModulesDto,
@@ -42,6 +50,7 @@ export class OrganizationsController {
   constructor(
     private readonly organizationsService: OrganizationsService,
     private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
   ) {}
 
   @Get('current')
@@ -89,11 +98,17 @@ export class OrganizationsController {
     @Body() dto: UpdateOrganizationModulesDto,
   ) {
     if (!isOrganizationOwner(user)) {
-      throw new ForbiddenException('Only organization owners can update workspace modules.');
+      throw new ForbiddenException(
+        'Only organization owners can update workspace modules.',
+      );
     }
 
     let nextModules = dto.enabledModules ? [...dto.enabledModules] : undefined;
-    if (nextModules && nextModules.includes('tenancy') && !nextModules.includes('properties')) {
+    if (
+      nextModules &&
+      nextModules.includes('tenancy') &&
+      !nextModules.includes('properties')
+    ) {
       nextModules.push('properties');
     }
 
@@ -103,6 +118,13 @@ export class OrganizationsController {
       onboardingPreset: dto.onboardingPreset,
       onboardingCompleted: dto.onboardingCompleted,
     });
+
+    if (dto.onboardingCompleted === true) {
+      await this.funnel.recordMilestone(orgId, 'onboarding_completed', {
+        actorUserId: user?.userId,
+        metadata: { preset: dto.onboardingPreset ?? 'custom' },
+      });
+    }
 
     return this.getCurrent(orgId, user);
   }
@@ -114,7 +136,9 @@ export class OrganizationsController {
     @Body() dto: CompleteOnboardingDto,
   ) {
     if (!isOrganizationOwner(user)) {
-      throw new ForbiddenException('Only organization owners can configure onboarding.');
+      throw new ForbiddenException(
+        'Only organization owners can configure onboarding.',
+      );
     }
 
     const enabledModules = modulesForPreset(dto.preset, dto.extraModules ?? []);
@@ -129,7 +153,11 @@ export class OrganizationsController {
     // Auto-provision an initial standalone business for POS / Lodge / Dormitory presets
     // when the workspace does not have one yet.
     let createdBusinessId: string | null = null;
-    if (dto.preset === 'pos_only' || dto.preset === 'lodge' || dto.preset === 'dormitory') {
+    if (
+      dto.preset === 'pos_only' ||
+      dto.preset === 'lodge' ||
+      dto.preset === 'dormitory'
+    ) {
       const existingBiz = await this.db.tenantQuery<{ id: string }>(
         orgId,
         `SELECT id FROM businesses WHERE organization_id = $1 AND status != 'inactive' LIMIT 1;`,
@@ -160,8 +188,17 @@ export class OrganizationsController {
            VALUES ($1, $2, $3, $4, 'active');`,
           [createdBusinessId, orgId, defaultName, defaultType],
         );
+        await this.funnel.recordMilestone(orgId, 'first_business_created', {
+          actorUserId: user?.userId,
+          metadata: { businessId: createdBusinessId, source: 'onboarding' },
+        });
       }
     }
+
+    await this.funnel.recordMilestone(orgId, 'onboarding_completed', {
+      actorUserId: user?.userId,
+      metadata: { preset: dto.preset },
+    });
 
     const workspace = await this.getCurrent(orgId, user);
     return {

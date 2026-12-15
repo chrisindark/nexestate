@@ -40,6 +40,26 @@ describe('supabase & web logger', () => {
     });
   });
 
+  it('redacts tokens hidden inside redirect query values', () => {
+    expect(
+      sanitizeUrl(
+        'https://app.example.com/auth/callback?next=%2Finvite%3Ftoken%3Dsecret123',
+      ),
+    ).toBe(
+      'https://app.example.com/auth/callback?next=%2Finvite%3Ftoken%3D%255BREDACTED%255D',
+    );
+
+    expect(
+      sanitizeRecord({
+        nextPath: '/invite?token=secret123',
+        hasCode: true,
+      }),
+    ).toEqual({
+      nextPath: '/invite?token=%5BREDACTED%5D',
+      hasCode: true,
+    });
+  });
+
   it('logs direct Supabase HTTP requests and responses without modifying request headers', async () => {
     const mockFetch = vi.fn().mockResolvedValue(
       new Response(

@@ -11,7 +11,9 @@ import {
 } from 'class-validator';
 import {
   LEASE_BILLING_FREQUENCIES,
+  LEASE_BILLING_TIMINGS,
   type LeaseBillingFrequency,
+  type LeaseBillingTiming,
 } from '../../common/types.js';
 
 export class RenewLeaseDto {
@@ -40,6 +42,10 @@ export class RenewLeaseDto {
   @Min(1)
   @Max(31)
   dueDay?: number;
+
+  @IsOptional()
+  @IsIn(LEASE_BILLING_TIMINGS)
+  billingTiming?: LeaseBillingTiming;
 
   @IsOptional()
   @IsInt()

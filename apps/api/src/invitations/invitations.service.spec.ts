@@ -5,6 +5,7 @@ import configuration, {
 } from '../config/configuration.js';
 import type { DatabaseService } from '../database/database.service.js';
 import type { PlatformAccessService } from '../platform-access/platform-access.service.js';
+import type { QuotasService } from '../quotas/quotas.service.js';
 import {
   InvitationsService,
   buildSupabaseAdminHeaders,
@@ -122,6 +123,7 @@ describe('Supabase secret key handling & InvitationsService', () => {
               'https://demo-project.supabase.co/auth/v1/.well-known/jwks.json',
             audience: 'authenticated',
             algorithms: ['ES256', 'RS256'],
+            issuer: 'https://demo-project.supabase.co/auth/v1',
           };
         }
         if (path === 'app.appUrl') {
@@ -134,7 +136,16 @@ describe('Supabase secret key handling & InvitationsService', () => {
     const mockPlatformAccess = {
       approveInvitedUser: vi.fn().mockResolvedValue(undefined),
     } as unknown as PlatformAccessService;
-    return new InvitationsService(mockDb, mockConfig, mockPlatformAccess);
+    const mockQuotas = {
+      lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
+      assertCanCreate: vi.fn().mockResolvedValue(undefined),
+    } as unknown as QuotasService;
+    return new InvitationsService(
+      mockDb,
+      mockConfig,
+      mockPlatformAccess,
+      mockQuotas,
+    );
   }
 
   const ownerUser: AuthenticatedUser = {
@@ -184,13 +195,11 @@ describe('Supabase secret key handling & InvitationsService', () => {
 
   it('supports legacy service_role JWT with Authorization Bearer fallback', async () => {
     const legacyJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig';
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ id: 'supabase-user-2' }), {
-          status: 200,
-        }),
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'supabase-user-2' }), {
+        status: 200,
+      }),
+    );
     globalThis.fetch = fetchMock as typeof fetch;
 
     const service = createServiceWithSecretKey(legacyJwt);

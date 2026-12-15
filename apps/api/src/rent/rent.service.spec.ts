@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { RentCharge } from '../common/types.js';
+import type { FunnelService } from '../funnel/funnel.service.js';
 import { RentService } from './rent.service.js';
 
 function makeCharge(overrides: Partial<RentCharge> = {}): RentCharge {
@@ -41,8 +42,11 @@ function setup() {
         fn(client),
     ),
   };
-  const service = new RentService(db as never);
-  return { service, db, client, queries };
+  const funnel = {
+    recordMilestone: vi.fn().mockResolvedValue(undefined),
+  } as unknown as FunnelService;
+  const service = new RentService(db as never, funnel);
+  return { service, db, client, queries, funnel };
 }
 
 describe('RentService.voidCharge', () => {

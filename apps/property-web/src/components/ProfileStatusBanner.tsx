@@ -122,7 +122,7 @@ export function ProfileStatusBanner() {
             <MailCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
             <span>
               You were invited to join{' '}
-              <strong className="font-semibold text-white">
+              <strong className="font-semibold">
                 {first.organizationName ?? 'another workspace'}
               </strong>{' '}
               as <strong className="font-semibold">{ROLE_LABELS[first.invitedRole] ?? first.invitedRole}</strong>.

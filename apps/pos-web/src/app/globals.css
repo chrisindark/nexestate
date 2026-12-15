@@ -1,0 +1,323 @@
+@import "tailwindcss";
+@source "../../../../packages/ui/src";
+@source "../../../../packages/pos-ui/src";
+
+:root {
+  --surface-0: #09090b;
+  --surface-1: #111113;
+  --surface-2: #18181b;
+  --surface-raised: #0d0d10;
+  --border: #27272a;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent: #34d399;
+  --accent-strong: #059669;
+  --warning: #fbbf24;
+  --danger: #fb7185;
+}
+
+@theme inline {
+  --breakpoint-xs: 24rem;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-raised: var(--surface-raised);
+  --color-border: var(--border);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-zinc-950 text-zinc-100 font-sans antialiased;
+  }
+
+}
+
+/* Unlayered so these win over Tailwind's layered theme tokens and :root defaults. */
+html.theme-light {
+  color-scheme: light;
+
+  --surface-0: #fafafa;
+  --surface-1: #ffffff;
+  --surface-2: #f4f4f5;
+  --surface-raised: #f4f4f5;
+  --border: #d4d4d8;
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #63636b;
+  --accent: #047857;
+  --accent-strong: #047857;
+  --warning: #b45309;
+  --danger: #be123c;
+
+  /* Utilities below use the zinc scale directly; remap it for light surfaces. */
+  --color-zinc-50: #18181b;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #63636b;
+  --color-zinc-600: #63636b;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e4e4e7;
+  --color-zinc-900: #f4f4f5;
+  --color-zinc-950: #fafafa;
+
+  --color-emerald-100: #065f46;
+  --color-emerald-200: #047857;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #047857;
+  --color-emerald-500: #059669;
+  --color-emerald-600: #047857;
+
+  /* Warning/danger foregrounds need the same inversion as zinc/emerald. */
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #b45309;
+  --color-amber-500: #b45309;
+  --color-rose-200: #9f1239;
+  --color-rose-300: #be123c;
+  --color-rose-400: #be123c;
+  --color-rose-500: #e11d48;
+
+  /* Sky/red/violet text shades are not inverted above; darken so they pass AA on light surfaces. */
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0369a1;
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-violet-400: #7c3aed;
+}
+
+/* Printable receipts stay white-on-dark-ink in both themes. */
+html.theme-light .printable-receipt-sheet {
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #09090b;
+}
+
+html:not(.theme-light) .theme-icon-light,
+html.theme-light .theme-icon-dark {
+  display: none;
+}
+
+html.theme-light .hover\:text-white:hover {
+  color: #18181b;
+}
+
+/* Keep white text on emerald/rose buttons readable when hovered in light mode. */
+html.theme-light .hover\:bg-emerald-500:hover {
+  background-color: #047857;
+}
+
+html.theme-light .hover\:bg-rose-500:hover {
+  background-color: #be123c;
+}
+
+/* Portrait menus become full-screen sheets (see ui/Menu.tsx). */
+@media (max-width: 1023px) and (orientation: portrait) {
+  .nx-menu-backdrop {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    z-index: 69;
+    background-color: rgb(0 0 0 / 0.72);
+    backdrop-filter: blur(4px);
+  }
+
+  .nx-menu-panel {
+    position: fixed !important;
+    z-index: 70 !important;
+    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    max-width: none !important;
+    height: 100dvh !important;
+    max-height: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: var(--surface-0) !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overscroll-behavior: contain;
+  }
+
+  .nx-menu-sheet-header {
+    display: flex !important;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: calc(env(safe-area-inset-top) + 1rem) 1rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-1);
+  }
+
+  .nx-menu-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem calc(1rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
+  }
+
+  .nx-menu-item {
+    min-height: 3.25rem;
+    padding: 0.875rem 1rem;
+    font-size: 0.9375rem;
+  }
+
+  .nx-menu-label {
+    padding-top: 1.25rem;
+    font-size: 0.75rem;
+  }
+}
+
+/* Slightly larger small text in dense tables and forms for first-time users. */
+html .text-xs {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+html .text-\[11px\] {
+  font-size: 0.75rem;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-emerald-400, #34d399);
+    outline-offset: 2px;
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog[data-nx-modal]:not(:modal) {
+    display: none;
+  }
+
+  @media (max-width: 1023px) {
+    html {
+      scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgb(0 0 0 / 0.72);
+    backdrop-filter: blur(4px);
+  }
+
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  progress.nx-progress {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    border-radius: 9999px;
+    background: var(--color-zinc-800);
+  }
+
+  progress.nx-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.nx-progress::-webkit-progress-value {
+    background: #10b981;
+    border-radius: 9999px;
+    transition: inline-size 0.25s ease;
+  }
+
+  progress.nx-progress::-moz-progress-bar {
+    background: #10b981;
+    border-radius: 9999px;
+    transition: inline-size 0.25s ease;
+  }
+}
+
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    .animate-pulse,
+    .animate-bounce,
+    .animate-ping {
+      animation: none;
+    }
+
+    .animate-spin {
+      animation-duration: 6s;
+    }
+  }
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    height: auto !important;
+  }
+
+  dialog.printable-receipt-dialog {
+    position: static !important;
+    inset: auto !important;
+    margin: 0 auto !important;
+    width: 100% !important;
+    max-width: 80mm !important;
+    max-height: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+  }
+
+  /* A4 GST tax invoice uses the full page width, unlike the 80mm thermal bill. */
+  dialog.printable-receipt-dialog.printable-invoice-dialog {
+    max-width: 210mm !important;
+  }
+
+  .printable-invoice-sheet {
+    padding: 0 !important;
+  }
+
+  dialog.printable-receipt-dialog::backdrop {
+    display: none !important;
+  }
+}

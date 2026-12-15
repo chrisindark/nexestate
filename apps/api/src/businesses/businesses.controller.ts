@@ -12,9 +12,9 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import {
+  assertCanManageBusinesses,
   assertCanReadBusinesses,
   assertEntityScope,
-  assertOrgScope,
   getAnyBusinessAllowedIds,
 } from '../auth/access-control.util.js';
 import {
@@ -78,14 +78,12 @@ export class BusinessesController {
   }
 
   @Post()
-  @RequiresModule('businesses')
-  @RequireAccess('businesses', 'manage')
   create(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: CreateBusinessDto,
   ) {
-    assertOrgScope(user, 'businesses', 'manage');
+    assertCanManageBusinesses(user);
     return this.businessesService.createBusiness(orgId, dto);
   }
 
@@ -104,28 +102,24 @@ export class BusinessesController {
   }
 
   @Put(':id')
-  @RequiresModule('businesses')
-  @RequireAccess('businesses', 'manage')
   update(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { id }: IdParamDto,
     @Body() dto: UpdateBusinessDto,
   ) {
-    assertEntityScope(user, 'businesses', 'manage', { businessId: id });
+    assertCanManageBusinesses(user, { businessId: id });
     return this.businessesService.updateBusiness(orgId, id, dto);
   }
 
   @Delete(':id')
-  @RequiresModule('businesses')
-  @RequireAccess('businesses', 'manage')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { id }: IdParamDto,
   ) {
-    assertEntityScope(user, 'businesses', 'manage', { businessId: id });
+    assertCanManageBusinesses(user, { businessId: id });
     return this.businessesService.deleteBusiness(orgId, id);
   }
 

@@ -100,12 +100,40 @@ export class EnvironmentVariables {
   @IsOptional()
   @TrimOptionalString()
   @IsUrl(HTTP_URL_OPTIONS)
+  SUPABASE_JWT_ISSUER?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsUrl(HTTP_URL_OPTIONS)
   APP_URL?: string;
 
   @IsOptional()
   @TrimOptionalString()
   @IsUrl(HTTP_URL_OPTIONS)
   NEXT_PUBLIC_APP_URL?: string;
+
+  // Transactional mail (Brevo). All optional: unset means mail is skipped
+  // (logged), which is the expected local-development state.
+  @IsOptional()
+  @TrimOptionalString()
+  BREVO_API_KEY?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_FROM_EMAIL?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_FROM_NAME?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  MAIL_REPLY_TO_EMAIL?: string;
+
+  // Internal cron / scheduled job bearer token (Vercel Cron + launchd/curl).
+  @IsOptional()
+  @TrimOptionalString()
+  CRON_SECRET?: string;
 }
 
 const DEFAULT_APP_DB_PASSWORD = 'nexestate_app';
@@ -131,6 +159,18 @@ function readConfiguredString(
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function readConfiguredList(
+  config: Record<string, unknown>,
+  key: string,
+): string[] {
+  const raw = config[key];
+  if (typeof raw !== 'string') return [];
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }
 
 function usesDefaultAppDbPassword(connectionString: string): boolean {
@@ -207,6 +247,42 @@ export function assertProductionDatabasePassword(
 }
 
 /**
+ * An email-only platform-admin allowlist is only safe when the API can prove
+ * the address belongs to a confirmed Supabase account, which needs the Admin
+ * API. Without that, a deployment could silently hand out admin rights to an
+ * unconfirmed address (or silently lose admin access). Fail at boot instead.
+ */
+export function assertProductionPlatformAdmins(
+  config: Record<string, unknown>,
+): void {
+  if (!isProductionEnvironment(config)) return;
+
+  const emails = readConfiguredList(config, 'PLATFORM_ADMIN_EMAILS');
+  if (emails.length === 0) return;
+
+  const problems: string[] = [];
+  if (!readConfiguredString(config, 'SUPABASE_URL')) {
+    problems.push('SUPABASE_URL is required to look up the account');
+  }
+  const secretKey =
+    readConfiguredString(config, 'SUPABASE_SECRET_KEY') ??
+    readConfiguredString(config, 'SUPABASE_SERVICE_ROLE_KEY');
+  if (!secretKey) {
+    problems.push(
+      'SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is required to verify email ownership',
+    );
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      'Insecure production configuration: PLATFORM_ADMIN_EMAILS cannot be ' +
+        `trusted without verification — ${problems.join('; ')}. ` +
+        'Use PLATFORM_ADMIN_USER_IDS instead, or configure the secret key.',
+    );
+  }
+}
+
+/**
  * Validates explicitly configured environment variables at startup using
  * `class-validator` so invalid ports, URLs, or gate modes fail fast.
  */
@@ -231,5 +307,6 @@ export function validateEnv(
   }
   assertProductionSecrets(config);
   assertProductionDatabasePassword(config);
+  assertProductionPlatformAdmins(config);
   return config;
 }
