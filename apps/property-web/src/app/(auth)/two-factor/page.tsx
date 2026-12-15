@@ -8,6 +8,7 @@ import {
   TWO_FACTOR_INVALID_CODE,
   TWO_FACTOR_LOCKED,
 } from '@/lib/api';
+import { getSafeNextPath } from '@/lib/safe-next';
 import { verifyTwoFactorChallenge } from '@/lib/two-factor-api';
 import { setTwoFactorGrant } from '@/lib/two-factor-grant';
 import { Button, Card, Field, Input, Skeleton, useToast } from '@/components/ui';
@@ -22,11 +23,7 @@ function TwoFactorContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const rawNext = searchParams.get('next') ?? '/dashboard';
-  const next =
-    rawNext.startsWith('/') && !rawNext.startsWith('//')
-      ? rawNext
-      : '/dashboard';
+  const next = getSafeNextPath(searchParams.get('next'));
 
   useEffect(() => {
     if (twoFactor?.enabled && twoFactor.verified) {

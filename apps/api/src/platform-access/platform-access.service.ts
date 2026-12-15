@@ -4,16 +4,20 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { SignupGateMode } from '../config/configuration.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
+import { MailService } from '../mail/mail.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   ACCOUNT_PENDING_APPROVAL,
   ACCOUNT_REVOKED,
   type AccountApprovalStatus,
 } from './platform-access.constants.js';
+import { PlatformAdminVerifier } from './platform-admin-verifier.service.js';
 
 export interface ApprovalRow {
   userId: string;
@@ -49,20 +53,30 @@ export class PlatformAccessService {
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
     private readonly organizations: OrganizationsService,
+    private readonly adminVerifier: PlatformAdminVerifier,
+    private readonly mail: MailService,
+    private readonly audit: AuditService,
+    private readonly funnel: FunnelService,
   ) {}
 
-  isPlatformAdmin(user: AuthenticatedUser | undefined): boolean {
+  /**
+   * User IDs are stable and admin-controlled, so they are trusted directly.
+   * An email match is only trusted after the Admin API confirms that the
+   * verified account for this subject currently owns that address.
+   */
+  async isPlatformAdmin(user: AuthenticatedUser | undefined): Promise<boolean> {
     if (!user) return false;
     const platform = this.config.get('platform', { infer: true });
-    return (
-      platform.adminUserIds.includes(user.userId) ||
-      Boolean(
-        user.email &&
-        platform.adminEmails.some(
-          (email) => email.toLowerCase() === user.email?.toLowerCase(),
-        ),
-      )
+    if (platform.adminUserIds.includes(user.userId)) return true;
+    if (!user.email) return false;
+
+    const email = user.email.trim().toLowerCase();
+    const emailAllowlisted = platform.adminEmails.some(
+      (entry) => entry.trim().toLowerCase() === email,
     );
+    if (!emailAllowlisted) return false;
+
+    return this.adminVerifier.isConfirmedEmail(user.userId, email);
   }
 
   getMode(): SignupGateMode {
@@ -86,7 +100,7 @@ export class PlatformAccessService {
     user: AuthenticatedUser,
     skipProvision: boolean,
   ): Promise<void> {
-    if (this.isPlatformAdmin(user)) return;
+    if (await this.isPlatformAdmin(user)) return;
 
     const approval = await this.findApproval(user.userId, false);
     if (approval?.status === 'revoked') {
@@ -155,22 +169,60 @@ export class PlatformAccessService {
       fullName: approval.fullName,
     });
 
-    const res = await this.db.userContextQuery<ApprovalRow>(
+    const updated = await this.db.userContextTransaction<ApprovalRow>(
       { platformAdmin: true },
-      `UPDATE public.account_approvals
-       SET status = 'approved', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
-           decision_note = $3, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $1
-       RETURNING ${APPROVAL_COLUMNS};`,
-      [userId, admin.userId, note ?? null],
+      async (client) => {
+        const res = await client.query<ApprovalRow>(
+          `UPDATE public.account_approvals
+           SET status = 'approved', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
+               decision_note = $3, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1
+           RETURNING ${APPROVAL_COLUMNS};`,
+          [userId, admin.userId, note ?? null],
+        );
+        const row = res.rows[0];
+        if (!row) {
+          this.logger.error(
+            `Approval row disappeared after provisioning ${userId}`,
+          );
+          throw new NotFoundException('Pending account request not found.');
+        }
+        await this.audit.record({
+          category: 'admin',
+          action: 'admin.account.approved',
+          organizationId: row.preferredOrganizationId ?? organizationId,
+          user: admin,
+          platformAdmin: true,
+          client,
+          resourceType: 'account_approval',
+          resourceId: userId,
+          metadata: {
+            targetEmail: row.email,
+            decisionNote: note ?? null,
+          },
+        });
+        return row;
+      },
     );
-    const updated = res.rows[0];
-    if (!updated) {
-      this.logger.error(
-        `Approval row disappeared after provisioning ${userId}`,
-      );
-      throw new NotFoundException('Pending account request not found.');
+    // Mail never throws (skipped/error results are logged in MailService),
+    // so a mail outage cannot roll back a completed approval.
+    if (updated.email) {
+      await this.mail.sendTransactional({
+        to: updated.email,
+        subject: 'Your Nexestate account is approved',
+        text: `Hi${updated.fullName ? ` ${updated.fullName}` : ''},\n\nYour Nexestate account has been approved. Sign in to Nexestate to set up your workspace and get started.\n\n— Nexestate`,
+        tags: ['account-approved'],
+      });
     }
+    await this.funnel.recordMilestone(
+      updated.preferredOrganizationId ?? organizationId,
+      'signup_approved',
+      {
+        actorUserId: admin.userId,
+        platformAdmin: true,
+        metadata: { userId },
+      },
+    );
     return updated;
   }
 
@@ -179,21 +231,48 @@ export class PlatformAccessService {
     admin: AuthenticatedUser,
     note?: string,
   ): Promise<ApprovalRow> {
-    const res = await this.db.userContextQuery<ApprovalRow>(
+    const updated = await this.db.userContextTransaction<ApprovalRow>(
       { platformAdmin: true },
-      `UPDATE public.account_approvals
-       SET status = 'revoked', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
-           decision_note = $3, updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $1
-       RETURNING ${APPROVAL_COLUMNS};`,
-      [userId, admin.userId, note ?? null],
+      async (client) => {
+        const res = await client.query<ApprovalRow>(
+          `UPDATE public.account_approvals
+           SET status = 'revoked', decided_by = $2, decided_at = CURRENT_TIMESTAMP,
+               decision_note = $3, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1
+           RETURNING ${APPROVAL_COLUMNS};`,
+          [userId, admin.userId, note ?? null],
+        );
+        const row = res.rows[0];
+        if (!row) {
+          throw new NotFoundException('Account request not found.');
+        }
+        await this.audit.record({
+          category: 'admin',
+          action: 'admin.account.revoked',
+          organizationId: row.preferredOrganizationId,
+          user: admin,
+          platformAdmin: true,
+          client,
+          resourceType: 'account_approval',
+          resourceId: userId,
+          metadata: {
+            targetEmail: row.email,
+            decisionNote: note ?? null,
+          },
+        });
+        return row;
+      },
     );
-    const updated = res.rows[0];
-    if (!updated) {
-      throw new NotFoundException('Account request not found.');
-    }
     // Existing Supabase tokens stay valid but every API request is blocked on
     // the next check. Refresh-token revocation is intentionally out of scope.
+    if (updated.email) {
+      await this.mail.sendTransactional({
+        to: updated.email,
+        subject: 'Your Nexestate account access was revoked',
+        text: `Hi${updated.fullName ? ` ${updated.fullName}` : ''},\n\nAccess to your Nexestate account has been revoked by an administrator. If you believe this is a mistake, reply to this email to reach support.\n\n— Nexestate`,
+        tags: ['account-revoked'],
+      });
+    }
     return updated;
   }
 

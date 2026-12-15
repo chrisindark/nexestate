@@ -1,14 +1,8 @@
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { logWebEvent } from '@nexestate/supabase';
 import { NextResponse, type NextRequest } from 'next/server';
+import { getSafeNextPath } from '../../../lib/safe-next';
 import { createSupabaseServerClient } from '../../../lib/supabase-server';
-
-function getSafeNextPath(nextParam: string | null): string {
-  if (!nextParam || !nextParam.startsWith('/') || nextParam.startsWith('//')) {
-    return '/dashboard';
-  }
-  return nextParam;
-}
 
 export async function GET(request: NextRequest) {
   const startedAt = Date.now();

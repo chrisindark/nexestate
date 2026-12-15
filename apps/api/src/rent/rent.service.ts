@@ -22,6 +22,7 @@ import {
   deriveLeaseRentPeriods,
   isChargeOverdue,
   type BillingFrequency,
+  type BillingTiming,
 } from '../common/rent-calculator.util.js';
 import type {
   BulkVoidChargesResult,
@@ -36,6 +37,7 @@ import type {
   RentSummary,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FunnelService } from '../funnel/funnel.service.js';
 import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
 import { BulkVoidChargesDto } from './dto/bulk-void-charges.dto.js';
 import { CreateAdjustmentDto } from './dto/create-adjustment.dto.js';
@@ -50,7 +52,10 @@ import { VoidChargeDto } from './dto/void-charge.dto.js';
 
 @Injectable()
 export class RentService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly funnel: FunnelService,
+  ) {}
 
   private asOptionalString(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -278,7 +283,7 @@ export class RentService {
       JOIN leases l ON l.id = rc.lease_id
       JOIN tenants t ON t.id = rc.tenant_id
       WHERE ${whereSql}
-      ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC;`,
+      ORDER BY rc.due_date DESC, rc.period_start DESC, rc.created_at DESC;`,
       params,
     );
 
@@ -338,7 +343,7 @@ export class RentService {
       JOIN leases l ON l.id = rc.lease_id
       JOIN tenants t ON t.id = rc.tenant_id
       WHERE ${whereSql}
-      ORDER BY rc.due_date ASC, rc.period_start ASC, rc.created_at ASC
+      ORDER BY rc.due_date DESC, rc.period_start DESC, rc.created_at DESC
       LIMIT ${limitParam} OFFSET ${offsetParam};`,
       mapRow: (r) => this.mapChargeRow(r, today),
     });
@@ -393,7 +398,7 @@ export class RentService {
         created_at AS "createdAt"
       FROM rent_adjustments
       WHERE organization_id = $1 AND charge_id = $2
-      ORDER BY created_at ASC;`,
+      ORDER BY created_at DESC;`,
       [orgId, id],
     );
 
@@ -426,10 +431,10 @@ export class RentService {
 
     await this.db.tenantTransaction(orgId, async (client) => {
       const leaseQuery = dto.leaseId
-        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM leases
            WHERE organization_id = $1 AND id = $2 AND status = 'active';`
-        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day
+        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM leases
            WHERE organization_id = $1 AND status = 'active';`;
 
@@ -456,6 +461,8 @@ export class RentService {
         const monthlyRentPaise = Number(lease.monthly_rent_paise);
         const billingFrequency = lease.billing_frequency as BillingFrequency;
         const dueDay = Number(lease.due_day);
+        const billingTiming =
+          (lease.billing_timing as BillingTiming) ?? 'prepaid';
 
         const termHistoryRes = await client.query<{
           effective_from: string | Date;
@@ -463,8 +470,9 @@ export class RentService {
           monthly_rent_paise: string | number;
           billing_frequency: BillingFrequency;
           due_day: number;
+          billing_timing: BillingTiming;
         }>(
-          `SELECT effective_from, effective_to, monthly_rent_paise, billing_frequency, due_day
+          `SELECT effective_from, effective_to, monthly_rent_paise, billing_frequency, due_day, billing_timing
            FROM lease_term_history
            WHERE organization_id = $1 AND lease_id = $2
            ORDER BY effective_from ASC, created_at ASC;`,
@@ -477,6 +485,7 @@ export class RentService {
           monthlyRentPaise: Number(h.monthly_rent_paise),
           billingFrequency: h.billing_frequency,
           dueDay: Number(h.due_day),
+          billingTiming: h.billing_timing ?? 'prepaid',
         }));
 
         const periods = deriveLeaseRentPeriods({
@@ -485,6 +494,7 @@ export class RentService {
           monthlyRentPaise,
           billingFrequency,
           dueDay,
+          billingTiming,
           upToDate,
           termHistory,
         });
@@ -1376,6 +1386,11 @@ export class RentService {
           [newlyAllocatedPaise, unallocated, orgId, paymentId],
         );
       }
+    });
+
+    await this.funnel.recordMilestone(orgId, 'first_rent_payment_recorded', {
+      actorUserId: actorId ?? undefined,
+      metadata: { paymentId, amountPaise: dto.amountPaise },
     });
 
     return this.getPaymentById(orgId, paymentId);

@@ -55,6 +55,8 @@ export interface AppConfiguration {
     jwksUrl: string;
     audience: string | undefined;
     algorithms: string[];
+    /** Expected `iss` claim; derived from the JWKS/Supabase URL when unset. */
+    issuer: string | undefined;
   };
   platform: {
     signupGateMode: SignupGateMode;
@@ -65,6 +67,15 @@ export interface AppConfiguration {
     secret: string;
     issuer: string;
     grantTtlSeconds: number;
+  };
+  mail: {
+    brevoApiKey?: string;
+    fromEmail?: string;
+    fromName: string;
+    replyToEmail?: string;
+  };
+  jobs: {
+    cronSecret?: string;
   };
 }
 
@@ -141,6 +152,29 @@ function resolveJwksUrl(supabaseUrl: string): string {
   if (explicit) return explicit;
   if (!supabaseUrl) return '';
   return `${supabaseUrl.replace(/\/+$/, '')}/auth/v1/.well-known/jwks.json`;
+}
+
+const JWKS_WELL_KNOWN_SUFFIX = '/.well-known/jwks.json';
+
+/**
+ * Resolve the expected JWT issuer. Supabase signs with
+ * `<project>/auth/v1`, which is the JWKS URL without its well-known suffix.
+ * `SUPABASE_JWT_ISSUER` overrides that for custom auth domains.
+ */
+export function resolveJwtIssuer(
+  jwksUrl: string,
+  supabaseUrl: string,
+  explicitIssuer?: string,
+): string | undefined {
+  const explicit = explicitIssuer?.trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  if (jwksUrl.endsWith(JWKS_WELL_KNOWN_SUFFIX)) {
+    return jwksUrl.slice(0, -JWKS_WELL_KNOWN_SUFFIX.length);
+  }
+  if (supabaseUrl) {
+    return `${supabaseUrl.replace(/\/+$/, '')}/auth/v1`;
+  }
+  return undefined;
 }
 
 /**
@@ -242,7 +276,12 @@ export default function configuration(): AppConfiguration {
       path: readString('SWAGGER_PATH', 'docs').replace(/^\/+|\/+$/g, ''),
     },
     cors: {
-      origins: readList('CORS_ORIGINS', ['http://localhost:3000']),
+      origins: readList(
+        'CORS_ORIGINS',
+        isProduction
+          ? ['http://localhost:3000']
+          : ['http://localhost:3000', 'http://localhost:3001'],
+      ),
       credentials: readBoolean('CORS_ALLOW_CREDENTIALS', true),
     },
     throttle: {
@@ -288,6 +327,11 @@ export default function configuration(): AppConfiguration {
       jwksUrl,
       audience: readOptionalString('SUPABASE_JWT_AUDIENCE') ?? 'authenticated',
       algorithms: readList('SUPABASE_JWT_ALGORITHMS', ['ES256', 'RS256']),
+      issuer: resolveJwtIssuer(
+        jwksUrl,
+        supabaseUrl,
+        readOptionalString('SUPABASE_JWT_ISSUER'),
+      ),
     },
     platform: {
       signupGateMode: readSignupGateMode(),
@@ -305,6 +349,19 @@ export default function configuration(): AppConfiguration {
         300,
         7 * 24 * 60 * 60,
       ),
+    },
+    mail: {
+      // Brevo HTTP API transport. Both values are optional: when unset the
+      // mail service logs and skips (local dev), never failing the caller.
+      // fromEmail must be a sender verified in Brevo (single email is fine
+      // on the free plan until a domain is authenticated).
+      brevoApiKey: readOptionalString('BREVO_API_KEY'),
+      fromEmail: readOptionalString('MAIL_FROM_EMAIL'),
+      fromName: readString('MAIL_FROM_NAME', 'Nexestate'),
+      replyToEmail: readOptionalString('MAIL_REPLY_TO_EMAIL'),
+    },
+    jobs: {
+      cronSecret: readOptionalString('CRON_SECRET'),
     },
   };
 }

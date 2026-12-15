@@ -70,8 +70,10 @@ export class SupabaseAuthGuard implements CanActivate {
     request: RequestWithAuth,
     user: AuthenticatedUser,
     skipProvision: boolean,
+    organizationIdOverride?: string,
   ): Promise<void> {
-    const requestedOrgId = this.extractRequestedOrgId(request);
+    const requestedOrgId =
+      organizationIdOverride ?? this.extractRequestedOrgId(request);
 
     try {
       // Support legacy unit mocks that only stub ensureOwnerMember.
@@ -152,6 +154,20 @@ export class SupabaseAuthGuard implements CanActivate {
       );
     }
 
+    // Ticket-linked sessions are consent-scoped to the ticket workspace:
+    // force that workspace here instead of trusting (or merely rejecting a
+    // mismatch on) the client-sent x-organization-id header. Forcing also
+    // keeps the profile refresh right after start working — it still
+    // carries the admin's previously stored org header.
+    const ticketOrganizationId = session.support_ticket_id
+      ? (session.subject_organization_id ?? null)
+      : null;
+    if (session.support_ticket_id && !ticketOrganizationId) {
+      throw new ForbiddenException(
+        'Impersonation session is scoped to the support ticket workspace.',
+      );
+    }
+
     const effective: AuthenticatedUser = {
       userId: session.subject_user_id,
       organizationId:
@@ -163,13 +179,27 @@ export class SupabaseAuthGuard implements CanActivate {
         id: session.id,
         actorUserId: admin.userId,
         subjectUserId: session.subject_user_id,
+        supportTicketId: session.support_ticket_id ?? null,
       },
     };
 
-    await this.resolveWorkspaceForRequest(request, effective, true);
+    await this.resolveWorkspaceForRequest(
+      request,
+      effective,
+      true,
+      ticketOrganizationId ?? undefined,
+    );
     if (!effective.memberRole) {
       throw new ForbiddenException(
         'Impersonated workspace membership not found.',
+      );
+    }
+    if (
+      ticketOrganizationId &&
+      effective.organizationId !== ticketOrganizationId
+    ) {
+      throw new ForbiddenException(
+        'Impersonation session is scoped to the support ticket workspace.',
       );
     }
     return effective;
@@ -254,6 +284,7 @@ export class SupabaseAuthGuard implements CanActivate {
         organizationId: user.organizationId,
         memberRole: user.memberRole,
         actorUserId: user.impersonation?.actorUserId,
+        impersonationId: user.impersonation?.id,
       },
       request,
     );
