@@ -23,7 +23,6 @@ import {
   Undo2,
 } from 'lucide-react';
 import type {
-  Business,
   FinanceAccount,
   FinanceAccountType,
   FinanceCategory,
@@ -42,7 +41,6 @@ import {
   createFinanceCategory,
   createFinanceTransaction,
   downloadFinanceCsv,
-  fetchBusinesses,
   fetchFinanceAccounts,
   fetchFinanceCategories,
   fetchFinanceReconciliation,
@@ -51,9 +49,7 @@ import {
   fetchLeases,
   fetchProperties,
   formatPaise,
-  reconcilePosOrderToFinance,
   reconcileRentPaymentToFinance,
-  reconcileShopExpenseToFinance,
   reconcileLodgePaymentToFinance,
   reconcileDormPaymentToFinance,
   refundFinanceTransaction,
@@ -125,7 +121,6 @@ function FinancePageContent() {
   const [typeFilter, setTypeFilter] = useState<'all' | FinanceTransactionType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'posted' | 'reversed'>('all');
   const [propertyFilter, setPropertyFilter] = useState('');
-  const [businessFilter, setBusinessFilter] = useState('');
 
   const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
   const [categories, setCategories] = useState<FinanceCategory[]>([]);
@@ -133,7 +128,6 @@ function FinancePageContent() {
   const [reconciliation, setReconciliation] = useState<FinanceReconciliationReport | null>(null);
   const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [businesses, setBusinesses] = useState<Business[]>([]);
   const [leases, setLeases] = useState<Lease[]>([]);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -155,7 +149,6 @@ function FinancePageContent() {
   const [txAttachmentUrl, setTxAttachmentUrl] = useState('');
   const [txAttachmentName, setTxAttachmentName] = useState('');
   const [txPropertyId, setTxPropertyId] = useState('');
-  const [txBusinessId, setTxBusinessId] = useState('');
   const [txLeaseId, setTxLeaseId] = useState('');
   const [txNotes, setTxNotes] = useState('');
   const [isSavingTx, setIsSavingTx] = useState(false);
@@ -197,7 +190,7 @@ function FinancePageContent() {
 
   // Reconcile Source Modal
   const [reconcileTarget, setReconcileTarget] = useState<{
-    source: 'rent_payment' | 'pos_sale' | 'shop_expense' | 'lodge_payment' | 'dorm_payment';
+    source: 'rent_payment' | 'lodge_payment' | 'dorm_payment';
     id: string;
     label: string;
     amountPaise: number;
@@ -216,23 +209,31 @@ function FinancePageContent() {
         recData,
         txRows,
         propRows,
-        bizRows,
         leaseRows,
       ] = await Promise.all([
         fetchFinanceAccounts(),
         fetchFinanceCategories(),
-        fetchFinanceSummary({ fromDate, toDate }),
-        fetchFinanceReconciliation({ fromDate, toDate }).catch(() => null),
+        fetchFinanceSummary({
+          fromDate,
+          toDate,
+          domain: 'property',
+          propertyId: propertyFilter || undefined,
+        }),
+        fetchFinanceReconciliation({
+          fromDate,
+          toDate,
+          domain: 'property',
+          propertyId: propertyFilter || undefined,
+        }).catch(() => null),
         fetchFinanceTransactions({
           fromDate,
           toDate,
           transactionType: typeFilter === 'all' ? undefined : typeFilter,
           status: statusFilter === 'all' ? undefined : statusFilter,
           propertyId: propertyFilter || undefined,
-          businessId: businessFilter || undefined,
+          domain: 'property',
         }),
         fetchProperties().catch(() => [] as Property[]),
-        fetchBusinesses().catch(() => [] as Business[]),
         fetchLeases({ status: 'active' }).catch(() => [] as Lease[]),
       ]);
 
@@ -242,7 +243,6 @@ function FinancePageContent() {
       setReconciliation(recData);
       setTransactions(txRows);
       setProperties(propRows);
-      setBusinesses(bizRows);
       setLeases(leaseRows);
     } catch (err: unknown) {
       setError(
@@ -251,7 +251,7 @@ function FinancePageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [fromDate, toDate, typeFilter, statusFilter, propertyFilter, businessFilter]);
+  }, [fromDate, toDate, typeFilter, statusFilter, propertyFilter]);
 
   useEffect(() => {
     loadData();
@@ -273,13 +273,12 @@ function FinancePageContent() {
       setTxRef('');
       setTxAttachmentUrl('');
       setTxAttachmentName('');
-      setTxPropertyId('');
-      setTxBusinessId('');
+      setTxPropertyId(propertyFilter || '');
       setTxLeaseId('');
       setTxNotes('');
       setIsTxOpen(true);
     },
-    [accounts, categories],
+    [accounts, categories, propertyFilter],
   );
 
   useEffect(() => {
@@ -328,7 +327,6 @@ function FinancePageContent() {
         attachmentUrl: txAttachmentUrl.trim() || undefined,
         attachmentName: txAttachmentName.trim() || undefined,
         propertyId: txPropertyId || undefined,
-        businessId: txBusinessId || undefined,
         leaseId: txLeaseId || undefined,
         notes: txNotes.trim() || undefined,
       });
@@ -486,20 +484,12 @@ function FinancePageContent() {
         await reconcileRentPaymentToFinance(reconcileTarget.id, {
           accountId: reconcileAccountId,
         });
-      } else if (reconcileTarget.source === 'pos_sale') {
-        await reconcilePosOrderToFinance(reconcileTarget.id, {
-          accountId: reconcileAccountId,
-        });
       } else if (reconcileTarget.source === 'lodge_payment') {
         await reconcileLodgePaymentToFinance(reconcileTarget.id, {
           accountId: reconcileAccountId,
         });
       } else if (reconcileTarget.source === 'dorm_payment') {
         await reconcileDormPaymentToFinance(reconcileTarget.id, {
-          accountId: reconcileAccountId,
-        });
-      } else {
-        await reconcileShopExpenseToFinance(reconcileTarget.id, {
           accountId: reconcileAccountId,
         });
       }
@@ -528,7 +518,7 @@ function FinancePageContent() {
         transactionType: typeFilter === 'all' ? undefined : typeFilter,
         status: statusFilter === 'all' ? undefined : statusFilter,
         propertyId: propertyFilter || undefined,
-        businessId: businessFilter || undefined,
+        domain: 'property',
       });
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -550,24 +540,30 @@ function FinancePageContent() {
     }
   };
 
+  const selectedProperty = useMemo(
+    () => properties.find((p) => p.id === propertyFilter) ?? null,
+    [properties, propertyFilter],
+  );
+
   const unreconciledCount =
     (reconciliation?.rentPayments.unlinkedCount ?? 0) +
-    (reconciliation?.posSales.unlinkedCount ?? 0) +
-    (reconciliation?.shopExpenses.unlinkedCount ?? 0) +
     (reconciliation?.lodgePayments?.unlinkedCount ?? 0) +
     (reconciliation?.dormPayments?.unlinkedCount ?? 0);
-  const unreconciledLabel = `${unreconciledCount} bill/payment link${
+  const unreconciledLabel = `${unreconciledCount} payment link${
     unreconciledCount === 1 ? '' : 's'
   } ready to review`;
 
+  const scopeSuffix = selectedProperty ? ` for ${selectedProperty.name}` : '';
   const tabDescription =
     tab === 'transactions'
-      ? 'Every posted income, expense, transfer and refund in the selected period.'
+      ? `Every posted income, expense, transfer and refund${scopeSuffix} in the selected period.`
       : tab === 'summaries'
-        ? 'Account balances and income/expense breakdowns by category, property and business.'
+        ? selectedProperty
+          ? `Category and property P&L scoped to ${selectedProperty.name}; account balances remain org-wide.`
+          : 'Account balances and income/expense breakdowns by category and property.'
         : unreconciledCount > 0
-          ? `${unreconciledLabel}. Link each one to an account without counting it twice.`
-          : 'All bill/payment links for this period are reconciled.';
+          ? `${unreconciledLabel}${scopeSuffix}. Link each one to an account without counting it twice.`
+          : `All payment links${scopeSuffix} for this period are reconciled.`;
 
   return (
     <main
@@ -627,6 +623,43 @@ function FinancePageContent() {
         </div>
       )}
 
+      {/* Property Scope Bar */}
+      <Card padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+            <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+            <span>Property scope</span>
+          </div>
+          <Select
+            value={propertyFilter}
+            onChange={(e) => setPropertyFilter(e.target.value)}
+            aria-label="Scope finance by property"
+            className="w-52"
+          >
+            <option value="">All properties (org-wide)</option>
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+          {selectedProperty && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setPropertyFilter('')}
+            >
+              Show all
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-zinc-400">
+          {selectedProperty
+            ? `Showing ${selectedProperty.name} across P&L, ledger, and reconciliation (unallocated org-wide expenses excluded; account balances stay org-wide).`
+            : 'Showing all properties and org-wide ledger entries.'}
+        </p>
+      </Card>
+
       {/* Summary KPI Cards */}
       {summary && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -635,7 +668,7 @@ function FinancePageContent() {
               <span className="inline-flex items-center gap-1">
                 Operating income
                 <InfoHint
-                  text="Includes posted rent receipts, completed POS bills, lodge stays, and net manual ledger income."
+                  text="Includes posted rent receipts, lodge stays, dormitory collections, and net manual ledger income."
                   label="About operating income"
                 />
               </span>
@@ -645,8 +678,7 @@ function FinancePageContent() {
               {formatPaise(summary.totalIncomePaise)}
             </div>
             <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-              Rent {formatPaise(summary.rentIncomePaise)} · POS{' '}
-              {formatPaise(summary.posSalesIncomePaise)} · Lodge{' '}
+              Rent {formatPaise(summary.rentIncomePaise)} · Lodge{' '}
               {formatPaise(summary.lodgeIncomePaise ?? 0)} · Dorm{' '}
               {formatPaise(summary.dormIncomePaise ?? 0)} · Direct{' '}
               {formatPaise(summary.directIncomePaise)}
@@ -658,7 +690,7 @@ function FinancePageContent() {
               <span className="inline-flex items-center gap-1">
                 Operating expenses
                 <InfoHint
-                  text="Expenses include shop expenses and posted finance expenses"
+                  text="Expenses include posted rent-property and manual finance expenses."
                   label="About operating expenses"
                 />
               </span>
@@ -668,8 +700,7 @@ function FinancePageContent() {
               {formatPaise(summary.totalExpensePaise)}
             </div>
             <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-              Ledger {formatPaise(summary.directExpensePaise)} · Shops{' '}
-              {formatPaise(summary.shopExpensePaise)}
+              Ledger {formatPaise(summary.directExpensePaise)}
             </p>
           </Card>
 
@@ -701,7 +732,7 @@ function FinancePageContent() {
               <span className="inline-flex items-center gap-1">
                 Account balances
                 <InfoHint
-                  text="Money currently in your accounts"
+                  text="Organization-wide cash in your accounts, including business cash. Account balances are not split by property or business."
                   label="About account balances"
                 />
               </span>
@@ -712,6 +743,7 @@ function FinancePageContent() {
             </div>
             <p className="mt-0.5 text-[11px] text-zinc-400">
               Across {accounts.filter((a) => a.status === 'active').length} active account(s)
+              {selectedProperty ? ' (org-wide)' : ''}
             </p>
           </Card>
         </div>
@@ -820,32 +852,6 @@ function FinancePageContent() {
                   <option value="posted">Posted</option>
                   <option value="reversed">Reversed</option>
                 </Select>
-                <Select
-                  value={propertyFilter}
-                  onChange={(e) => setPropertyFilter(e.target.value)}
-                  aria-label="Filter by property"
-                  className="w-40"
-                >
-                  <option value="">All properties</option>
-                  {properties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  value={businessFilter}
-                  onChange={(e) => setBusinessFilter(e.target.value)}
-                  aria-label="Filter by business"
-                  className="w-40"
-                >
-                  <option value="">All businesses</option>
-                  {businesses.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </Select>
               </>
             )}
           </div>
@@ -882,7 +888,7 @@ function FinancePageContent() {
           <EmptyState
             icon={Landmark}
             title="No finance transactions in this period"
-            description="The ledger lists every income, expense, transfer and refund in the selected period. Add an entry, or reconcile a posted rent receipt or POS sale, to get started."
+            description="The ledger lists every property income, expense, transfer and refund in the selected period. Add an entry, or reconcile a posted rent receipt or lodge/dorm payment, to get started."
             primaryAction={
               <Button
                 variant="primary"
@@ -1026,10 +1032,15 @@ function FinancePageContent() {
           {/* Accounts & Categories */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card padding="md" className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-zinc-100">
-                  Financial accounts
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Financial accounts
+                  </h2>
+                  {selectedProperty && (
+                    <Badge variant="neutral">Org-wide (shared)</Badge>
+                  )}
+                </div>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1063,10 +1074,15 @@ function FinancePageContent() {
             </Card>
 
             <Card padding="md" className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-zinc-100">
-                  Category summary
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold text-zinc-100">
+                    Category summary
+                  </h2>
+                  {selectedProperty && (
+                    <Badge variant="accent">{selectedProperty.name}</Badge>
+                  )}
+                </div>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1107,65 +1123,59 @@ function FinancePageContent() {
           {summary && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <Card padding="md" className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                  <h2 className="text-base font-semibold text-zinc-100">
-                    Property cash flow
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                    <h2 className="text-base font-semibold text-zinc-100">
+                      Property cash flow
+                    </h2>
+                  </div>
+                  {selectedProperty && (
+                    <Badge variant="accent">{selectedProperty.name}</Badge>
+                  )}
                 </div>
+                <p className="text-[11px] text-zinc-400">
+                  Includes rent, lodge, dorm, and property-allocated ledger entries. Org-wide
+                  unallocated expenses appear only under All properties.
+                </p>
                 {summary.byProperty.length === 0 ? (
                   <p className="text-xs text-zinc-400">
                     No property-allocated transactions or rent payments in this period.
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {summary.byProperty.map((p) => (
-                      <div
-                        key={p.entityId}
-                        className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/80 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <span className="font-semibold text-zinc-100">{p.entityName}</span>
-                        <div className="flex items-center gap-3 tabular-nums">
-                          <span className="text-emerald-400">+{formatPaise(p.incomePaise)}</span>
-                          <span className="text-rose-300">-{formatPaise(p.expensePaise)}</span>
-                          <span className="font-bold text-zinc-100">
-                            Net {formatPaise(p.netPaise)}
-                          </span>
+                    {summary.byProperty.map((p) => {
+                      const rowContent = (
+                        <>
+                          <span className="font-semibold text-zinc-100">{p.entityName}</span>
+                          <div className="flex items-center gap-3 tabular-nums">
+                            <span className="text-emerald-400">+{formatPaise(p.incomePaise)}</span>
+                            <span className="text-rose-300">-{formatPaise(p.expensePaise)}</span>
+                            <span className="font-bold text-zinc-100">
+                              Net {formatPaise(p.netPaise)}
+                            </span>
+                          </div>
+                        </>
+                      );
+                      return propertyFilter ? (
+                        <div
+                          key={p.entityId}
+                          className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/80 flex items-center justify-between gap-2 text-xs"
+                        >
+                          {rowContent}
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card padding="md" className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <ArrowUpDown className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                  <h2 className="text-base font-semibold text-zinc-100">
-                    Business cash flow
-                  </h2>
-                </div>
-                {summary.byBusiness.length === 0 ? (
-                  <p className="text-xs text-zinc-400">
-                    No business-allocated transactions, POS sales, or shop expenses in this period.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {summary.byBusiness.map((b) => (
-                      <div
-                        key={b.entityId}
-                        className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/80 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <span className="font-semibold text-zinc-100">{b.entityName}</span>
-                        <div className="flex items-center gap-3 tabular-nums">
-                          <span className="text-emerald-400">+{formatPaise(b.incomePaise)}</span>
-                          <span className="text-rose-300">-{formatPaise(b.expensePaise)}</span>
-                          <span className="font-bold text-zinc-100">
-                            Net {formatPaise(b.netPaise)}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      ) : (
+                        <button
+                          key={p.entityId}
+                          type="button"
+                          onClick={() => setPropertyFilter(p.entityId)}
+                          title={`Scope finance view to ${p.entityName}`}
+                          className="w-full p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/80 hover:border-emerald-500/40 transition-colors flex items-center justify-between gap-2 text-xs text-left cursor-pointer"
+                        >
+                          {rowContent}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </Card>
@@ -1181,7 +1191,7 @@ function FinancePageContent() {
               <span>Anti-Double-Counting Reconciliation Rules</span>
             </div>
             <p className="text-xs text-zinc-300">
-              Posted Rent Receipts, completed POS Sales, and Shop Expenses are automatically
+              Posted rent receipts, lodge stays, and dormitory collections are automatically
               included once in Operating Cash Flow. Posting a record here deposits/withdraws it on
               a specific Cash, Bank, or UPI account without counting the revenue or expense a second
               time. Reversed items and refundable security deposits are excluded from operating P&amp;L.
@@ -1287,99 +1297,6 @@ function FinancePageContent() {
                   </div>
                 )}
               </Card>
-
-              {/* POS Sales & Shop Expenses Reconciliation */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <Card padding="md" className="space-y-3">
-                  <div>
-                    <h2 className="text-base font-semibold text-zinc-100">POS sales orders</h2>
-                    <p className="text-xs text-zinc-400 tabular-nums">
-                      Total: {reconciliation.posSales.totalCount} (
-                      {formatPaise(reconciliation.posSales.totalPaise)}) · Unlinked:{' '}
-                      {reconciliation.posSales.unlinkedCount}
-                    </p>
-                  </div>
-                  {reconciliation.posSales.unlinkedItems.map((o) => (
-                    <div
-                      key={o.id}
-                      className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <div className="font-mono text-zinc-200">{o.orderNumber}</div>
-                        <div className="text-zinc-400">
-                          {o.businessName} · {o.orderDate}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-emerald-400 tabular-nums">
-                          {formatPaise(o.totalPaise)}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            setReconcileTarget({
-                              source: 'pos_sale',
-                              id: o.id,
-                              label: o.orderNumber,
-                              amountPaise: o.totalPaise,
-                            });
-                            setReconcileAccountId(accounts[0]?.id || '');
-                          }}
-                        >
-                          Post
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </Card>
-
-                <Card padding="md" className="space-y-3">
-                  <div>
-                    <h2 className="text-base font-semibold text-zinc-100">
-                      Shop register expenses
-                    </h2>
-                    <p className="text-xs text-zinc-400 tabular-nums">
-                      Total: {reconciliation.shopExpenses.totalCount} (
-                      {formatPaise(reconciliation.shopExpenses.totalPaise)}) · Unlinked:{' '}
-                      {reconciliation.shopExpenses.unlinkedCount}
-                    </p>
-                  </div>
-                  {reconciliation.shopExpenses.unlinkedItems.map((e) => (
-                    <div
-                      key={e.id}
-                      className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <div className="text-zinc-200 font-medium">{e.payee}</div>
-                        <div className="text-zinc-400">
-                          {e.businessName} · {e.expenseDate} · {e.category}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-rose-300 tabular-nums">
-                          {formatPaise(e.amountPaise)}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            setReconcileTarget({
-                              source: 'shop_expense',
-                              id: e.id,
-                              label: `${e.payee} (${e.expenseDate})`,
-                              amountPaise: e.amountPaise,
-                            });
-                            setReconcileAccountId(accounts[0]?.id || '');
-                          }}
-                        >
-                          Post
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </Card>
-              </div>
 
               {/* Lodge Payments Reconciliation */}
               {reconciliation.lodgePayments && (
@@ -1518,7 +1435,7 @@ function FinancePageContent() {
           )}
           {!reconciliation && (
             <Card padding="lg" className="text-center text-sm text-zinc-400">
-              Organization-wide reconciliation is restricted to Workspace Owners and Organization Accountants. Your scoped transactions and Accounts &amp; P&amp;L tabs remain active.
+              Organization-wide reconciliation is restricted to Workspace Owners and Organization Accountants. Select a specific property above to view its reconciliation, or use your scoped Ledger and Accounts &amp; P&amp;L tabs.
             </Card>
           )}
         </div>
@@ -1656,7 +1573,7 @@ function FinancePageContent() {
             </Field>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Property allocation">
               <Select
                 value={txPropertyId}
@@ -1666,19 +1583,6 @@ function FinancePageContent() {
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Business allocation">
-              <Select
-                value={txBusinessId}
-                onChange={(e) => setTxBusinessId(e.target.value)}
-              >
-                <option value="">None</option>
-                {businesses.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
                   </option>
                 ))}
               </Select>

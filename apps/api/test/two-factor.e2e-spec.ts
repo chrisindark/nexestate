@@ -17,6 +17,7 @@ describe('TOTP two-factor authentication (e2e)', () => {
   let app: NestFastifyApplication;
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+  let issuer = '';
   const ownerId = crypto.randomUUID();
   const skipperId = crypto.randomUUID();
   const originalEnv = { ...process.env };
@@ -26,6 +27,7 @@ describe('TOTP two-factor authentication (e2e)', () => {
       .setProtectedHeader({ alg: 'ES256', kid: 'e2e-totp-key' })
       .setSubject(sub)
       .setAudience('authenticated')
+      .setIssuer(issuer)
       .setIssuedAt()
       .setExpirationTime('10m')
       .sign(privateKey);
@@ -46,6 +48,7 @@ describe('TOTP two-factor authentication (e2e)', () => {
       jwksServer.listen(0, '127.0.0.1', () => {
         const addr = jwksServer.address();
         if (addr && typeof addr === 'object') {
+          issuer = `http://127.0.0.1:${addr.port}`;
           resolve(`http://127.0.0.1:${addr.port}/.well-known/jwks.json`);
         }
       });
