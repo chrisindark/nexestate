@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Logger } from '@nestjs/common';
 import { IMPERSONATION_HEADER } from '../impersonation/impersonation.constants.js';
+import { resolveClientIp } from './client-ip.js';
+import { sanitizeLogPath } from './log-sanitizer.js';
 import {
   requestContextStorage,
   type RequestContext,
@@ -28,32 +30,6 @@ function readHeader(
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function extractClientIp(req: MiddlewareRequest): string {
-  const forwarded = readHeader(req.headers, 'x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-  if (typeof req.ip === 'string' && req.ip.length > 0) {
-    return req.ip;
-  }
-  return req.socket?.remoteAddress || 'unknown';
-}
-
-function sanitizeLogPath(rawUrl: string | undefined): string {
-  if (!rawUrl) return '/';
-  const queryIdx = rawUrl.indexOf('?');
-  if (queryIdx === -1) return rawUrl;
-  const pathname = rawUrl.slice(0, queryIdx);
-  const params = new URLSearchParams(rawUrl.slice(queryIdx + 1));
-  for (const key of Array.from(params.keys())) {
-    if (/(token|secret|password|code|key)/i.test(key)) {
-      params.set(key, '[REDACTED]');
-    }
-  }
-  const qs = params.toString();
-  return qs ? `${pathname}?${qs}` : pathname;
 }
 
 export function resolveCorrelationId(
@@ -96,7 +72,7 @@ export function userTenantContextMiddleware(
     correlationId,
     method: req.method ?? 'GET',
     path: sanitizeLogPath(req.originalUrl ?? req.url),
-    ip: extractClientIp(req),
+    ip: resolveClientIp(req),
     userAgent: readHeader(req.headers, 'user-agent'),
     requestedOrganizationId: readHeader(
       req.headers,

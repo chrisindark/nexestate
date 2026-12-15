@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import * as Sentry from '@sentry/nextjs';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button, Card, LinkButton } from '@/components/ui';
+import { isSentryClientEnabled } from '@/lib/sentry';
 
 export default function AppError({
   error,
@@ -13,6 +15,9 @@ export default function AppError({
 }) {
   useEffect(() => {
     console.error('Unhandled route error:', error);
+    if (isSentryClientEnabled()) {
+      Sentry.captureException(error);
+    }
   }, [error]);
 
   return (

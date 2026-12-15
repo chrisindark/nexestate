@@ -4,13 +4,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
+  Bell,
   CheckCircle2,
   ChevronDown,
   Circle,
+  RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { DashboardSummary, DormitorySummary, LodgeSummary } from '@/types';
+import type {
+  DashboardSummary,
+  DemoMode,
+  DemoStatus,
+  DormitorySummary,
+  LodgeSummary,
+} from '@/types';
+import { resetDemoWorkspace, seedDemoWorkspace } from '@/lib/api';
 import type { UserProfile } from '@/lib/user-api';
 import {
   canViewBusinessesNav,
@@ -18,7 +27,7 @@ import {
   isModuleEnabled,
   isOwnerProfile,
 } from '@/lib/workspace-access';
-import { Badge, Card, IconButton } from '@/components/ui';
+import { Badge, Button, Card, IconButton, useToast } from '@/components/ui';
 
 interface GettingStartedStep {
   id: string;
@@ -29,6 +38,21 @@ interface GettingStartedStep {
   ctaLabel: string;
 }
 
+const WHATS_NEW_ITEMS = [
+  {
+    title: 'Sample portfolio & POS catalog',
+    detail: 'Seed a realistic Indian property + barcode POS catalog in one click and reset anytime.',
+  },
+  {
+    title: 'Anytime workspace data export',
+    detail: 'Download a full JSON + CSV archive of your workspace from Settings.',
+  },
+  {
+    title: 'In-app support & temporary view-as consent',
+    detail: 'Submit support tickets from Help with optional ticket-scoped admin access.',
+  },
+] as const;
+
 export interface GettingStartedCardProps {
   summary: DashboardSummary;
   firstPropertyId?: string;
@@ -36,6 +60,8 @@ export interface GettingStartedCardProps {
   profile?: UserProfile | null;
   lodgeSummary?: LodgeSummary | null;
   dormSummary?: DormitorySummary | null;
+  demoStatus?: DemoStatus | null;
+  onDemoChanged?: () => void | Promise<void>;
 }
 
 export function GettingStartedCard({
@@ -45,12 +71,17 @@ export function GettingStartedCard({
   profile,
   lodgeSummary,
   dormSummary,
+  demoStatus,
+  onDemoChanged,
 }: GettingStartedCardProps) {
+  const toast = useToast();
   const storageKey = `nexestate.getting-started.dismissed:${organizationId || 'default'}`;
 
   const [dismissed, setDismissed] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
+  const [showWhatsNew, setShowWhatsNew] = useState(false);
+  const [demoBusy, setDemoBusy] = useState<'seed' | 'reset' | null>(null);
 
   useEffect(() => {
     try {
@@ -70,6 +101,8 @@ export function GettingStartedCard({
   const tenancyEnabled = isModuleEnabled(profile, 'tenancy');
   const financeEnabled = isModuleEnabled(profile, 'finance');
 
+  const checklist = demoStatus?.checklist;
+
   const steps: GettingStartedStep[] = useMemo(() => {
     if (!propertiesEnabled) {
       const standaloneSteps: GettingStartedStep[] = [];
@@ -78,20 +111,30 @@ export function GettingStartedCard({
           id: 'business',
           title: 'Set up your business / shop',
           description: 'Review your active shop details or register a new counter.',
-          completed: summary.totalBusinesses > 0,
+          completed: summary.totalBusinesses > 0 || Boolean(checklist?.hasBusiness),
           href: summary.totalBusinesses > 0 ? '/businesses' : '/businesses?new=1',
           ctaLabel: summary.totalBusinesses > 0 ? 'View businesses' : 'Add business',
         });
       }
       if (posEnabled) {
-        standaloneSteps.push({
-          id: 'pos-billing',
-          title: 'Add catalog items & open POS',
-          description: 'Stock your inventory or OTC items and start billing.',
-          completed: false,
-          href: '/pos',
-          ctaLabel: 'Open POS',
-        });
+        standaloneSteps.push(
+          {
+            id: 'pos-catalog',
+            title: 'Add products or load sample POS catalog',
+            description: 'Stock barcoded items or saved cafe/OTC menu items for billing.',
+            completed: Boolean(checklist?.hasPosProduct),
+            href: '/pos',
+            ctaLabel: 'Open POS',
+          },
+          {
+            id: 'pos-checkout',
+            title: 'Complete your first POS checkout',
+            description: 'Scan or tap an item and issue your first GST receipt.',
+            completed: Boolean(checklist?.hasPosCheckout),
+            href: '/pos',
+            ctaLabel: 'Start billing',
+          },
+        );
       }
       if (lodgeEnabled) {
         standaloneSteps.push({
@@ -173,6 +216,28 @@ export function GettingStartedCard({
       );
     }
 
+    if (tenancyEnabled) {
+      propSteps.push({
+        id: 'rent-payment',
+        title: 'Add a tenant & record your first rent collection',
+        description: 'Create an active lease and post a rent receipt to Finance.',
+        completed: Boolean(checklist?.hasRentPayment),
+        href: checklist?.hasTenantOrLease ? '/rent' : '/tenants',
+        ctaLabel: checklist?.hasTenantOrLease ? 'Record rent' : 'Add tenant',
+      });
+    }
+
+    if (posEnabled) {
+      propSteps.push({
+        id: 'pos-sale',
+        title: 'Stock a POS item & complete a sale',
+        description: 'Try barcode billing or the saved cafe/OTC counter.',
+        completed: Boolean(checklist?.hasPosCheckout),
+        href: '/pos',
+        ctaLabel: 'Open POS',
+      });
+    }
+
     return propSteps;
   }, [
     summary,
@@ -182,8 +247,10 @@ export function GettingStartedCard({
     lodgeEnabled,
     dormEnabled,
     businessesEnabled,
+    tenancyEnabled,
     lodgeSummary?.totalRooms,
     dormSummary?.totalBeds,
+    checklist,
     profile,
   ]);
 
@@ -197,6 +264,13 @@ export function GettingStartedCard({
   const nextStepId = steps.find((s) => !s.completed)?.id;
   const isCollapsed = collapsedOverride ?? isAllComplete;
 
+  const defaultDemoMode: DemoMode =
+    propertiesEnabled && posEnabled
+      ? 'full'
+      : !propertiesEnabled && posEnabled
+        ? 'pos'
+        : 'property';
+
   const handleDismiss = () => {
     setDismissed(true);
     try {
@@ -206,17 +280,141 @@ export function GettingStartedCard({
     }
   };
 
+  const handleSeedDemo = async () => {
+    setDemoBusy('seed');
+    try {
+      const res = await seedDemoWorkspace(defaultDemoMode);
+      toast.success(
+        res.seededNow ? 'Sample workspace loaded' : 'Sample workspace already loaded',
+        'Try POS billing, rent collection, or reset sample data anytime.',
+      );
+      if (onDemoChanged) {
+        await onDemoChanged();
+      }
+    } catch (err: unknown) {
+      toast.error(
+        'Could not load sample data',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+
+  const handleResetDemo = async () => {
+    setDemoBusy('reset');
+    try {
+      const res = await resetDemoWorkspace();
+      toast.success(
+        'Sample data removed',
+        res.residualCount > 0
+          ? `${res.residualCount} sample record(s) with live data remain and stay tracked — reset again after removing that data.`
+          : res.archivedCount > 0
+            ? `Removed ${res.removedCount} sample record(s) and archived ${res.archivedCount} with live transactions.`
+            : 'Your workspace is ready for your own records.',
+      );
+      if (onDemoChanged) {
+        await onDemoChanged();
+      }
+    } catch (err: unknown) {
+      toast.error(
+        'Could not reset sample data',
+        err instanceof Error ? err.message : 'Please try again.',
+      );
+    } finally {
+      setDemoBusy(null);
+    }
+  };
+
+  const demoBanner = (
+    <div className="px-5 py-3 sm:px-6 bg-zinc-950/70 border-b border-zinc-800/70 flex flex-wrap items-center justify-between gap-2.5">
+      {demoStatus?.demoSeeded ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+            <Badge variant="accent">Demo active</Badge>
+            <span>
+              Exploring sample {demoStatus.demoMode ?? 'full'} data. Reset anytime in one click.
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={demoBusy === 'reset'}
+            disabled={demoBusy !== null}
+            onClick={() => void handleResetDemo()}
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reset sample data</span>
+          </Button>
+        </>
+      ) : (
+        <>
+          <div className="text-xs text-zinc-300">
+            Want to explore first?{' '}
+            <span className="text-zinc-400">
+              {!propertiesEnabled && posEnabled
+                ? 'Load a sample shop with Indian GST products and a recipe cafe item.'
+                : 'Load a sample property, tenant lease, and POS catalog (resettable anytime).'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/import"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/70 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white transition-colors"
+            >
+              <span>Import CSV / Excel</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={demoBusy === 'seed'}
+              disabled={demoBusy !== null}
+              onClick={() => void handleSeedDemo()}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {!propertiesEnabled && posEnabled
+                  ? 'Load sample POS catalog'
+                  : 'Load sample portfolio'}
+              </span>
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const whatsNewPanel = showWhatsNew ? (
+    <div className="px-5 py-3 sm:px-6 bg-emerald-500/[0.04] border-b border-zinc-800/70 space-y-2">
+      <div className="text-xs font-semibold text-emerald-300">What&apos;s new in Nexestate</div>
+      <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {WHATS_NEW_ITEMS.map((item) => (
+          <li
+            key={item.title}
+            className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-2.5 text-xs"
+          >
+            <div className="font-medium text-zinc-100">{item.title}</div>
+            <div className="mt-0.5 text-zinc-400">{item.detail}</div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null;
+
   if (isAllComplete) {
     const suggestions = [
       posEnabled && {
-        label: 'Add products to your shop',
+        label: 'Open POS billing',
         href: '/pos',
-        description: 'Build a catalog so billing takes seconds.',
+        description: 'Scan items or tap saved cafe/OTC quick picks.',
       },
       tenancyEnabled && {
-        label: 'Set up a tenant and lease',
-        href: '/tenants',
-        description: 'Track rent bills and arrears automatically.',
+        label: 'Manage tenants & rent',
+        href: '/rent',
+        description: 'Track rent bills, receipts, and arrears automatically.',
       },
       financeEnabled && {
         label: 'Review your cash flow',
@@ -226,7 +424,7 @@ export function GettingStartedCard({
       {
         label: 'Learn the basics',
         href: '/help',
-        description: 'Glossary and a short guided tour.',
+        description: 'Glossary, support tickets, and a short guided tour.',
       },
     ].filter((item): item is { label: string; href: string; description: string } => Boolean(item));
 
@@ -242,14 +440,26 @@ export function GettingStartedCard({
                 You&apos;re all set — what next?
               </h2>
               <p className="text-xs text-zinc-400">
-                Your first property, space, and business assignment are ready.
+                Your workspace setup checklist is complete.
               </p>
             </div>
           </div>
-          <IconButton aria-label="Dismiss suggestions" onClick={handleDismiss}>
-            <X className="h-4 w-4" aria-hidden="true" />
-          </IconButton>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowWhatsNew((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+            >
+              <Bell className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <span>What&apos;s new</span>
+            </button>
+            <IconButton aria-label="Dismiss suggestions" onClick={handleDismiss}>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </IconButton>
+          </div>
         </div>
+        {whatsNewPanel}
+        {demoStatus?.demoSeeded && demoBanner}
         <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2 sm:p-4">
           {suggestions.map((item) => (
             <Link
@@ -279,7 +489,7 @@ export function GettingStartedCard({
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm sm:text-base font-semibold text-zinc-100">
-                Get started with your portfolio
+                Get started with your workspace
               </h2>
               <Badge variant={isAllComplete ? 'success' : 'accent'}>
                 <span className="tabular-nums">
@@ -289,14 +499,20 @@ export function GettingStartedCard({
               </Badge>
             </div>
             <p className="text-xs text-zinc-400 text-pretty">
-              {isAllComplete
-                ? 'Your first property, space, and business assignment are all set up.'
-                : 'Follow these steps to take your estate from zero to your first occupied space.'}
+              Follow these steps to go from zero to your first live rent collection or POS sale.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1 shrink-0 ml-auto">
+          <button
+            type="button"
+            onClick={() => setShowWhatsNew((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-800 mr-1"
+          >
+            <Bell className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <span>What&apos;s new</span>
+          </button>
           <IconButton
             aria-label={isCollapsed ? 'Expand setup checklist' : 'Collapse setup checklist'}
             aria-expanded={!isCollapsed}
@@ -316,13 +532,16 @@ export function GettingStartedCard({
         </div>
       </div>
 
+      {whatsNewPanel}
+      {demoBanner}
+
       {/* Progress bar */}
       <div className="px-5 py-3 sm:px-6 bg-zinc-950/50 border-b border-zinc-800/60 flex items-center gap-3">
         <progress
           className="nx-progress w-full h-2 flex-1"
           value={completedCount}
           max={totalCount}
-          aria-label="Portfolio setup progress"
+          aria-label="Workspace setup progress"
         />
         <span className="text-xs font-medium text-zinc-300 tabular-nums shrink-0">
           {Math.round((completedCount / totalCount) * 100)}%

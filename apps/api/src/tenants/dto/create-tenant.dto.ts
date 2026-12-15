@@ -6,10 +6,15 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
-import type { TenantStatus, TenantType } from '../../common/types.js';
+import {
+  TENANT_STATUSES,
+  TENANT_TYPES,
+  type TenantStatus,
+  type TenantType,
+} from '../../common/types.js';
 
 export class CreateTenantDto {
-  @IsIn(['individual', 'company'])
+  @IsIn(TENANT_TYPES)
   tenantType: TenantType;
 
   @IsString()
@@ -68,6 +73,6 @@ export class CreateTenantDto {
   notes?: string;
 
   @IsOptional()
-  @IsIn(['active', 'inactive'])
+  @IsIn(TENANT_STATUSES)
   status?: TenantStatus;
 }

@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "../../../../packages/ui/src";
+@source "../../../../packages/pos-ui/src";
 
 :root {
   --surface-0: #09090b;
@@ -45,11 +47,11 @@ html.theme-light {
   --surface-1: #ffffff;
   --surface-2: #f4f4f5;
   --surface-raised: #f4f4f5;
-  --border: #e4e4e7;
+  --border: #d4d4d8;
   --text-primary: #18181b;
   --text-secondary: #52525b;
-  --text-muted: #71717a;
-  --accent: #059669;
+  --text-muted: #63636b;
+  --accent: #047857;
   --accent-strong: #047857;
   --warning: #b45309;
   --danger: #be123c;
@@ -60,8 +62,8 @@ html.theme-light {
   --color-zinc-200: #27272a;
   --color-zinc-300: #3f3f46;
   --color-zinc-400: #52525b;
-  --color-zinc-500: #71717a;
-  --color-zinc-600: #a1a1aa;
+  --color-zinc-500: #63636b;
+  --color-zinc-600: #63636b;
   --color-zinc-700: #d4d4d8;
   --color-zinc-800: #e4e4e7;
   --color-zinc-900: #f4f4f5;
@@ -70,7 +72,7 @@ html.theme-light {
   --color-emerald-100: #065f46;
   --color-emerald-200: #047857;
   --color-emerald-300: #047857;
-  --color-emerald-400: #059669;
+  --color-emerald-400: #047857;
   --color-emerald-500: #059669;
   --color-emerald-600: #047857;
 
@@ -83,6 +85,13 @@ html.theme-light {
   --color-rose-300: #be123c;
   --color-rose-400: #be123c;
   --color-rose-500: #e11d48;
+
+  /* Sky/red/violet text shades are not inverted above; darken so they pass AA on light surfaces. */
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0369a1;
+  --color-red-200: #991b1b;
+  --color-red-300: #b91c1c;
+  --color-violet-400: #7c3aed;
 }
 
 /* Printable receipts stay white-on-dark-ink in both themes. */
@@ -129,6 +138,8 @@ html.theme-light .hover\:bg-rose-500:hover {
   }
 
   .nx-menu-panel {
+    position: fixed !important;
+    z-index: 70 !important;
     inset: 0 !important;
     top: 0 !important;
     left: 0 !important;
@@ -197,6 +208,16 @@ html .text-\[11px\] {
 
   dialog:modal {
     overscroll-behavior: contain;
+  }
+
+  dialog[data-nx-modal]:not(:modal) {
+    display: none;
+  }
+
+  @media (max-width: 1023px) {
+    html {
+      scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   dialog::backdrop {

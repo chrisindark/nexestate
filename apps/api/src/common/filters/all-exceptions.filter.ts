@@ -7,11 +7,13 @@ import {
   Logger,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { sanitizeLogPath } from '../log-sanitizer.js';
 import {
   extractCorrelationIdFromRequest,
   getRequestContext,
   type RequestWithContext,
 } from '../request-context.js';
+import { captureServerException } from '../sentry.js';
 
 interface RequestLike extends RequestWithContext {
   method?: string;
@@ -44,11 +46,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       request?.raw?.requestContext ??
       getRequestContext();
 
-    const path =
+    const path = sanitizeLogPath(
       request?.originalUrl ??
-      request?.url ??
-      request?.raw?.url ??
-      httpAdapter.getRequestUrl(request);
+        request?.url ??
+        request?.raw?.url ??
+        httpAdapter.getRequestUrl(request),
+    );
     const method = request?.method ?? request?.raw?.method ?? 'HTTP';
 
     const status =
@@ -82,6 +85,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       `Unhandled exception on ${method} ${path} -> ${status}: ${rawMessage}${meta ? ` (${meta})` : ''}`,
       exception instanceof Error ? exception.stack : undefined,
     );
+    captureServerException(exception, status);
 
     const body = {
       statusCode: status,

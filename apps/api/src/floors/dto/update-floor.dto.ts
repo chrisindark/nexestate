@@ -1,16 +1,4 @@
-import { IsString, MaxLength, IsInt, IsOptional } from 'class-validator';
+import { PartialType } from '@nestjs/swagger';
+import { CreateFloorDto } from './create-floor.dto.js';
 
-export class UpdateFloorDto {
-  @IsOptional()
-  @IsInt()
-  floorNumber?: number;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  name?: string;
-
-  @IsOptional()
-  @IsInt()
-  sortOrder?: number;
-}
+export class UpdateFloorDto extends PartialType(CreateFloorDto) {}

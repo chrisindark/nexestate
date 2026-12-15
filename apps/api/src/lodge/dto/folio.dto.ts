@@ -8,14 +8,19 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { LodgeChargeType, RentPaymentMethod } from '../../common/types.js';
+import {
+  LODGE_CHARGE_TYPES,
+  RENT_PAYMENT_METHODS,
+  type LodgeChargeType,
+  type RentPaymentMethod,
+} from '../../common/types.js';
 
 export class CreateLodgeChargeDto {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'chargeDate must be YYYY-MM-DD' })
   chargeDate?: string;
 
-  @IsIn(['room_tariff', 'extra_bed', 'food_beverage', 'laundry', 'damage', 'discount', 'other'])
+  @IsIn(LODGE_CHARGE_TYPES)
   chargeType: LodgeChargeType;
 
   @IsString()
@@ -48,7 +53,7 @@ export class RecordLodgePaymentDto {
   @Min(1)
   amountPaise: number;
 
-  @IsIn(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CARD', 'OTHER'])
+  @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod: RentPaymentMethod;
 
   @IsOptional()

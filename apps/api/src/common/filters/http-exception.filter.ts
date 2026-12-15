@@ -7,6 +7,9 @@ import {
   Logger,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import type { AuditEventInput } from '../../audit/audit.types.js';
+import { QuotaExceededException } from '../../quotas/quota-exceeded.exception.js';
+import { sanitizeLogPath } from '../log-sanitizer.js';
 import {
   extractCorrelationIdFromRequest,
   getRequestContext,
@@ -27,9 +30,40 @@ interface RequestLike extends RequestWithContext {
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
 
-  constructor(private readonly httpAdapterHost: HttpAdapterHost) {}
+  constructor(
+    private readonly httpAdapterHost: HttpAdapterHost,
+    /**
+     * Optional post-rollback audit emitter for quota rejections. Runs here —
+     * after the caller's transaction has rolled back and released its pooled
+     * connection — because emitting inside `assertCanCreate` both deadlocks
+     * at production pool sizes and would be rolled back with the request.
+     */
+    private readonly recordAudit?: (input: AuditEventInput) => Promise<void>,
+  ) {}
 
-  catch(exception: HttpException, host: ArgumentsHost): void {
+  async catch(exception: HttpException, host: ArgumentsHost): Promise<void> {
+    if (exception instanceof QuotaExceededException && this.recordAudit) {
+      try {
+        await this.recordAudit({
+          category: 'quota',
+          action: 'quota.exceeded',
+          organizationId: exception.organizationId,
+          resourceType: 'quota',
+          resourceId: exception.details.resource,
+          metadata: {
+            resource: exception.details.resource,
+            limit: exception.details.limit,
+            used: exception.details.used,
+            plan: exception.details.plan,
+          },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn(
+          `Failed to record quota audit event (org=${exception.organizationId}): ${message}`,
+        );
+      }
+    }
     const { httpAdapter } = this.httpAdapterHost;
     const ctx = host.switchToHttp();
     const request = ctx.getRequest<RequestLike>();
@@ -43,11 +77,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       request?.raw?.requestContext ??
       getRequestContext();
 
-    const path =
+    const path = sanitizeLogPath(
       request?.originalUrl ??
-      request?.url ??
-      request?.raw?.url ??
-      httpAdapter.getRequestUrl(request);
+        request?.url ??
+        request?.raw?.url ??
+        httpAdapter.getRequestUrl(request),
+    );
     const method = request?.method ?? request?.raw?.method ?? 'HTTP';
 
     const basePayload =

@@ -10,6 +10,8 @@ import crypto from 'node:crypto';
 import { hasScopeAccess } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { resolveTrustedAppUrl } from '../common/origin.util.js';
+import { captureServiceError } from '../common/sentry.js';
+import { buildSupabaseAdminHeaders } from '../common/supabase-admin.util.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -20,6 +22,7 @@ import type {
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import { PlatformAccessService } from '../platform-access/platform-access.service.js';
+import { QuotasService } from '../quotas/quotas.service.js';
 import type {
   AcceptInvitationDto,
   CreateInvitationDto,
@@ -61,24 +64,11 @@ function maskEmail(email: string): string {
   return `${visible}@${domain}`;
 }
 
-export function isOpaqueSupabaseApiKey(key: string): boolean {
-  return key.startsWith('sb_secret_') || key.startsWith('sb_publishable_');
-}
-
-export function buildSupabaseAdminHeaders(
-  secretKey: string,
-): Record<string, string> {
-  const headers: Record<string, string> = {
-    apikey: secretKey,
-    'Content-Type': 'application/json',
-  };
-  // Modern opaque Supabase keys (sb_secret_... / sb_publishable_...) are not JWTs
-  // and must only be sent in `apikey`; legacy service_role JWTs also need Bearer.
-  if (!isOpaqueSupabaseApiKey(secretKey)) {
-    headers['Authorization'] = `Bearer ${secretKey}`;
-  }
-  return headers;
-}
+// Kept re-exported from this module so existing imports stay stable.
+export {
+  buildSupabaseAdminHeaders,
+  isOpaqueSupabaseApiKey,
+} from '../common/supabase-admin.util.js';
 
 @Injectable()
 export class InvitationsService {
@@ -88,6 +78,7 @@ export class InvitationsService {
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
     private readonly platformAccess: PlatformAccessService,
+    private readonly quotas: QuotasService,
   ) {}
 
   private mapRow(row: InvitationRow): OrganizationInvitation {
@@ -485,6 +476,10 @@ export class InvitationsService {
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      captureServiceError(error, {
+        service: 'InvitationsService',
+        operation: 'trySendSupabaseInviteEmail',
+      });
       this.logger.warn(`Supabase invite email request failed: ${msg}`);
       return {
         emailSent: false,
@@ -567,6 +562,11 @@ export class InvitationsService {
          WHERE organization_id = $1 AND lower(email) = $2 AND status = 'pending';`,
         [orgId, email],
       );
+
+      await this.quotas.lockQuotaSlot(client, orgId, 'seats');
+      await this.quotas.assertCanCreate(orgId, 'seats', client, {
+        includePendingInvites: true,
+      });
 
       await client.query(
         `INSERT INTO organization_invitations (
@@ -845,12 +845,31 @@ export class InvitationsService {
         const existingMember = await client.query<{
           id: string;
           is_primary_owner: boolean;
+          status: string;
         }>(
-          `SELECT id, is_primary_owner FROM organization_members
+          `SELECT id, is_primary_owner, status FROM organization_members
          WHERE organization_id = $1 AND user_id = $2
          FOR UPDATE;`,
           [invite.organizationId, user.userId],
         );
+
+        // A brand-new member (or reactivating a non-active one) consumes
+        // a seat; re-accepting while already active does not.
+        const consumesSeat =
+          existingMember.rows.length === 0 ||
+          existingMember.rows[0].status !== 'active';
+        if (consumesSeat) {
+          await this.quotas.lockQuotaSlot(
+            client,
+            invite.organizationId,
+            'seats',
+          );
+          await this.quotas.assertCanCreate(
+            invite.organizationId,
+            'seats',
+            client,
+          );
+        }
 
         let resolvedMemberId: string;
         if (existingMember.rows.length > 0) {

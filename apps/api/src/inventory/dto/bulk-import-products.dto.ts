@@ -29,6 +29,10 @@ export class BulkProductRowDto {
   @MaxLength(64)
   barcode?: string;
 
+  @IsIn(['gtin', 'custom'])
+  @IsOptional()
+  barcodeKind?: 'gtin' | 'custom';
+
   @IsString()
   @IsOptional()
   @MaxLength(100)
