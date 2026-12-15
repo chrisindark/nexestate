@@ -24,6 +24,7 @@ const nextConfig: NextConfig = {
     "@nexestate/supabase",
     "@nexestate/api-client",
     "@nexestate/auth",
+    "@nexestate/pos-ui",
     "@nexestate/ui",
   ],
   cacheComponents: true,

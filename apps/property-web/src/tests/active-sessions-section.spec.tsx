@@ -28,7 +28,7 @@ vi.mock('@nexestate/auth', () => ({
   }),
 }));
 
-vi.mock('@/components/ui', async () => {
+vi.mock('@nexestate/ui', async () => {
   const actual =
     await vi.importActual<typeof import('@nexestate/ui')>('@nexestate/ui');
   return {

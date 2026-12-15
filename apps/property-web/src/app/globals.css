@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @source "../../../../packages/ui/src";
+@source "../../../../packages/pos-ui/src";
 
 :root {
   --surface-0: #09090b;

@@ -11,19 +11,24 @@ import {
   Briefcase,
   Building2,
   DoorOpen,
+  FileText,
   Link2,
   Link2Off,
+  MapPin,
   Pencil,
   Phone,
   Plus,
   PowerOff,
   Search,
   ShoppingBag,
+  Store,
   User,
   Utensils,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import { useAuth } from '@/context/auth-context';
+import { hasBusinessManageAccess, isModuleEnabled } from '@/lib/workspace-access';
 import type { Business, BusinessesSummary, BusinessType, Space } from '@/types';
 import {
   assignSpaceToBusiness,
@@ -105,6 +110,12 @@ function BusinessesPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const confirm = useConfirm();
+  const { profile } = useAuth();
+
+  const propertiesEnabled = isModuleEnabled(profile, 'properties');
+  const tenancyEnabled = isModuleEnabled(profile, 'tenancy');
+  const businessesModuleEnabled = isModuleEnabled(profile, 'businesses');
+  const canCreateBusiness = hasBusinessManageAccess(profile);
 
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [summary, setSummary] = useState<BusinessesSummary | null>(null);
@@ -171,7 +182,7 @@ function BusinessesPageContent() {
           businessType: typeFilter === 'all' ? undefined : typeFilter,
           status: statusFilter,
         }),
-        fetchSpaces().catch(() => [] as Space[]),
+        propertiesEnabled ? fetchSpaces().catch(() => [] as Space[]) : Promise.resolve([] as Space[]),
       ]);
       const assignableSpaces = fullSpaces.filter(
         (sp) =>
@@ -195,7 +206,7 @@ function BusinessesPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, pageSize, debouncedSearch, typeFilter, statusFilter]);
+  }, [page, pageSize, debouncedSearch, typeFilter, statusFilter, propertiesEnabled]);
 
   useEffect(() => {
     setStartDate(new Date().toISOString().split('T')[0]);
@@ -436,37 +447,45 @@ function BusinessesPageContent() {
   return (
     <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-6">
       <PageHeader
-        title="Businesses & Space Assignments"
-        description="Register tenant or owner-operated businesses and link them to physical property spaces."
+        title={propertiesEnabled ? 'Businesses & Space Assignments' : 'Shops & Businesses'}
+        description={
+          propertiesEnabled
+            ? 'Register tenant or owner-operated businesses, manage GST details, and link spaces.'
+            : 'Register standalone shops with self-contained GSTIN and registered addresses—no properties required.'
+        }
         actions={
-          <Button variant="primary" size="md" onClick={openRegisterModal}>
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Register business</span>
-          </Button>
+          canCreateBusiness ? (
+            <Button variant="primary" size="md" onClick={openRegisterModal}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Register business</span>
+            </Button>
+          ) : undefined
         }
       />
 
       {/* B1: Which list should I use? */}
-      <Card
-        padding="sm"
-        className="border-emerald-500/20 bg-emerald-500/[0.04]"
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-zinc-200 leading-relaxed">
-            <span className="font-semibold text-zinc-100">Use Businesses</span> for shops you
-            operate. <span className="font-semibold text-zinc-100">Use Tenants</span> for
-            people/companies that rent from you.
-          </p>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <LinkButton href="/businesses" variant="secondary" size="sm">
-              Businesses
-            </LinkButton>
-            <LinkButton href="/tenants" variant="secondary" size="sm">
-              Tenants
-            </LinkButton>
+      {tenancyEnabled && (
+        <Card
+          padding="sm"
+          className="border-emerald-500/20 bg-emerald-500/[0.04]"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-zinc-200 leading-relaxed">
+              <span className="font-semibold text-zinc-100">Use Businesses</span> for shops you
+              operate. <span className="font-semibold text-zinc-100">Use Tenants</span> for
+              people/companies that rent from you.
+            </p>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <LinkButton href="/businesses" variant="secondary" size="sm">
+                Businesses
+              </LinkButton>
+              <LinkButton href="/tenants" variant="secondary" size="sm">
+                Tenants
+              </LinkButton>
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {error && (
         <div
@@ -485,7 +504,7 @@ function BusinessesPageContent() {
 
       {/* Summary Strip */}
       {!isLoading && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className={`grid grid-cols-1 ${propertiesEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 sm:gap-4`}>
           <Card padding="sm">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="text-xs font-medium">Businesses</span>
@@ -499,67 +518,84 @@ function BusinessesPageContent() {
             </p>
           </Card>
 
-          <Card padding="sm">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs font-medium">Assigned spaces</span>
-              <Link2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.assignedCount}
-            </div>
-            {assignmentPairs.length > 0 ? (
-              <div className="mt-1.5 space-y-1">
-                {assignmentPairs.slice(0, 2).map((pair, index) => (
-                  <div
-                    key={`${pair.businessName}-${pair.identifier}-${index}`}
-                    className="flex items-center gap-1.5 text-xs text-zinc-300"
-                  >
-                    <span className="truncate max-w-[110px]">{pair.businessName}</span>
-                    <ArrowRight className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
-                    <span className="font-mono font-semibold text-emerald-300">
-                      {pair.identifier}
-                    </span>
+          {!propertiesEnabled ? (
+            <Card padding="sm">
+              <div className="flex items-center justify-between text-zinc-400">
+                <span className="text-xs font-medium">GSTIN Configured</span>
+                <Store className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              </div>
+              <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                {businesses.filter((b) => Boolean(b.gstin)).length}
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Standalone tax invoice ready
+              </p>
+            </Card>
+          ) : (
+            <>
+              <Card padding="sm">
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span className="text-xs font-medium">Assigned spaces</span>
+                  <Link2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                  {summaryStats.assignedCount}
+                </div>
+                {assignmentPairs.length > 0 ? (
+                  <div className="mt-1.5 space-y-1">
+                    {assignmentPairs.slice(0, 2).map((pair, index) => (
+                      <div
+                        key={`${pair.businessName}-${pair.identifier}-${index}`}
+                        className="flex items-center gap-1.5 text-xs text-zinc-300"
+                      >
+                        <span className="truncate max-w-[110px]">{pair.businessName}</span>
+                        <ArrowRight className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
+                        <span className="font-mono font-semibold text-emerald-300">
+                          {pair.identifier}
+                        </span>
+                      </div>
+                    ))}
+                    {assignmentPairs.length > 2 && (
+                      <p className="text-[11px] text-zinc-500">
+                        +{assignmentPairs.length - 2} more pairing(s)
+                      </p>
+                    )}
                   </div>
-                ))}
-                {assignmentPairs.length > 2 && (
-                  <p className="text-[11px] text-zinc-500">
-                    +{assignmentPairs.length - 2} more pairing(s)
-                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-zinc-400">Occupied by businesses</p>
                 )}
-              </div>
-            ) : (
-              <p className="mt-0.5 text-xs text-zinc-400">Occupied by businesses</p>
-            )}
-          </Card>
+              </Card>
 
-          <Card padding="sm">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span className="text-xs font-medium">Available spaces</span>
-              <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
-              {summaryStats.availableCount}
-            </div>
-            {availableSpaces.length > 0 ? (
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {availableSpaces.slice(0, 3).map((s) => (
-                  <span
-                    key={s.id}
-                    className="px-1.5 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-200"
-                  >
-                    {s.identifier}
-                  </span>
-                ))}
-                {availableSpaces.length > 3 && (
-                  <span className="text-[11px] text-zinc-500">
-                    +{availableSpaces.length - 3} more
-                  </span>
+              <Card padding="sm">
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span className="text-xs font-medium">Available spaces</span>
+                  <DoorOpen className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
+                  {summaryStats.availableCount}
+                </div>
+                {availableSpaces.length > 0 ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {availableSpaces.slice(0, 3).map((s) => (
+                      <span
+                        key={s.id}
+                        className="px-1.5 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-200"
+                      >
+                        {s.identifier}
+                      </span>
+                    ))}
+                    {availableSpaces.length > 3 && (
+                      <span className="text-[11px] text-zinc-500">
+                        +{availableSpaces.length - 3} more
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-0.5 text-xs text-zinc-400">Ready for assignment</p>
                 )}
-              </div>
-            ) : (
-              <p className="mt-0.5 text-xs text-zinc-400">Ready for assignment</p>
-            )}
-          </Card>
+              </Card>
+            </>
+          )}
         </div>
       )}
 
@@ -633,12 +669,18 @@ function BusinessesPageContent() {
         <EmptyState
           icon={Briefcase}
           title="No businesses registered yet"
-          description="Register shops, food outlets, lodges, or tenant operations to assign them to your physical spaces."
+          description={
+            propertiesEnabled
+              ? 'Register shops, food outlets, lodges, or tenant operations to assign them to your physical spaces.'
+              : 'Register a standalone shop with its GSTIN and address—no property setup needed.'
+          }
           primaryAction={
-            <Button variant="primary" size="md" onClick={openRegisterModal}>
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Register your first business</span>
-            </Button>
+            canCreateBusiness ? (
+              <Button variant="primary" size="md" onClick={openRegisterModal}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Register your first business</span>
+              </Button>
+            ) : undefined
           }
         />
       ) : businesses.length === 0 ? (
@@ -701,72 +743,98 @@ function BusinessesPageContent() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <IconButton
-                        aria-label={`Edit ${biz.name}`}
-                        variant="secondary"
-                        onClick={() => openEditModal(biz)}
-                      >
-                        <Pencil className="w-4 h-4" aria-hidden="true" />
-                      </IconButton>
-                      {biz.status === 'active' && (
+                    {hasBusinessManageAccess(profile, biz.id) && (
+                      <div className="flex items-center gap-1 shrink-0">
                         <IconButton
-                          aria-label={`Deactivate ${biz.name}`}
-                          variant="danger"
-                          onClick={() => handleDeactivateBusiness(biz)}
+                          aria-label={`Edit ${biz.name}`}
+                          variant="secondary"
+                          onClick={() => openEditModal(biz)}
                         >
-                          <PowerOff className="w-4 h-4" aria-hidden="true" />
+                          <Pencil className="w-4 h-4" aria-hidden="true" />
                         </IconButton>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Contact Details */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
-                    {biz.contactName ? (
-                      <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                        <User className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
-                        <span>{biz.contactName}</span>
-                      </span>
-                    ) : null}
-                    {biz.contactPhone ? (
-                      <span className="inline-flex items-center gap-1.5 font-mono text-zinc-300 tabular-nums">
-                        <Phone className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
-                        <span>{biz.contactPhone}</span>
-                      </span>
-                    ) : null}
-                    {!biz.contactName && !biz.contactPhone && (
-                      <span className="text-zinc-500">No contact details saved</span>
+                        {biz.status === 'active' && (
+                          <IconButton
+                            aria-label={`Deactivate ${biz.name}`}
+                            variant="danger"
+                            onClick={() => handleDeactivateBusiness(biz)}
+                          >
+                            <PowerOff className="w-4 h-4" aria-hidden="true" />
+                          </IconButton>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  {/* Assigned Spaces */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-zinc-300 tabular-nums">
-                        Assigned spaces ({assignedSpaces.length})
-                      </span>
-                      {biz.status === 'active' ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openAssignModal(biz)}
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Assign space</span>
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled
-                          title="Activate this business to assign spaces"
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Assign space</span>
-                        </Button>
+                  {/* Contact & Self-Contained Invoice Details */}
+                  <div className="space-y-1.5 text-xs text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      {biz.contactName ? (
+                        <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                          <User className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                          <span>{biz.contactName}</span>
+                        </span>
+                      ) : null}
+                      {biz.contactPhone ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-zinc-300 tabular-nums">
+                          <Phone className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                          <span>{biz.contactPhone}</span>
+                        </span>
+                      ) : null}
+                      {!biz.contactName && !biz.contactPhone && (
+                        <span className="text-zinc-500">No contact details saved</span>
                       )}
                     </div>
+
+                    {(biz.gstin || biz.address || biz.stateName) && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+                        {biz.gstin && (
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                            <FileText className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                            <span>GSTIN {biz.gstin}</span>
+                          </span>
+                        )}
+                        {(biz.address || biz.stateName) && (
+                          <span className="inline-flex items-center gap-1 text-zinc-400">
+                            <MapPin className="w-3 h-3 text-zinc-500 shrink-0" aria-hidden="true" />
+                            <span>
+                              {[biz.address, biz.stateName].filter(Boolean).join(', ')}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Assigned Spaces (shown when Properties module or assignments exist) */}
+                  {(propertiesEnabled || assignedSpaces.length > 0) ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-zinc-300 tabular-nums">
+                          Assigned spaces ({assignedSpaces.length})
+                        </span>
+                        {businessesModuleEnabled && hasBusinessManageAccess(profile, biz.id) && (
+                          biz.status === 'active' ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openAssignModal(biz)}
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Assign space</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled
+                              title="Activate this business to assign spaces"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Assign space</span>
+                            </Button>
+                          )
+                        )}
+                      </div>
 
                     {biz.status !== 'active' && (
                       <p className="text-[11px] text-zinc-500">
@@ -841,7 +909,18 @@ function BusinessesPageContent() {
                         })}
                       </div>
                     )}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-zinc-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Store className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>Standalone shop (no property space linked)</span>
+                      </span>
+                      <LinkButton href={`/pos/${encodeURIComponent(biz.id)}`} variant="secondary" size="sm">
+                        Open POS
+                      </LinkButton>
+                    </div>
+                  )}
                 </div>
               </Card>
             );
