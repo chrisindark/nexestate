@@ -317,6 +317,38 @@ export interface SalesOrderItem {
   totalPaise: number;
 }
 
+export type PosCashierRole = 'cashier' | 'manager';
+
+export interface PosCashier {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  displayName: string;
+  role: PosCashierRole;
+  isActive: boolean;
+  lockedUntil?: string | null;
+  lastUsedAt?: string | null;
+  tokenVersion: number;
+  createdAt: string;
+}
+
+export interface PosCashierSession {
+  token: string;
+  expiresAt: string;
+  cashier: PosCashier;
+}
+
+export interface PosCashierSettings {
+  businessId: string;
+  requireCashierPin: boolean;
+  cashierDiscountLimitBps: number;
+}
+
+export interface PosCashierListResponse {
+  cashiers: PosCashier[];
+  settings: PosCashierSettings;
+}
+
 export interface SalesOrder {
   id: string;
   businessId: string;
@@ -335,6 +367,12 @@ export interface SalesOrder {
   voidReason?: string | null;
   financeTransactionId?: string | null;
   customerNotes?: string;
+  cashierId?: string | null;
+  cashierName?: string | null;
+  overrideByCashierId?: string | null;
+  overrideByCashierName?: string | null;
+  voidOverrideByCashierId?: string | null;
+  voidOverrideByCashierName?: string | null;
   createdAt: string;
   items: SalesOrderItem[];
 }
@@ -386,6 +424,7 @@ export interface PrintableReceipt {
   igstRupees: string;
   taxSummary: GstTaxSummaryLine[];
   amountInWords: string;
+  cashierName?: string | null;
 }
 
 export interface PosDailySummary {

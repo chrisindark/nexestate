@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
-  BadRequestException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { PosCashiersService } from '../pos/pos-cashiers.service.js';
 import {
   firstPresentValue,
   parseBooleanFlag,
@@ -275,6 +278,8 @@ export class InventoryService {
   constructor(
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    private readonly cashiers: PosCashiersService,
+    private readonly audit: AuditService,
   ) {}
 
   getImportTemplateCsv(): string {
@@ -1672,8 +1677,22 @@ export class InventoryService {
     orgId: string,
     businessId: string,
     dto: AdjustStockDto,
+    options?: {
+      cashierToken?: string;
+      user?: AuthenticatedUser;
+    },
   ): Promise<{ product: Product; transaction: InventoryTransaction }> {
-    return this.db.tenantTransaction(orgId, async (client) => {
+    const out = await this.db.tenantTransaction(orgId, async (client) => {
+      const ctx = await this.cashiers.resolveOptionalCashierInTx(
+        client,
+        orgId,
+        businessId,
+        options?.cashierToken,
+        true,
+      );
+      const resolvedCashierId = ctx.cashier?.cashierId ?? null;
+      const resolvedCashierName = ctx.cashier?.displayName ?? null;
+
       const productResult = await client.query(
         `SELECT ${PRODUCT_SELECT_COLS}
          FROM products
@@ -1724,8 +1743,29 @@ export class InventoryService {
         ],
       );
 
+      const mappedProduct = mapProduct(updatedResult.rows[0] as ProductRow);
+
+      // Atomic with the adjustment so the cashier identity cannot be lost.
+      await this.audit.record({
+        client,
+        category: 'pos',
+        action: 'pos.stock.adjusted',
+        organizationId: orgId,
+        user: options?.user,
+        resourceType: 'product',
+        resourceId: mappedProduct.id,
+        metadata: {
+          businessId,
+          type: dto.type,
+          quantityDelta: dto.quantityDelta,
+          balanceAfter: mappedProduct.currentStock,
+          cashierId: resolvedCashierId,
+          cashierName: resolvedCashierName,
+        },
+      });
+
       return {
-        product: mapProduct(updatedResult.rows[0] as ProductRow),
+        product: mappedProduct,
         transaction: mapInventoryTransaction({
           ...(transactionResult.rows[0] as InventoryTransactionRow),
           product_name: productRow.name,
@@ -1733,6 +1773,8 @@ export class InventoryService {
         }),
       };
     });
+
+    return out;
   }
 
   async getTransactions(

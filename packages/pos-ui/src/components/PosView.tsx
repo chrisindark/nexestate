@@ -12,6 +12,7 @@ import {
   Clock,
   CreditCard,
   Flame,
+  KeyRound,
   Lock,
   Minus,
   Package,
@@ -20,6 +21,7 @@ import {
   Printer,
   Search,
   Settings2,
+  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Sparkles,
@@ -36,6 +38,8 @@ import type {
   FinanceAccount,
   OtcItem,
   PaymentMethod,
+  PosCashier,
+  PosCashierSettings,
   PrintableReceipt,
   Product,
   SalesOrder,
@@ -80,6 +84,11 @@ interface PosViewProps {
   financeAccounts?: FinanceAccount[];
   propertyName?: string | null;
   standaloneCheckout?: boolean;
+  activeCashier?: PosCashier | null;
+  cashierSettings?: PosCashierSettings | null;
+  cashiers?: PosCashier[];
+  onRequestCashierUnlock?: () => void;
+  onCashierSessionExpired?: () => void;
   onProductUpdated?: () => void;
   onOtcItemsUpdated?: () => void;
   onOpenInventory?: () => void;
@@ -135,6 +144,11 @@ export function PosView({
   financeAccounts = [],
   propertyName,
   standaloneCheckout = false,
+  activeCashier = null,
+  cashierSettings = null,
+  cashiers = [],
+  onRequestCashierUnlock,
+  onCashierSessionExpired,
   onProductUpdated,
   onOtcItemsUpdated,
 }: PosViewProps) {
@@ -283,10 +297,13 @@ export function PosView({
   const [otcManageBusy, setOtcManageBusy] = useState<boolean>(false);
   const [otcManageError, setOtcManageError] = useState<string | null>(null);
 
-  // Optional Bill Discount / Tax / Notes
+  // Optional Bill Discount / Tax / Notes & Manager Override
   const [discountRupees, setDiscountRupees] = useState<string>('');
   const [taxRupees, setTaxRupees] = useState<string>('');
   const [customerNotes, setCustomerNotes] = useState<string>('');
+  const [managerOverridePin, setManagerOverridePin] = useState<string>('');
+  const [managerOverrideCashierId, setManagerOverrideCashierId] = useState<string>('');
+  const [requireOverrideFromServer, setRequireOverrideFromServer] = useState<boolean>(false);
 
   // Payment Modal State
   const [isPaymentOpen, setIsPaymentOpen] = useState<boolean>(false);
@@ -766,6 +783,9 @@ export function PosView({
     setDiscountRupees('');
     setTaxRupees('');
     setCustomerNotes('');
+    setManagerOverridePin('');
+    setManagerOverrideCashierId('');
+    setRequireOverrideFromServer(false);
   };
 
   const openQuickRegisterModal = (code: string, ref: BarcodeReference | null) => {
@@ -1046,6 +1066,22 @@ export function PosView({
     [subtotalPaise, discountPaise, taxPaise],
   );
 
+  const discountLimitBps = cashierSettings?.cashierDiscountLimitBps ?? 1000;
+  const discountBps =
+    subtotalPaise > 0 ? Math.round((discountPaise * 10000) / subtotalPaise) : 0;
+  const managers = cashiers.filter(
+    (c) => c.isActive && c.role === 'manager',
+  );
+  const needsManagerDiscountOverride = Boolean(
+    discountPaise > 0 &&
+      subtotalPaise > 0 &&
+      discountBps > discountLimitBps &&
+      activeCashier?.role !== 'manager' &&
+      managers.length > 0,
+  );
+  const showManagerOverrideField =
+    needsManagerDiscountOverride || requireOverrideFromServer;
+
   const totalItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
     [cart],
@@ -1104,6 +1140,23 @@ export function PosView({
   const submitDirectCheckout = async (method: 'CASH' | 'UPI') => {
     if (cart.length === 0 || isSubmitting) return;
 
+    if (cashierSettings?.requireCashierPin && !activeCashier) {
+      toast.error('Cashier PIN required', 'Unlock the terminal with your staff PIN before charging.');
+      onRequestCashierUnlock?.();
+      return;
+    }
+
+    if (
+      showManagerOverrideField &&
+      (!managerOverrideCashierId || !/^\d{4,8}$/.test(managerOverridePin.trim()))
+    ) {
+      toast.error(
+        'Manager override required',
+        `Discounts above ${(discountLimitBps / 100).toFixed(0)}% require a Shift Manager. Select the manager and enter their PIN.`,
+      );
+      return;
+    }
+
     setPaymentError(null);
     setIsSubmitting(true);
     try {
@@ -1116,6 +1169,8 @@ export function PosView({
         customerNotes: customerNotes.trim() || undefined,
         postToLedger: true,
         financeAccountId: accountId || undefined,
+        managerOverrideCashierId: managerOverrideCashierId || undefined,
+        managerOverridePin: managerOverridePin.trim() || undefined,
         items: buildCheckoutItems(cart),
       });
 
@@ -1141,6 +1196,12 @@ export function PosView({
       if (keepScannerFocused) focusBarcodeInput();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
+      if (/manager|override/i.test(msg)) {
+        setRequireOverrideFromServer(true);
+      } else if (/cashier pin|expired/i.test(msg)) {
+        onCashierSessionExpired?.();
+        onRequestCashierUnlock?.();
+      }
       toast.error('Checkout failed', msg);
     } finally {
       setIsSubmitting(false);
@@ -1189,6 +1250,22 @@ export function PosView({
   const submitCheckout = async (shouldPrintReceipt: boolean) => {
     if (cart.length === 0) return;
 
+    if (cashierSettings?.requireCashierPin && !activeCashier) {
+      setPaymentError('Cashier PIN unlock is required before completing this sale.');
+      onRequestCashierUnlock?.();
+      return;
+    }
+
+    if (
+      showManagerOverrideField &&
+      (!managerOverrideCashierId || !/^\d{4,8}$/.test(managerOverridePin.trim()))
+    ) {
+      setPaymentError(
+        `Select the approving Shift Manager and enter their 4–8 digit PIN for discounts above ${(discountLimitBps / 100).toFixed(0)}%.`,
+      );
+      return;
+    }
+
     setPaymentError(null);
     if (paymentMethod === 'CASH' && cashTenderedPaise < totalPaise) {
       setPaymentError('Cash tendered must be at least the total bill amount.');
@@ -1208,6 +1285,8 @@ export function PosView({
           postToLedger && paymentMethod !== 'CREDIT' && selectedAccountId
             ? selectedAccountId
             : undefined,
+        managerOverrideCashierId: managerOverrideCashierId || undefined,
+        managerOverridePin: managerOverridePin.trim() || undefined,
         items: buildCheckoutItems(cart),
       });
 
@@ -1237,6 +1316,12 @@ export function PosView({
       void refreshQuickPickOrders();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
+      if (/manager|override/i.test(msg)) {
+        setRequireOverrideFromServer(true);
+      } else if (/cashier pin|expired/i.test(msg)) {
+        onCashierSessionExpired?.();
+        onRequestCashierUnlock?.();
+      }
       setPaymentError(msg);
       toast.error('Checkout failed', msg);
     } finally {
@@ -2015,6 +2100,41 @@ export function PosView({
               </div>
             )}
 
+            {showManagerOverrideField && cart.length > 0 && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    Manager Override (discount exceeds {(discountLimitBps / 100).toFixed(0)}%)
+                  </span>
+                </div>
+                <Select
+                  value={managerOverrideCashierId}
+                  onChange={(e) => setManagerOverrideCashierId(e.target.value)}
+                  className="text-xs min-h-9"
+                  aria-label="Approving Shift Manager"
+                >
+                  <option value="">Select Shift Manager</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={managerOverridePin}
+                  onChange={(e) =>
+                    setManagerOverridePin(e.target.value.replace(/\D/g, '').slice(0, 8))
+                  }
+                  placeholder="Enter 4–8 digit Manager PIN"
+                  className="text-xs font-mono tabular-nums min-h-9"
+                />
+              </div>
+            )}
+
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-zinc-400">
                 <span>Items ({totalItemCount})</span>
@@ -2361,6 +2481,44 @@ export function PosView({
               placeholder="Table 4 / Parcel / Customer name"
             />
           </Field>
+
+          {showManagerOverrideField && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-amber-200">
+                <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>
+                  Shift Manager Override required (discount above {(discountLimitBps / 100).toFixed(0)}%)
+                </span>
+              </div>
+              <Select
+                value={managerOverrideCashierId}
+                onChange={(e) => {
+                  setManagerOverrideCashierId(e.target.value);
+                  if (paymentError) setPaymentError(null);
+                }}
+                aria-label="Approving Shift Manager"
+              >
+                <option value="">Select Shift Manager</option>
+                {managers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                value={managerOverridePin}
+                onChange={(e) => {
+                  setManagerOverridePin(e.target.value.replace(/\D/g, '').slice(0, 8));
+                  if (paymentError) setPaymentError(null);
+                }}
+                placeholder="4–8 digit Manager PIN"
+                className="font-mono tabular-nums"
+              />
+            </div>
+          )}
         </form>
       </Modal>
 

@@ -8,17 +8,33 @@ import {
   ArrowLeft,
   Briefcase,
   Building2,
+  KeyRound,
+  Lock,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Store,
+  UserCheck,
 } from 'lucide-react';
-import type { Business, FinanceAccount, OtcItem, Product, Space } from '@nexestate/types';
+import type {
+  Business,
+  FinanceAccount,
+  OtcItem,
+  PosCashier,
+  PosCashierSettings,
+  Product,
+  Space,
+} from '@nexestate/types';
 import {
   fetchBusinesses,
   fetchFinanceAccounts,
   fetchOtcItems,
+  fetchPosCashiers,
   fetchProducts,
   fetchSpaces,
+  clearPosCashierSession,
+  getPosCashierSession,
+  lockPosCashier,
 } from '@nexestate/api-client';
 import { hasBusinessManageAccess, useAuth } from '@nexestate/auth';
 import {
@@ -30,6 +46,7 @@ import {
   Skeleton,
 } from '@nexestate/ui';
 import { BusinessProfileModal } from './BusinessProfileModal';
+import { CashierPinModal } from './CashierPinModal';
 import { PosView } from './PosView';
 
 const CHECKOUT_BUSINESS_STORAGE_KEY = 'nexestate:pos:checkoutBusinessId';
@@ -70,6 +87,10 @@ export function StandaloneCheckoutClient({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [isCreateShopOpen, setIsCreateShopOpen] = useState<boolean>(false);
+  const [cashiers, setCashiers] = useState<PosCashier[]>([]);
+  const [cashierSettings, setCashierSettings] = useState<PosCashierSettings | null>(null);
+  const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
+  const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -115,12 +136,17 @@ export function StandaloneCheckoutClient({
   const loadBusinessCatalog = useCallback(async (bId: string, bypassCache = false) => {
     if (!bId) return;
     try {
-      const [prods, items] = await Promise.all([
+      const [prods, items, cashierRes] = await Promise.all([
         fetchProducts(bId, undefined, { bypassCache }),
         fetchOtcItems(bId, { bypassCache }).catch(() => [] as OtcItem[]),
+        fetchPosCashiers(bId).catch(() => null),
       ]);
       setProducts(prods);
       setOtcItems(items);
+      if (cashierRes) {
+        setCashiers(cashierRes.cashiers);
+        setCashierSettings(cashierRes.settings);
+      }
     } catch (err: unknown) {
       console.error('Error loading checkout catalog:', err);
     }
@@ -131,15 +157,35 @@ export function StandaloneCheckoutClient({
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(CHECKOUT_BUSINESS_STORAGE_KEY, selectedBusinessId);
     }
+    const saved = getPosCashierSession(selectedBusinessId);
+    setActiveCashier(saved?.cashier ?? null);
+
     let active = true;
     Promise.all([
       fetchProducts(selectedBusinessId),
       fetchOtcItems(selectedBusinessId).catch(() => [] as OtcItem[]),
+      fetchPosCashiers(selectedBusinessId).catch(() => null),
     ])
-      .then(([prods, items]) => {
+      .then(([prods, items, cashierRes]) => {
         if (!active) return;
         setProducts(prods);
         setOtcItems(items);
+        if (cashierRes) {
+          setCashiers(cashierRes.cashiers);
+          setCashierSettings(cashierRes.settings);
+          if (saved?.cashier) {
+            const matched = cashierRes.cashiers.find(
+              (c) => c.id === saved.cashier.id && c.isActive,
+            );
+            setActiveCashier(matched ?? null);
+            if (!matched) {
+              clearPosCashierSession(selectedBusinessId);
+            }
+          }
+        } else {
+          setCashiers([]);
+          setCashierSettings(null);
+        }
       })
       .catch((err) => {
         console.error('Error loading checkout catalog:', err);
@@ -229,6 +275,55 @@ export function StandaloneCheckoutClient({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {currentBusiness &&
+              (activeCashier ? (
+                <div className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsCashierPinOpen(true)}
+                    title="Switch active cashier PIN"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                  >
+                    {activeCashier.role === 'manager' ? (
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    ) : (
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    )}
+                    <span>{activeCashier.displayName}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void lockPosCashier(currentBusiness.id);
+                      setActiveCashier(null);
+                    }}
+                    aria-label="Lock cashier session"
+                    title="Lock cashier till"
+                    className="px-2 py-1.5 border-l border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : cashierSettings?.requireCashierPin ||
+                cashiers.some((c) => c.isActive) ? (
+                <button
+                  type="button"
+                  onClick={() => setIsCashierPinOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    cashierSettings?.requireCashierPin
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : 'border-zinc-800 bg-zinc-900/70 hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {cashierSettings?.requireCashierPin
+                      ? 'PIN Required'
+                      : 'Cashier PIN'}
+                  </span>
+                </button>
+              ) : null)}
+
             {currentBusiness && (
               <button
                 type="button"
@@ -280,24 +375,54 @@ export function StandaloneCheckoutClient({
             <Skeleton className="h-96 rounded-2xl" />
           </div>
         ) : currentBusiness ? (
-          <PosView
-            key={currentBusiness.id}
-            business={currentBusiness}
-            products={products}
-            otcItems={otcItems}
-            financeAccounts={financeAccounts}
-            propertyName={propertyName}
-            standaloneCheckout
-            onProductUpdated={() => {
-              void loadBusinessCatalog(currentBusiness.id);
-              fetchFinanceAccounts()
-                .then(setFinanceAccounts)
-                .catch(() => {});
-            }}
-            onOtcItemsUpdated={() => {
-              void loadBusinessCatalog(currentBusiness.id);
-            }}
-          />
+          <div className="space-y-3">
+            {cashierSettings?.requireCashierPin && !activeCashier && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    Cashier PIN lock is active on <strong>{currentBusiness.name}</strong>. Unlock with your 4–8 digit staff PIN before taking bills.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsCashierPinOpen(true)}
+                  className="border-amber-500/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unlock with PIN</span>
+                </Button>
+              </div>
+            )}
+            <PosView
+              key={currentBusiness.id}
+              business={currentBusiness}
+              products={products}
+              otcItems={otcItems}
+              financeAccounts={financeAccounts}
+              propertyName={propertyName}
+              standaloneCheckout
+              activeCashier={activeCashier}
+              cashierSettings={cashierSettings}
+              cashiers={cashiers}
+              onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
+              onCashierSessionExpired={() => {
+                clearPosCashierSession(currentBusiness.id);
+                setActiveCashier(null);
+              }}
+              onProductUpdated={() => {
+                void loadBusinessCatalog(currentBusiness.id);
+                fetchFinanceAccounts()
+                  .then(setFinanceAccounts)
+                  .catch(() => {});
+              }}
+              onOtcItemsUpdated={() => {
+                void loadBusinessCatalog(currentBusiness.id);
+              }}
+            />
+          </div>
         ) : (
           <EmptyState
             icon={Briefcase}
@@ -333,6 +458,22 @@ export function StandaloneCheckoutClient({
           await loadInitial();
         }}
       />
+
+      {currentBusiness && (
+        <CashierPinModal
+          open={isCashierPinOpen}
+          businessId={currentBusiness.id}
+          businessName={currentBusiness.name}
+          cashiers={cashiers}
+          activeCashier={activeCashier}
+          required={cashierSettings?.requireCashierPin ?? false}
+          onClose={() => setIsCashierPinOpen(false)}
+          onUnlocked={(session) => {
+            setActiveCashier(session.cashier);
+            void loadBusinessCatalog(currentBusiness.id);
+          }}
+        />
+      )}
     </div>
   );
 }

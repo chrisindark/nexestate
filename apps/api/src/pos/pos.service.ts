@@ -2,10 +2,14 @@ import crypto, { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import type pg from 'pg';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { getTodayKolkata, parseYmd } from '../common/date.util.js';
 import {
   formatKolkataTimestamp,
@@ -37,6 +41,10 @@ import { CheckoutDto } from './dto/checkout.dto.js';
 import { CreateOtcItemDto, UpdateOtcItemDto } from './dto/otc-item.dto.js';
 import { SetOtcRecipeDto } from './dto/recipe.dto.js';
 import { VoidOrderDto } from './dto/void-order.dto.js';
+import {
+  PosCashiersService,
+  type VerifiedCashierActor,
+} from './pos-cashiers.service.js';
 
 interface SalesOrderRow {
   id: string;
@@ -56,6 +64,12 @@ interface SalesOrderRow {
   void_reason: string | null;
   finance_transaction_id: string | null;
   customer_notes: string | null;
+  cashier_id: string | null;
+  cashier_name: string | null;
+  override_by_cashier_id: string | null;
+  override_by_cashier_name: string | null;
+  void_override_by_cashier_id: string | null;
+  void_override_by_cashier_name: string | null;
   created_at: Date | string;
 }
 
@@ -196,6 +210,12 @@ function mapOrder(
     voidReason: row.void_reason ?? null,
     financeTransactionId: row.finance_transaction_id ?? null,
     customerNotes: row.customer_notes ?? undefined,
+    cashierId: row.cashier_id ?? null,
+    cashierName: row.cashier_name ?? null,
+    overrideByCashierId: row.override_by_cashier_id ?? null,
+    overrideByCashierName: row.override_by_cashier_name ?? null,
+    voidOverrideByCashierId: row.void_override_by_cashier_id ?? null,
+    voidOverrideByCashierName: row.void_override_by_cashier_name ?? null,
     createdAt: toIsoString(row.created_at),
     items,
   };
@@ -243,6 +263,8 @@ export class PosService {
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
     private readonly funnel: FunnelService,
+    private readonly cashiers: PosCashiersService,
+    private readonly audit: AuditService,
   ) {}
 
   async listOtcItems(
@@ -653,7 +675,12 @@ export class PosService {
     businessId: string,
     dto: CheckoutDto,
     actorId?: string,
+    options?: {
+      cashierToken?: string;
+      user?: AuthenticatedUser;
+    },
   ): Promise<SalesOrder> {
+    let rejectedOverrideContext: Record<string, unknown> | null = null;
     try {
       const order = await this.db.tenantTransaction(orgId, async (client) => {
         const businessResult = await client.query<{ id: string; name: string }>(
@@ -664,6 +691,14 @@ export class PosService {
         if (!business) {
           throw new BadRequestException(`Business ${businessId} not found`);
         }
+
+        const cashierCtx = await this.cashiers.resolveOptionalCashierInTx(
+          client,
+          orgId,
+          businessId,
+          options?.cashierToken,
+          true,
+        );
 
         await this.quotas.lockQuotaSlot(client, orgId, 'posOrdersPerMonth');
         await this.quotas.assertCanCreate(orgId, 'posOrdersPerMonth', client);
@@ -919,6 +954,70 @@ export class PosService {
         const totalPaise =
           Math.max(0, subtotalPaise - discountPaise) + taxPaise;
 
+        let overrideCashier: VerifiedCashierActor | null = null;
+        const discountBps =
+          subtotalPaise > 0
+            ? Math.round((discountPaise * 10000) / subtotalPaise)
+            : 0;
+        if (
+          discountPaise > 0 &&
+          discountBps > cashierCtx.settings.cashierDiscountLimitBps
+        ) {
+          // The discount limit is enforced whenever the shop has an active
+          // Shift Manager profile, regardless of whether terminal PIN
+          // unlock is required. Without any manager profile there is nobody
+          // who could approve, so the limit is inert.
+          const managerExists = await this.cashiers.hasActiveManagerInTx(
+            client,
+            orgId,
+            businessId,
+          );
+          if (managerExists) {
+            if (cashierCtx.cashier?.role === 'manager') {
+              overrideCashier = cashierCtx.cashier;
+            } else if (
+              !dto.managerOverrideCashierId ||
+              !dto.managerOverridePin
+            ) {
+              rejectedOverrideContext = {
+                operation: 'checkout_discount',
+                discountPaise,
+                discountBps,
+                cashierId: cashierCtx.cashier?.cashierId ?? null,
+                managerCashierId: dto.managerOverrideCashierId ?? null,
+                failureKind: 'missing',
+              };
+              throw new ForbiddenException(
+                `Discounts above ${(cashierCtx.settings.cashierDiscountLimitBps / 100).toFixed(1)}% require a Shift Manager PIN override. Select a manager and enter their PIN.`,
+              );
+            } else {
+              const result = await this.cashiers.verifyManagerOverridePinInTx(
+                client,
+                orgId,
+                businessId,
+                dto.managerOverrideCashierId,
+                dto.managerOverridePin,
+              );
+              if (!result.ok) {
+                rejectedOverrideContext = {
+                  operation: 'checkout_discount',
+                  discountPaise,
+                  discountBps,
+                  cashierId: cashierCtx.cashier?.cashierId ?? null,
+                  managerCashierId: dto.managerOverrideCashierId,
+                  failureKind: result.kind,
+                };
+                throw new ForbiddenException(
+                  result.kind === 'locked'
+                    ? 'This manager profile is temporarily locked after too many wrong PINs. Ask another manager to approve.'
+                    : 'Valid Shift Manager PIN is required for discounts above the counter limit.',
+                );
+              }
+              overrideCashier = result.manager;
+            }
+          }
+        }
+
         if (
           dto.paymentMethod === 'CASH' &&
           dto.cashTenderedPaise !== undefined &&
@@ -938,8 +1037,9 @@ export class PosService {
           `INSERT INTO sales_orders (
              id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
              tax_paise, discount_paise, total_paise, payment_method,
-             cash_tendered_paise, change_returned_paise, status, customer_notes, created_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', $13, $14)`,
+             cash_tendered_paise, change_returned_paise, status, customer_notes,
+             cashier_id, cashier_name, override_by_cashier_id, override_by_cashier_name, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', $13, $14, $15, $16, $17, $18)`,
           [
             orderId,
             businessId,
@@ -954,6 +1054,10 @@ export class PosService {
             dto.cashTenderedPaise ?? null,
             changeReturnedPaise,
             dto.customerNotes?.trim() || null,
+            cashierCtx.cashier?.cashierId ?? null,
+            cashierCtx.cashier?.displayName ?? null,
+            overrideCashier?.cashierId ?? null,
+            overrideCashier?.displayName ?? null,
             now.toISOString(),
           ],
         );
@@ -1017,13 +1121,43 @@ export class PosService {
                   tax_paise, discount_paise, total_paise, payment_method,
                   cash_tendered_paise, change_returned_paise, status,
                   voided_at, void_reason, finance_transaction_id,
-                  customer_notes, created_at
+                  customer_notes, cashier_id, cashier_name,
+                  override_by_cashier_id, override_by_cashier_name,
+                  void_override_by_cashier_id, void_override_by_cashier_name, created_at
            FROM sales_orders
            WHERE organization_id = $1 AND id = $2`,
           [orgId, orderId],
         );
 
-        return mapOrder(orderResult.rows[0] as SalesOrderRow, orderItems);
+        const mappedOrder = mapOrder(
+          orderResult.rows[0] as SalesOrderRow,
+          orderItems,
+        );
+        // Atomic with the sale: audit storage failure rolls the checkout
+        // back instead of silently losing the cashier-identity record.
+        await this.audit.record({
+          client,
+          category: 'pos',
+          action: 'pos.checkout.completed',
+          organizationId: orgId,
+          user: options?.user,
+          actorUserId: actorId ?? undefined,
+          resourceType: 'sales_order',
+          resourceId: mappedOrder.id,
+          metadata: {
+            businessId,
+            orderNumber: mappedOrder.orderNumber,
+            invoiceNumber: mappedOrder.invoiceNumber ?? null,
+            paymentMethod: mappedOrder.paymentMethod,
+            totalPaise: mappedOrder.totalPaise,
+            discountPaise: mappedOrder.discountPaise,
+            cashierId: mappedOrder.cashierId ?? null,
+            cashierName: mappedOrder.cashierName ?? null,
+            overrideByCashierId: mappedOrder.overrideByCashierId ?? null,
+            overrideByCashierName: mappedOrder.overrideByCashierName ?? null,
+          },
+        });
+        return mappedOrder;
       });
       await this.funnel.recordMilestone(orgId, 'first_pos_checkout_completed', {
         actorUserId: actorId ?? undefined,
@@ -1035,9 +1169,19 @@ export class PosService {
       });
       return order;
     } catch (err: unknown) {
+      if (rejectedOverrideContext) {
+        await this.cashiers.recordManagerOverrideFailure(
+          orgId,
+          businessId,
+          options?.user,
+          rejectedOverrideContext,
+        );
+      }
       if (
         err instanceof BadRequestException ||
         err instanceof ConflictException ||
+        err instanceof ForbiddenException ||
+        err instanceof UnauthorizedException ||
         err instanceof QuotaExceededException
       )
         throw err;
@@ -1055,141 +1199,230 @@ export class PosService {
     orderId: string,
     dto: VoidOrderDto,
     actorId?: string,
+    options?: {
+      cashierToken?: string;
+      user?: AuthenticatedUser;
+    },
   ): Promise<SalesOrder> {
-    await this.db.tenantTransaction(orgId, async (client) => {
-      const orderRes = await client.query<SalesOrderRow>(
-        `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
-                tax_paise, discount_paise, total_paise, payment_method,
-                cash_tendered_paise, change_returned_paise, status,
-                voided_at, void_reason, finance_transaction_id,
-                customer_notes, created_at
-         FROM sales_orders
-         WHERE organization_id = $1 AND id = $2
-         FOR UPDATE`,
-        [orgId, orderId],
-      );
-      const order = orderRes.rows[0];
-      if (!order) {
-        throw new NotFoundException(`Order with ID '${orderId}' not found`);
-      }
-      if (order.status === 'VOIDED') {
-        throw new ConflictException(
-          `Order '${order.order_number}' is already voided.`,
-        );
-      }
+    let rejectedOverrideBusinessId: string | null = null;
+    let rejectedContext: Record<string, unknown> | null = null;
+    let voidAuditMeta: Record<string, unknown> | null = null;
 
-      const itemsRes = await client.query<SalesOrderItemRow>(
-        `SELECT id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
+    try {
+      await this.db.tenantTransaction(orgId, async (client) => {
+        const orderRes = await client.query<SalesOrderRow>(
+          `SELECT id, business_id, organization_id, order_number, invoice_number, subtotal_paise,
+                  tax_paise, discount_paise, total_paise, payment_method,
+                  cash_tendered_paise, change_returned_paise, status,
+                  voided_at, void_reason, finance_transaction_id,
+                  customer_notes, cashier_id, cashier_name,
+                  override_by_cashier_id, override_by_cashier_name,
+                  void_override_by_cashier_id, void_override_by_cashier_name, created_at
+           FROM sales_orders
+           WHERE organization_id = $1 AND id = $2
+           FOR UPDATE`,
+          [orgId, orderId],
+        );
+        const order = orderRes.rows[0];
+        if (!order) {
+          throw new NotFoundException(`Order ${orderId} not found`);
+        }
+
+        const cashierCtx = await this.cashiers.resolveOptionalCashierInTx(
+          client,
+          orgId,
+          order.business_id,
+          options?.cashierToken,
+          true,
+        );
+
+        let overrideManager: VerifiedCashierActor | null = null;
+        // Voids require Shift Manager approval whenever the shop has an
+        // active manager profile, regardless of terminal PIN settings.
+        const managerExists = await this.cashiers.hasActiveManagerInTx(
+          client,
+          orgId,
+          order.business_id,
+        );
+        if (managerExists) {
+          if (cashierCtx.cashier?.role === 'manager') {
+            overrideManager = cashierCtx.cashier;
+          } else if (!dto.managerOverrideCashierId || !dto.managerOverridePin) {
+            rejectedOverrideBusinessId = order.business_id;
+            rejectedContext = {
+              operation: 'void_order',
+              orderId,
+              orderNumber: order.order_number,
+              cashierId: cashierCtx.cashier?.cashierId ?? null,
+              managerCashierId: dto.managerOverrideCashierId ?? null,
+              failureKind: 'missing',
+            };
+            throw new ForbiddenException(
+              'Manager PIN approval is required to void orders. Select a manager and enter their PIN.',
+            );
+          } else {
+            const result = await this.cashiers.verifyManagerOverridePinInTx(
+              client,
+              orgId,
+              order.business_id,
+              dto.managerOverrideCashierId,
+              dto.managerOverridePin,
+            );
+            if (!result.ok) {
+              rejectedOverrideBusinessId = order.business_id;
+              rejectedContext = {
+                operation: 'void_order',
+                orderId,
+                orderNumber: order.order_number,
+                cashierId: cashierCtx.cashier?.cashierId ?? null,
+                managerCashierId: dto.managerOverrideCashierId,
+                failureKind: result.kind,
+              };
+              throw new ForbiddenException(
+                result.kind === 'locked'
+                  ? 'This manager profile is temporarily locked after too many wrong PINs. Ask another manager to approve.'
+                  : 'Valid Shift Manager PIN is required to void this order.',
+              );
+            }
+            overrideManager = result.manager;
+          }
+        }
+
+        voidAuditMeta = {
+          businessId: order.business_id,
+          orderNumber: order.order_number,
+          reason: dto.reason.trim(),
+          cashierId: cashierCtx.cashier?.cashierId ?? null,
+          cashierName: cashierCtx.cashier?.displayName ?? null,
+          voidOverrideByCashierId: overrideManager?.cashierId ?? null,
+          voidOverrideByCashierName: overrideManager?.displayName ?? null,
+        };
+        if (order.status === 'VOIDED') {
+          throw new ConflictException(
+            `Order '${order.order_number}' is already voided.`,
+          );
+        }
+
+        const itemsRes = await client.query<SalesOrderItemRow>(
+          `SELECT id, sales_order_id, product_id, otc_item_id, item_type, barcode, product_name,
                 mrp_paise, hsn_sac_code, gst_rate_bps, tax_inclusive, tax_paise,
                 unit_price_paise, quantity, total_paise
          FROM sales_order_items
          WHERE sales_order_id = $1`,
-        [orderId],
-      );
+          [orderId],
+        );
 
-      const nowIso = new Date().toISOString();
-      for (const item of itemsRes.rows) {
-        if (!item.product_id) continue;
+        const nowIso = new Date().toISOString();
+        for (const item of itemsRes.rows) {
+          if (!item.product_id) continue;
 
-        const prodRes = await client.query<{
-          id: string;
-          current_stock: number;
-        }>(
-          `SELECT id, current_stock FROM products
+          const prodRes = await client.query<{
+            id: string;
+            current_stock: number;
+          }>(
+            `SELECT id, current_stock FROM products
            WHERE organization_id = $1 AND id = $2
            FOR UPDATE`,
-          [orgId, item.product_id],
-        );
-        const prod = prodRes.rows[0];
-        if (!prod) continue;
+            [orgId, item.product_id],
+          );
+          const prod = prodRes.rows[0];
+          if (!prod) continue;
 
-        const nextStock = Number(prod.current_stock) + Number(item.quantity);
-        await client.query(
-          `UPDATE products SET current_stock = $1, updated_at = $2
+          const nextStock = Number(prod.current_stock) + Number(item.quantity);
+          await client.query(
+            `UPDATE products SET current_stock = $1, updated_at = $2
            WHERE organization_id = $3 AND id = $4`,
-          [nextStock, nowIso, orgId, prod.id],
-        );
+            [nextStock, nowIso, orgId, prod.id],
+          );
 
-        await client.query(
-          `INSERT INTO inventory_transactions (
+          await client.query(
+            `INSERT INTO inventory_transactions (
              id, business_id, product_id, type, quantity, balance_after,
              reference_id, notes, created_at
            ) VALUES ($1, $2, $3, 'STOCK_IN', $4, $5, $6, $7, $8)`,
-          [
-            shortId('tx-', 33),
-            order.business_id,
-            prod.id,
-            Number(item.quantity),
-            nextStock,
-            order.order_number,
-            `Restored from voided POS order ${order.order_number}: ${dto.reason.trim()}`,
-            nowIso,
-          ],
-        );
-      }
+            [
+              shortId('tx-', 33),
+              order.business_id,
+              prod.id,
+              Number(item.quantity),
+              nextStock,
+              order.order_number,
+              `Restored from voided POS order ${order.order_number}: ${dto.reason.trim()}`,
+              nowIso,
+            ],
+          );
+        }
 
-      // Restore any recipe-deducted ingredients tied to this order
-      const recipeDedRes = await client.query<{
-        product_id: string;
-        quantity: number;
-      }>(
-        `SELECT product_id, quantity
+        // Restore any recipe-deducted ingredients tied to this order
+        const recipeDedRes = await client.query<{
+          product_id: string;
+          quantity: number;
+        }>(
+          `SELECT product_id, quantity
          FROM inventory_transactions
          WHERE business_id = $1
            AND reference_id = $2
            AND type = 'STOCK_OUT'
            AND notes LIKE 'Recipe deduction%'`,
-        [order.business_id, order.order_number],
-      );
-      for (const tx of recipeDedRes.rows) {
-        const restoreQty = Math.abs(Number(tx.quantity));
-        if (restoreQty <= 0) continue;
-        const prodRes = await client.query<{
-          id: string;
-          current_stock: number;
-        }>(
-          `SELECT id, current_stock FROM products
+          [order.business_id, order.order_number],
+        );
+        for (const tx of recipeDedRes.rows) {
+          const restoreQty = Math.abs(Number(tx.quantity));
+          if (restoreQty <= 0) continue;
+          const prodRes = await client.query<{
+            id: string;
+            current_stock: number;
+          }>(
+            `SELECT id, current_stock FROM products
            WHERE organization_id = $1 AND id = $2
            FOR UPDATE`,
-          [orgId, tx.product_id],
-        );
-        const prod = prodRes.rows[0];
-        if (!prod) continue;
-        const nextStock = Number(prod.current_stock) + restoreQty;
-        await client.query(
-          `UPDATE products SET current_stock = $1, updated_at = $2
+            [orgId, tx.product_id],
+          );
+          const prod = prodRes.rows[0];
+          if (!prod) continue;
+          const nextStock = Number(prod.current_stock) + restoreQty;
+          await client.query(
+            `UPDATE products SET current_stock = $1, updated_at = $2
            WHERE organization_id = $3 AND id = $4`,
-          [nextStock, nowIso, orgId, prod.id],
-        );
-        await client.query(
-          `INSERT INTO inventory_transactions (
+            [nextStock, nowIso, orgId, prod.id],
+          );
+          await client.query(
+            `INSERT INTO inventory_transactions (
              id, business_id, product_id, type, quantity, balance_after,
              reference_id, notes, created_at
            ) VALUES ($1, $2, $3, 'STOCK_IN', $4, $5, $6, $7, $8)`,
-          [
-            shortId('tx-', 33),
-            order.business_id,
-            prod.id,
-            restoreQty,
-            nextStock,
-            order.order_number,
-            `Recipe ingredient restored from voided POS order ${order.order_number}`,
-            nowIso,
-          ],
-        );
-      }
+            [
+              shortId('tx-', 33),
+              order.business_id,
+              prod.id,
+              restoreQty,
+              nextStock,
+              order.order_number,
+              `Recipe ingredient restored from voided POS order ${order.order_number}`,
+              nowIso,
+            ],
+          );
+        }
 
-      await client.query(
-        `UPDATE sales_orders
+        await client.query(
+          `UPDATE sales_orders
          SET status = 'VOIDED',
              voided_at = CURRENT_TIMESTAMP,
-             void_reason = $1
-         WHERE organization_id = $2 AND id = $3`,
-        [dto.reason.trim(), orgId, orderId],
-      );
+             void_reason = $1,
+             void_override_by_cashier_id = COALESCE($2, void_override_by_cashier_id),
+             void_override_by_cashier_name = COALESCE($3, void_override_by_cashier_name)
+         WHERE organization_id = $4 AND id = $5`,
+          [
+            dto.reason.trim(),
+            overrideManager?.cashierId ?? null,
+            overrideManager?.displayName ?? null,
+            orgId,
+            orderId,
+          ],
+        );
 
-      await client.query(
-        `UPDATE finance_transactions
+        await client.query(
+          `UPDATE finance_transactions
          SET status = 'reversed',
              reversed_at = CURRENT_TIMESTAMP,
              reversal_reason = $1,
@@ -1198,16 +1431,43 @@ export class PosService {
            AND source_type = 'pos_sale'
            AND source_id = $4
            AND status = 'posted'`,
-        [
-          `POS order ${order.order_number} voided: ${dto.reason.trim()}`,
-          actorId ?? null,
-          orgId,
-          orderId,
-        ],
-      );
-    });
+          [
+            `POS order ${order.order_number} voided: ${dto.reason.trim()}`,
+            actorId ?? null,
+            orgId,
+            orderId,
+          ],
+        );
 
-    return this.getOrderById(orgId, orderId);
+        // Atomic with the void: audit failure rolls the void back instead
+        // of silently losing the cashier/manager identity record.
+        if (voidAuditMeta) {
+          await this.audit.record({
+            client,
+            category: 'pos',
+            action: 'pos.order.voided',
+            organizationId: orgId,
+            user: options?.user,
+            actorUserId: actorId ?? undefined,
+            resourceType: 'sales_order',
+            resourceId: orderId,
+            metadata: voidAuditMeta,
+          });
+        }
+      });
+
+      return this.getOrderById(orgId, orderId);
+    } catch (err: unknown) {
+      if (rejectedOverrideBusinessId && rejectedContext) {
+        await this.cashiers.recordManagerOverrideFailure(
+          orgId,
+          rejectedOverrideBusinessId,
+          options?.user,
+          rejectedContext,
+        );
+      }
+      throw err;
+    }
   }
 
   async getOrders(
@@ -1221,7 +1481,9 @@ export class PosService {
               tax_paise, discount_paise, total_paise, payment_method,
               cash_tendered_paise, change_returned_paise, status,
               voided_at, void_reason, finance_transaction_id,
-              customer_notes, created_at
+              customer_notes, cashier_id, cashier_name,
+              override_by_cashier_id, override_by_cashier_name,
+                  void_override_by_cashier_id, void_override_by_cashier_name, created_at
        FROM sales_orders
        WHERE organization_id = $1 AND business_id = $2
        ORDER BY created_at DESC, id DESC
@@ -1258,7 +1520,9 @@ export class PosService {
               tax_paise, discount_paise, total_paise, payment_method,
               cash_tendered_paise, change_returned_paise, status,
               voided_at, void_reason, finance_transaction_id,
-              customer_notes, created_at
+              customer_notes, cashier_id, cashier_name,
+              override_by_cashier_id, override_by_cashier_name,
+                  void_override_by_cashier_id, void_override_by_cashier_name, created_at
        FROM sales_orders
        WHERE organization_id = $1 AND id = $2`,
       [orgId, id],
@@ -1392,6 +1656,7 @@ export class PosService {
       igstRupees: paiseToRupees(sumTaxHead('igstRupees')),
       taxSummary,
       amountInWords: amountInWords(order.totalPaise),
+      cashierName: order.cashierName ?? null,
     };
   }
 

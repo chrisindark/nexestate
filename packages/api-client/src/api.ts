@@ -105,6 +105,11 @@ import {
   ImportStockMode,
   ImportExecutionResult,
   ImportTemplateMetadata,
+  PosCashier,
+  PosCashierListResponse,
+  PosCashierRole,
+  PosCashierSession,
+  PosCashierSettings,
 } from '@nexestate/types';
 
 import {
@@ -113,6 +118,11 @@ import {
   logWebEvent,
 } from '@nexestate/supabase';
 import { buildApiCacheKey, cachedFetch, clearApiCache } from './api-cache';
+import {
+  clearPosCashierSession,
+  getPosCashierToken,
+  setPosCashierSession,
+} from './pos-cashier-token';
 import { captureApiError } from './sentry';
 import { clearTwoFactorGrant, getTwoFactorGrant } from './two-factor-grant';
 
@@ -927,9 +937,13 @@ export async function adjustStock(
     notes?: string;
   },
 ): Promise<{ product: Product }> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/adjust-stock`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<{ product: Product }>(res);
@@ -965,6 +979,8 @@ export async function checkoutOrder(
     customerNotes?: string;
     postToLedger?: boolean;
     financeAccountId?: string;
+    managerOverrideCashierId?: string;
+    managerOverridePin?: string;
     items: Array<{
       productId?: string;
       otcItemId?: string;
@@ -978,9 +994,13 @@ export async function checkoutOrder(
     }>;
   },
 ): Promise<SalesOrder> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/checkout`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<SalesOrder>(res);
@@ -1009,13 +1029,119 @@ export async function fetchPosDailySummary(
   return handleResponse<PosDailySummary>(res);
 }
 
-export async function voidPosOrder(orderId: string, reason: string): Promise<SalesOrder> {
+export async function voidPosOrder(
+  orderId: string,
+  reason: string,
+  options?: {
+    businessId?: string;
+    managerOverrideCashierId?: string;
+    managerOverridePin?: string;
+  },
+): Promise<SalesOrder> {
+  const cashierToken = getPosCashierToken(options?.businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/void`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+    body: JSON.stringify({
+      reason,
+      ...(options?.managerOverrideCashierId
+        ? { managerOverrideCashierId: options.managerOverrideCashierId }
+        : {}),
+      ...(options?.managerOverridePin
+        ? { managerOverridePin: options.managerOverridePin }
+        : {}),
+    }),
   });
   return handleResponse<SalesOrder>(res);
+}
+
+export async function fetchPosCashiers(
+  businessId: string,
+): Promise<PosCashierListResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PosCashierListResponse>(res);
+}
+
+export async function createPosCashier(
+  businessId: string,
+  input: { displayName: string; role?: PosCashierRole; pin: string },
+): Promise<PosCashier> {
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return handleResponse<PosCashier>(res);
+}
+
+export async function updatePosCashier(
+  businessId: string,
+  cashierId: string,
+  input: {
+    displayName?: string;
+    role?: PosCashierRole;
+    pin?: string;
+    isActive?: boolean;
+    unlock?: boolean;
+  },
+): Promise<PosCashier> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/${cashierId}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return handleResponse<PosCashier>(res);
+}
+
+export async function updatePosCashierSettings(
+  businessId: string,
+  input: { requireCashierPin?: boolean; cashierDiscountLimitBps?: number },
+): Promise<PosCashierSettings> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/settings`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return handleResponse<PosCashierSettings>(res);
+}
+
+export async function verifyPosCashierPin(
+  businessId: string,
+  input: { cashierId: string; pin: string; terminalLabel?: string },
+): Promise<PosCashierSession> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/cashiers/verify-pin`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  const session = await handleResponse<PosCashierSession>(res);
+  setPosCashierSession(businessId, session);
+  return session;
+}
+
+export async function lockPosCashier(businessId: string): Promise<void> {
+  const cashierToken = getPosCashierToken(businessId);
+  clearPosCashierSession(businessId);
+  await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers/lock`, {
+    method: 'POST',
+    headers: {
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+  }).catch(() => {});
 }
 
 export async function fetchReceipt(orderId: string): Promise<PrintableReceipt> {

@@ -116,6 +116,9 @@ export function PrintableReceiptModal({
               <div className="text-zinc-600">
                 Place of supply: {receipt.placeOfSupply || 'Not configured'}
               </div>
+              {receipt.cashierName && (
+                <div className="text-zinc-600">Cashier: {receipt.cashierName}</div>
+              )}
               {receipt.status === 'VOIDED' && (
                 <div className="inline-block px-2 py-0.5 bg-rose-100 text-rose-800 font-bold uppercase text-[10px] rounded">
                   Voided
@@ -310,6 +313,11 @@ export function PrintableReceiptModal({
             <div className="text-[11px] font-semibold text-zinc-800">
               Bill No: {receipt.orderNumber}
             </div>
+            {receipt.cashierName && (
+              <div className="text-[11px] text-zinc-700">
+                Cashier: {receipt.cashierName}
+              </div>
+            )}
             {receipt.status === 'VOIDED' && (
               <div className="mt-1 inline-block px-2 py-0.5 bg-rose-100 text-rose-800 font-bold uppercase text-[10px] rounded">
                 VOIDED

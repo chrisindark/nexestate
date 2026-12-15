@@ -5,19 +5,35 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
   Briefcase,
+  KeyRound,
+  Lock,
   Plus,
   ShoppingBag,
 } from 'lucide-react';
-import type { Business, FinanceAccount, OtcItem, Product, Space } from '@nexestate/types';
+import type {
+  Business,
+  FinanceAccount,
+  OtcItem,
+  PosCashier,
+  PosCashierSettings,
+  Product,
+  Space,
+} from '@nexestate/types';
 import {
   fetchBusinesses,
   fetchFinanceAccounts,
   fetchOtcItems,
+  fetchPosCashiers,
   fetchProducts,
   fetchSpaces,
+  clearPosCashierSession,
+  getPosCashierSession,
+  lockPosCashier,
 } from '@nexestate/api-client';
 import { useAuth } from '@nexestate/auth';
 import { BusinessProfileModal } from './BusinessProfileModal';
+import { CashierPinModal } from './CashierPinModal';
+import { CashiersManageModal } from './CashiersManageModal';
 import { PosToolbar, type PosWorkspaceTab } from './PosToolbar';
 import { PosView } from './PosView';
 import { PosOrdersView } from './PosOrdersView';
@@ -110,6 +126,11 @@ export function PosWorkspaceClient({
   const [apiError, setApiError] = useState<string | null>(null);
   const [isShopModalOpen, setIsShopModalOpen] = useState<boolean>(false);
   const [shopModalBusiness, setShopModalBusiness] = useState<Business | null>(null);
+  const [cashiers, setCashiers] = useState<PosCashier[]>([]);
+  const [cashierSettings, setCashierSettings] = useState<PosCashierSettings | null>(null);
+  const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
+  const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
+  const [isManageCashiersOpen, setIsManageCashiersOpen] = useState<boolean>(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -177,16 +198,46 @@ export function PosWorkspaceClient({
     }
   }, []);
 
+  const loadCashierContext = useCallback(async (bId: string) => {
+    if (!bId) return;
+    const saved = getPosCashierSession(bId);
+    setActiveCashier(saved?.cashier ?? null);
+    try {
+      const res = await fetchPosCashiers(bId);
+      setCashiers(res.cashiers);
+      setCashierSettings(res.settings);
+      if (saved?.cashier) {
+        const fresh = res.cashiers.find(
+          (c) => c.id === saved.cashier.id && c.isActive,
+        );
+        if (fresh) {
+          setActiveCashier(fresh);
+        } else {
+          setActiveCashier(null);
+          await lockPosCashier(bId);
+        }
+      }
+    } catch {
+      setCashiers([]);
+      setCashierSettings(null);
+    }
+  }, []);
+
   useEffect(() => {
     if (!currentBusiness) {
       setProducts([]);
       setOtcItems([]);
+      setCashiers([]);
+      setCashierSettings(null);
+      setActiveCashier(null);
       return;
     }
 
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(POS_BUSINESS_STORAGE_KEY, currentBusiness.id);
     }
+
+    void loadCashierContext(currentBusiness.id);
 
     let active = true;
     Promise.all([
@@ -205,7 +256,7 @@ export function PosWorkspaceClient({
     return () => {
       active = false;
     };
-  }, [currentBusiness]);
+  }, [currentBusiness, loadCashierContext]);
 
   const handleSelectBusiness = (nextId: string) => {
     if (!nextId || nextId === routeBusinessId) return;
@@ -248,6 +299,19 @@ export function PosWorkspaceClient({
           propertyName={propertyName}
           productCount={products.length}
           checkoutHref={`${checkoutPath}?businessId=${encodeURIComponent(currentBusiness.id)}`}
+          activeCashier={activeCashier}
+          requireCashierPin={cashierSettings?.requireCashierPin ?? false}
+          hasConfiguredCashiers={cashiers.some((c) => c.isActive)}
+          onOpenCashierPin={() => setIsCashierPinOpen(true)}
+          onLockCashier={() => {
+            void lockPosCashier(currentBusiness.id);
+            setActiveCashier(null);
+          }}
+          onManageCashiers={
+            canManageSelectedBusiness
+              ? () => setIsManageCashiersOpen(true)
+              : undefined
+          }
           onEditShop={
             canManageSelectedBusiness
               ? () => {
@@ -289,6 +353,27 @@ export function PosWorkspaceClient({
               {currentBusiness.name} — POS workspace
             </h1>
 
+            {cashierSettings?.requireCashierPin && !activeCashier && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    Cashier PIN lock is active on <strong>{currentBusiness.name}</strong>. Unlock with your 4–8 digit staff PIN before billing, voiding bills, or adjusting stock.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsCashierPinOpen(true)}
+                  className="border-amber-500/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unlock with PIN</span>
+                </Button>
+              </div>
+            )}
+
             {activeTab === 'pos' && (
               <PosView
                 key={currentBusiness.id}
@@ -297,6 +382,14 @@ export function PosWorkspaceClient({
                 otcItems={otcItems}
                 financeAccounts={financeAccounts}
                 propertyName={propertyName}
+                activeCashier={activeCashier}
+                cashierSettings={cashierSettings}
+                cashiers={cashiers}
+                onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
+                onCashierSessionExpired={() => {
+                  clearPosCashierSession(currentBusiness.id);
+                  setActiveCashier(null);
+                }}
                 onProductUpdated={() => {
                   void loadProducts(currentBusiness.id);
                   fetchFinanceAccounts()
@@ -315,6 +408,10 @@ export function PosWorkspaceClient({
                 key={currentBusiness.id}
                 business={currentBusiness}
                 propertyName={propertyName}
+                activeCashier={activeCashier}
+                cashierSettings={cashierSettings}
+                cashiers={cashiers}
+                onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
                 onOrderVoided={() => {
                   void loadProducts(currentBusiness.id);
                   fetchFinanceAccounts()
@@ -423,6 +520,32 @@ export function PosWorkspaceClient({
           }
         }}
       />
+
+      {currentBusiness && (
+        <>
+          <CashierPinModal
+            open={isCashierPinOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            cashiers={cashiers}
+            activeCashier={activeCashier}
+            required={cashierSettings?.requireCashierPin ?? false}
+            onClose={() => setIsCashierPinOpen(false)}
+            onUnlocked={(session) => {
+              setActiveCashier(session.cashier);
+              void loadCashierContext(currentBusiness.id);
+            }}
+          />
+
+          <CashiersManageModal
+            open={isManageCashiersOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            onClose={() => setIsManageCashiersOpen(false)}
+            onChanged={() => loadCashierContext(currentBusiness.id)}
+          />
+        </>
+      )}
     </div>
   );
 }

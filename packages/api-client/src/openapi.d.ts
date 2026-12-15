@@ -2101,6 +2101,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pos/{businessId}/cashiers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosController_listCashiers_v1"];
+        put?: never;
+        post: operations["PosController_createCashier_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/cashiers/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["PosController_updateCashierSettings_v1"];
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/cashiers/{cashierId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["PosController_updateCashier_v1"];
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/cashiers/verify-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_verifyCashierPin_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/cashiers/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_lockCashierSession_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pos/{businessId}/otc-items": {
         parameters: {
             query?: never;
@@ -3246,6 +3326,29 @@ export interface components {
             unitCostPaise?: number;
             notes?: string;
         };
+        CreateCashierDto: {
+            displayName: string;
+            /** @enum {string} */
+            role?: "cashier" | "manager";
+            pin: string;
+        };
+        UpdateCashierSettingsDto: {
+            requireCashierPin?: boolean;
+            cashierDiscountLimitBps?: number;
+        };
+        UpdateCashierDto: {
+            displayName?: string;
+            /** @enum {string} */
+            role?: "cashier" | "manager";
+            pin?: string;
+            isActive?: boolean;
+            unlock?: boolean;
+        };
+        VerifyCashierPinDto: {
+            cashierId: string;
+            pin: string;
+            terminalLabel?: string;
+        };
         CreateOtcItemDto: {
             name: string;
             category?: string;
@@ -3291,10 +3394,14 @@ export interface components {
             customerNotes?: string;
             postToLedger?: boolean;
             financeAccountId?: string;
+            managerOverrideCashierId?: string;
+            managerOverridePin?: string;
             items: components["schemas"]["OrderItemDto"][];
         };
         VoidOrderDto: {
             reason: string;
+            managerOverrideCashierId?: string;
+            managerOverridePin?: string;
         };
         CreateExpenseDto: {
             expenseDate: string;
@@ -7121,7 +7228,9 @@ export interface operations {
     InventoryController_adjustStock_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -7132,6 +7241,149 @@ export interface operations {
                 "application/json": components["schemas"]["AdjustStockDto"];
             };
         };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PosController_listCashiers_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_createCashier_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCashierDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_updateCashierSettings_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCashierSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_updateCashier_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                cashierId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCashierDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_verifyCashierPin_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCashierPinDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_lockCashierSession_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             201: {
                 headers: {
@@ -7287,7 +7539,9 @@ export interface operations {
     PosController_checkout_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -7377,7 +7631,9 @@ export interface operations {
     PosController_voidOrder_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 id: string;
             };
