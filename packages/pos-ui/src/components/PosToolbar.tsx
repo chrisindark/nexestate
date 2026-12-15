@@ -5,13 +5,18 @@ import {
   Building2,
   ClipboardList,
   ExternalLink,
+  KeyRound,
+  Lock,
   Package,
   Pencil,
   Receipt,
+  ShieldCheck,
   ShoppingBag,
   Store,
+  UserCheck,
+  Users,
 } from 'lucide-react';
-import type { Business } from '@nexestate/types';
+import type { Business, PosCashier } from '@nexestate/types';
 import { Badge, Button, LinkButton, Select, TabBar, type TabItem } from '@nexestate/ui';
 
 const WORKSPACE_TABS: readonly TabItem<PosWorkspaceTab>[] = [
@@ -33,6 +38,12 @@ export interface PosToolbarProps {
   productCount?: number;
   checkoutHref?: string;
   onEditShop?: () => void;
+  activeCashier?: PosCashier | null;
+  requireCashierPin?: boolean;
+  hasConfiguredCashiers?: boolean;
+  onOpenCashierPin?: () => void;
+  onLockCashier?: () => void;
+  onManageCashiers?: () => void;
 }
 
 export function PosToolbar({
@@ -45,6 +56,12 @@ export function PosToolbar({
   productCount,
   checkoutHref,
   onEditShop,
+  activeCashier,
+  requireCashierPin = false,
+  hasConfiguredCashiers = false,
+  onOpenCashierPin,
+  onLockCashier,
+  onManageCashiers,
 }: PosToolbarProps) {
   const currentBusiness = businesses.find((b) => b.id === selectedBusinessId);
   const spaceLabel =
@@ -119,6 +136,70 @@ export function PosToolbar({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            {onOpenCashierPin &&
+              (activeCashier ? (
+                <div className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={onOpenCashierPin}
+                    title="Switch active cashier PIN"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                  >
+                    {activeCashier.role === 'manager' ? (
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    ) : (
+                      <UserCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    )}
+                    <span>{activeCashier.displayName}</span>
+                    {activeCashier.role === 'manager' && (
+                      <span className="text-[10px] uppercase tracking-wide text-emerald-300/90">
+                        · Mgr
+                      </span>
+                    )}
+                  </button>
+                  {onLockCashier && (
+                    <button
+                      type="button"
+                      onClick={onLockCashier}
+                      aria-label="Lock cashier session"
+                      title="Lock cashier till"
+                      className="px-2 py-1.5 border-l border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-100 transition-colors cursor-pointer"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ) : requireCashierPin || hasConfiguredCashiers ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={onOpenCashierPin}
+                  className={
+                    requireCashierPin
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : undefined
+                  }
+                  title="Verify 4–8 digit staff PIN to stamp bills with cashier identity"
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{requireCashierPin ? 'PIN Required' : 'Cashier PIN'}</span>
+                </Button>
+              ) : null)}
+
+            {onManageCashiers && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onManageCashiers}
+                title="Manage cashier PIN profiles and terminal override policy"
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Staff &amp; PINs</span>
+              </Button>
+            )}
+
             {onEditShop && (
               <Button
                 type="button"

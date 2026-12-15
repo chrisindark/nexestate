@@ -2,12 +2,14 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Post,
   Put,
   Param,
   Body,
   Query,
 } from '@nestjs/common';
+import { POS_CASHIER_TOKEN_HEADER } from '../pos/pos-cashiers.service.js';
 import { assertEntityScope } from '../auth/access-control.util.js';
 import {
   CurrentUser,
@@ -202,8 +204,12 @@ export class InventoryController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: AdjustStockDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'operate', { businessId });
-    return this.inventoryService.adjustStock(orgId, businessId, dto);
+    return this.inventoryService.adjustStock(orgId, businessId, dto, {
+      cashierToken,
+      user,
+    });
   }
 }

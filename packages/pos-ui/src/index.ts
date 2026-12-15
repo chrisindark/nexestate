@@ -6,6 +6,8 @@ export * from './hooks/useBarcodeScanner';
 export * from './components/CameraBarcodeModal';
 export * from './components/PrintableReceiptModal';
 export * from './components/BusinessProfileModal';
+export * from './components/CashierPinModal';
+export * from './components/CashiersManageModal';
 export * from './components/PosToolbar';
 export * from './components/PosView';
 export * from './components/PosOrdersView';

@@ -47,9 +47,22 @@ function setup(existingProducts: Array<typeof existingProduct> = []) {
     ),
   };
   const funnel = { recordMilestone: vi.fn(async () => undefined) };
+  const cashiers = {
+    resolveOptionalCashierInTx: vi.fn(async () => ({
+      cashier: null,
+      settings: {
+        businessId: 'biz-1',
+        requireCashierPin: false,
+        cashierDiscountLimitBps: 1000,
+      },
+    })),
+  };
+  const audit = { record: vi.fn(async () => undefined) };
   const service = new InventoryService(
     db as unknown as DatabaseService,
     funnel as unknown as FunnelService,
+    cashiers as never,
+    audit as never,
   );
   return { service, executedQueries, funnel };
 }

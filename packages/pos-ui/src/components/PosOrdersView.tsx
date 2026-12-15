@@ -6,12 +6,17 @@ import {
   Ban,
   CheckCircle2,
   ClipboardList,
+  KeyRound,
   Printer,
   RefreshCw,
+  ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
 import type {
   Business,
   PaymentMethod,
+  PosCashier,
+  PosCashierSettings,
   PosDailySummary,
   PrintableReceipt,
   SalesOrder,
@@ -32,7 +37,9 @@ import {
   DateInput,
   EmptyState,
   Field,
+  Input,
   Modal,
+  Select,
   Skeleton,
   Textarea,
   useToast,
@@ -43,12 +50,20 @@ const PAYMENT_METHODS_ORDER: PaymentMethod[] = ['CASH', 'UPI', 'CARD', 'CREDIT']
 interface PosOrdersViewProps {
   business: Business;
   propertyName?: string | null;
+  activeCashier?: PosCashier | null;
+  cashierSettings?: PosCashierSettings | null;
+  cashiers?: PosCashier[];
+  onRequestCashierUnlock?: () => void;
   onOrderVoided?: () => void;
 }
 
 export function PosOrdersView({
   business,
   propertyName,
+  activeCashier = null,
+  cashierSettings = null,
+  cashiers = [],
+  onRequestCashierUnlock,
   onOrderVoided,
 }: PosOrdersViewProps) {
   const toast = useToast();
@@ -61,6 +76,10 @@ export function PosOrdersView({
   const [receipt, setReceipt] = useState<PrintableReceipt | null>(null);
   const [voidTarget, setVoidTarget] = useState<SalesOrder | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [voidManagerPin, setVoidManagerPin] = useState('');
+  const [voidManagerCashierId, setVoidManagerCashierId] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
+  const [voidRequiresManagerPin, setVoidRequiresManagerPin] = useState(false);
   const [isVoiding, setIsVoiding] = useState(false);
 
   const loadSummary = useCallback(async () => {
@@ -108,24 +127,62 @@ export function PosOrdersView({
     }
   };
 
+  const managers = cashiers.filter(
+    (c) => c.isActive && c.role === 'manager',
+  );
+  const needsVoidManagerPin = Boolean(
+    voidRequiresManagerPin ||
+      (managers.length > 0 && activeCashier?.role !== 'manager'),
+  );
+
   const handleVoid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!voidTarget || !voidReason.trim()) return;
+    setVoidError(null);
+
+    if (cashierSettings?.requireCashierPin && !activeCashier) {
+      setVoidError('Unlock the terminal with your Cashier PIN first.');
+      onRequestCashierUnlock?.();
+      return;
+    }
+
+    if (
+      needsVoidManagerPin &&
+      (!voidManagerCashierId || !/^\d{4,8}$/.test(voidManagerPin.trim()))
+    ) {
+      setVoidError(
+        'Select the approving Shift Manager and enter their 4–8 digit PIN to void this bill.',
+      );
+      return;
+    }
+
     setIsVoiding(true);
     try {
-      await voidPosOrder(voidTarget.id, voidReason.trim());
+      await voidPosOrder(voidTarget.id, voidReason.trim(), {
+        businessId: business.id,
+        managerOverrideCashierId: voidManagerCashierId || undefined,
+        managerOverridePin: voidManagerPin.trim() || undefined,
+      });
       toast.success(
         `Bill ${voidTarget.orderNumber} voided`,
         'Inventory stock restored and Finance ledger entry reversed.',
       );
       setVoidTarget(null);
+      setVoidManagerPin('');
+      setVoidManagerCashierId('');
+      setVoidError(null);
+      setVoidRequiresManagerPin(false);
       await Promise.all([loadOrders(), loadSummary()]);
       onOrderVoided?.();
     } catch (err: unknown) {
-      toast.error(
-        'Void failed',
-        err instanceof Error ? err.message : 'Unable to void order.',
-      );
+      const msg = err instanceof Error ? err.message : 'Unable to void order.';
+      if (/manager|override/i.test(msg)) {
+        setVoidRequiresManagerPin(true);
+      } else if (/cashier pin|expired/i.test(msg)) {
+        onRequestCashierUnlock?.();
+      }
+      setVoidError(msg);
+      toast.error('Void failed', msg);
     } finally {
       setIsVoiding(false);
     }
@@ -331,6 +388,24 @@ export function PosOrdersView({
                       Saved to ledger
                     </Badge>
                   )}
+                  {order.cashierName && (
+                    <Badge variant="neutral">
+                      <UserCheck className="w-3 h-3 mr-1" aria-hidden="true" />
+                      Billed by {order.cashierName}
+                    </Badge>
+                  )}
+                  {order.overrideByCashierName && (
+                    <Badge variant="accent">
+                      <ShieldCheck className="w-3 h-3 mr-1" aria-hidden="true" />
+                      Approved by {order.overrideByCashierName}
+                    </Badge>
+                  )}
+                  {order.voidOverrideByCashierName && (
+                    <Badge variant="accent">
+                      <ShieldCheck className="w-3 h-3 mr-1" aria-hidden="true" />
+                      Void approved by {order.voidOverrideByCashierName}
+                    </Badge>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-1.5 text-xs text-zinc-300">
@@ -379,6 +454,10 @@ export function PosOrdersView({
                       onClick={() => {
                         setVoidTarget(order);
                         setVoidReason('');
+                        setVoidManagerPin('');
+                        setVoidManagerCashierId('');
+                        setVoidError(null);
+                        setVoidRequiresManagerPin(false);
                       }}
                     >
                       <Ban className="w-3.5 h-3.5" aria-hidden="true" />
@@ -409,6 +488,15 @@ export function PosOrdersView({
         }
       >
         <form id="void-pos-form" onSubmit={handleVoid} className="space-y-4">
+          {voidError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+            >
+              {voidError}
+            </div>
+          )}
+
           <Field label="Reason for voiding" required>
             <Textarea
               value={voidReason}
@@ -417,6 +505,46 @@ export function PosOrdersView({
               required
             />
           </Field>
+
+          {needsVoidManagerPin && (
+            <Field
+              label="Shift Manager Override"
+              hint="A Shift Manager PIN is required to void completed bills."
+              required
+            >
+              <div className="space-y-2">
+                <Select
+                  value={voidManagerCashierId}
+                  onChange={(e) => setVoidManagerCashierId(e.target.value)}
+                  aria-label="Approving Shift Manager"
+                >
+                  <option value="">Select Shift Manager</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName}
+                    </option>
+                  ))}
+                </Select>
+                <div className="relative">
+                <KeyRound
+                  className="w-4 h-4 text-amber-400 absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={voidManagerPin}
+                  onChange={(e) =>
+                    setVoidManagerPin(e.target.value.replace(/\D/g, '').slice(0, 8))
+                  }
+                  placeholder="4–8 digit Manager PIN"
+                  className="pl-9 font-mono tabular-nums"
+                />
+                </div>
+              </div>
+            </Field>
+          )}
         </form>
       </Modal>
     </div>
