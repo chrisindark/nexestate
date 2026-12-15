@@ -99,6 +99,12 @@ import {
   DemoStatus,
   DemoSeedResult,
   DemoResetResult,
+  ImportEntityType,
+  ImportFileFormat,
+  ImportDuplicateMode,
+  ImportStockMode,
+  ImportExecutionResult,
+  ImportTemplateMetadata,
 } from '@nexestate/types';
 
 import {
@@ -2755,5 +2761,51 @@ export async function resetDemoWorkspace(): Promise<DemoResetResult> {
   );
   const data = await handleResponse<DemoResetResult>(res);
   clearApiCache();
+  return data;
+}
+
+export async function fetchImportTemplates(): Promise<ImportTemplateMetadata[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/imports/templates`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ImportTemplateMetadata[]>(res);
+}
+
+export async function downloadImportTemplate(
+  entityType: ImportEntityType,
+  format: ImportFileFormat = 'csv',
+): Promise<Blob> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/imports/templates/${encodeURIComponent(entityType)}?format=${encodeURIComponent(format)}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) {
+    throw new ApiError(
+      `Template download failed (${res.status})`,
+      res.status,
+    );
+  }
+  return res.blob();
+}
+
+export async function executeBulkImport(input: {
+  entityType: ImportEntityType;
+  format?: ImportFileFormat;
+  csvText?: string;
+  xlsxBase64?: string;
+  dryRun?: boolean;
+  mode?: ImportDuplicateMode;
+  stockMode?: ImportStockMode;
+  businessId?: string;
+}): Promise<ImportExecutionResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/imports/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const data = await handleResponse<ImportExecutionResult>(res);
+  if (!data.dryRun && (data.createdCount > 0 || data.updatedCount > 0)) {
+    clearApiCache();
+  }
   return data;
 }

@@ -19,6 +19,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Upload,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ const NAV_ITEMS: NavEntry[] = [
 ];
 
 const STATIC_MORE_ITEMS = [
+  { label: 'Bulk Import', href: '/import', icon: Upload, description: 'Upload CSV or Excel sheets' },
   { label: 'Help', href: '/help', icon: CircleHelp, description: 'Glossary and tour' },
   { label: 'Settings', href: '/settings', icon: Settings, description: 'Workspace, team, and appearance' },
 ];
@@ -137,7 +139,10 @@ export function AppNavigation() {
         },
       ]
     : [];
-  const allMoreItems = [...mobileMoreModuleItems, ...STATIC_MORE_ITEMS, ...adminItems];
+  const allowedStaticMore = STATIC_MORE_ITEMS.filter((item) =>
+    isRouteEnabled(activeProfile, item.href),
+  );
+  const allMoreItems = [...mobileMoreModuleItems, ...allowedStaticMore, ...adminItems];
 
   const moreIsActive =
     !mobilePrimaryItems.some((item) => isRouteActive(pathname, item.href)) &&

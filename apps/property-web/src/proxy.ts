@@ -11,6 +11,7 @@ export const proxy = createSessionProxy([
   '/lodge',
   '/dormitory',
   '/pos',
+  '/import',
   '/settings',
   '/help',
   '/admin',

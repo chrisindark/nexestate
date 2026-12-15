@@ -358,21 +358,30 @@ export function GettingStartedCard({
                 : 'Load a sample property, tenant lease, and POS catalog (resettable anytime).'}
             </span>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            loading={demoBusy === 'seed'}
-            disabled={demoBusy !== null}
-            onClick={() => void handleSeedDemo()}
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>
-              {!propertiesEnabled && posEnabled
-                ? 'Load sample POS catalog'
-                : 'Load sample portfolio'}
-            </span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/import"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/70 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white transition-colors"
+            >
+              <span>Import CSV / Excel</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={demoBusy === 'seed'}
+              disabled={demoBusy !== null}
+              onClick={() => void handleSeedDemo()}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {!propertiesEnabled && posEnabled
+                  ? 'Load sample POS catalog'
+                  : 'Load sample portfolio'}
+              </span>
+            </Button>
+          </div>
         </>
       )}
     </div>

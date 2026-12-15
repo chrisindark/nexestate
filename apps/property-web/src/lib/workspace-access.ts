@@ -150,6 +150,14 @@ export function isRouteEnabled(
   if (pathname.startsWith('/admin')) return true;
   if (pathname === '/help' || pathname.startsWith('/settings')) return true;
 
+  if (pathname === '/import' || pathname.startsWith('/import/')) {
+    return (
+      hasModuleAccess(profile, 'properties', 'manage') ||
+      hasModuleAccess(profile, 'tenancy', 'manage') ||
+      hasModuleAccess(profile, 'pos', 'manage')
+    );
+  }
+
   if (pathname === '/dashboard') {
     // Keep the wizard reachable until onboarding is finished.
     if (!profile.onboardingCompleted) return true;

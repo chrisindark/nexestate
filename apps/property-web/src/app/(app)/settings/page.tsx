@@ -11,6 +11,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Lock,
   LogIn,
   LogOut,
@@ -361,6 +362,24 @@ export default function SettingsPage() {
 
           {/* Sample Workspace Data (owner-only) */}
           <DemoDataSection />
+
+          {/* Bulk CSV & Excel Onboarding Importer */}
+          <Card padding="lg" className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <h2 className="text-base font-semibold text-zinc-100">
+                  Bulk CSV &amp; Excel Import
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Download CSV or .xlsx templates, dry-run validate rows, and import properties, spaces, tenants, leases, or POS products.
+                </p>
+              </div>
+            </div>
+            <LinkButton href="/import" variant="secondary" size="sm">
+              Open bulk importer
+            </LinkButton>
+          </Card>
 
           {/* Self-Serve Workspace Data Export (owner-only) */}
           <DataExportSection />

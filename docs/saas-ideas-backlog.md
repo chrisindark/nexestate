@@ -27,7 +27,7 @@
 | **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
 | **P1** | `[~] Partial` | SaaS Billing, Subscriptions & Owner/Co-Owner Paywall Bypass | Dual-entitlement prep shipped (`027_dual_product_plans.sql`: `property_plan` + `pos_plan`, `limitsForDualPlans` enforcement, `canUseProduct` stub, admin console dual selects); full billing/webhooks await founder provider/pricing/legal decisions |
 | **P1** | `[~] Partial` | Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred | Export shipped (`026_organization_exports.sql`, `apps/api/src/exports/`, Settings owner card, `docs/data-export-setup.md`; private `org-exports` bucket pending founder creation); irreversible purge stays deferred |
-| **P1** | `[ ] Not Started` | Bulk CSV / Excel Onboarding Importer | Reduces switching friction from spreadsheets/Tally |
+| **P1** | `[x] Done` | Bulk CSV / Excel Onboarding Importer | `apps/api/src/imports/` (`GET /imports/templates`, `GET /imports/templates/:entityType`, `POST /imports/execute`), zero-dep CSV/XLSX parser/writer (`apps/api/src/common/xlsx.util.ts`), `/import` guided wizard (`properties -> buildings -> spaces -> tenants -> leases -> products`) |
 | **P1** | `[~] Partial` | Superadmin Platform Health, Usage & MRR Dashboard | `/admin` overview shipped (022+023 policies); MRR/trial conversion await P1.1 billing data |
 | **P1** | `[x] Done` | Resettable Demo Portfolio & Guided Onboarding Checklist | `apps/api/src/demo/`, `030_demo_and_activation_funnel.sql`, `GettingStartedCard` + `DemoDataSection` in `/settings`, sample POS catalog with GS1 GTINs & OTC recipe |
 | **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only) + `export-jobs` sweeper (exports slice); Vercel Cron founder-applied for server-side jobs (`docs/observability.md`) |
@@ -198,11 +198,11 @@
   - **Interim:** Until self-serve purge ships, deletion requests are superadmin-assisted (manual, audited via S3 impersonation trail) rather than a product surface.
 - **Decisions to Confirm:** Sync download vs. async background job with signed URL; whether to also delete the Supabase Auth user if they have no other organizations.
 
-### [ ] P1.3. Bulk CSV / Excel Onboarding Importer
+### [x] P1.3. Bulk CSV / Excel Onboarding Importer
 **Goal:** Remove onboarding friction for owners migrating from spreadsheets, Tally, or legacy property registers.
-- **Scope:**
-  - Guided import flow with downloadable CSV/XLSX templates, dry-run validation preview, row-level error reporting, and transactional batch insert for properties/spaces, tenants, active leases, and POS products.
-- **Decisions to Confirm:** Initial entity priority (Properties/Spaces + Tenants/Leases + POS catalog first).
+- **Implemented:** `apps/api/src/imports/` (`GET /imports/templates`, `GET /imports/templates/:entityType?format=csv|xlsx`, `POST /imports/execute`), zero-dependency OOXML `.xlsx` + RFC-4180 CSV parser/writer (`apps/api/src/common/xlsx.util.ts`), and `/import` guided onboarding UI (`GuidedImporter`) linked from `GettingStartedCard`, `/settings`, and `More` nav.
+- **What's Live:** Ordered migration pipeline (`properties -> buildings -> spaces -> tenants -> leases -> products`) with downloadable CSV and Excel `.xlsx` templates, `dryRun` validation preview, row-level error reporting, quota checks (`properties` / `spaces`), transactional batch insert under `nexestate_app` RLS, audit logging (`import.completed`), and activation funnel milestones (`first_property_created`, `first_tenant_or_lease_created`, `first_pos_product_created`).
+- **Decisions:** Unified property hierarchy + POS product importer supports both property-first and POS-first workspaces according to module enablement.
 
 ### [~] P1.4. Superadmin Platform Health, Usage & MRR Dashboard
 **Goal:** Give the founder operational visibility across all tenant organizations inside `/admin`.
