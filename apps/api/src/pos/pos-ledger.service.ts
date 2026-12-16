@@ -1541,8 +1541,17 @@ export class PosLedgerService {
             Number(order.paid_paise) - alreadyPaidOutPaise,
           );
           if (totalRefundPaise > refundableCapPaise) {
+            // A single return settles through one method: cash-like methods
+            // may only pay out money received, CREDIT_ADJUSTMENT may only
+            // reduce open due. When the return exceeds both caps on its own
+            // (partly-paid bill), the due must be collected first so the
+            // paid balance covers the refund.
+            const hint =
+              totalRefundPaise <= openDue
+                ? 'Use CREDIT_ADJUSTMENT for the unpaid portion.'
+                : 'Collect the outstanding due on this invoice first, then process the refund.';
             throw new BadRequestException(
-              `Refund (${totalRefundPaise} paise) exceeds the amount actually paid on this invoice (${refundableCapPaise} paise refundable). Use CREDIT_ADJUSTMENT for the unpaid portion.`,
+              `Refund (${totalRefundPaise} paise) exceeds the amount actually paid on this invoice (${refundableCapPaise} paise refundable). ${hint}`,
             );
           }
         }

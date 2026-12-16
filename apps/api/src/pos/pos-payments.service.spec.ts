@@ -168,7 +168,132 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
       )
     ) {
       const found = orders.find((o) => o.client_idempotency_key === params[2]);
-      return { rows: found ? [{ id: found.id }] : [] };
+      return {
+        rows: found
+          ? [
+              {
+                id: found.id,
+                client_idempotency_payload_hash:
+                  (found.client_idempotency_payload_hash as string) ?? null,
+              },
+            ]
+          : [],
+      };
+    }
+
+    // Daily summary (getDailySummary): emulate the SQL, including the
+    // ESTIMATE exclusion only when the query text actually contains it, so
+    // dropping the filter from the service query breaks the test.
+    if (normalized.includes('"completedOrdersCount"')) {
+      const excludeEstimates = normalized.includes("<> 'ESTIMATE'");
+      const rows = orders.filter(
+        (o) =>
+          o.business_id === params[1] &&
+          (!excludeEstimates || o.document_type !== 'ESTIMATE'),
+      );
+      const sumFor = (
+        status: string,
+        field: (o: Record<string, unknown>) => number,
+      ) =>
+        rows
+          .filter((o) => o.status === status)
+          .reduce((s, o) => s + field(o), 0);
+      return {
+        rows: [
+          {
+            completedOrdersCount: rows.filter((o) => o.status === 'COMPLETED')
+              .length,
+            voidedOrdersCount: rows.filter((o) => o.status === 'VOIDED').length,
+            grossSubtotalPaise: String(
+              sumFor('COMPLETED', (o) => Number(o.subtotal_paise)),
+            ),
+            discountPaise: String(
+              sumFor('COMPLETED', (o) => Number(o.discount_paise)),
+            ),
+            taxPaise: String(sumFor('COMPLETED', (o) => Number(o.tax_paise))),
+            netSalesPaise: String(
+              sumFor('COMPLETED', (o) => Number(o.total_paise)),
+            ),
+            voidedTotalPaise: String(
+              sumFor('VOIDED', (o) => Number(o.total_paise)),
+            ),
+          },
+        ],
+      };
+    }
+    if (normalized.includes('p.payment_method AS "paymentMethod"')) {
+      const excludeEstimates = normalized.includes("<> 'ESTIMATE'");
+      const byMethod = new Map<
+        string,
+        { orderIds: Set<unknown>; totalPaise: number }
+      >();
+      for (const leg of orderPayments) {
+        if (leg.payment_state !== 'CAPTURED') continue;
+        if (
+          !['CASH', 'UPI', 'CARD', 'CREDIT'].includes(
+            String(leg.payment_method),
+          )
+        )
+          continue;
+        const ord = orders.find((o) => o.id === leg.sales_order_id);
+        if (!ord || ord.status !== 'COMPLETED') continue;
+        if (excludeEstimates && ord.document_type === 'ESTIMATE') continue;
+        const bucket = byMethod.get(String(leg.payment_method)) ?? {
+          orderIds: new Set<unknown>(),
+          totalPaise: 0,
+        };
+        bucket.orderIds.add(leg.sales_order_id);
+        bucket.totalPaise += Number(leg.amount_paise);
+        byMethod.set(String(leg.payment_method), bucket);
+      }
+      return {
+        rows: [...byMethod.entries()].map(([paymentMethod, bucket]) => ({
+          paymentMethod,
+          count: bucket.orderIds.size,
+          totalPaise: String(bucket.totalPaise),
+        })),
+      };
+    }
+    if (normalized.includes('"quantitySold"')) {
+      const excludeEstimates = normalized.includes("<> 'ESTIMATE'");
+      const byItem = new Map<
+        string,
+        {
+          productName: string;
+          itemType: string;
+          quantitySold: number;
+          revenuePaise: number;
+          taxPaise: number;
+        }
+      >();
+      for (const item of orderItems) {
+        const ord = orders.find((o) => o.id === item.sales_order_id);
+        if (!ord || ord.status !== 'COMPLETED') continue;
+        if (excludeEstimates && ord.document_type === 'ESTIMATE') continue;
+        const itemType =
+          typeof item.item_type === 'string' ? item.item_type : 'inventory';
+        const key = `${String(item.product_name)}|${itemType}`;
+        const bucket = byItem.get(key) ?? {
+          productName: String(item.product_name),
+          itemType,
+          quantitySold: 0,
+          revenuePaise: 0,
+          taxPaise: 0,
+        };
+        bucket.quantitySold += Number(item.quantity);
+        bucket.revenuePaise += Number(item.total_paise);
+        bucket.taxPaise += Number(item.tax_paise);
+        byItem.set(key, bucket);
+      }
+      return {
+        rows: [...byItem.values()].map((b) => ({
+          productName: b.productName,
+          itemType: b.itemType,
+          quantitySold: String(b.quantitySold),
+          revenuePaise: String(b.revenuePaise),
+          taxPaise: String(b.taxPaise),
+        })),
+      };
     }
 
     if (normalized.includes('FROM products WHERE organization_id')) {
@@ -399,6 +524,9 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
         client_idempotency_key: params[25],
         discount_reason: params[26],
         price_override_reason: params[27],
+        offline_created_at: params[28],
+        synced_at: params[29],
+        client_idempotency_payload_hash: params[30] ?? null,
       };
       orders.push(row);
       return { rows: [row] };
@@ -934,14 +1062,27 @@ describe('Slice 2D unified payments data-model & workflows', () => {
     expect(order.paymentStatus).toBe('PARTIALLY_PAID');
     expect(order.paymentMethod).toBe('SPLIT');
 
-    // Duplicate offline sync replay with same idempotency key returns original order without deducting stock again
+    // Duplicate offline sync replay (identical payload, same idempotency
+    // key) returns original order without deducting stock again
     const replay = await posService.checkout(
       'org-1',
       'biz-1',
       {
         customerId: customer.id,
+        documentType: 'TAX_INVOICE',
+        terminalPrefix: 'TAB-2',
         clientIdempotencyKey: 'offline-uuid-123',
-        postToLedger: false,
+        autoRoundOff: true,
+        payments: [
+          { paymentMethod: 'CASH', amountPaise: 5000, tenderedPaise: 5000 },
+          { paymentMethod: 'ADVANCE', amountPaise: 5000 },
+          {
+            paymentMethod: 'UPI',
+            amountPaise: 5000,
+            paymentState: 'PENDING',
+            externalReference: 'UTR-PENDING-1',
+          },
+        ],
         items: [{ productId: 'prod-1', quantity: 1 }],
       },
       OWNER_USER.userId,
@@ -1339,5 +1480,134 @@ describe('Slice 2D unified payments data-model & workflows', () => {
       { user: OWNER_USER },
     );
     expect(ret.totalRefundPaise).toBe(750);
+  });
+
+  it('rejects idempotency-key reuse with a different payload instead of returning the old order', async () => {
+    const { posService, products } = createSlice2DHarness();
+
+    const first = await posService.checkout(
+      'org-1',
+      'biz-1',
+      {
+        paymentMethod: 'CASH',
+        cashTenderedPaise: 1000,
+        clientIdempotencyKey: 'offline-uuid-777',
+        items: [{ productId: 'prod-2', quantity: 1 }],
+      },
+      OWNER_USER.userId,
+      { user: OWNER_USER },
+    );
+    expect(products.get('prod-2')?.current_stock).toBe(39);
+
+    // Same key, edited cart (quantity 2) — must conflict, not replay.
+    await expect(
+      posService.checkout(
+        'org-1',
+        'biz-1',
+        {
+          paymentMethod: 'CASH',
+          cashTenderedPaise: 2000,
+          clientIdempotencyKey: 'offline-uuid-777',
+          items: [{ productId: 'prod-2', quantity: 2 }],
+        },
+        OWNER_USER.userId,
+        { user: OWNER_USER },
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(products.get('prod-2')?.current_stock).toBe(39);
+
+    // Identical retry still replays the original order.
+    const replay = await posService.checkout(
+      'org-1',
+      'biz-1',
+      {
+        paymentMethod: 'CASH',
+        cashTenderedPaise: 1000,
+        clientIdempotencyKey: 'offline-uuid-777',
+        items: [{ productId: 'prod-2', quantity: 1 }],
+      },
+      OWNER_USER.userId,
+      { user: OWNER_USER },
+    );
+    expect(replay.id).toBe(first.id);
+    expect(products.get('prod-2')?.current_stock).toBe(39);
+  });
+
+  it('daily summary excludes ESTIMATE quotations from sales totals', async () => {
+    const { posService } = createSlice2DHarness();
+
+    await posService.checkout(
+      'org-1',
+      'biz-1',
+      {
+        paymentMethod: 'CASH',
+        items: [{ productId: 'prod-2', quantity: 1 }],
+      },
+      OWNER_USER.userId,
+      { user: OWNER_USER },
+    );
+    await posService.checkout(
+      'org-1',
+      'biz-1',
+      {
+        documentType: 'ESTIMATE',
+        paymentMethod: 'CASH',
+        items: [{ productId: 'prod-2', quantity: 3 }],
+      },
+      OWNER_USER.userId,
+      { user: OWNER_USER },
+    );
+
+    const summary = await posService.getDailySummary(
+      'org-1',
+      'biz-1',
+      '2026-12-15',
+    );
+    expect(summary.completedOrdersCount).toBe(1);
+    expect(summary.netSalesPaise).toBe(1000);
+    expect(summary.byPaymentMethod.CASH).toEqual({
+      count: 1,
+      totalPaise: 1000,
+    });
+    expect(summary.byItem).toEqual([
+      expect.objectContaining({ productName: 'Parle-G', quantitySold: 1 }),
+    ]);
+  });
+
+  it('advance-credit refunds on unpaid credit orders are rejected', async () => {
+    const { posService, ledgerService } = createSlice2DHarness();
+
+    const customer = await ledgerService.createCustomer(
+      'org-1',
+      'biz-1',
+      { name: 'Meena Stores', phone: '9000000001' },
+      OWNER_USER,
+    );
+    const creditOrder = await posService.checkout(
+      'org-1',
+      'biz-1',
+      {
+        paymentMethod: 'CREDIT',
+        customerId: customer.id,
+        items: [{ productId: 'prod-2', quantity: 1 }],
+      },
+      OWNER_USER.userId,
+      { user: OWNER_USER },
+    );
+    expect(creditOrder.paidPaise).toBe(0);
+
+    await expect(
+      ledgerService.createPartialReturn(
+        'org-1',
+        creditOrder.id,
+        {
+          items: [{ salesOrderItemId: creditOrder.items[0].id, quantity: 1 }],
+          refundMethod: 'ADVANCE_CREDIT',
+          reason: 'Advance credit on unpaid bill',
+        },
+        OWNER_USER.userId,
+        { user: OWNER_USER },
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });

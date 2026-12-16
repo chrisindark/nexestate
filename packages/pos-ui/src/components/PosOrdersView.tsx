@@ -405,6 +405,7 @@ export function PosOrdersView({
                     <div className="font-semibold text-zinc-300">{method}</div>
                     <div className="text-[11px] text-zinc-500">
                       {bucket.count} bill{bucket.count === 1 ? '' : 's'}
+                      {method === 'CREDIT' ? ' · credit extended, not collected' : ''}
                     </div>
                   </div>
                   <div className="font-mono font-semibold text-zinc-100 tabular-nums">

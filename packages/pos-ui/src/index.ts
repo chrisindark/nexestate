@@ -2,6 +2,7 @@ export * from './lib/date';
 export * from './lib/csv';
 export * from './lib/pos-quick-picks';
 export * from './lib/scan-feedback';
+export * from './lib/split-tender';
 export * from './hooks/useBarcodeScanner';
 export * from './components/CameraBarcodeModal';
 export * from './components/PrintableReceiptModal';

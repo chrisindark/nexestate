@@ -72,6 +72,7 @@ import {
 } from '@nexestate/api-client';
 import { suggestSku } from '../lib/csv';
 import { derivePosQuickPicks } from '../lib/pos-quick-picks';
+import { buildSplitPaymentsPayload } from '../lib/split-tender';
 import { playScanFeedback } from '../lib/scan-feedback';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
@@ -1460,48 +1461,12 @@ export function PosView({
       | undefined;
 
     if (isSplitMode) {
-      const built: NonNullable<typeof paymentsPayload> = [];
-      let sum = 0;
-      for (const leg of splitLegs) {
-        const amt = rupeesToPaiseExact(leg.amountRupees || '0');
-        if (Number.isNaN(amt) || amt <= 0) {
-          setPaymentError('Every split tender leg must have a positive amount.');
-          return;
-        }
-        sum += amt;
-        let cashTenderedPaise: number | undefined;
-        if (leg.paymentMethod === 'CASH') {
-          cashTenderedPaise = leg.tenderedRupees?.trim()
-            ? rupeesToPaiseExact(leg.tenderedRupees)
-            : amt;
-          if (Number.isNaN(cashTenderedPaise) || cashTenderedPaise < amt) {
-            setPaymentError('Cash tendered must be at least the cash leg amount.');
-            return;
-          }
-        }
-        built.push({
-          paymentMethod: leg.paymentMethod,
-          amountPaise: amt,
-          ...(cashTenderedPaise !== undefined
-            ? { tenderedPaise: cashTenderedPaise }
-            : {}),
-          ...(leg.paymentMethod === 'UPI' || leg.paymentMethod === 'CARD'
-            ? {
-                paymentState: leg.isPending ? 'PENDING' : 'CAPTURED',
-                ...(leg.externalReference.trim()
-                  ? { externalReference: leg.externalReference.trim() }
-                  : {}),
-              }
-            : {}),
-        });
-      }
-      if (sum !== totalPaise) {
-        setPaymentError(
-          `Split tender total (${formatPaise(sum)}) must match bill total (${formatPaise(totalPaise)}).`,
-        );
+      const built = buildSplitPaymentsPayload(splitLegs, totalPaise);
+      if (!built.ok) {
+        setPaymentError(built.error);
         return;
       }
-      paymentsPayload = built;
+      paymentsPayload = built.payments;
     } else if (paymentMethod === 'CASH' && cashTenderedPaise < totalPaise) {
       setPaymentError('Cash tendered must be at least the total bill amount.');
       return;

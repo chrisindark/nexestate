@@ -260,6 +260,73 @@ function mapOrderPayment(row: SalesOrderPaymentRow): SalesOrderPayment {
   };
 }
 
+/**
+ * SHA-256 fingerprint of everything about a checkout that defines the sale
+ * itself. Stored with the client idempotency key so an offline-sync replay
+ * carrying the same key but an edited cart is rejected (409) instead of
+ * silently returning the original order. Auth-adjacent fields (manager
+ * override PIN) and transport metadata (offlineCreatedAt) are excluded.
+ */
+function computeCheckoutPayloadHash(dto: CheckoutDto): string {
+  const canonical = {
+    documentType: dto.documentType ?? 'TAX_INVOICE',
+    terminalPrefix: dto.terminalPrefix?.trim() || null,
+    customerId: dto.customerId ?? null,
+    paymentMethod: dto.paymentMethod ?? null,
+    postToLedger: dto.postToLedger ?? null,
+    allowPartial: dto.allowPartial ?? null,
+    discountPaise: dto.discountPaise ?? null,
+    taxPaise: dto.taxPaise ?? null,
+    roundOffPaise: dto.roundOffPaise ?? null,
+    autoRoundOff: dto.autoRoundOff ?? null,
+    cashTenderedPaise: dto.cashTenderedPaise ?? null,
+    financeAccountId: dto.financeAccountId?.trim() || null,
+    resumedHoldId: dto.resumedHoldId?.trim() || null,
+    customerNotes: dto.customerNotes?.trim() || null,
+    discountReason: dto.discountReason?.trim() || null,
+    priceOverrideReason: dto.priceOverrideReason?.trim() || null,
+    items: dto.items.map((item) => ({
+      productId: item.productId ?? null,
+      otcItemId: item.otcItemId ?? null,
+      itemType: item.itemType ?? null,
+      customName: item.customName?.trim() || null,
+      unitPricePaise: item.unitPricePaise ?? null,
+      gstRateBps: item.gstRateBps ?? null,
+      taxInclusive: item.taxInclusive ?? null,
+      barcode: item.barcode?.trim() || null,
+      quantity: item.quantity,
+    })),
+    payments: (dto.payments ?? []).map((leg) => ({
+      paymentMethod: leg.paymentMethod,
+      amountPaise: leg.amountPaise,
+      tenderedPaise: leg.tenderedPaise ?? null,
+      paymentState: leg.paymentState ?? null,
+      externalReference: leg.externalReference?.trim() || null,
+      financeAccountId: leg.financeAccountId?.trim() || null,
+    })),
+  };
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(canonical))
+    .digest('hex');
+}
+
+/**
+ * Replay guard: a stored hash that differs from the incoming payload means
+ * the client reused an idempotency key for a different sale. Orders created
+ * before migration 035 have a NULL hash and skip the check.
+ */
+function assertIdempotencyPayloadMatches(
+  storedHash: string | null | undefined,
+  incomingHash: string,
+): void {
+  if (storedHash && storedHash !== incomingHash) {
+    throw new ConflictException(
+      'This idempotency key was already used for a different checkout payload. Refresh the cart or use a new key to place this order.',
+    );
+  }
+}
+
 function mapOrder(
   row: SalesOrderRow,
   items: SalesOrderItem[] = [],
@@ -719,13 +786,23 @@ export class PosService {
           );
 
           const idempotencyKey = dto.clientIdempotencyKey?.trim() || null;
+          const payloadHash = idempotencyKey
+            ? computeCheckoutPayloadHash(dto)
+            : null;
           if (idempotencyKey) {
-            const idemRes = await client.query<{ id: string }>(
-              `SELECT id FROM sales_orders
+            const idemRes = await client.query<{
+              id: string;
+              client_idempotency_payload_hash: string | null;
+            }>(
+              `SELECT id, client_idempotency_payload_hash FROM sales_orders
              WHERE organization_id = $1 AND business_id = $2 AND client_idempotency_key = $3`,
               [orgId, businessId, idempotencyKey],
             );
             if (idemRes.rows[0]) {
+              assertIdempotencyPayloadMatches(
+                idemRes.rows[0].client_idempotency_payload_hash,
+                payloadHash!,
+              );
               existingIdempotentId = idemRes.rows[0].id;
               return null;
             }
@@ -1282,7 +1359,8 @@ export class PosService {
              cashier_id, cashier_name, override_by_cashier_id, override_by_cashier_name, created_at,
              document_type, terminal_prefix, round_off_paise, paid_paise, amount_due_paise,
              returned_paise, payment_status, customer_id, client_idempotency_key,
-             discount_reason, price_override_reason, offline_created_at, synced_at
+             discount_reason, price_override_reason, offline_created_at, synced_at,
+             client_idempotency_payload_hash
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10,
@@ -1290,7 +1368,7 @@ export class PosService {
              $14, $15, $16, $17, $18,
              $19, $20, $21, $22, $23,
              0, $24, $25, $26,
-             $27, $28, $29, $30
+             $27, $28, $29, $30, $31
            )`,
             [
               orderId,
@@ -1323,6 +1401,7 @@ export class PosService {
               dto.priceOverrideReason?.trim() || null,
               dto.offlineCreatedAt?.trim() || null,
               dto.offlineCreatedAt ? now.toISOString() : null,
+              payloadHash,
             ],
           );
 
@@ -1607,27 +1686,42 @@ export class PosService {
         return this.getOrderById(orgId, existingIdempotentId);
       }
       const order = resultOrder!;
-      await this.funnel.recordMilestone(orgId, 'first_pos_checkout_completed', {
-        actorUserId: actorId ?? undefined,
-        metadata: {
-          orderId: order.id,
-          businessId,
-          totalPaise: order.totalPaise,
-        },
-      });
+      // Estimates are quotations, not sales — they must not count as the
+      // first completed checkout activation milestone.
+      if (order.documentType !== 'ESTIMATE') {
+        await this.funnel.recordMilestone(
+          orgId,
+          'first_pos_checkout_completed',
+          {
+            actorUserId: actorId ?? undefined,
+            metadata: {
+              orderId: order.id,
+              businessId,
+              totalPaise: order.totalPaise,
+            },
+          },
+        );
+      }
       return order;
     } catch (err: unknown) {
       // Concurrent offline replay with the same idempotency key: the unique
       // index rejects the loser — return the winner's order instead of 500.
       const idemKey = dto.clientIdempotencyKey?.trim();
       if (idemKey && (err as { code?: string }).code === '23505') {
-        const dupRes = await this.db.tenantQuery<{ id: string }>(
+        const dupRes = await this.db.tenantQuery<{
+          id: string;
+          client_idempotency_payload_hash: string | null;
+        }>(
           orgId,
-          `SELECT id FROM sales_orders
+          `SELECT id, client_idempotency_payload_hash FROM sales_orders
            WHERE organization_id = $1 AND business_id = $2 AND client_idempotency_key = $3`,
           [orgId, businessId, idemKey],
         );
         if (dupRes.rows[0]) {
+          assertIdempotencyPayloadMatches(
+            dupRes.rows[0].client_idempotency_payload_hash,
+            computeCheckoutPayloadHash(dto),
+          );
           return this.getOrderById(orgId, dupRes.rows[0].id);
         }
       }
@@ -2406,10 +2500,17 @@ export class PosService {
        FROM sales_orders
        WHERE organization_id = $1
          AND business_id = $2
+         AND COALESCE(document_type, 'TAX_INVOICE') <> 'ESTIMATE'
          AND (created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date`,
       [orgId, businessId, targetDate],
     );
 
+    // Estimates are quotations (no legs, no sale), so all three summary
+    // queries exclude them; the ledger/day-end reports do the same. The
+    // CREDIT bucket below is credit *extended* on completed bills, not
+    // cash collected — CREDIT legs are CAPTURED by convention with
+    // paid_paise = 0 (see migration 034 backfill semantics), so collection
+    // totals must never sum CAPTURED legs without excluding CREDIT.
     const methodRes = await this.db.tenantQuery<{
       paymentMethod: PaymentMethod;
       count: number;
@@ -2424,6 +2525,7 @@ export class PosService {
        WHERE so.organization_id = $1
          AND so.business_id = $2
          AND so.status = 'COMPLETED'
+         AND COALESCE(so.document_type, 'TAX_INVOICE') <> 'ESTIMATE'
          AND p.payment_state = 'CAPTURED'
          AND p.payment_method IN ('CASH', 'UPI', 'CARD', 'CREDIT')
          AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date
@@ -2449,6 +2551,7 @@ export class PosService {
        WHERE so.organization_id = $1
          AND so.business_id = $2
          AND so.status = 'COMPLETED'
+         AND COALESCE(so.document_type, 'TAX_INVOICE') <> 'ESTIMATE'
          AND (so.created_at AT TIME ZONE 'Asia/Kolkata')::date = $3::date
        GROUP BY soi.product_name, COALESCE(soi.item_type, 'inventory')
        ORDER BY "revenuePaise" DESC, "quantitySold" DESC`,
