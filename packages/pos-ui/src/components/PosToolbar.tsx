@@ -15,9 +15,11 @@ import {
   Store,
   UserCheck,
   Users,
+  Vault,
   Wallet,
 } from 'lucide-react';
-import type { Business, PosCashier } from '@nexestate/types';
+import type { Business, PosCashier, PosShift } from '@nexestate/types';
+import { formatPaise } from '@nexestate/api-client';
 import { Badge, Button, LinkButton, Select, TabBar, type TabItem } from '@nexestate/ui';
 
 const WORKSPACE_TABS: readonly TabItem<PosWorkspaceTab>[] = [
@@ -46,6 +48,8 @@ export interface PosToolbarProps {
   onLockCashier?: () => void;
   onManageCashiers?: () => void;
   onOpenCustomers?: () => void;
+  activeShift?: PosShift | null;
+  onOpenShift?: () => void;
 }
 
 export function PosToolbar({
@@ -65,6 +69,8 @@ export function PosToolbar({
   onLockCashier,
   onManageCashiers,
   onOpenCustomers,
+  activeShift,
+  onOpenShift,
 }: PosToolbarProps) {
   const currentBusiness = businesses.find((b) => b.id === selectedBusinessId);
   const spaceLabel =
@@ -189,6 +195,32 @@ export function PosToolbar({
                   <span>{requireCashierPin ? 'PIN Required' : 'Cashier PIN'}</span>
                 </Button>
               ) : null)}
+
+            {onOpenShift && activeShift !== undefined && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onOpenShift}
+                className={
+                  activeShift
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                    : undefined
+                }
+                title={
+                  activeShift
+                    ? `Active shift ${activeShift.shiftNumber} · Expected cash ${formatPaise(activeShift.expectedCashPaise)}`
+                    : 'Open a counter shift or review shift reconciliations'
+                }
+              >
+                <Vault className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {activeShift
+                    ? `Shift Open · ${formatPaise(activeShift.expectedCashPaise)}`
+                    : 'Open Shift'}
+                </span>
+              </Button>
+            )}
 
             {onOpenCustomers && (
               <Button

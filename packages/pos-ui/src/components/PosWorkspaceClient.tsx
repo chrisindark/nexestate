@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
@@ -16,6 +16,7 @@ import type {
   OtcItem,
   PosCashier,
   PosCashierSettings,
+  PosShift,
   Product,
   Space,
 } from '@nexestate/types';
@@ -24,6 +25,7 @@ import {
   fetchFinanceAccounts,
   fetchOtcItems,
   fetchPosCashiers,
+  fetchPosShifts,
   fetchProducts,
   fetchSpaces,
   clearPosCashierSession,
@@ -35,6 +37,7 @@ import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
 import { CashiersManageModal } from './CashiersManageModal';
 import { CustomerKhataModal } from './CustomerKhataModal';
+import { PosShiftModal } from './PosShiftModal';
 import { PosToolbar, type PosWorkspaceTab } from './PosToolbar';
 import { PosView } from './PosView';
 import { PosOrdersView } from './PosOrdersView';
@@ -133,6 +136,12 @@ export function PosWorkspaceClient({
   const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
   const [isManageCashiersOpen, setIsManageCashiersOpen] = useState<boolean>(false);
   const [isCustomersOpen, setIsCustomersOpen] = useState<boolean>(false);
+  // undefined = not loaded yet (or load failed); null = known no open shift.
+  const [activeShift, setActiveShift] = useState<PosShift | null | undefined>(
+    undefined,
+  );
+  const shiftLoadGenerationRef = useRef(0);
+  const [isShiftModalOpen, setIsShiftModalOpen] = useState<boolean>(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -225,6 +234,21 @@ export function PosWorkspaceClient({
     }
   }, []);
 
+  const loadActiveShift = useCallback(async (bId: string) => {
+    if (!bId) return;
+    const generation = ++shiftLoadGenerationRef.current;
+    try {
+      const res = await fetchPosShifts(bId, { limit: 1 });
+      if (generation !== shiftLoadGenerationRef.current) return;
+      setActiveShift(res.activeShift);
+    } catch {
+      if (generation !== shiftLoadGenerationRef.current) return;
+      // Unknown is not "no shift": leave state unset rather than showing a
+      // different business's shift or a false Open Shift affordance.
+      setActiveShift(undefined);
+    }
+  }, []);
+
   useEffect(() => {
     if (!currentBusiness) {
       setProducts([]);
@@ -232,6 +256,7 @@ export function PosWorkspaceClient({
       setCashiers([]);
       setCashierSettings(null);
       setActiveCashier(null);
+      setActiveShift(undefined);
       return;
     }
 
@@ -240,6 +265,7 @@ export function PosWorkspaceClient({
     }
 
     void loadCashierContext(currentBusiness.id);
+    void loadActiveShift(currentBusiness.id);
 
     let active = true;
     Promise.all([
@@ -315,6 +341,8 @@ export function PosWorkspaceClient({
               : undefined
           }
           onOpenCustomers={() => setIsCustomersOpen(true)}
+          activeShift={activeShift}
+          onOpenShift={() => setIsShiftModalOpen(true)}
           onEditShop={
             canManageSelectedBusiness
               ? () => {
@@ -395,6 +423,7 @@ export function PosWorkspaceClient({
                 }}
                 onProductUpdated={() => {
                   void loadProducts(currentBusiness.id);
+                  void loadActiveShift(currentBusiness.id);
                   fetchFinanceAccounts()
                     .then(setFinanceAccounts)
                     .catch(() => {});
@@ -417,6 +446,7 @@ export function PosWorkspaceClient({
                 onRequestCashierUnlock={() => setIsCashierPinOpen(true)}
                 onOrderVoided={() => {
                   void loadProducts(currentBusiness.id);
+                  void loadActiveShift(currentBusiness.id);
                   fetchFinanceAccounts()
                     .then(setFinanceAccounts)
                     .catch(() => {});
@@ -439,6 +469,8 @@ export function PosWorkspaceClient({
                 key={currentBusiness.id}
                 business={currentBusiness}
                 helpHref={helpHref}
+                activeShift={activeShift}
+                onOpenShift={() => setIsShiftModalOpen(true)}
               />
             )}
           </div>
@@ -553,6 +585,14 @@ export function PosWorkspaceClient({
             businessId={currentBusiness.id}
             businessName={currentBusiness.name}
             onClose={() => setIsCustomersOpen(false)}
+          />
+
+          <PosShiftModal
+            open={isShiftModalOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            onClose={() => setIsShiftModalOpen(false)}
+            onShiftChanged={setActiveShift}
           />
         </>
       )}

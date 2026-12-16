@@ -1,14 +1,32 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Printer } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { LockKeyholeOpen, Printer, Settings2, Usb } from 'lucide-react';
 import type { PrintableReceipt } from '@nexestate/types';
-import { Button, Modal } from '@nexestate/ui';
+import { kickPosCashDrawer, recordPosOrderPrint } from '@nexestate/api-client';
+import { Button, Input, Modal, Select } from '@nexestate/ui';
+import {
+  connectWebSerialPrinter,
+  isWebSerialSupported,
+  loadPrinterConfig,
+  printReceiptWithHardware,
+  savePrinterConfig,
+  triggerHardwareDrawerKick,
+  type PosPrinterConfig,
+  type PrinterTransport,
+} from '../lib/escpos-printer';
 
 interface PrintableReceiptModalProps {
   receipt: PrintableReceipt | null;
+  businessId?: string;
   propertyName?: string | null;
   onClose: () => void;
+  onPrintRecorded?: (ack: {
+    orderId: string;
+    receiptPrintCount: number;
+    isDuplicate: boolean;
+    lastPrintedAt: string;
+  }) => void;
 }
 
 type PrintView = 'invoice' | 'receipt';
@@ -25,14 +43,173 @@ function isPositive(value: string | undefined): boolean {
 
 export function PrintableReceiptModal({
   receipt,
+  businessId,
   propertyName,
   onClose,
+  onPrintRecorded,
 }: PrintableReceiptModalProps) {
   const [view, setView] = useState<PrintView>('invoice');
+  const [livePrintCount, setLivePrintCount] = useState<number>(
+    receipt?.printCount ?? 0,
+  );
+  const [liveIsDuplicate, setLiveIsDuplicate] = useState<boolean>(
+    Boolean(receipt?.isDuplicate) || (receipt?.printCount ?? 0) > 1,
+  );
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [isPairingPrinter, setIsPairingPrinter] = useState(false);
+  const [isOpeningDrawer, setIsOpeningDrawer] = useState(false);
+  const [showPrinterSetup, setShowPrinterSetup] = useState(false);
+  const [printerConfig, setPrinterConfig] = useState<PosPrinterConfig>(() =>
+    loadPrinterConfig(),
+  );
+  const [hardwareNotice, setHardwareNotice] = useState<string | null>(null);
   const resolvedProperty = propertyName || receipt?.propertyName || null;
 
-  const handlePrint = () => {
-    window.print();
+  useEffect(() => {
+    setLivePrintCount(receipt?.printCount ?? 0);
+    setLiveIsDuplicate(
+      Boolean(receipt?.isDuplicate) || (receipt?.printCount ?? 0) > 1,
+    );
+    setHardwareNotice(null);
+    setView('invoice');
+  }, [receipt?.orderId, receipt?.orderNumber, receipt?.printCount, receipt?.isDuplicate]);
+
+  const updatePrinterConfig = (patch: Partial<PosPrinterConfig>) => {
+    setPrinterConfig((prev) => savePrinterConfig({ ...prev, ...patch }));
+  };
+
+  // One attempt id per physical print try. A hardware failure voids its
+  // reservation (FAILED) before the browser fallback reserves a fresh one,
+  // so fallback printing never inflates the copy count.
+  const createPrintAttemptId = (): string =>
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `attempt-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+
+  const handlePrint = async (overrideTransport?: PrinterTransport) => {
+    if (!receipt) return;
+    const effectiveConfig: PosPrinterConfig = overrideTransport
+      ? { ...printerConfig, transport: overrideTransport }
+      : printerConfig;
+    setIsPrinting(true);
+    setHardwareNotice(null);
+    const attemptId = createPrintAttemptId();
+    let reserved = false;
+    let effectiveCount = livePrintCount;
+    let effectiveDuplicate = liveIsDuplicate;
+
+    try {
+      if (receipt.orderId) {
+        try {
+          const ack = await recordPosOrderPrint(
+            receipt.orderId,
+            {
+              transport: effectiveConfig.transport,
+              view,
+              attemptId,
+              outcome: 'RESERVED',
+            },
+            businessId,
+          );
+          reserved = true;
+          effectiveCount = ack.receiptPrintCount;
+          effectiveDuplicate = ack.isDuplicate;
+          setLivePrintCount(ack.receiptPrintCount);
+          setLiveIsDuplicate(ack.isDuplicate);
+          onPrintRecorded?.(ack);
+          if (effectiveConfig.transport === 'browser' && ack.isDuplicate) {
+            await new Promise((resolve) => setTimeout(resolve, 35));
+          }
+        } catch {
+          // Audit is unavailable: keep printing with the last known copy
+          // number derived from the fetched receipt, and say so visibly.
+          const base = receipt.printCount ?? livePrintCount;
+          effectiveCount = base + 1;
+          effectiveDuplicate = effectiveCount > 1;
+          setHardwareNotice(
+            'Print audit unavailable — printing with last known copy number; this copy may not be recorded.',
+          );
+        }
+      }
+
+      const hw = await printReceiptWithHardware(receipt, effectiveConfig, {
+        printCount: effectiveCount || 1,
+        isDuplicate: effectiveDuplicate,
+        view,
+      });
+      if (!hw.ok) {
+        if (receipt.orderId && reserved) {
+          await recordPosOrderPrint(
+            receipt.orderId,
+            {
+              transport: effectiveConfig.transport,
+              view,
+              attemptId,
+              outcome: 'FAILED',
+            },
+            businessId,
+          ).catch(() => {});
+          const restored = Math.max(0, effectiveCount - 1);
+          setLivePrintCount(restored);
+          setLiveIsDuplicate(restored > 1);
+        }
+        setHardwareNotice(
+          hw.error ?? 'Hardware print failed. You can still print via browser.',
+        );
+      } else if (receipt.orderId && reserved) {
+        await recordPosOrderPrint(
+          receipt.orderId,
+          {
+            transport: effectiveConfig.transport,
+            view,
+            attemptId,
+            outcome: 'SUCCEEDED',
+          },
+          businessId,
+        ).catch(() => {});
+      }
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const handleKickDrawer = async () => {
+    if (!businessId) return;
+    setIsOpeningDrawer(true);
+    setHardwareNotice(null);
+    const reason = `Drawer check on bill ${receipt?.invoiceNumber || receipt?.orderNumber || ''}`;
+    // Hardware first, audit second — the audit records the actual outcome
+    // and transport instead of asserting a pulse that may never happen.
+    let hwOk = false;
+    let hwError = 'Browser printing cannot open the cash drawer.';
+    if (printerConfig.transport !== 'browser') {
+      const res = await triggerHardwareDrawerKick(printerConfig);
+      hwOk = res.ok;
+      hwError = res.error ?? 'Drawer pulse failed — check serial/bridge connection.';
+    }
+    const outcome = hwOk ? 'SUCCEEDED' : 'FAILED';
+    let auditError: string | null = null;
+    try {
+      await kickPosCashDrawer(businessId, {
+        reason,
+        transport: printerConfig.transport,
+        outcome,
+      });
+    } catch (err) {
+      auditError =
+        err instanceof Error ? err.message : 'Unable to audit drawer open.';
+    }
+    setHardwareNotice(
+      hwOk
+        ? 'Cash drawer pulse sent & audited.'
+        : `Drawer pulse failed: ${hwError} (attempt audited).`,
+    );
+    if (auditError) {
+      setHardwareNotice((prev) =>
+        prev ? `${prev} Audit record failed: ${auditError}` : auditError,
+      );
+    }
+    setIsOpeningDrawer(false);
   };
 
   if (!receipt) return null;
@@ -53,41 +230,228 @@ export function PrintableReceiptModal({
         view === 'invoice' ? 'printable-receipt-dialog printable-invoice-dialog' : 'printable-receipt-dialog'
       }
       footer={
-        <div className="w-full flex items-center justify-between gap-2 print:hidden">
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800">
-            <button
-              type="button"
-              onClick={() => setView('invoice')}
-              aria-pressed={view === 'invoice'}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                view === 'invoice'
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm'
-                  : 'text-zinc-500 hover:text-zinc-800'
-              }`}
+        <div className="w-full space-y-2.5 print:hidden">
+          {hardwareNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200 flex items-center justify-between gap-2"
             >
-              Tax invoice
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('receipt')}
-              aria-pressed={view === 'receipt'}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                view === 'receipt'
-                  ? 'bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm'
-                  : 'text-zinc-500 hover:text-zinc-800'
-              }`}
-            >
-              Receipt
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="md" onClick={onClose}>
-              Done
-            </Button>
-            <Button variant="primary" size="md" onClick={handlePrint}>
-              <Printer className="w-4 h-4" aria-hidden="true" />
-              <span>Print {view === 'invoice' ? 'invoice' : 'receipt'}</span>
-            </Button>
+              <span>{hardwareNotice}</span>
+              {printerConfig.transport !== 'browser' && (
+                <button
+                  type="button"
+                  onClick={() => void handlePrint('browser')}
+                  className="underline font-medium shrink-0 cursor-pointer"
+                >
+                  Fallback: Browser Print
+                </button>
+              )}
+            </div>
+          )}
+
+          {showPrinterSetup && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-400">Print transport</label>
+                <Select
+                  aria-label="Printer transport"
+                  value={printerConfig.transport}
+                  onChange={(e) =>
+                    updatePrinterConfig({
+                      transport: e.target.value as PrinterTransport,
+                    })
+                  }
+                  className="min-h-8 text-xs"
+                >
+                  <option value="browser">Browser Print Dialog</option>
+                  <option value="web_serial">Web Serial (ESC/POS USB)</option>
+                  <option value="escpos_bridge">Local ESC/POS Bridge</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-400">Thermal roll width</label>
+                <Select
+                  aria-label="Thermal roll width"
+                  value={String(printerConfig.paperWidthMm)}
+                  onChange={(e) =>
+                    updatePrinterConfig({
+                      paperWidthMm: e.target.value === '58' ? 58 : 80,
+                    })
+                  }
+                  className="min-h-8 text-xs"
+                >
+                  <option value="80">80mm (48 cols)</option>
+                  <option value="58">58mm (32 cols)</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                {printerConfig.transport === 'escpos_bridge' ? (
+                  <>
+                    <label
+                      htmlFor="printer-bridge-url"
+                      className="text-[11px] text-zinc-400"
+                    >
+                      Bridge URL (loopback only)
+                    </label>
+                    <Input
+                      id="printer-bridge-url"
+                      type="url"
+                      value={printerConfig.bridgeUrl}
+                      onChange={(e) =>
+                        updatePrinterConfig({ bridgeUrl: e.target.value })
+                      }
+                      className="min-h-8 text-xs"
+                    />
+                  </>
+                ) : printerConfig.transport === 'web_serial' &&
+                  isWebSerialSupported() ? (
+                  <div className="flex flex-col gap-1.5 pt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={isPairingPrinter}
+                      loading={isPairingPrinter}
+                      onClick={async () => {
+                        setIsPairingPrinter(true);
+                        try {
+                          const res = await connectWebSerialPrinter(
+                            printerConfig.baudRate,
+                          );
+                          setHardwareNotice(
+                            res.ok
+                              ? 'USB/Serial printer paired cleanly.'
+                              : res.error ?? 'Could not pair serial port.',
+                          );
+                        } finally {
+                          setIsPairingPrinter(false);
+                        }
+                      }}
+                    >
+                      <Usb className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Pair USB Printer</span>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {showPrinterSetup && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-xs">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printerConfig.autoKickOnCash}
+                  disabled={printerConfig.transport === 'browser'}
+                  onChange={(e) =>
+                    updatePrinterConfig({ autoKickOnCash: e.target.checked })
+                  }
+                />
+                <span>Open drawer on cash sale at checkout</span>
+              </label>
+              {printerConfig.transport === 'browser' && (
+                <span className="text-[11px] text-zinc-500">
+                  Drawer kick needs Web Serial or Local Bridge mode.
+                </span>
+              )}
+              {printerConfig.transport === 'web_serial' && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                  Baud rate
+                  <Select
+                    aria-label="Serial baud rate"
+                    value={String(printerConfig.baudRate)}
+                    onChange={(e) =>
+                      updatePrinterConfig({
+                        baudRate: Number(e.target.value) as PosPrinterConfig['baudRate'],
+                      })
+                    }
+                    className="min-h-8 text-xs w-28"
+                  >
+                    <option value="9600">9600</option>
+                    <option value="38400">38400</option>
+                    <option value="115200">115200</option>
+                  </Select>
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setView('invoice')}
+                  aria-pressed={view === 'invoice'}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    view === 'invoice'
+                      ? 'bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800'
+                  }`}
+                >
+                  Tax invoice
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView('receipt')}
+                  aria-pressed={view === 'receipt'}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    view === 'receipt'
+                      ? 'bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800'
+                  }`}
+                >
+                  Receipt
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrinterSetup((s) => !s)}
+                aria-expanded={showPrinterSetup}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900/70 text-[11px] text-zinc-300 hover:text-zinc-100 cursor-pointer"
+              >
+                <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Printer Setup</span>
+              </button>
+              {businessId && (
+                <button
+                  type="button"
+                  disabled={isOpeningDrawer}
+                  onClick={() => void handleKickDrawer()}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900/70 text-[11px] text-zinc-300 hover:text-zinc-100 cursor-pointer disabled:opacity-50"
+                >
+                  <LockKeyholeOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open Drawer</span>
+                </button>
+              )}
+              {livePrintCount > 0 && (
+                <span className="text-[11px] px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-300">
+                  {liveIsDuplicate
+                    ? `DUPLICATE · Copy #${livePrintCount}`
+                    : `Printed ${livePrintCount}×`}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="md" onClick={onClose}>
+                Done
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                loading={isPrinting}
+                onClick={() => void handlePrint()}
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {livePrintCount >= 1
+                    ? `Reprint ${view === 'invoice' ? 'invoice' : 'receipt'} (Copy)`
+                    : `Print ${view === 'invoice' ? 'invoice' : 'receipt'}`}
+                </span>
+              </Button>
+            </div>
           </div>
         </div>
       }
@@ -133,6 +497,11 @@ export function PrintableReceiptModal({
               {receipt.status === 'VOIDED' && (
                 <div className="inline-block px-2 py-0.5 bg-rose-100 text-rose-800 font-bold uppercase text-[10px] rounded">
                   Voided
+                </div>
+              )}
+              {liveIsDuplicate && (
+                <div className="inline-block px-2 py-0.5 border border-amber-600 bg-amber-100 text-amber-900 font-bold uppercase text-[10px] rounded">
+                  DUPLICATE · Copy #{Math.max(2, livePrintCount)}
                 </div>
               )}
             </div>
@@ -371,6 +740,11 @@ export function PrintableReceiptModal({
             {receipt.status === 'VOIDED' && (
               <div className="mt-1 inline-block px-2 py-0.5 bg-rose-100 text-rose-800 font-bold uppercase text-[10px] rounded">
                 VOIDED
+              </div>
+            )}
+            {liveIsDuplicate && (
+              <div className="mt-1 inline-block px-2 py-0.5 border border-amber-600 bg-amber-100 text-amber-900 font-bold uppercase text-[10px] rounded">
+                DUPLICATE · Copy #{Math.max(2, livePrintCount)}
               </div>
             )}
           </div>

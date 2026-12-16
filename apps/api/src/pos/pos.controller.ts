@@ -53,10 +53,19 @@ import {
   UpdatePosCustomerDto,
 } from './dto/payments-redesign.dto.js';
 import {
+  BusinessShiftParamsDto,
+  CloseShiftDto,
+  KickCashDrawerDto,
+  ListShiftsQueryDto,
+  OpenShiftDto,
+  RecordPrintDto,
+} from './dto/shift.dto.js';
+import {
   POS_CASHIER_TOKEN_HEADER,
   PosCashiersService,
 } from './pos-cashiers.service.js';
 import { PosLedgerService } from './pos-ledger.service.js';
+import { PosShiftsService } from './pos-shifts.service.js';
 import { PosService } from './pos.service.js';
 
 @RequiresModule('pos')
@@ -66,6 +75,7 @@ export class PosController {
     private readonly posService: PosService,
     private readonly cashiersService: PosCashiersService,
     private readonly ledgerService: PosLedgerService,
+    private readonly shiftsService: PosShiftsService,
   ) {}
 
   @Get(':businessId/cashiers')
@@ -277,6 +287,23 @@ export class PosController {
     return this.posService.getPrintableReceipt(orgId, id);
   }
 
+  @Post('order/:id/print')
+  @RequireAccess('pos', 'operate')
+  async recordOrderPrint(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: RecordPrintDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    const order = await this.posService.getOrderById(orgId, id);
+    assertEntityScope(user, 'pos', 'operate', { businessId: order.businessId });
+    return this.shiftsService.recordReceiptPrint(orgId, id, dto, user?.userId, {
+      cashierToken,
+      user,
+    });
+  }
+
   @Post('order/:id/void')
   @RequireAccess('pos', 'manage')
   async voidOrder(
@@ -478,6 +505,73 @@ export class PosController {
       businessId,
       customerId,
       paymentId,
+      dto,
+      user?.userId,
+      { cashierToken, user },
+    );
+  }
+
+  @Get(':businessId/shifts')
+  @RequireAccess('pos', 'read')
+  listShifts(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Query() query: ListShiftsQueryDto,
+  ) {
+    assertEntityScope(user, 'pos', 'read', { businessId });
+    return this.shiftsService.listShifts(orgId, businessId, query);
+  }
+
+  @Post(':businessId/shifts/open')
+  @RequireAccess('pos', 'operate')
+  openShift(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: OpenShiftDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    return this.shiftsService.openShift(orgId, businessId, dto, user?.userId, {
+      cashierToken,
+      user,
+    });
+  }
+
+  @Post(':businessId/shifts/:shiftId/close')
+  @RequireAccess('pos', 'operate')
+  closeShift(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId, shiftId }: BusinessShiftParamsDto,
+    @Body() dto: CloseShiftDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    return this.shiftsService.closeShift(
+      orgId,
+      businessId,
+      shiftId,
+      dto,
+      user?.userId,
+      { cashierToken, user },
+    );
+  }
+
+  @Post(':businessId/drawer/kick')
+  @RequireAccess('pos', 'operate')
+  kickCashDrawer(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: KickCashDrawerDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    return this.shiftsService.kickCashDrawer(
+      orgId,
+      businessId,
       dto,
       user?.userId,
       { cashierToken, user },
