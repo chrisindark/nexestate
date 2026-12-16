@@ -848,7 +848,11 @@ export class FinanceService {
       if (
         sourceType === 'rent_payment' ||
         sourceType === 'pos_sale' ||
+        sourceType === 'pos_payment' ||
+        sourceType === 'pos_customer_payment' ||
+        sourceType === 'pos_refund' ||
         sourceType === 'shop_expense' ||
+        sourceType === 'vendor_payment' ||
         sourceType === 'lodge_payment' ||
         sourceType === 'dorm_payment'
       ) {
@@ -1714,6 +1718,7 @@ export class FinanceService {
          FROM sales_orders
          WHERE organization_id = $1
            AND status = 'COMPLETED'
+           AND document_type = 'TAX_INVOICE'
            AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
            ${posScope.clause};`,
             posScope.params,

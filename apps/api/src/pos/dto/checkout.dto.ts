@@ -14,8 +14,9 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import type { PaymentMethod } from '../../common/types.js';
+import type { OrderDocumentType, PaymentMethod } from '../../common/types.js';
 import { CASHIER_ID_RE, CASHIER_PIN_RE } from './cashier.dto.js';
+import { SplitTenderLegDto } from './payments-redesign.dto.js';
 
 export class OrderItemDto {
   @IsOptional()
@@ -64,8 +65,72 @@ export class OrderItemDto {
 }
 
 export class CheckoutDto {
-  @IsIn(['CASH', 'UPI', 'CARD', 'CREDIT'])
-  paymentMethod!: PaymentMethod;
+  @IsOptional()
+  @IsIn(['CASH', 'UPI', 'CARD', 'CREDIT', 'SPLIT', 'ADVANCE'])
+  paymentMethod?: PaymentMethod | 'SPLIT' | 'ADVANCE';
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SplitTenderLegDto)
+  payments?: SplitTenderLegDto[];
+
+  @IsOptional()
+  @IsIn(['TAX_INVOICE', 'ESTIMATE'])
+  documentType?: OrderDocumentType;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  @Matches(/^[A-Za-z0-9_-]{1,16}$/, {
+    message: 'terminalPrefix must contain 1–16 alphanumeric characters',
+  })
+  terminalPrefix?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  clientIdempotencyKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  offlineCreatedAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  customerId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(-100)
+  @Max(100)
+  roundOffPaise?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  autoRoundOff?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  allowPartial?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  discountReason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  priceOverrideReason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  resumedHoldId?: string;
 
   @IsInt()
   @Min(0)

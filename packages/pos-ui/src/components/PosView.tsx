@@ -16,7 +16,9 @@ import {
   Lock,
   Minus,
   Package,
+  PauseCircle,
   Pencil,
+  Play,
   Plus,
   Printer,
   Search,
@@ -25,9 +27,11 @@ import {
   ShoppingBag,
   Smartphone,
   Sparkles,
+  Split,
   Tag,
   Trash2,
   Unlock,
+  UserPlus,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -36,20 +40,28 @@ import type {
   Business,
   CartItem,
   FinanceAccount,
+  OrderDocumentType,
   OtcItem,
   PaymentMethod,
   PosCashier,
   PosCashierSettings,
+  PosCustomer,
+  PosHeldOrder,
   PrintableReceipt,
   Product,
   SalesOrder,
+  SplitTenderMethod,
 } from '@nexestate/types';
 import {
+  cancelHeldOrder,
   checkoutOrder,
+  createHeldOrder,
   createOtcItem,
   createProduct,
   deleteOtcItem,
+  fetchHeldOrders,
   fetchOtcItems,
+  fetchPosCustomers,
   fetchPosOrders,
   fetchReceipt,
   formatPaise,
@@ -60,6 +72,7 @@ import {
 } from '@nexestate/api-client';
 import { suggestSku } from '../lib/csv';
 import { derivePosQuickPicks } from '../lib/pos-quick-picks';
+import { buildSplitPaymentsPayload } from '../lib/split-tender';
 import { playScanFeedback } from '../lib/scan-feedback';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
@@ -305,14 +318,59 @@ export function PosView({
   const [managerOverrideCashierId, setManagerOverrideCashierId] = useState<string>('');
   const [requireOverrideFromServer, setRequireOverrideFromServer] = useState<boolean>(false);
 
+  // Slice 2D: Customer Ledger, Held Bills, Document Type, Round-off, Idempotency & Split Tenders
+  const [customers, setCustomers] = useState<PosCustomer[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [heldOrders, setHeldOrders] = useState<PosHeldOrder[]>([]);
+  const [isHeldDrawerOpen, setIsHeldDrawerOpen] = useState<boolean>(false);
+  const [holdingBill, setHoldingBill] = useState<boolean>(false);
+  const [resumedHoldId, setResumedHoldId] = useState<string | null>(null);
+  const [documentType, setDocumentType] = useState<OrderDocumentType>('TAX_INVOICE');
+  const [autoRoundOff, setAutoRoundOff] = useState<boolean>(false);
+  const [cartIdempotencyKey, setCartIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `pos-${crypto.randomUUID()}`
+      : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+
   // Payment Modal State
   const [isPaymentOpen, setIsPaymentOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [singleMarkPending, setSingleMarkPending] = useState<boolean>(false);
+  const [singleExtRef, setSingleExtRef] = useState<string>('');
+  const [isSplitMode, setIsSplitMode] = useState<boolean>(false);
+  const [splitLegs, setSplitLegs] = useState<
+    Array<{
+      id: string;
+      paymentMethod: SplitTenderMethod;
+      amountRupees: string;
+      tenderedRupees?: string;
+      isPending: boolean;
+      externalReference: string;
+    }>
+  >([]);
   const [cashTenderedRupees, setCashTenderedRupees] = useState<string>('');
   const [postToLedger, setPostToLedger] = useState<boolean>(true);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  const refreshCustomersAndHolds = useCallback(async () => {
+    try {
+      const [custList, holds] = await Promise.all([
+        fetchPosCustomers(business.id).catch(() => [] as PosCustomer[]),
+        fetchHeldOrders(business.id).catch(() => [] as PosHeldOrder[]),
+      ]);
+      setCustomers(custList);
+      setHeldOrders(holds);
+    } catch {
+      // ignore non-critical counter prefetch failures
+    }
+  }, [business.id]);
+
+  useEffect(() => {
+    void refreshCustomersAndHolds();
+  }, [refreshCustomersAndHolds]);
 
   // Receipt Modal State & On-Demand Reprint
   const [receipt, setReceipt] = useState<PrintableReceipt | null>(null);
@@ -783,9 +841,91 @@ export function PosView({
     setDiscountRupees('');
     setTaxRupees('');
     setCustomerNotes('');
+    setSelectedCustomerId('');
+    setResumedHoldId(null);
+    setDocumentType('TAX_INVOICE');
+    setAutoRoundOff(false);
     setManagerOverridePin('');
     setManagerOverrideCashierId('');
     setRequireOverrideFromServer(false);
+    setCartIdempotencyKey(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `pos-${crypto.randomUUID()}`
+        : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+  };
+
+  const handleHoldCurrentCart = async () => {
+    if (cart.length === 0 || holdingBill) return;
+    setHoldingBill(true);
+    try {
+      const label =
+        customerNotes.trim() ||
+        customers.find((c) => c.id === selectedCustomerId)?.name ||
+        `Bill (${cart.length} items)`;
+      await createHeldOrder(business.id, {
+        holdLabel: label,
+        customerId: selectedCustomerId || undefined,
+        discountPaise: discountPaise > 0 ? discountPaise : 0,
+        taxPaise: manualTaxPaise > 0 ? manualTaxPaise : 0,
+        customerNotes: customerNotes.trim() || undefined,
+        items: buildCheckoutItems(cart),
+      });
+      clearCart();
+      toast.success('Bill parked', 'Resume it anytime from Held Bills.');
+      await refreshCustomersAndHolds();
+    } catch (err: unknown) {
+      toast.error(
+        'Could not hold bill',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+    } finally {
+      setHoldingBill(false);
+    }
+  };
+
+  const handleResumeHeldOrder = (hold: PosHeldOrder) => {
+    const restored: CartItem[] = [];
+    for (const hi of hold.items) {
+      if (hi.itemType === 'custom_otc') {
+        restored.push({
+          key: `otc:${hi.otcItemId || hi.customName}:${Date.now()}:${Math.random()}`,
+          itemType: 'custom_otc',
+          otcItemId: hi.otcItemId,
+          name: hi.customName || 'OTC Item',
+          unitPricePaise: hi.unitPricePaise ?? 0,
+          gstRateBps: hi.gstRateBps ?? 0,
+          taxInclusive: hi.taxInclusive ?? true,
+          barcode: hi.barcode,
+          quantity: hi.quantity,
+        });
+      } else if (hi.productId) {
+        const prod = products.find((p) => p.id === hi.productId);
+        if (prod) {
+          restored.push({
+            key: `inv:${prod.id}`,
+            itemType: 'inventory',
+            name: prod.name,
+            unitPricePaise: prod.sellingPricePaise,
+            gstRateBps: prod.gstRateBps,
+            taxInclusive: prod.taxInclusive,
+            barcode: prod.barcode,
+            quantity: hi.quantity,
+            product: prod,
+          });
+        }
+      }
+    }
+    setCart(restored);
+    setSelectedCustomerId(hold.customerId ?? '');
+    setDiscountRupees(
+      hold.discountPaise > 0 ? (hold.discountPaise / 100).toFixed(2) : '',
+    );
+    setTaxRupees(hold.taxPaise > 0 ? (hold.taxPaise / 100).toFixed(2) : '');
+    setCustomerNotes(hold.customerNotes ?? '');
+    setResumedHoldId(hold.id);
+    setIsHeldDrawerOpen(false);
+    toast.success(`Resumed held bill${hold.holdLabel ? `: ${hold.holdLabel}` : ''}`);
   };
 
   const openQuickRegisterModal = (code: string, ref: BarcodeReference | null) => {
@@ -1061,9 +1201,24 @@ export function PosView({
 
   const taxPaise = manualTaxPaise + exclusiveItemTaxPaise;
 
-  const totalPaise = useMemo(
+  const rawTotalPaise = useMemo(
     () => Math.max(0, subtotalPaise - discountPaise) + taxPaise,
     [subtotalPaise, discountPaise, taxPaise],
+  );
+
+  const roundOffPaise = useMemo(() => {
+    if (!autoRoundOff || rawTotalPaise <= 0) return 0;
+    return Math.round(rawTotalPaise / 100) * 100 - rawTotalPaise;
+  }, [autoRoundOff, rawTotalPaise]);
+
+  const totalPaise = useMemo(
+    () => Math.max(0, rawTotalPaise + roundOffPaise),
+    [rawTotalPaise, roundOffPaise],
+  );
+
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => c.id === selectedCustomerId) ?? null,
+    [customers, selectedCustomerId],
   );
 
   const discountLimitBps = cashierSettings?.cashierDiscountLimitBps ?? 1000;
@@ -1101,6 +1256,26 @@ export function PosView({
     setPaymentError(null);
     setCashTenderedRupees((totalPaise / 100).toFixed(2));
     setPaymentMethod('CASH');
+    setSingleMarkPending(false);
+    setSingleExtRef('');
+    setIsSplitMode(false);
+    const half = Math.floor(totalPaise / 2);
+    setSplitLegs([
+      {
+        id: 'leg-1',
+        paymentMethod: 'CASH',
+        amountRupees: (half / 100).toFixed(2),
+        isPending: false,
+        externalReference: '',
+      },
+      {
+        id: 'leg-2',
+        paymentMethod: 'UPI',
+        amountRupees: ((totalPaise - half) / 100).toFixed(2),
+        isPending: false,
+        externalReference: '',
+      },
+    ]);
     setPostToLedger(true);
     setSelectedAccountId(defaultAccountForMethod(financeAccounts, 'CASH'));
     setIsPaymentOpen(true);
@@ -1108,6 +1283,7 @@ export function PosView({
 
   const selectPaymentMode = (mode: PaymentMethod) => {
     setPaymentMethod(mode);
+    setSingleMarkPending(false);
     setPaymentError(null);
     if (mode === 'CREDIT') {
       setPostToLedger(false);
@@ -1163,6 +1339,11 @@ export function PosView({
       const accountId = defaultAccountForMethod(financeAccounts, method);
       const order = await checkoutOrder(business.id, {
         paymentMethod: method,
+        documentType,
+        autoRoundOff,
+        clientIdempotencyKey: cartIdempotencyKey,
+        customerId: selectedCustomerId || undefined,
+        resumedHoldId: resumedHoldId || undefined,
         cashTenderedPaise: method === 'CASH' ? totalPaise : undefined,
         discountPaise: discountPaise > 0 ? discountPaise : undefined,
         taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
@@ -1176,7 +1357,7 @@ export function PosView({
 
       setLastCompletedOrder({
         id: order.id,
-        orderNumber: order.orderNumber,
+        orderNumber: order.invoiceNumber || order.orderNumber,
         totalPaise: order.totalPaise,
         savedToLedger: Boolean(order.financeTransactionId),
       });
@@ -1185,7 +1366,7 @@ export function PosView({
       setIsPaymentOpen(false);
       setCashTenderedRupees('');
       toast.success(
-        `${method} bill ${order.orderNumber} charged`,
+        `${method} bill ${order.invoiceNumber || order.orderNumber} charged`,
         order.financeTransactionId
           ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
           : `${formatPaise(order.totalPaise)} recorded.`,
@@ -1193,6 +1374,7 @@ export function PosView({
       onProductUpdated?.();
       void refreshOtcItems();
       void refreshQuickPickOrders();
+      void refreshCustomersAndHolds();
       if (keepScannerFocused) focusBarcodeInput();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
@@ -1267,24 +1449,62 @@ export function PosView({
     }
 
     setPaymentError(null);
-    if (paymentMethod === 'CASH' && cashTenderedPaise < totalPaise) {
+
+    let paymentsPayload:
+      | Array<{
+          paymentMethod: SplitTenderMethod;
+          amountPaise: number;
+          tenderedPaise?: number;
+          paymentState?: 'PENDING' | 'CAPTURED';
+          externalReference?: string;
+        }>
+      | undefined;
+
+    if (isSplitMode) {
+      const built = buildSplitPaymentsPayload(splitLegs, totalPaise);
+      if (!built.ok) {
+        setPaymentError(built.error);
+        return;
+      }
+      paymentsPayload = built.payments;
+    } else if (paymentMethod === 'CASH' && cashTenderedPaise < totalPaise) {
       setPaymentError('Cash tendered must be at least the total bill amount.');
       return;
+    } else if (
+      (paymentMethod === 'UPI' || paymentMethod === 'CARD') &&
+      (singleMarkPending || singleExtRef.trim())
+    ) {
+      paymentsPayload = [
+        {
+          paymentMethod,
+          amountPaise: totalPaise,
+          paymentState: singleMarkPending ? 'PENDING' : 'CAPTURED',
+          ...(singleExtRef.trim() ? { externalReference: singleExtRef.trim() } : {}),
+        },
+      ];
     }
 
     setIsSubmitting(true);
     try {
       const order = await checkoutOrder(business.id, {
-        paymentMethod,
-        cashTenderedPaise: paymentMethod === 'CASH' ? cashTenderedPaise : undefined,
+        paymentMethod: isSplitMode ? 'SPLIT' : paymentMethod,
+        payments: paymentsPayload,
+        documentType,
+        autoRoundOff,
+        clientIdempotencyKey: cartIdempotencyKey,
+        customerId: selectedCustomerId || undefined,
+        resumedHoldId: resumedHoldId || undefined,
+        cashTenderedPaise:
+          !isSplitMode && paymentMethod === 'CASH'
+            ? cashTenderedPaise
+            : undefined,
         discountPaise: discountPaise > 0 ? discountPaise : undefined,
         taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
         customerNotes: customerNotes.trim() || undefined,
-        postToLedger: paymentMethod === 'CREDIT' ? false : postToLedger,
+        postToLedger:
+          !isSplitMode && paymentMethod === 'CREDIT' ? false : postToLedger,
         financeAccountId:
-          postToLedger && paymentMethod !== 'CREDIT' && selectedAccountId
-            ? selectedAccountId
-            : undefined,
+          postToLedger && selectedAccountId ? selectedAccountId : undefined,
         managerOverrideCashierId: managerOverrideCashierId || undefined,
         managerOverridePin: managerOverridePin.trim() || undefined,
         items: buildCheckoutItems(cart),
@@ -1292,7 +1512,7 @@ export function PosView({
 
       setLastCompletedOrder({
         id: order.id,
-        orderNumber: order.orderNumber,
+        orderNumber: order.invoiceNumber || order.orderNumber,
         totalPaise: order.totalPaise,
         savedToLedger: Boolean(order.financeTransactionId),
       });
@@ -1306,14 +1526,17 @@ export function PosView({
       setIsPaymentOpen(false);
       setCashTenderedRupees('');
       toast.success(
-        `Bill ${order.orderNumber} charged`,
-        order.financeTransactionId
-          ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
-          : `${formatPaise(order.totalPaise)} recorded.`,
+        `Bill ${order.invoiceNumber || order.orderNumber} charged`,
+        order.amountDuePaise && order.amountDuePaise > 0
+          ? `Paid ${formatPaise(order.paidPaise ?? 0)} · Due ${formatPaise(order.amountDuePaise)}`
+          : order.financeTransactionId
+            ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
+            : `${formatPaise(order.totalPaise)} recorded.`,
       );
       onProductUpdated?.();
       void refreshOtcItems();
       void refreshQuickPickOrders();
+      void refreshCustomersAndHolds();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Checkout failed';
       if (/manager|override/i.test(msg)) {
@@ -1964,11 +2187,38 @@ export function PosView({
                 <h2 className="text-base font-semibold text-zinc-100">Current bill</h2>
                 <p className="text-xs text-zinc-400">{business.name}</p>
               </div>
-              {cart.length > 0 && (
-                <Button variant="ghost" size="sm" onClick={clearCart}>
-                  Clear
-                </Button>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {heldOrders.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setIsHeldDrawerOpen(true)}
+                    title="Resume parked / held bills"
+                  >
+                    <Play className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                    <span>Held ({heldOrders.length})</span>
+                  </Button>
+                )}
+                {cart.length > 0 && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={holdingBill}
+                      onClick={() => void handleHoldCurrentCart()}
+                      title="Park this bill and start a fresh counter cart"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Hold</span>
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={clearCart}>
+                      Clear
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
 
             {lastCompletedOrder && cart.length === 0 && (
@@ -2074,6 +2324,71 @@ export function PosView({
 
           <div className="pt-3 border-t border-zinc-800 space-y-3">
             {cart.length > 0 && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Customer (Udhaar / Adv)">
+                    <Select
+                      value={selectedCustomerId}
+                      onChange={(e) => setSelectedCustomerId(e.target.value)}
+                      className="text-xs min-h-9"
+                    >
+                      <option value="">Walk-in Customer</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.advanceBalancePaise > 0
+                            ? ` (Adv ${formatPaise(c.advanceBalancePaise)})`
+                            : c.outstandingCreditPaise > 0
+                              ? ` (Due ${formatPaise(c.outstandingCreditPaise)})`
+                              : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Document Type">
+                    <Select
+                      value={documentType}
+                      onChange={(e) =>
+                        setDocumentType(e.target.value as OrderDocumentType)
+                      }
+                      className="text-xs min-h-9"
+                    >
+                      <option value="TAX_INVOICE">Tax Invoice (GST)</option>
+                      <option value="ESTIMATE">Estimate / Non-Tax</option>
+                    </Select>
+                  </Field>
+                </div>
+
+                {selectedCustomer &&
+                  (selectedCustomer.advanceBalancePaise > 0 ||
+                    selectedCustomer.outstandingCreditPaise > 0) && (
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {selectedCustomer.advanceBalancePaise > 0 && (
+                        <Badge variant="success">
+                          Adv available: {formatPaise(selectedCustomer.advanceBalancePaise)}
+                        </Badge>
+                      )}
+                      {selectedCustomer.outstandingCreditPaise > 0 && (
+                        <Badge variant="warning">
+                          Open Udhaar: {formatPaise(selectedCustomer.outstandingCreditPaise)}
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+
+                <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoRoundOff}
+                    onChange={(e) => setAutoRoundOff(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                  />
+                  <span>Auto round-off to nearest ₹1</span>
+                </label>
+              </div>
+            )}
+
+            {cart.length > 0 && (
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Discount (₹)">
                   <Input
@@ -2163,6 +2478,15 @@ export function PosView({
                   <span>Incl. GST (in MRP/rate)</span>
                   <span className="text-zinc-300 tabular-nums">
                     {formatPaise(includedGstPaise)}
+                  </span>
+                </div>
+              )}
+              {roundOffPaise !== 0 && (
+                <div className="flex justify-between text-zinc-400">
+                  <span>Round-off</span>
+                  <span className="text-zinc-300 tabular-nums">
+                    {roundOffPaise > 0 ? '+' : ''}
+                    {formatPaise(roundOffPaise)}
                   </span>
                 </div>
               )}
@@ -2359,30 +2683,208 @@ export function PosView({
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-zinc-300">Payment method</span>
-            <div className="grid grid-cols-4 gap-2">
-              {(['CASH', 'UPI', 'CARD', 'CREDIT'] as PaymentMethod[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={paymentMethod === mode}
-                  onClick={() => selectPaymentMode(mode)}
-                  className={`min-h-10 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                    paymentMethod === mode
-                      ? 'bg-emerald-600 text-white border-emerald-500/40'
-                      : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-xs font-medium text-zinc-300">
+                {isSplitMode ? 'Split tender legs' : 'Payment method'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSplitMode((v) => !v);
+                  setPaymentError(null);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  isSplitMode
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                }`}
+              >
+                <Split className="w-3 h-3" aria-hidden="true" />
+                <span>{isSplitMode ? 'Using Split Tenders' : '+ Split Payment'}</span>
+              </button>
             </div>
-            <p className="text-[11px] text-zinc-500">
-              Change is calculated for cash payments only.
-            </p>
+
+            {!isSplitMode ? (
+              <>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['CASH', 'UPI', 'CARD', 'CREDIT'] as PaymentMethod[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={paymentMethod === mode}
+                      onClick={() => selectPaymentMode(mode)}
+                      className={`min-h-10 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                        paymentMethod === mode
+                          ? 'bg-emerald-600 text-white border-emerald-500/40'
+                          : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+                {(paymentMethod === 'UPI' || paymentMethod === 'CARD') && (
+                  <div className="mt-2 p-3 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2 text-xs">
+                    <Field label="Transaction / UTR Reference (optional)">
+                      <Input
+                        value={singleExtRef}
+                        onChange={(e) => setSingleExtRef(e.target.value)}
+                        placeholder="UPI ref or card RRN"
+                      />
+                    </Field>
+                    <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={singleMarkPending}
+                        onChange={(e) => setSingleMarkPending(e.target.checked)}
+                        className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                      />
+                      <span>
+                        Mark as PENDING (awaiting confirmation — leaves balance open)
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs">
+                {splitLegs.map((leg, idx) => (
+                  <div
+                    key={leg.id}
+                    className="grid grid-cols-12 gap-2 items-center border-b border-zinc-800/70 pb-2 last:border-b-0 last:pb-0"
+                  >
+                    <div className="col-span-4">
+                      <Select
+                        value={leg.paymentMethod}
+                        onChange={(e) => {
+                          const nextMethod = e.target.value as SplitTenderMethod;
+                          setSplitLegs((prev) =>
+                            prev.map((l) =>
+                              l.id === leg.id
+                                ? {
+                                    ...l,
+                                    paymentMethod: nextMethod,
+                                    isPending: false,
+                                  }
+                                : l,
+                            ),
+                          );
+                        }}
+                      >
+                        <option value="CASH">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="CARD">Card</option>
+                        <option value="CREDIT">Credit / Udhaar</option>
+                        {selectedCustomer && selectedCustomer.advanceBalancePaise > 0 && (
+                          <option value="ADVANCE">Customer Advance</option>
+                        )}
+                      </Select>
+                    </div>
+                    <div className="col-span-4">
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={leg.amountRupees}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setSplitLegs((prev) =>
+                            prev.map((l) =>
+                              l.id === leg.id ? { ...l, amountRupees: v } : l,
+                            ),
+                          );
+                        }}
+                        className="font-mono tabular-nums"
+                      />
+                    </div>
+                    <div className="col-span-4 flex items-center justify-end gap-1.5">
+                      {leg.paymentMethod === 'CASH' && (
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Tendered ₹"
+                          aria-label="Cash tendered for split leg"
+                          value={leg.tenderedRupees ?? ''}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setSplitLegs((prev) =>
+                              prev.map((l) =>
+                                l.id === leg.id ? { ...l, tenderedRupees: v } : l,
+                              ),
+                            );
+                          }}
+                          className="w-24 font-mono tabular-nums"
+                        />
+                      )}
+                      {(leg.paymentMethod === 'UPI' || leg.paymentMethod === 'CARD') && (
+                        <label className="inline-flex items-center gap-1 text-[10px] text-amber-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={leg.isPending}
+                            onChange={(e) => {
+                              const chk = e.target.checked;
+                              setSplitLegs((prev) =>
+                                prev.map((l) =>
+                                  l.id === leg.id ? { ...l, isPending: chk } : l,
+                                ),
+                              );
+                            }}
+                          />
+                          <span>Pending</span>
+                        </label>
+                      )}
+                      {splitLegs.length > 1 && idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSplitLegs((prev) =>
+                              prev.filter((l) => l.id !== leg.id),
+                            )
+                          }
+                          aria-label="Remove split leg"
+                          className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const usedPaise = splitLegs.reduce((s, l) => {
+                        const v = rupeesToPaiseExact(l.amountRupees || '0');
+                        return s + (Number.isNaN(v) ? 0 : v);
+                      }, 0);
+                      const rem = Math.max(0, totalPaise - usedPaise);
+                      setSplitLegs((prev) => [
+                        ...prev,
+                        {
+                          id: `leg-${Date.now()}`,
+                          paymentMethod: 'CARD',
+                          amountRupees: (rem / 100).toFixed(2),
+                          isPending: false,
+                          externalReference: '',
+                        },
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    <UserPlus className="w-3 h-3" aria-hidden="true" />
+                    <span>+ Add tender leg</span>
+                  </button>
+                  <span className="text-[11px] text-zinc-400 tabular-nums">
+                    Target: {formatPaise(totalPaise)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
-          {paymentMethod === 'CASH' && (
+          {!isSplitMode && paymentMethod === 'CASH' && (
             <div className="space-y-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-zinc-300">
@@ -3136,6 +3638,69 @@ export function PosView({
                 );
               })}
             </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Held / Parked Bills Modal */}
+      <Modal
+        open={isHeldDrawerOpen}
+        onClose={() => setIsHeldDrawerOpen(false)}
+        title={`Held Bills · ${business.name}`}
+        description="Resume any parked cart onto the billing screen or discard cancelled holds."
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setIsHeldDrawerOpen(false)}>
+            Close
+          </Button>
+        }
+      >
+        <div className="space-y-2.5">
+          {heldOrders.length === 0 ? (
+            <p className="text-xs text-zinc-400 py-4 text-center">
+              No parked bills right now.
+            </p>
+          ) : (
+            heldOrders.map((h) => (
+              <div
+                key={h.id}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-zinc-100 truncate">
+                    {h.holdLabel || 'Parked Bill'}
+                  </div>
+                  <div className="text-zinc-400">
+                    {h.items.length} line(s)
+                    {h.customerName ? ` · ${h.customerName}` : ''}
+                    {h.cashierName ? ` · Parked by ${h.cashierName}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleResumeHeldOrder(h)}
+                  >
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Resume</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={() =>
+                      void cancelHeldOrder(business.id, h.id).then(
+                        refreshCustomersAndHolds,
+                      )
+                    }
+                  >
+                    Discard
+                  </Button>
+                </div>
+              </div>
+            ))
           )}
         </div>
       </Modal>

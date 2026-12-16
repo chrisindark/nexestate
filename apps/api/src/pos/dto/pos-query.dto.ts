@@ -26,6 +26,12 @@ export class PosDailySummaryQueryDto {
   date?: string;
 }
 
+export class PosCustomersQueryDto {
+  @IsOptional()
+  @TrimOptionalString()
+  search?: string;
+}
+
 export class PosOrdersQueryDto {
   @IsOptional()
   @ToOptionalNumber()
