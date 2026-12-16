@@ -78,8 +78,8 @@
 14. **POS-P1 `pos-web` MVP** — can ship as vouch-gated beta (S1 approval + `billing_exempt`) before billing exists.
 15. **Cashier PIN** — before any real multi-cashier pilot; needs Wave-1 seat-metering clarity + audit capture.
 16. **Payments data-model redesign — design once:** split tenders, partial returns, held orders together with offline idempotency/invoice-series design (POS-P1 items in the POS section below). All three reshape the checkout/order schema; sequential migrations would mean rework. Offline *implementation* may lag the contract if pilot shops have reliable connectivity.
-17. **Printer / cash drawer** — independent track, parallelizable after MVP.
-18. **Shifts** — after PIN (needs cashier identity); persisted shift replaces typed-float day-end report.
+17. **Printer / cash drawer** — independent track, parallelizable after MVP *(shipped: Slice 2E — `escpos-printer.ts`, Web Serial / local bridge / ESC p drawer kick, `POST /pos/order/:id/print` + `POST /pos/:businessId/drawer/kick`, DUPLICATE watermarks).*
+18. **Shifts** — after PIN (needs cashier identity); persisted shift replaces typed-float day-end report *(shipped: Slice 2E — `037_pos_shifts_and_print_audit.sql`, `pos_shifts` + `PosShiftsService` + `PosShiftModal` + toolbar Shift status).*
 
 ### Wave 4 — Monetization
 19. **P1.1 billing** — unblocked here: legal (Wave 0), mail receipts (Wave 0), scheduler grace jobs (Wave 1), dual entitlement (Wave 1). If charging from day one, this wave moves before POS *public* launch — but after POS MVP beta.
@@ -307,9 +307,10 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 - Queue completed checkouts locally (IndexedDB), sync on reconnect with idempotency keys; define GST invoice-number strategy so offline sales never collide with online series (see `pos_invoice_sequences`).
 - Stock deduction and Finance posting happen authoritatively on sync; UI shows pending-sync state unambiguously.
 
-### [ ] POS-P1. Receipt Printer & Cash Drawer Integration
-**Goal:** Real counter hardware works, not just browser print.
-- 80mm thermal via browser print exists today; add ESC/POS (USB/Bluetooth/network) where available, cash-drawer kick on cash tender, reprint-with-audit (reprints logged, marked "Duplicate").
+### [x] POS-P1. Receipt Printer & Cash Drawer Integration
+- **Slice 2E shipped (`037_pos_shifts_and_print_audit.sql`):**
+  - **Hardware adapter seam (`packages/pos-ui/src/lib/escpos-printer.ts`):** Supports Browser Print, Web Serial (`navigator.serial`), and local ESC/POS print bridge modes (`80mm`/`58mm`), encoding full ESC/POS thermal receipts and `ESC p` cash-drawer kick pulses (`[0x1B, 0x70, 0x00, 0x19, 0xFA]`) on Cash tenders or manual trigger.
+  - **Reprint audit & Duplicate marking:** `sales_orders.receipt_print_count` + `last_printed_at`, `POST /pos/order/:id/print`, and `POST /pos/:businessId/drawer/kick` emit `pos.receipt.printed`, `pos.receipt.reprinted`, and `pos.cash_drawer.opened` audit events with cashier identity, automatically stamping `DUPLICATE · Copy #N` across GST invoices, 80mm thermal views, and ESC/POS bytes.
 
 ### [x] POS-P1. Split Payments, Partial Returns & Held Orders
 - **Slice 2D shipped (`034_pos_payments_redesign.sql`):** Redesigned payments model once across POS, Rent parity & Vendor billing:
@@ -322,8 +323,10 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 ### [x] POS-P2. Customer Credit (Khata) & Advances Ledger
 - **Slice 2D shipped (`034_pos_payments_redesign.sql`):** `pos_customers`, `pos_customer_payments` (`ADVANCE_RECEIPT`), and `pos_payment_allocations` track open customer Udhaar (`outstanding_credit_paise`), unallocated advance deposits (`advance_balance_paise`), `ADVANCE` redemptions at checkout, and lump-sum multi-invoice credit settlements (auto-oldest FIFO or explicit allocation map) with Finance ledger sync and `CustomerKhataModal` in `packages/pos-ui`.
 
-### [ ] POS-P2. Shift Open/Close & Barcode Label Printing
-- **Shifts:** Persisted shift record (cashier PIN, opening float, expected vs. counted cash, variance) replacing today's typed-float day-end report (`expenses` day-end reconciliation stays as the reporting view).
+### [x] POS-P2. Shift Open/Close & Counter Cash Control
+- **Slice 2E shipped (`037_pos_shifts_and_print_audit.sql`):** Persisted `public.pos_shifts` (partial unique open terminal constraint, opening float, live/closing expected cash computed across captured Cash sales excluding `ESTIMATE`, Cash customer collections, Cash refunds, Cash shop expenses, and Cash vendor payouts, physical counted cash, over/short variance, cashier attribution, and `sales_orders.shift_id` auto-tagging) with `PosShiftModal` integrated in both `PosWorkspaceClient`, `StandaloneCheckoutClient`, and `ExpensesView` (`expenses` day-end reconciliation stays intact as the reporting view).
+
+### [ ] POS-P2. Barcode Shelf-Label Printing
 - **Labels:** Barcode shelf-label printing from product data; product CSV import is covered by P1.3.
 
 ---

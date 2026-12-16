@@ -1,5 +1,6 @@
 export * from './lib/date';
 export * from './lib/csv';
+export * from './lib/escpos-printer';
 export * from './lib/pos-quick-picks';
 export * from './lib/scan-feedback';
 export * from './lib/split-tender';
@@ -10,6 +11,7 @@ export * from './components/BusinessProfileModal';
 export * from './components/CashierPinModal';
 export * from './components/CashiersManageModal';
 export * from './components/CustomerKhataModal';
+export * from './components/PosShiftModal';
 export * from './components/PosToolbar';
 export * from './components/PosView';
 export * from './components/PosOrdersView';

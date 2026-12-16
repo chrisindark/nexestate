@@ -16,6 +16,7 @@ import type {
   Business,
   DayEndReconciliation,
   ExpenseCategory,
+  PosShift,
   ShopExpense,
   VendorBill,
 } from '@nexestate/types';
@@ -49,6 +50,8 @@ import {
 export interface ExpensesViewProps {
   business: Business;
   helpHref?: string;
+  activeShift?: PosShift | null;
+  onOpenShift?: () => void;
 }
 
 const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
@@ -61,7 +64,12 @@ const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   OTHER: 'Other',
 };
 
-export function ExpensesView({ business, helpHref = '/help' }: ExpensesViewProps) {
+export function ExpensesView({
+  business,
+  helpHref = '/help',
+  activeShift,
+  onOpenShift,
+}: ExpensesViewProps) {
   const toast = useToast();
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIst());
   const [expenses, setExpenses] = useState<ShopExpense[]>([]);
@@ -335,6 +343,39 @@ export function ExpensesView({ business, helpHref = '/help' }: ExpensesViewProps
                   {reconciliation.date}
                 </Badge>
               </div>
+
+              {(activeShift !== undefined || onOpenShift) && (
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    {activeShift ? (
+                      <span className="text-zinc-200">
+                        Active shift <strong>{activeShift.shiftNumber}</strong> · Expected drawer{' '}
+                        <span className="font-semibold text-emerald-300 tabular-nums">
+                          {formatPaise(activeShift.expectedCashPaise)}
+                        </span>
+                      </span>
+                    ) : activeShift === undefined ? (
+                      <span className="text-zinc-400">
+                        Loading shift status…
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400">
+                        No counter shift is currently open for {business.name}.
+                      </span>
+                    )}
+                  </div>
+                  {onOpenShift && activeShift !== undefined && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={onOpenShift}
+                    >
+                      {activeShift ? 'Close / Reconcile Shift' : 'Open Shift'}
+                    </Button>
+                  )}
+                </div>
+              )}
 
               <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-2.5">
                 <Field

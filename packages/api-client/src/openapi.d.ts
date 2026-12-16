@@ -2309,6 +2309,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pos/order/{id}/print": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_recordOrderPrint_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pos/order/{id}/void": {
         parameters: {
             query?: never;
@@ -2483,6 +2499,70 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["PosController_updateCustomerPaymentState_v1"];
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/shifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosController_listShifts_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/shifts/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_openShift_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/shifts/{shiftId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_closeShift_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pos/{businessId}/drawer/kick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PosController_kickCashDrawer_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/expenses/{businessId}": {
@@ -3635,6 +3715,21 @@ export interface components {
             managerOverridePin?: string;
             items: components["schemas"]["OrderItemDto"][];
         };
+        RecordPrintDto: {
+            /** @enum {string} */
+            transport?: "browser" | "web_serial" | "escpos_bridge";
+            /** @enum {string} */
+            view?: "invoice" | "receipt";
+            /** @description Client-generated idempotency key for one physical print attempt. */
+            attemptId?: string;
+            /**
+             * @description RESERVED (default): count this attempt and return its copy number.
+             *     SUCCEEDED: confirm a prior reservation (no count change).
+             *     FAILED: void a prior reservation (decrement, for hardware-failure fallback).
+             * @enum {string}
+             */
+            outcome?: "RESERVED" | "SUCCEEDED" | "FAILED";
+        };
         VoidOrderDto: {
             reason: string;
             managerOverrideCashierId?: string;
@@ -3720,6 +3815,25 @@ export interface components {
             notes?: string;
             autoAllocateOldest?: boolean;
             allocations?: components["schemas"]["CustomerInvoiceAllocationDto"][];
+        };
+        OpenShiftDto: {
+            terminalLabel?: string;
+            openingFloatPaise: number;
+            openingNotes?: string;
+        };
+        CloseShiftDto: {
+            countedCashPaise: number;
+            closingNotes?: string;
+        };
+        KickCashDrawerDto: {
+            reason?: string;
+            /** @enum {string} */
+            transport?: "browser" | "web_serial" | "escpos_bridge";
+            /**
+             * @description Physical outcome of the ESC p pulse attempt, audited after the fact.
+             * @enum {string}
+             */
+            outcome?: "SUCCEEDED" | "FAILED";
         };
         CreateExpenseDto: {
             expenseDate: string;
@@ -7979,6 +8093,33 @@ export interface operations {
             };
         };
     };
+    PosController_recordOrderPrint_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordPrintDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     PosController_voidOrder_v1: {
         parameters: {
             query?: never;
@@ -8297,6 +8438,112 @@ export interface operations {
         };
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_listShifts_v1: {
+        parameters: {
+            query?: {
+                limit?: number;
+                terminalLabel?: string;
+            };
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_openShift_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_closeShift_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+                shiftId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    PosController_kickCashDrawer_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KickCashDrawerDto"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

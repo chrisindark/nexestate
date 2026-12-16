@@ -65,6 +65,7 @@ import {
   fetchPosOrders,
   fetchReceipt,
   formatPaise,
+  kickPosCashDrawer,
   rupeesToPaiseExact,
   scanBarcode,
   setOtcItemRecipe,
@@ -77,6 +78,10 @@ import { playScanFeedback } from '../lib/scan-feedback';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
 import { PrintableReceiptModal } from './PrintableReceiptModal';
+import {
+  loadPrinterConfig,
+  triggerHardwareDrawerKick,
+} from '../lib/escpos-printer';
 import {
   Badge,
   Button,
@@ -1517,9 +1522,45 @@ export function PosView({
         savedToLedger: Boolean(order.financeTransactionId),
       });
 
+      // Receipt fetch failure must not misreport a completed checkout.
+      let receiptLoadFailed = false;
       if (shouldPrintReceipt) {
-        const receiptData = await fetchReceipt(order.id);
-        setReceipt({ ...receiptData, propertyName });
+        try {
+          const receiptData = await fetchReceipt(order.id);
+          setReceipt({ ...receiptData, propertyName });
+        } catch {
+          receiptLoadFailed = true;
+        }
+      }
+
+      // Single drawer-kick owner: checkout completion for captured cash.
+      // The hardware pulse runs first; its actual outcome is then audited.
+      let drawerFailure: string | null = null;
+      const paidCashLeg =
+        order.paymentMethod === 'CASH' ||
+        Boolean(
+          order.payments?.some(
+            (p) =>
+              p.paymentMethod === 'CASH' && p.paymentState === 'CAPTURED',
+          ),
+        );
+      if (paidCashLeg) {
+        const hwCfg = loadPrinterConfig();
+        if (hwCfg.transport !== 'browser' && hwCfg.autoKickOnCash) {
+          const kickRes = await triggerHardwareDrawerKick(hwCfg);
+          await kickPosCashDrawer(business.id, {
+            reason: `Cash sale ${order.invoiceNumber || order.orderNumber}`,
+            transport: hwCfg.transport,
+            outcome: kickRes.ok ? 'SUCCEEDED' : 'FAILED',
+          }).catch(() => {
+            drawerFailure = 'Drawer pulse sent but the audit record failed.';
+          });
+          if (!kickRes.ok) {
+            drawerFailure = `Cash drawer pulse failed: ${
+              kickRes.error ?? 'check the printer connection'
+            } (attempt audited).`;
+          }
+        }
       }
 
       clearCart();
@@ -1533,6 +1574,15 @@ export function PosView({
             ? `${formatPaise(order.totalPaise)} saved to Finance ledger.`
             : `${formatPaise(order.totalPaise)} recorded.`,
       );
+      if (receiptLoadFailed) {
+        toast.error(
+          'Order charged — receipt did not load',
+          'Open it from Orders to print the receipt.',
+        );
+      }
+      if (drawerFailure) {
+        toast.error('Cash drawer', drawerFailure);
+      }
       onProductUpdated?.();
       void refreshOtcItems();
       void refreshQuickPickOrders();
@@ -1617,6 +1667,7 @@ export function PosView({
     <div className={`space-y-4 ${cart.length > 0 ? 'pb-20 lg:pb-0' : ''}`}>
       <PrintableReceiptModal
         receipt={receipt}
+        businessId={business.id}
         propertyName={propertyName}
         onClose={() => setReceipt(null)}
       />

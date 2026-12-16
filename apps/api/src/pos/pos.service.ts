@@ -97,6 +97,9 @@ interface SalesOrderRow {
   override_by_cashier_name: string | null;
   void_override_by_cashier_id: string | null;
   void_override_by_cashier_name: string | null;
+  shift_id?: string | null;
+  receipt_print_count?: number | string | null;
+  last_printed_at?: Date | string | null;
   created_at: Date | string;
 }
 
@@ -396,6 +399,11 @@ function mapOrder(
     overrideByCashierName: row.override_by_cashier_name ?? null,
     voidOverrideByCashierId: row.void_override_by_cashier_id ?? null,
     voidOverrideByCashierName: row.void_override_by_cashier_name ?? null,
+    shiftId: row.shift_id ?? null,
+    receiptPrintCount: Number(row.receipt_print_count ?? 0),
+    lastPrintedAt: row.last_printed_at
+      ? toIsoString(row.last_printed_at)
+      : null,
     createdAt: toIsoString(row.created_at),
     items,
     ...(payments !== undefined ? { payments } : {}),
@@ -1599,6 +1607,28 @@ export class PosService {
             }
           }
 
+          // Tag the sale with the business's single OPEN shift (migration
+          // 038). FOR UPDATE serializes against a concurrent shift close:
+          // the loser either tags the still-open shift or sees it closed
+          // and tags nothing, never a just-frozen shift.
+          const activeShiftRes = isEstimate
+            ? { rows: [] as Array<{ id?: string }> }
+            : await client.query<{ id?: string }>(
+                `SELECT id FROM pos_shifts
+                 WHERE organization_id = $1 AND business_id = $2 AND status = 'OPEN'
+                 ORDER BY opened_at DESC
+                 LIMIT 1
+                 FOR UPDATE`,
+                [orgId, businessId],
+              );
+          const activeShiftId = activeShiftRes.rows[0]?.id ?? null;
+          if (activeShiftId) {
+            await client.query(
+              `UPDATE sales_orders SET shift_id = $1 WHERE organization_id = $2 AND id = $3`,
+              [activeShiftId, orgId, orderId],
+            );
+          }
+
           const orderResult = await client.query(
             `SELECT id, business_id, organization_id, order_number, invoice_number,
                   document_type, terminal_prefix, subtotal_paise, tax_paise,
@@ -1609,7 +1639,8 @@ export class PosService {
                   customer_notes, client_idempotency_key, discount_reason,
                   price_override_reason, cashier_id, cashier_name,
                   override_by_cashier_id, override_by_cashier_name,
-                  void_override_by_cashier_id, void_override_by_cashier_name, created_at
+                  void_override_by_cashier_id, void_override_by_cashier_name,
+                  shift_id, receipt_print_count, last_printed_at, created_at
            FROM sales_orders
            WHERE organization_id = $1 AND id = $2`,
             [orgId, orderId],
@@ -2251,7 +2282,8 @@ export class PosService {
               so.customer_notes, so.client_idempotency_key, so.discount_reason,
               so.price_override_reason, so.cashier_id, so.cashier_name,
               so.override_by_cashier_id, so.override_by_cashier_name,
-              so.void_override_by_cashier_id, so.void_override_by_cashier_name, so.created_at
+              so.void_override_by_cashier_id, so.void_override_by_cashier_name,
+              so.shift_id, so.receipt_print_count, so.last_printed_at, so.created_at
        FROM sales_orders so
        LEFT JOIN pos_customers c ON c.id = so.customer_id
        WHERE so.organization_id = $1 AND so.business_id = $2
@@ -2290,7 +2322,8 @@ export class PosService {
               customer_notes, client_idempotency_key, discount_reason,
               price_override_reason, cashier_id, cashier_name,
               override_by_cashier_id, override_by_cashier_name,
-              void_override_by_cashier_id, void_override_by_cashier_name, created_at
+              void_override_by_cashier_id, void_override_by_cashier_name,
+              shift_id, receipt_print_count, last_printed_at, created_at
        FROM sales_orders
        WHERE organization_id = $1 AND id = $2`,
       [orgId, id],
@@ -2458,6 +2491,10 @@ export class PosService {
       cashierName: order.cashierName ?? null,
       customerName: order.customerName ?? null,
       customerPhone: order.customerPhone ?? null,
+      orderId: order.id,
+      printCount: order.receiptPrintCount ?? 0,
+      isDuplicate: (order.receiptPrintCount ?? 0) > 1,
+      lastPrintedAt: order.lastPrintedAt ?? null,
     };
   }
 

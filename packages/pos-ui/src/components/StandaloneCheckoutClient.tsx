@@ -1,6 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -15,6 +21,7 @@ import {
   ShieldCheck,
   Store,
   UserCheck,
+  Vault,
 } from 'lucide-react';
 import type {
   Business,
@@ -22,6 +29,7 @@ import type {
   OtcItem,
   PosCashier,
   PosCashierSettings,
+  PosShift,
   Product,
   Space,
 } from '@nexestate/types';
@@ -30,11 +38,13 @@ import {
   fetchFinanceAccounts,
   fetchOtcItems,
   fetchPosCashiers,
+  fetchPosShifts,
   fetchProducts,
   fetchSpaces,
   clearPosCashierSession,
   getPosCashierSession,
   lockPosCashier,
+  formatPaise,
 } from '@nexestate/api-client';
 import { hasBusinessManageAccess, useAuth } from '@nexestate/auth';
 import {
@@ -47,6 +57,7 @@ import {
 } from '@nexestate/ui';
 import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
+import { PosShiftModal } from './PosShiftModal';
 import { PosView } from './PosView';
 
 const CHECKOUT_BUSINESS_STORAGE_KEY = 'nexestate:pos:checkoutBusinessId';
@@ -91,6 +102,8 @@ export function StandaloneCheckoutClient({
   const [cashierSettings, setCashierSettings] = useState<PosCashierSettings | null>(null);
   const [activeCashier, setActiveCashier] = useState<PosCashier | null>(null);
   const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
+  const [activeShift, setActiveShift] = useState<PosShift | null>(null);
+  const [isShiftModalOpen, setIsShiftModalOpen] = useState<boolean>(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -133,19 +146,30 @@ export function StandaloneCheckoutClient({
     loadInitial();
   }, [loadInitial]);
 
+  const catalogGenerationRef = useRef(0);
+
   const loadBusinessCatalog = useCallback(async (bId: string, bypassCache = false) => {
     if (!bId) return;
+    const generation = ++catalogGenerationRef.current;
     try {
-      const [prods, items, cashierRes] = await Promise.all([
+      const [prods, items, cashierRes, shiftRes] = await Promise.all([
         fetchProducts(bId, undefined, { bypassCache }),
         fetchOtcItems(bId, { bypassCache }).catch(() => [] as OtcItem[]),
         fetchPosCashiers(bId).catch(() => null),
+        fetchPosShifts(bId, { limit: 1 }).catch(() => null),
       ]);
+      if (generation !== catalogGenerationRef.current) return;
       setProducts(prods);
       setOtcItems(items);
       if (cashierRes) {
         setCashiers(cashierRes.cashiers);
         setCashierSettings(cashierRes.settings);
+      }
+      if (shiftRes) {
+        setActiveShift(shiftRes.activeShift);
+      } else {
+        // Failed loads must not leave another business's shift on screen.
+        setActiveShift(null);
       }
     } catch (err: unknown) {
       console.error('Error loading checkout catalog:', err);
@@ -165,11 +189,13 @@ export function StandaloneCheckoutClient({
       fetchProducts(selectedBusinessId),
       fetchOtcItems(selectedBusinessId).catch(() => [] as OtcItem[]),
       fetchPosCashiers(selectedBusinessId).catch(() => null),
+      fetchPosShifts(selectedBusinessId, { limit: 1 }).catch(() => null),
     ])
-      .then(([prods, items, cashierRes]) => {
+      .then(([prods, items, cashierRes, shiftRes]) => {
         if (!active) return;
         setProducts(prods);
         setOtcItems(items);
+        setActiveShift(shiftRes?.activeShift ?? null);
         if (cashierRes) {
           setCashiers(cashierRes.cashiers);
           setCashierSettings(cashierRes.settings);
@@ -327,6 +353,30 @@ export function StandaloneCheckoutClient({
             {currentBusiness && (
               <button
                 type="button"
+                onClick={() => setIsShiftModalOpen(true)}
+                title={
+                  activeShift
+                    ? `Active shift ${activeShift.shiftNumber} · Expected cash ${formatPaise(activeShift.expectedCashPaise)}`
+                    : 'Open shift or kick cash drawer'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  activeShift
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                    : 'border-zinc-800 bg-zinc-900/70 hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100'
+                }`}
+              >
+                <Vault className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {activeShift
+                    ? `Shift · ${formatPaise(activeShift.expectedCashPaise)}`
+                    : 'Shift'}
+                </span>
+              </button>
+            )}
+
+            {currentBusiness && (
+              <button
+                type="button"
                 onClick={() => void loadBusinessCatalog(currentBusiness.id, true)}
                 title="Refresh products & saved OTC items"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 hover:bg-zinc-900 text-xs text-zinc-300 hover:text-zinc-100 cursor-pointer"
@@ -460,19 +510,29 @@ export function StandaloneCheckoutClient({
       />
 
       {currentBusiness && (
-        <CashierPinModal
-          open={isCashierPinOpen}
-          businessId={currentBusiness.id}
-          businessName={currentBusiness.name}
-          cashiers={cashiers}
-          activeCashier={activeCashier}
-          required={cashierSettings?.requireCashierPin ?? false}
-          onClose={() => setIsCashierPinOpen(false)}
-          onUnlocked={(session) => {
-            setActiveCashier(session.cashier);
-            void loadBusinessCatalog(currentBusiness.id);
-          }}
-        />
+        <>
+          <CashierPinModal
+            open={isCashierPinOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            cashiers={cashiers}
+            activeCashier={activeCashier}
+            required={cashierSettings?.requireCashierPin ?? false}
+            onClose={() => setIsCashierPinOpen(false)}
+            onUnlocked={(session) => {
+              setActiveCashier(session.cashier);
+              void loadBusinessCatalog(currentBusiness.id);
+            }}
+          />
+
+          <PosShiftModal
+            open={isShiftModalOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            onClose={() => setIsShiftModalOpen(false)}
+            onShiftChanged={setActiveShift}
+          />
+        </>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 /**
- * Real-DB probe for the Slice 2D payments redesign (migrations 034–036).
+ * Real-DB probe for the Slice 2D payments redesign (migrations 034–039).
  *
  * The unit specs fake SQL with a string dispatcher, so they cannot catch
  * constraint / RLS / index errors. This script runs against a real
@@ -15,6 +15,8 @@
  *      across businesses of the same org.
  *   5. A CREDIT order keeps paid_paise = 0 / UNPAID even with a CAPTURED
  *      CREDIT leg (the documented 034 semantics).
+ *   6. At most one OPEN pos_shift per business (migration 038), even
+ *      across different terminal labels.
  *
  * Usage (ephemeral local PG):
  *   initdb + createdb, run `pnpm db:migrate`, then:
@@ -38,6 +40,7 @@ const TABLES = [
   'sales_return_items',
   'vendor_bills',
   'vendor_bill_payments',
+  'pos_shifts',
 ];
 
 function appConnectionString(migrationUrl) {
@@ -200,6 +203,28 @@ async function main() {
         check('duplicate bill number within business rejected (23505)', dupRejected);
         throw new Error('__rollback__');
       }).catch(() => {});
+
+      await assertAppOrg(app, orgA, 'single open shift per business', async () => {
+        const insertShift = (id, terminal) =>
+          app.query(
+            `INSERT INTO pos_shifts
+               (id, organization_id, business_id, shift_number, terminal_label)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [id, orgA, bizA, id, terminal],
+          );
+        await insertShift(`probe-sh-1-${suffix}`, 'COUNTER-1');
+        let secondRejected = false;
+        try {
+          await insertShift(`probe-sh-2-${suffix}`, 'COUNTER-2');
+        } catch (err) {
+          secondRejected = err.code === '23505';
+        }
+        check(
+          'second OPEN shift (other terminal) rejected (23505)',
+          secondRejected,
+        );
+        throw new Error('__rollback__');
+      }).catch(() => {});
     } finally {
       await app.end();
     }
@@ -215,7 +240,7 @@ async function main() {
     console.error(`\nProbe FAILED (${failures.length}): ${failures.join('; ')}`);
     process.exitCode = 1;
   } else {
-    console.log('\nProbe PASSED: migration 034/035 invariants hold on real PostgreSQL.');
+    console.log('\nProbe PASSED: migration 034–039 invariants hold on real PostgreSQL.');
   }
 }
 

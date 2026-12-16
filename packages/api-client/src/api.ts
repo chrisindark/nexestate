@@ -39,6 +39,10 @@ import {
   PosDailySummary,
   ShopExpense,
   DayEndReconciliation,
+  PosShift,
+  PosShiftListResponse,
+  PrintReceiptAck,
+  CashDrawerKickAck,
   PaymentMethod,
   ExpenseCategory,
   Tenant,
@@ -1175,6 +1179,109 @@ export async function lockPosCashier(businessId: string): Promise<void> {
       ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
     },
   }).catch(() => {});
+}
+
+export async function fetchPosShifts(
+  businessId: string,
+  options?: { limit?: number; terminalLabel?: string },
+): Promise<PosShiftListResponse> {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set('limit', String(options.limit));
+  if (options?.terminalLabel) params.set('terminalLabel', options.terminalLabel);
+  const qs = params.toString();
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/shifts${qs ? `?${qs}` : ''}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosShiftListResponse>(res);
+}
+
+export async function openPosShift(
+  businessId: string,
+  data: {
+    terminalLabel?: string;
+    openingFloatPaise: number;
+    openingNotes?: string;
+  },
+): Promise<PosShift> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/shifts/open`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosShift>(res);
+}
+
+export async function closePosShift(
+  businessId: string,
+  shiftId: string,
+  data: { countedCashPaise: number; closingNotes?: string },
+): Promise<PosShift> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/shifts/${shiftId}/close`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosShift>(res);
+}
+
+export async function recordPosOrderPrint(
+  orderId: string,
+  data?: {
+    transport?: 'browser' | 'web_serial' | 'escpos_bridge';
+    view?: 'invoice' | 'receipt';
+    attemptId?: string;
+    outcome?: 'RESERVED' | 'SUCCEEDED' | 'FAILED';
+  },
+  businessId?: string,
+): Promise<PrintReceiptAck> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(`${API_BASE}/api/v1/pos/order/${orderId}/print`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
+    body: JSON.stringify(data ?? {}),
+  });
+  return handleResponse<PrintReceiptAck>(res);
+}
+
+export async function kickPosCashDrawer(
+  businessId: string,
+  data?: {
+    reason?: string;
+    transport?: 'browser' | 'web_serial' | 'escpos_bridge';
+    outcome?: 'SUCCEEDED' | 'FAILED';
+  },
+): Promise<CashDrawerKickAck> {
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${businessId}/drawer/kick`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
+      body: JSON.stringify(data ?? {}),
+    },
+  );
+  return handleResponse<CashDrawerKickAck>(res);
 }
 
 export async function updateOrderPaymentState(

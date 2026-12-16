@@ -311,6 +311,7 @@ export function PosOrdersView({
     <div className="space-y-4">
       <PrintableReceiptModal
         receipt={receipt}
+        businessId={business.id}
         propertyName={propertyName}
         onClose={() => setReceipt(null)}
       />

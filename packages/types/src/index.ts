@@ -627,6 +627,9 @@ export interface SalesOrder {
   overrideByCashierName?: string | null;
   voidOverrideByCashierId?: string | null;
   voidOverrideByCashierName?: string | null;
+  shiftId?: string | null;
+  receiptPrintCount?: number;
+  lastPrintedAt?: string | null;
   createdAt: string;
   items: SalesOrderItem[];
   payments?: SalesOrderPayment[];
@@ -696,6 +699,65 @@ export interface PrintableReceipt {
   cashierName?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
+  orderId?: string;
+  printCount?: number;
+  isDuplicate?: boolean;
+  lastPrintedAt?: string | null;
+}
+
+export type PosShiftStatus = 'OPEN' | 'CLOSED';
+
+export interface PosShift {
+  id: string;
+  businessId: string;
+  organizationId: string;
+  shiftNumber: string;
+  terminalLabel: string;
+  openedByCashierId?: string | null;
+  openedByCashierName?: string | null;
+  closedByCashierId?: string | null;
+  closedByCashierName?: string | null;
+  openedByUserId?: string | null;
+  closedByUserId?: string | null;
+  openingFloatPaise: number;
+  expectedCashPaise: number;
+  countedCashPaise?: number | null;
+  variancePaise?: number | null;
+  cashSalesPaise: number;
+  upiSalesPaise: number;
+  cardSalesPaise: number;
+  creditSalesPaise: number;
+  cashCollectionsPaise: number;
+  cashRefundsPaise: number;
+  cashExpensesPaise: number;
+  cashVendorPaymentsPaise: number;
+  status: PosShiftStatus;
+  openingNotes?: string | null;
+  closingNotes?: string | null;
+  openedAt: string;
+  closedAt?: string | null;
+}
+
+export interface PosShiftListResponse {
+  activeShift: PosShift | null;
+  shifts: PosShift[];
+}
+
+export interface PrintReceiptAck {
+  orderId: string;
+  orderNumber: string;
+  receiptPrintCount: number;
+  isDuplicate: boolean;
+  lastPrintedAt: string;
+  attemptOutcome?: 'RESERVED' | 'SUCCEEDED' | 'FAILED' | null;
+}
+
+export interface CashDrawerKickAck {
+  businessId: string;
+  kickedAt: string;
+  reason: string;
+  cashierName?: string | null;
+  outcome?: 'SUCCEEDED' | 'FAILED';
 }
 
 export interface PosDailySummary {
