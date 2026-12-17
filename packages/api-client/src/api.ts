@@ -129,6 +129,11 @@ import {
   PosCashierRole,
   PosCashierSession,
   PosCashierSettings,
+  DocumentEntityType,
+  DocumentCategory,
+  VaultDocument,
+  DocumentUploadIntent,
+  DocumentDownloadLink,
 } from '@nexestate/types';
 
 import {
@@ -3372,4 +3377,180 @@ export async function executeBulkImport(input: {
     clearApiCache();
   }
   return data;
+}
+
+// --- P2.4 Private Document Vault API ---
+
+export async function fetchDocuments(query?: {
+  entityType?: DocumentEntityType;
+  entityId?: string;
+  category?: DocumentCategory;
+  limit?: number;
+}): Promise<VaultDocument[]> {
+  const params = new URLSearchParams();
+  if (query?.entityType) params.set('entityType', query.entityType);
+  if (query?.entityId) params.set('entityId', query.entityId);
+  if (query?.category) params.set('category', query.category);
+  if (query?.limit) params.set('limit', String(query.limit));
+  const qs = params.toString();
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/documents${qs ? `?${qs}` : ''}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<VaultDocument[]>(res);
+}
+
+export async function createDocumentUploadUrl(input: {
+  entityType: DocumentEntityType;
+  entityId?: string;
+  category: DocumentCategory;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  notes?: string;
+}): Promise<DocumentUploadIntent> {
+  const res = await apiFetch(`${API_BASE}/api/v1/documents/upload-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return handleResponse<DocumentUploadIntent>(res);
+}
+
+export async function confirmDocumentUpload(
+  documentId: string,
+  sha256?: string,
+): Promise<VaultDocument> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/documents/${encodeURIComponent(documentId)}/confirm`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sha256 ? { sha256 } : {}),
+    },
+  );
+  return handleResponse<VaultDocument>(res);
+}
+
+export async function computeFileSha256Hex(file: Blob): Promise<string | undefined> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return undefined;
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return undefined;
+  }
+}
+
+export const VAULT_MAX_FILE_BYTES = 15 * 1024 * 1024;
+
+export const VAULT_ALLOWED_MIME_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/heic',
+  'text/csv',
+  'text/plain',
+] as const;
+
+/**
+ * Client-side mirror of the server vault limits so oversized or
+ * unsupported files fail at pick time with a clear message instead of
+ * after a doomed upload round-trip. Returns an error message or null.
+ */
+export function validateVaultFile(file: {
+  size: number;
+  type: string;
+}): string | null {
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return 'Selected file is empty.';
+  }
+  if (file.size > VAULT_MAX_FILE_BYTES) {
+    return `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB — the vault limit is 15 MB.`;
+  }
+  if (
+    !(VAULT_ALLOWED_MIME_TYPES as readonly string[]).includes(file.type)
+  ) {
+    return 'This file type is not permitted in the vault. Allowed: PDF, PNG, JPEG, WebP, HEIC, CSV, and plain text.';
+  }
+  return null;
+}
+
+export async function uploadVaultFile(input: {
+  file: File;
+  entityType: DocumentEntityType;
+  entityId?: string;
+  category: DocumentCategory;
+  title: string;
+  notes?: string;
+}): Promise<VaultDocument> {
+  const validationError = validateVaultFile(input.file);
+  if (validationError) {
+    throw new ApiError(validationError, 400);
+  }
+  const mimeType = input.file.type || 'application/octet-stream';
+  const intent = await createDocumentUploadUrl({
+    entityType: input.entityType,
+    entityId: input.entityId,
+    category: input.category,
+    title: input.title,
+    fileName: input.file.name,
+    mimeType,
+    byteSize: input.file.size,
+    notes: input.notes,
+  });
+
+  const putRes = await fetch(intent.uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': mimeType,
+    },
+    body: input.file,
+  });
+  if (!putRes.ok) {
+    const detail = await putRes.text().catch(() => '');
+    throw new ApiError(
+      `Direct upload to vault storage failed (HTTP ${putRes.status})${detail ? `: ${detail.slice(0, 120)}` : ''}`,
+      putRes.status,
+    );
+  }
+
+  // The server computes the SHA-256 from the stored bytes at confirm
+  // time; a client-supplied digest is never trusted.
+  return confirmDocumentUpload(intent.document.id);
+}
+
+export async function getDocumentDownloadUrl(
+  documentId: string,
+): Promise<DocumentDownloadLink> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/documents/${encodeURIComponent(documentId)}/download-url`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<DocumentDownloadLink>(res);
+}
+
+export async function deleteVaultDocument(
+  documentId: string,
+): Promise<{ deleted: true; id: string }> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/documents/${encodeURIComponent(documentId)}`,
+    { method: 'DELETE' },
+  );
+  return handleResponse<{ deleted: true; id: string }>(res);
+}
+
+export async function fetchSupportTicketScreenshotsAdmin(
+  ticketId: string,
+): Promise<VaultDocument[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/documents/admin/support/${encodeURIComponent(ticketId)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<VaultDocument[]>(res);
 }

@@ -33,6 +33,21 @@ const headers = {
     : {}),
 };
 
+const BUCKET_CONFIG = {
+  id: 'org-exports',
+  name: 'org-exports',
+  public: false,
+  allowed_mime_types: ['application/zip'],
+};
+
+function hasMatchingMimeTypes(actual, expected) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) {
+    return false;
+  }
+  const actualSet = new Set(actual);
+  return expected.every((mime) => actualSet.has(mime));
+}
+
 const checkRes = await fetch(`${supabaseUrl}/storage/v1/bucket/org-exports`, {
   headers,
   signal: AbortSignal.timeout(10_000),
@@ -46,18 +61,47 @@ if (checkRes.ok) {
     );
     process.exit(1);
   }
-  console.log("Bucket 'org-exports' already exists (private).");
+
+  if (
+    !hasMatchingMimeTypes(
+      existing.allowed_mime_types,
+      BUCKET_CONFIG.allowed_mime_types,
+    )
+  ) {
+    const updateRes = await fetch(
+      `${supabaseUrl}/storage/v1/bucket/org-exports`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          ...BUCKET_CONFIG,
+          ...(existing.file_size_limit != null
+            ? { file_size_limit: existing.file_size_limit }
+            : {}),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!updateRes.ok) {
+      console.error(
+        `Failed to update bucket org-exports (HTTP ${updateRes.status}): ${await updateRes.text()}`,
+      );
+      process.exit(1);
+    }
+    console.log(
+      "Updated private bucket 'org-exports' (allowed MIME types: application/zip).",
+    );
+    process.exit(0);
+  }
+
+  console.log("Bucket 'org-exports' already exists (private) with expected limits.");
   process.exit(0);
 }
 
 const createRes = await fetch(`${supabaseUrl}/storage/v1/bucket`, {
   method: 'POST',
   headers,
-  body: JSON.stringify({
-    id: 'org-exports',
-    name: 'org-exports',
-    public: false,
-  }),
+  body: JSON.stringify(BUCKET_CONFIG),
   signal: AbortSignal.timeout(10_000),
 });
 

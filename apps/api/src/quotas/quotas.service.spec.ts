@@ -9,6 +9,7 @@ interface FakeCounts {
   seats: number;
   pendingInvites: number;
   posOrdersPerMonth: number;
+  storageBytes: number;
 }
 
 function setup(options: {
@@ -24,6 +25,7 @@ function setup(options: {
     seats: 0,
     pendingInvites: 0,
     posOrdersPerMonth: 0,
+    storageBytes: 0,
     ...options.counts,
   };
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
@@ -59,6 +61,9 @@ function setup(options: {
       }
       if (sql.includes('FROM spaces')) {
         return { rows: [{ cnt: counts.spaces }] };
+      }
+      if (sql.includes('FROM public.documents')) {
+        return { rows: [{ usedBytes: counts.storageBytes }] };
       }
       return { rows: [] };
     }),
@@ -177,11 +182,26 @@ describe('QuotasService.assertCanCreate', () => {
     ).rejects.toBeInstanceOf(QuotaExceededException);
   });
 
-  it('storage quota is recorded but not yet enforced', async () => {
-    const { service, client } = setup({});
+  it('enforces storageMb quota when upload bytes would exceed plan limit', async () => {
+    const within = setup({
+      plan: 'free', // 100 MB limit
+      counts: { storageBytes: 95 * 1024 * 1024 },
+    });
     await expect(
-      service.assertCanCreate('org-1', 'storageMb', client),
+      within.service.assertCanStoreBytes(
+        'org-1',
+        4 * 1024 * 1024,
+        within.client,
+      ),
     ).resolves.toBeUndefined();
+
+    const over = setup({
+      plan: 'free',
+      counts: { storageBytes: 98 * 1024 * 1024 },
+    });
+    await expect(
+      over.service.assertCanStoreBytes('org-1', 3 * 1024 * 1024, over.client),
+    ).rejects.toBeInstanceOf(QuotaExceededException);
   });
 });
 
@@ -193,7 +213,7 @@ describe('QuotasService locking and usage', () => {
     expect(queries[0].params).toEqual(['quota:org-1:seats']);
   });
 
-  it('reports usage with limits, month window, and untracked storage', async () => {
+  it('reports usage with limits, month window, and tracked storage', async () => {
     const { service } = setup({
       plan: 'starter',
       counts: {
@@ -202,6 +222,7 @@ describe('QuotasService locking and usage', () => {
         seats: 2,
         pendingInvites: 1,
         posOrdersPerMonth: 120,
+        storageBytes: 5 * 1024 * 1024,
       },
     });
     const usage = await service.getUsage('org-1');
@@ -220,9 +241,10 @@ describe('QuotasService locking and usage', () => {
       month: '2026-12',
     });
     expect(usage.usage.storageMb).toEqual({
-      used: null,
+      used: 5,
+      usedBytes: 5 * 1024 * 1024,
       limit: 1024,
-      tracked: false,
+      tracked: true,
     });
   });
 

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CircleHelp,
   FileText,
+  Paperclip,
   Plus,
   Receipt,
   X,
@@ -46,6 +47,7 @@ import {
   Skeleton,
   useToast,
 } from '@nexestate/ui';
+import { EntityDocumentsModal } from './EntityDocumentsModal';
 
 export interface ExpensesViewProps {
   business: Business;
@@ -101,6 +103,11 @@ export function ExpensesView({
   const [payBillMethod, setPayBillMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER'>('CASH');
   const [payBillPending, setPayBillPending] = useState(false);
   const [payBillSaving, setPayBillSaving] = useState(false);
+  const [vaultModalTarget, setVaultModalTarget] = useState<{
+    entityType: 'expense_receipt' | 'vendor_bill';
+    entityId: string;
+    title: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -547,6 +554,7 @@ export function ExpensesView({
                       <th scope="col" className="py-2.5 px-3">Notes</th>
                       <th scope="col" className="py-2.5 px-3">Mode</th>
                       <th scope="col" className="py-2.5 px-3 text-right">Amount</th>
+                      <th scope="col" className="py-2.5 px-3 text-right">Receipt</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-zinc-200">
@@ -572,6 +580,24 @@ export function ExpensesView({
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold text-rose-400 tabular-nums">
                           -{formatPaise(exp.amountPaise)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Receipt documents for ${exp.payee}`}
+                            onClick={() =>
+                              setVaultModalTarget({
+                                entityType: 'expense_receipt',
+                                entityId: exp.id,
+                                title: `Receipt · ${exp.payee}`,
+                              })
+                            }
+                          >
+                            <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Docs</span>
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -670,6 +696,22 @@ export function ExpensesView({
                     <span className="text-zinc-400">
                       Paid {formatPaise(vb.paidPaise)} / {formatPaise(vb.totalPaise)}
                     </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Invoice documents for bill ${vb.billNumber} (${vb.vendorName})`}
+                      onClick={() =>
+                        setVaultModalTarget({
+                          entityType: 'vendor_bill',
+                          entityId: vb.id,
+                          title: `Invoice Copy · ${vb.billNumber} (${vb.vendorName})`,
+                        })
+                      }
+                    >
+                      <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Docs</span>
+                    </Button>
                     {vb.amountDuePaise > 0 && (
                       <Button
                         type="button"
@@ -920,6 +962,15 @@ export function ExpensesView({
           )}
         </form>
       </Modal>
+
+      <EntityDocumentsModal
+        open={Boolean(vaultModalTarget)}
+        title={vaultModalTarget?.title ?? 'Receipt / Bill Copy'}
+        entityType={vaultModalTarget?.entityType ?? 'expense_receipt'}
+        entityId={vaultModalTarget?.entityId ?? ''}
+        defaultCategory="bill_receipt"
+        onClose={() => setVaultModalTarget(null)}
+      />
     </div>
   );
 }

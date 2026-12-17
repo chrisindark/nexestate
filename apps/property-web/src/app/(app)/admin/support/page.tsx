@@ -2,10 +2,14 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { LifeBuoy } from 'lucide-react';
+import { ExternalLink, LifeBuoy } from 'lucide-react';
 import { useAuth, useImpersonation } from '@/context/auth-context';
-import { fetchAdminSupportTickets, updateSupportTicketStatus } from '@/lib/api';
-import type { SupportTicket, SupportTicketStatus } from '@/types';
+import {
+  fetchAdminSupportTickets,
+  updateSupportTicketStatus,
+} from '@/lib/api';
+import { fetchSupportTicketScreenshotsAdmin } from '@nexestate/api-client';
+import type { SupportTicket, SupportTicketStatus, VaultDocument } from '@/types';
 import {
   Badge,
   Button,
@@ -42,6 +46,9 @@ export default function AdminSupportPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [screenshotsByTicket, setScreenshotsByTicket] = useState<
+    Record<string, VaultDocument[]>
+  >({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -252,7 +259,64 @@ export default function AdminSupportPage() {
                         : 'No support access consent'}
                     </span>
                   )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyId === ticket.id}
+                    aria-expanded={screenshotsByTicket[ticket.id] !== undefined}
+                    aria-label={`Screenshots for ticket ${ticket.subject}`}
+                    onClick={async () => {
+                      setBusyId(ticket.id);
+                      try {
+                        const list = await fetchSupportTicketScreenshotsAdmin(
+                          ticket.id,
+                        );
+                        setScreenshotsByTicket((prev) => ({
+                          ...prev,
+                          [ticket.id]: list,
+                        }));
+                      } catch (err) {
+                        toast.error(
+                          'Could not load screenshots',
+                          err instanceof Error ? err.message : 'Request failed.',
+                        );
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                  >
+                    Screenshots
+                  </Button>
                 </div>
+                {screenshotsByTicket[ticket.id] && (
+                  <div className="flex flex-wrap gap-2 pt-1 text-xs">
+                    {screenshotsByTicket[ticket.id].length === 0 ? (
+                      <span className="text-zinc-500">
+                        No screenshots attached to this ticket.
+                      </span>
+                    ) : (
+                      screenshotsByTicket[ticket.id].map((shot) =>
+                        shot.downloadUrl ? (
+                          <a
+                            key={shot.id}
+                            href={shot.downloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-emerald-300 hover:bg-zinc-800"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <span>{shot.fileName}</span>
+                          </a>
+                        ) : (
+                          <span key={shot.id} className="text-zinc-400">
+                            {shot.fileName} (URL unavailable)
+                          </span>
+                        ),
+                      )
+                    )}
+                  </div>
+                )}
               </Card>
             );
           })}

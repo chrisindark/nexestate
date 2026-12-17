@@ -1,10 +1,17 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { LifeBuoy, Send } from 'lucide-react';
-import { createSupportTicket, fetchSupportTickets } from '@nexestate/api-client';
-import type { SupportTicket, SupportTicketStatus } from '@nexestate/types';
+import { LifeBuoy, Paperclip, Send, ExternalLink } from 'lucide-react';
+import {
+  createSupportTicket,
+  fetchDocuments,
+  fetchSupportTickets,
+  getDocumentDownloadUrl,
+  uploadVaultFile,
+  validateVaultFile,
+} from '@nexestate/api-client';
+import type { SupportTicket, SupportTicketStatus, VaultDocument } from '@nexestate/types';
 import {
   Badge,
   Button,
@@ -64,9 +71,21 @@ export function SupportSection() {
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [consentSupportAccess, setConsentSupportAccess] = useState(false);
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [ticketAttachments, setTicketAttachments] = useState<
+    Record<string, VaultDocument[]>
+  >({});
+  const [loadingAttachId, setLoadingAttachId] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<SupportFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const screenshotInputRef = useRef<HTMLInputElement | null>(null);
+  const [openingAttachId, setOpeningAttachId] = useState<string | null>(null);
+  const [attachRetry, setAttachRetry] = useState<{
+    ticketId: string;
+    error: string;
+  } | null>(null);
 
   const loadTickets = useCallback(async () => {
     setLoading(true);
@@ -89,6 +108,7 @@ export function SupportSection() {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     const errors = validateSupportTicketForm({ subject, message });
     setFieldErrors(errors);
     setSubmitError(null);
@@ -96,6 +116,7 @@ export function SupportSection() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const created = await createSupportTicket({
@@ -104,19 +125,94 @@ export function SupportSection() {
         route: pathname || '/help',
         consentSupportAccess,
       });
+
+      let attachError: string | null = null;
+      if (screenshotFile) {
+        try {
+          const uploaded = await uploadVaultFile({
+            file: screenshotFile,
+            entityType: 'support_ticket',
+            entityId: created.id,
+            category: 'screenshot',
+            title: `Screenshot: ${created.subject.slice(0, 120)}`,
+          });
+          setTicketAttachments((prev) => ({
+            ...prev,
+            [created.id]: [uploaded],
+          }));
+        } catch (err) {
+          attachError =
+            err instanceof Error ? err.message : 'Screenshot upload failed.';
+        }
+      }
+
       setTickets((prev) => [created, ...prev]);
       setSubject('');
       setMessage('');
       setConsentSupportAccess(false);
       setFieldErrors({});
-      toast.success('Support ticket submitted');
+      if (attachError) {
+        // Keep the picked file so the cashier can retry the attachment
+        // against the ticket that was just created.
+        setAttachRetry({ ticketId: created.id, error: attachError });
+        toast.error(
+          'Ticket submitted — screenshot not attached',
+          attachError,
+        );
+      } else {
+        setScreenshotFile(null);
+        setAttachRetry(null);
+        if (screenshotInputRef.current) screenshotInputRef.current.value = '';
+        toast.success('Support ticket submitted');
+      }
     } catch (err: unknown) {
       setSubmitError(
         err instanceof Error ? err.message : 'Could not submit support ticket.',
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
+  };
+
+  const handleRetryScreenshotAttach = async () => {
+    if (!attachRetry || !screenshotFile || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const uploaded = await uploadVaultFile({
+        file: screenshotFile,
+        entityType: 'support_ticket',
+        entityId: attachRetry.ticketId,
+        category: 'screenshot',
+        title: `Screenshot: ${subject.trim().slice(0, 120) || screenshotFile.name}`,
+      });
+      setTicketAttachments((prev) => ({
+        ...prev,
+        [attachRetry.ticketId]: [
+          uploaded,
+          ...(prev[attachRetry.ticketId] ?? []),
+        ],
+      }));
+      setScreenshotFile(null);
+      setAttachRetry(null);
+      if (screenshotInputRef.current) screenshotInputRef.current.value = '';
+      toast.success('Screenshot attached');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Screenshot upload failed.';
+      setAttachRetry((prev) => (prev ? { ...prev, error: msg } : prev));
+      toast.error('Screenshot upload failed', msg);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleDiscardRetainedScreenshot = () => {
+    setScreenshotFile(null);
+    setAttachRetry(null);
+    if (screenshotInputRef.current) screenshotInputRef.current.value = '';
   };
 
   return (
@@ -194,9 +290,69 @@ export function SupportSection() {
           </p>
         )}
 
+        {attachRetry && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>
+              Screenshot was not attached to your ticket: {attachRetry.error}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={submitting}
+                onClick={() => void handleRetryScreenshotAttach()}
+              >
+                Retry upload (keeps file: {screenshotFile?.name})
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleDiscardRetainedScreenshot}
+              >
+                Discard file
+              </Button>
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="support-screenshot-input"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300"
+          >
+            <Paperclip className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <span>Attach screenshot (optional · PNG, JPEG, WebP · max 15 MB)</span>
+          </label>
+          <input
+            ref={screenshotInputRef}
+            id="support-screenshot-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              if (file) {
+                const validationError = validateVaultFile(file);
+                if (validationError) {
+                  toast.error('Invalid screenshot file', validationError);
+                  e.target.value = '';
+                  setScreenshotFile(null);
+                  return;
+                }
+              }
+              setScreenshotFile(file);
+            }}
+            className="block w-full text-xs text-zinc-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-700 file:bg-zinc-800 file:text-xs file:font-medium file:text-zinc-100 hover:file:bg-zinc-700"
+          />
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-zinc-500">
-            Attachments are not enabled yet — describe any errors in text above.
+            Screenshots are stored privately in your organization&apos;s Document Vault.
           </p>
           <Button type="submit" loading={submitting}>
             <Send className="h-4 w-4" aria-hidden="true" />
@@ -271,7 +427,96 @@ export function SupportSection() {
                         Support access consented
                       </span>
                     )}
+                    <button
+                      type="button"
+                      disabled={loadingAttachId === ticket.id}
+                      aria-expanded={ticketAttachments[ticket.id] !== undefined}
+                      aria-label={`Screenshots for ${ticket.subject}`}
+                      onClick={async () => {
+                        setLoadingAttachId(ticket.id);
+                        try {
+                          const list = await fetchDocuments({
+                            entityType: 'support_ticket',
+                            entityId: ticket.id,
+                          });
+                          setTicketAttachments((prev) => ({
+                            ...prev,
+                            [ticket.id]: list,
+                          }));
+                        } catch (err) {
+                          toast.error(
+                            'Could not load screenshots',
+                            err instanceof Error
+                              ? err.message
+                              : 'Unable to load ticket attachments.',
+                          );
+                        } finally {
+                          setLoadingAttachId(null);
+                        }
+                      }}
+                      className="text-zinc-400 hover:text-zinc-200 underline cursor-pointer disabled:opacity-60"
+                    >
+                      {loadingAttachId === ticket.id ? 'Loading...' : 'Screenshots'}
+                    </button>
                   </div>
+                  {ticketAttachments[ticket.id] && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {ticketAttachments[ticket.id].length === 0 ? (
+                        <span className="text-[11px] text-zinc-500">
+                          No screenshots attached.
+                        </span>
+                      ) : (
+                        ticketAttachments[ticket.id].map((att) => (
+                          <button
+                            key={att.id}
+                            type="button"
+                            disabled={openingAttachId === att.id}
+                            aria-label={`Open screenshot ${att.fileName}`}
+                            onClick={async () => {
+                              if (openingAttachId) return;
+                              const win = window.open('', '_blank');
+                              setOpeningAttachId(att.id);
+                              try {
+                                const dl =
+                                  await getDocumentDownloadUrl(att.id);
+                                if (!win || win.closed) {
+                                  toast.error(
+                                    'Popup blocked',
+                                    'Allow popups for this site to open screenshots.',
+                                  );
+                                  return;
+                                }
+                                win.location.href = dl.downloadUrl;
+                                try {
+                                  win.opener = null;
+                                } catch {
+                                  // Navigation detached the opener already.
+                                }
+                              } catch (err) {
+                                win?.close();
+                                toast.error(
+                                  'Cannot open screenshot',
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Signed URL unavailable.',
+                                );
+                              } finally {
+                                setOpeningAttachId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-emerald-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-60"
+                          >
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              {openingAttachId === att.id
+                                ? 'Opening…'
+                                : att.fileName}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -21,7 +21,7 @@
 | **Shipped** | `[x] Done` | Global API Rate Limiting (`ThrottlerGuard`) | `apps/api/src/common/throttle/throttle.guard.ts` |
 | **P0** | `[~] Partial` | Sentry Error Tracking & Full-Stack Observability | SDKs + DSNs live (smoke-tested 2026-12-12); web source-map upload wired — alert rules + Vercel token envs pending founder steps (`docs/observability.md`) |
 | **P0** | `[~] Partial` | Legal & Compliance Pages (Terms, Privacy, Refunds) | Draft public pages with TODO placeholders shipped; legal details/review pending |
-| **P0** | `[~] Partial` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; storage MB recorded/displayed but unenforced until Document Vault (P2.4) |
+| **P0** | `[~] Partial` | Per-Org Usage Quotas & Tier Resource Limits | `apps/api/src/quotas/`, `021_organization_plan_quotas.sql`; properties/spaces/seats/POS/`storageMb` enforced live (with `040_document_vault.sql`); self-serve plan changes await P1 billing |
 | **P0** | `[~] Partial` | Transactional Email & In-App Customer Support Tickets | Mail module shipped (`apps/api/src/mail/`, Brevo HTTP API + Supabase Auth SMTP, both delivery-verified 2026-12-14, `docs/mail-setup.md`); support tickets shipped (`apps/api/src/support/`, `024_support_tickets.sql`, `/help` form + `/admin/support` triage) |
 | **P0** | `[~] Partial` | Automated Local Backups, PITR Decision & Restore Drills | Local-first (₹0): launchd 6-hourly dump + Auth export, checksums, drill passed 2026-12-11; GitHub-artifact offsite workflow shipped, secrets/first run pending; PITR is a paid-launch gate |
 | **P0** | `[~] Partial` | Uptime / Health Alerting | UptimeRobot monitors live (web + API health, founder-configured 2026-12-12); documented in `docs/observability.md` |
@@ -86,7 +86,7 @@
 20. **P1.4 MRR / trial-conversion completion** — was waiting on billing data.
 
 ### Wave 5 — Retention (P2, dependency order)
-21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts.
+21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts *(shipped: Slice 4A — `040_document_vault.sql`, private `org-vault` bucket + `docs/document-vault-setup.md`, live `storageMb` enforcement, `/vault` + entity KYC/Lease/Guest/Expense/Vendor/Support attachments).*
 22. **P2.1 audit log viewer** — UI over events captured since Wave 1.
 23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Khata reminders (POS-P2) ride on this.
 24. **P2.5 GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked.
@@ -150,16 +150,16 @@
 
 ### [~] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
 **Goal:** Prevent any single workspace from exhausting shared PostgreSQL rows or Supabase Storage before/after billing launches.
-- **Implemented:** `apps/api/migrations/021_organization_plan_quotas.sql`, `apps/api/src/quotas/` (limits in `quota.constants.ts`), `GET /organizations/current/usage`, usage meters in `/settings` (`UsageQuotasSection`). Enforced with hard-block `403 QUOTA_EXCEEDED` (structured `code/resource/limit/used/plan`) on property create, space create, invitation create (pending invites reserve seats) + accept, member reactivation, and POS checkout (Asia/Kolkata calendar month); each check runs inside the caller's tenant transaction under a per-org advisory lock.
+- **Implemented:** `apps/api/migrations/021_organization_plan_quotas.sql`, `040_document_vault.sql`, `apps/api/src/quotas/` (limits in `quota.constants.ts`), `GET /organizations/current/usage`, usage meters in `/settings` (`UsageQuotasSection`). Enforced with hard-block `403 QUOTA_EXCEEDED` (structured `code/resource/limit/used/plan`) on property create, space create, invitation create (pending invites reserve seats) + accept, member reactivation, POS checkout (Asia/Kolkata calendar month), and Document Vault `storageMb` uploads (`assertCanStoreBytes`); each check runs inside the caller's tenant transaction under a per-org advisory lock.
 - **Decisions (confirmed 2026-12-11):** Tiers — free: 1 property / 10 spaces / 1 seat / 100 POS-mo / 100 MB · starter: 3 / 50 / 3 / 1000 / 1 GB · pro: unlimited properties, spaces, POS / 25 seats / 10 GB. `billing_exempt` orgs are unlimited (server-only flag); all orgs existing at migration time were grandfathered exempt, new orgs default to free.
-- **Remaining:** Storage MB limits are recorded and displayed but only tracked/enforced once the Document Vault (P2.4) exists; tier changes become self-serve with P1 billing (plan upgrades will be a server-side `organizations.plan` update behind the entitlement guard).
+- **Remaining:** Tier changes become self-serve with P1 billing (plan upgrades will be a server-side `organizations.plan` update behind the entitlement guard).
 
 ### [~] P0.4. Transactional Email Support & In-App Customer Support Tickets
 **Current State:** Supabase Auth handles password reset/confirmation/invite resends (`318cd00`, `2fbf0c7`), and `/help` is currently a static glossary/guide. **Mail module shipped 2026-12-12, delivery-verified 2026-12-14:** `apps/api/src/mail/` — global `MailService` over the Brevo HTTP API (fetch, no new dependency), never throws (skipped/error results logged + returned), wired into account approve/revoke emails; Supabase Auth custom SMTP (Brevo SMTP) verified end-to-end via a real magic-link mail in Brevo's transactional log. **Support tickets shipped:** `apps/api/src/support/` + `024_support_tickets.sql` — `/help#support` form (org/user identity from JWT, sanitized route, app version + correlation ID attached, optional support-access consent), email notification to the support inbox with Reply-To = customer (`docs/mail-setup.md`), per-workspace ticket list, and platform-admin list/status updates (`GET /support/admin`, `PATCH /support/:id/status`) with `/admin/support` UI. RLS verified locally (own-org visible, other-org/no-context hidden, platform-admin reads, tenants cannot update status).
 - **Remaining Scope:**
   - **Transactional Mail Module (shipped):** Brevo free tier — `MailService` over the HTTP v3 API (`BREVO_API_KEY` = v3 API key `xkeysib-…`, `MAIL_FROM_EMAIL` = verified sender; graceful skip when unset), approve/revoke emails wired; smoke tests `pnpm --filter api run mail:test -- you@example.com` (app mail) and `pnpm --filter api run mail:test:auth -- <existing account email>` (Supabase Auth SMTP magic link). Setup/runbook: `docs/mail-setup.md`. Remaining: custom-domain SPF/DKIM/DMARC when a domain is bought (best-effort placement until then); later mail flows (billing receipts, security-change notices, alerts) reuse `MailService`.
-  - **In-App Support Ticket Submission (shipped):** as described in Current State; ticket consent (`consent_support_access`) now gates and links ticket-scoped impersonation sessions (`028_impersonation_support_ticket.sql`, `CreateImpersonationDto.supportTicketId`, workspace-scoped in `SupabaseAuthGuard`, auto-revoked when a ticket is resolved/closed, `/admin/support` View-as action). Remaining: screenshot upload stays deferred to the Document Vault (P2.4).
-- **Decisions to Confirm:** Email provider choice; optional customer toggle ("Grant temporary support access for this ticket"). Screenshot upload is deferred to the Document Vault (P2.4) to avoid building a second, divergent storage path.
+  - **In-App Support Ticket Submission (shipped):** as described in Current State; ticket consent (`consent_support_access`) gates and links ticket-scoped impersonation sessions (`028_impersonation_support_ticket.sql`, `CreateImpersonationDto.supportTicketId`, workspace-scoped in `SupabaseAuthGuard`, auto-revoked when a ticket is resolved/closed, `/admin/support` View-as action), and screenshot attachments upload via the private Document Vault (`040_document_vault.sql`, `SupportSection`, `/admin/support` screenshot links).
+- **Decisions to Confirm:** Email provider choice; optional customer toggle ("Grant temporary support access for this ticket").
 
 ### [~] P0.5. Automated Local Backups, PITR Decision & Restore Drills
 **Goal:** No single-point data loss before real customer data exists. Supabase Free tier has no PITR or managed backups (`docs/backups.md:3`).
@@ -254,10 +254,11 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
   - Automated/scheduled triggers for rent due reminders, overdue nudges, PDF rent receipts, lease expiry alerts, and lodge/dormitory booking confirmations.
   - Phased rollout: Email + one-click pre-filled WhatsApp (`wa.me`) links first, followed by WhatsApp Business API integration.
 
-### [ ] P2.4. Document Vault (KYC, Signed Leases, Lodge Guest IDs & Bills)
-**Goal:** Centralize physical-world paperwork alongside Nexestate records.
-- **Scope:**
-  - Private Supabase Storage buckets partitioned by `organization_id` with signed URLs for tenant KYC docs, signed lease PDFs, lodge guest IDs (supporting police/Form-C register exports), and expense receipts—enforced against **P0.3** storage quotas.
+### [x] P2.4. Document Vault (KYC, Signed Leases, Lodge Guest IDs & Bills)
+- **Slice 4A shipped (`040_document_vault.sql`):**
+  - **Private org-scoped Storage (`apps/api/src/documents/`):** `public.documents` table (RLS-isolated per `organization_id`, plus `platform_admin_documents_support_select` strictly scoped to `support_ticket` rows), signed upload intent (`POST /documents/upload-url`), server Storage metadata verification + SHA-256 commit (`POST /documents/:id/confirm`), 1-hour signed download URLs (`GET /documents/:id/download-url`), delete with Storage object cleanup (`DELETE /documents/:id`), and audit events (`document.uploaded`, `document.downloaded`, `document.deleted`) over private bucket `org-vault` (`docs/document-vault-setup.md` + `apps/api/scripts/ensure-vault-bucket.mjs`).
+  - **Live P0.3 `storageMb` Quota Enforcement:** `QuotasService.assertCanStoreBytes` + `getUsage` now track real byte consumption (`tracked: true`) across active and pending vault uploads and enforce plan limits under per-org advisory locks.
+  - **UI Integration:** `/vault` workspace page (`DocumentVaultPanel`), `EntityDocumentsModal` linked directly from Tenants (`tenant_kyc`), Leases (`lease`), Lodge reservations & guests (`lodge_guest_id`), Shop Expenses (`expense_receipt`) & Vendor Bills (`vendor_bill`), plus Support Ticket screenshot upload in `SupportSection` and admin screenshot viewer in `/admin/support`.
 
 ### [~] P2.5. GST & Accountant Export Pack
 **Current State:** B2C GST-compliant tax invoices for POS are shipped (`4e55ac4` / `017_gst_tax_invoices.sql`).

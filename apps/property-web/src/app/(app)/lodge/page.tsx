@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   DoorClosed,
   DoorOpen,
+  FolderLock,
   IndianRupee,
   Plus,
   Receipt,
@@ -34,6 +35,7 @@ import type {
   RentPaymentMethod,
   Space,
 } from '@/types';
+import { EntityDocumentsModal } from '@nexestate/pos-ui';
 import {
   addLodgeFolioCharge,
   cancelLodgeReservation,
@@ -187,6 +189,10 @@ function LodgePageContent() {
   const [payRef, setPayRef] = useState('');
   const [payAccountId, setPayAccountId] = useState('');
   const [isRecordingPay, setIsRecordingPay] = useState(false);
+  const [docsGuestTarget, setDocsGuestTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -760,6 +766,26 @@ function LodgePageContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={!res.guestId}
+                        title={
+                          !res.guestId
+                            ? 'Guest profile unavailable for this reservation yet'
+                            : undefined
+                        }
+                        aria-label={`Guest ID documents for ${res.guestName || res.reservationNumber}`}
+                        onClick={() =>
+                          setDocsGuestTarget({
+                            id: res.guestId,
+                            name: res.guestName || res.reservationNumber,
+                          })
+                        }
+                      >
+                        <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>Guest IDs</span>
+                      </Button>
                       <Button variant="secondary" size="sm" onClick={() => openFolio(res.id)}>
                         <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Folio</span>
@@ -952,7 +978,19 @@ function LodgePageContent() {
                 <Card key={g.id} padding="md" className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-zinc-100">{g.name}</span>
-                    <Badge variant="neutral">{g.totalStaysCount ?? 0} stays</Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="neutral">{g.totalStaysCount ?? 0} stays</Badge>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setDocsGuestTarget({ id: g.id, name: g.name })
+                        }
+                      >
+                        <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>IDs</span>
+                      </Button>
+                    </div>
                   </div>
                   {g.phone && <div className="text-xs text-zinc-400">{g.phone}</div>}
                   {g.idProofNumber && (
@@ -1422,6 +1460,15 @@ function LodgePageContent() {
           </div>
         )}
       </Modal>
+
+      <EntityDocumentsModal
+        open={Boolean(docsGuestTarget)}
+        title={`Guest ID / Form-C · ${docsGuestTarget?.name ?? ''}`}
+        entityType="lodge_guest_id"
+        entityId={docsGuestTarget?.id ?? ''}
+        defaultCategory="form_c_id"
+        onClose={() => setDocsGuestTarget(null)}
+      />
     </main>
   );
 }
