@@ -14,6 +14,7 @@ import {
   Package,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Settings2,
@@ -56,6 +57,7 @@ import {
 } from '../lib/offline-pos';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
+import { BarcodeLabelModal } from './BarcodeLabelModal';
 import {
   Badge,
   Button,
@@ -124,6 +126,9 @@ export function InventoryView({
   const [copyStock, setCopyStock] = useState(false);
   const [isCopying, setIsCopying] = useState(false);
   const [copyResult, setCopyResult] = useState<CopyProductsResult | null>(null);
+  const [labelModalProducts, setLabelModalProducts] = useState<Product[] | null>(
+    null,
+  );
 
   // Fast Scan-to-Add / Restock Bar State
   const [quickInvScan, setQuickInvScan] = useState('');
@@ -356,6 +361,14 @@ export function InventoryView({
     } else {
       setSelectedIds(new Set(syncableIds));
     }
+  };
+
+  const openLabelsModal = (targets: Product[]) => {
+    if (targets.length === 0) {
+      toast.error('No products to print', 'Select or filter at least one product.');
+      return;
+    }
+    setLabelModalProducts(targets);
   };
 
   const handleCopySubmit = async (e: React.FormEvent) => {
@@ -1204,6 +1217,18 @@ export function InventoryView({
                     <Plus className="w-4 h-4" aria-hidden="true" />
                     <span>Add product</span>
                   </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const selected = products.filter((p) => selectedIds.has(p.id));
+                      openLabelsModal(selected.length > 0 ? selected : filtered);
+                    }}
+                    title="Print A4 or 50x25mm thermal barcode shelf labels"
+                  >
+                    <Printer className="w-4 h-4" aria-hidden="true" />
+                    <span>Print Labels</span>
+                  </Button>
                   <button
                     type="button"
                     onClick={() => setIsInventoryAdvancedOpen((v) => !v)}
@@ -1239,12 +1264,12 @@ export function InventoryView({
               retail price printed on the pack.
             </p>
 
-            {otherBusinesses.length > 0 && selectedIds.size > 0 && (
+            {selectedIds.size > 0 && (
               <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-zinc-300 font-medium tabular-nums">
                   {selectedIds.size} {selectedIds.size === 1 ? 'product' : 'products'} selected
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1255,11 +1280,23 @@ export function InventoryView({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => openCopyModal(Array.from(selectedIds))}
+                    onClick={() =>
+                      openLabelsModal(products.filter((p) => selectedIds.has(p.id)))
+                    }
                   >
-                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Copy to another business</span>
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Print Shelf Labels</span>
                   </Button>
+                  {otherBusinesses.length > 0 && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openCopyModal(Array.from(selectedIds))}
+                    >
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copy to another business</span>
+                    </Button>
+                  )}
                 </div>
               </div>
             )}
@@ -1292,22 +1329,20 @@ export function InventoryView({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-zinc-900/80 text-zinc-400 border-b border-zinc-800 font-medium">
                       <tr>
-                        {otherBusinesses.length > 0 && (
-                          <th scope="col" className="py-3 pl-4 pr-2 w-8">
-                            <input
-                              type="checkbox"
-                              aria-label="Select all visible products"
-                              checked={
-                                filtered.length > 0 &&
-                                filtered.every((p) => selectedIds.has(p.id))
-                              }
-                              onChange={() =>
-                                handleToggleSelectAllFiltered(filtered.map((p) => p.id))
-                              }
-                              className="h-4 w-4 accent-emerald-500 rounded cursor-pointer"
-                            />
-                          </th>
-                        )}
+                        <th scope="col" className="py-3 pl-4 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible products"
+                            checked={
+                              filtered.length > 0 &&
+                              filtered.every((p) => selectedIds.has(p.id))
+                            }
+                            onChange={() =>
+                              handleToggleSelectAllFiltered(filtered.map((p) => p.id))
+                            }
+                            className="h-4 w-4 accent-emerald-500 rounded cursor-pointer"
+                          />
+                        </th>
                         <th scope="col" className="py-3 px-4">Product</th>
                         <th scope="col" className="py-3 px-4">SKU / Barcode</th>
                         <th scope="col" className="py-3 px-4">Category / HSN</th>
@@ -1358,23 +1393,21 @@ export function InventoryView({
                         const isSelected = selectedIds.has(p.id);
                         return (
                           <tr key={p.id} className="hover:bg-zinc-900/50 transition-colors">
-                            {otherBusinesses.length > 0 && (
-                              <td className="py-3 pl-4 pr-2">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Select ${p.name}`}
-                                  checked={isSelected}
-                                  disabled={isPendingSyncProduct(p)}
-                                  title={
-                                    isPendingSyncProduct(p)
-                                      ? 'Pending offline sync'
-                                      : undefined
-                                  }
-                                  onChange={() => toggleProductSelection(p.id)}
-                                  className="h-4 w-4 accent-emerald-500 rounded cursor-pointer disabled:opacity-40"
-                                />
-                              </td>
-                            )}
+                            <td className="py-3 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${p.name}`}
+                                checked={isSelected}
+                                disabled={isPendingSyncProduct(p)}
+                                title={
+                                  isPendingSyncProduct(p)
+                                    ? 'Pending offline sync'
+                                    : undefined
+                                }
+                                onChange={() => toggleProductSelection(p.id)}
+                                className="h-4 w-4 accent-emerald-500 rounded cursor-pointer disabled:opacity-40"
+                              />
+                            </td>
                             <td className="py-3 px-4">
                               <div className="font-semibold text-zinc-100 flex flex-wrap items-center gap-1.5">
                                 <span>{p.name}</span>
@@ -1436,6 +1469,15 @@ export function InventoryView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  onClick={() => openLabelsModal([p])}
+                                  title="Print barcode shelf label"
+                                >
+                                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Labels</span>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
                                   onClick={() => openEditModal(p)}
                                 >
                                   <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1480,15 +1522,19 @@ export function InventoryView({
                     <Card key={p.id} padding="sm" className="space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5 min-w-0">
-                          {otherBusinesses.length > 0 && (
-                            <input
-                              type="checkbox"
-                              aria-label={`Select ${p.name}`}
-                              checked={isSelected}
-                              onChange={() => toggleProductSelection(p.id)}
-                              className="mt-1 h-4 w-4 accent-emerald-500 rounded shrink-0"
-                            />
-                          )}
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${p.name}`}
+                            checked={isSelected}
+                            disabled={isPendingSyncProduct(p)}
+                            title={
+                              isPendingSyncProduct(p)
+                                ? 'Pending offline sync'
+                                : undefined
+                            }
+                            onChange={() => toggleProductSelection(p.id)}
+                            className="mt-1 h-4 w-4 accent-emerald-500 rounded shrink-0 disabled:opacity-40"
+                          />
                           <div className="min-w-0">
                             <h3 className="text-sm font-semibold text-zinc-100 truncate">
                               {p.name}
@@ -1529,6 +1575,13 @@ export function InventoryView({
                           {gstPct > 0 && <span className="text-zinc-400">GST {gstPct}%</span>}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openLabelsModal([p])}
+                          >
+                            Labels
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -2401,6 +2454,13 @@ export function InventoryView({
           )}
         </form>
       </Modal>
+
+      <BarcodeLabelModal
+        open={Boolean(labelModalProducts)}
+        business={business}
+        products={labelModalProducts ?? []}
+        onClose={() => setLabelModalProducts(null)}
+      />
     </div>
   );
 }
