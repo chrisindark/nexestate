@@ -254,6 +254,13 @@ export interface BarcodeReference {
   updatedAt?: string;
 }
 
+export interface BarcodeReferenceSyncPage {
+  items: BarcodeReference[];
+  nextCursor: string | null;
+  totalCount: number;
+  syncedAt: string;
+}
+
 export type BarcodeScanResult =
   | { status: 'found_in_inventory'; product: Product }
   | { status: 'found_in_reference'; reference: BarcodeReference }

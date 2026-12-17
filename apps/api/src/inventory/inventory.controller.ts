@@ -29,6 +29,7 @@ import { BulkImportProductsDto } from './dto/bulk-import-products.dto.js';
 import { CopyProductsDto } from './dto/copy-products.dto.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import {
+  BarcodeReferenceSyncQueryDto,
   InventoryProductsQueryDto,
   InventoryTransactionsQueryDto,
 } from './dto/inventory-query.dto.js';
@@ -55,6 +56,15 @@ export class InventoryController {
   @RequireAccess('pos', 'read')
   getBarcodeReferenceStats(@CurrentOrg() orgId: string) {
     return this.inventoryService.getBarcodeReferenceStats(orgId);
+  }
+
+  @Get('barcode-reference/sync')
+  @RequireAccess('pos', 'read')
+  syncBarcodeReference(
+    @CurrentOrg() orgId: string,
+    @Query() query: BarcodeReferenceSyncQueryDto,
+  ) {
+    return this.inventoryService.syncBarcodeReference(orgId, query);
   }
 
   @Get('barcode-reference/:barcode')

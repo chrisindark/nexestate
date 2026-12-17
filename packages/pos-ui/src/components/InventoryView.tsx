@@ -48,6 +48,12 @@ import {
   suggestSku,
 } from '../lib/csv';
 import { playScanFeedback } from '../lib/scan-feedback';
+import {
+  enqueueOfflineCreateProduct,
+  findOfflineBarcodeReference,
+  isNetworkSyncError,
+  saveEditedBarcodeReferenceOffline,
+} from '../lib/offline-pos';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
 import {
@@ -282,7 +288,22 @@ export function InventoryView({
     void loadTransactions();
   }, [loadTransactions, products]);
 
+  const isPendingSyncProduct = (p: Product): boolean =>
+    (p as Product & { _localPending?: boolean })._localPending === true ||
+    p.id.startsWith('offprod-');
+
+  const warnPendingSync = () => {
+    toast.error(
+      'Pending offline sync',
+      'This item was created offline and has not synced yet. Sync it before editing, adjusting, or copying.',
+    );
+  };
+
   const openAdjustModal = (p: Product) => {
+    if (isPendingSyncProduct(p)) {
+      warnPendingSync();
+      return;
+    }
     setAdjustingProduct(p);
     setAdjustType('SET_EXACT');
     setAdjustDelta(String(p.currentStock));
@@ -294,8 +315,12 @@ export function InventoryView({
   };
 
   const openCopyModal = (ids: string[]) => {
-    if (otherBusinesses.length === 0 || ids.length === 0) return;
-    setCopyProductIds(ids);
+    const syncableIds = ids.filter(
+      (id) => !products.find((p) => p.id === id && isPendingSyncProduct(p)),
+    );
+    if (syncableIds.length !== ids.length) warnPendingSync();
+    if (otherBusinesses.length === 0 || syncableIds.length === 0) return;
+    setCopyProductIds(syncableIds);
     setCopyTargetBusinessId((prev) =>
       prev && otherBusinesses.some((b) => b.id === prev) ? prev : otherBusinesses[0].id,
     );
@@ -306,6 +331,11 @@ export function InventoryView({
   };
 
   const toggleProductSelection = (id: string) => {
+    const target = products.find((p) => p.id === id);
+    if (target && isPendingSyncProduct(target)) {
+      warnPendingSync();
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -315,12 +345,16 @@ export function InventoryView({
   };
 
   const handleToggleSelectAllFiltered = (filteredIds: string[]) => {
+    const syncableIds = filteredIds.filter((id) => {
+      const p = products.find((prod) => prod.id === id);
+      return !p || !isPendingSyncProduct(p);
+    });
     const allSelected =
-      filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id));
+      syncableIds.length > 0 && syncableIds.every((id) => selectedIds.has(id));
     if (allSelected) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(filteredIds));
+      setSelectedIds(new Set(syncableIds));
     }
   };
 
@@ -381,6 +415,10 @@ export function InventoryView({
   };
 
   const openEditModal = (p: Product) => {
+    if (isPendingSyncProduct(p)) {
+      warnPendingSync();
+      return;
+    }
     setEditingProduct(p);
     setFormName(p.name);
     setFormSku(p.sku);
@@ -425,7 +463,19 @@ export function InventoryView({
     setIsLookingUpRef(true);
     setFormAutoFilledNote(null);
     try {
-      const ref = await fetchBarcodeReference(code);
+      let ref = null;
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          ref = await fetchBarcodeReference(code);
+        } catch {
+          ref = await findOfflineBarcodeReference(code, business.id);
+        }
+      } else {
+        ref = await findOfflineBarcodeReference(code, business.id);
+      }
+      if (!ref) {
+        throw new Error('Not found');
+      }
       if (forceFill || !formName.trim()) setFormName(ref.name);
       if (ref.brand && (forceFill || !formBrand.trim())) setFormBrand(ref.brand);
       if (ref.packSize && (forceFill || !formPackSize.trim())) setFormPackSize(ref.packSize);
@@ -769,49 +819,29 @@ export function InventoryView({
       return;
     }
 
-    setIsSavingProduct(true);
-    try {
-      if (editingProduct) {
-        await updateProduct(editingProduct.id, {
-          name: formName.trim(),
-          sku: skuValue,
-          barcode: formBarcode.trim(),
-          barcodeKind: formBarcode.trim() && formBarcodeKind !== 'auto' ? formBarcodeKind : undefined,
-          category: formCategory.trim(),
-          brand: formBrand.trim(),
-          packSize: formPackSize.trim(),
-          hsnSacCode: formHsnSac.trim(),
-          costPricePaise: costPaise,
-          mrpPaise,
-          sellingPricePaise: sellingPaise,
-          gstRateBps: Math.round(gstPct * 100),
-          taxInclusive: formTaxInclusive,
-          lowStockThreshold: lowThreshold,
-          unit: formUnit,
-        });
-        toast.success(`Updated "${formName.trim()}"`);
-      } else {
-        await createProduct(business.id, {
-          name: formName.trim(),
-          sku: skuValue,
-          barcode: formBarcode.trim() || undefined,
-          barcodeKind: formBarcode.trim() && formBarcodeKind !== 'auto' ? formBarcodeKind : undefined,
-          category: formCategory.trim(),
-          brand: formBrand.trim() || undefined,
-          packSize: formPackSize.trim() || undefined,
-          hsnSacCode: formHsnSac.trim() || undefined,
-          costPricePaise: costPaise,
-          mrpPaise,
-          sellingPricePaise: sellingPaise,
-          gstRateBps: Math.round(gstPct * 100),
-          taxInclusive: formTaxInclusive,
-          currentStock: stock,
-          lowStockThreshold: lowThreshold,
-          unit: formUnit,
-        });
-        toast.success(`Added "${formName.trim()}"`);
-      }
+    const createPayload = {
+      name: formName.trim(),
+      sku: skuValue,
+      barcode: formBarcode.trim() || undefined,
+      barcodeKind:
+        formBarcode.trim() && formBarcodeKind !== 'auto'
+          ? formBarcodeKind
+          : undefined,
+      category: formCategory.trim(),
+      brand: formBrand.trim() || undefined,
+      packSize: formPackSize.trim() || undefined,
+      hsnSacCode: formHsnSac.trim() || undefined,
+      costPricePaise: costPaise,
+      mrpPaise,
+      sellingPricePaise: sellingPaise,
+      gstRateBps: Math.round(gstPct * 100),
+      taxInclusive: formTaxInclusive,
+      currentStock: stock,
+      lowStockThreshold: lowThreshold,
+      unit: formUnit,
+    };
 
+    const finishSaved = () => {
       onRefresh();
 
       if (keepOpenForNext && !editingProduct) {
@@ -835,7 +865,84 @@ export function InventoryView({
       } else {
         setIsFormOpen(false);
       }
+    };
+
+    const stampEditedReference = async () => {
+      if (!formBarcode.trim()) return;
+      await saveEditedBarcodeReferenceOffline(
+        {
+          barcode: formBarcode.trim(),
+          name: formName.trim(),
+          brand: formBrand.trim() || undefined,
+          packSize: formPackSize.trim() || undefined,
+          category: formCategory.trim() || 'General',
+        },
+        business.id,
+      );
+    };
+
+    setIsSavingProduct(true);
+    try {
+      if (editingProduct) {
+        await updateProduct(editingProduct.id, {
+          name: formName.trim(),
+          sku: skuValue,
+          barcode: formBarcode.trim(),
+          barcodeKind: formBarcode.trim() && formBarcodeKind !== 'auto' ? formBarcodeKind : undefined,
+          category: formCategory.trim(),
+          brand: formBrand.trim(),
+          packSize: formPackSize.trim(),
+          hsnSacCode: formHsnSac.trim(),
+          costPricePaise: costPaise,
+          mrpPaise,
+          sellingPricePaise: sellingPaise,
+          gstRateBps: Math.round(gstPct * 100),
+          taxInclusive: formTaxInclusive,
+          lowStockThreshold: lowThreshold,
+          unit: formUnit,
+        });
+        await stampEditedReference();
+        toast.success(`Updated "${formName.trim()}"`);
+        finishSaved();
+      } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enqueueOfflineCreateProduct({
+          businessId: business.id,
+          payload: createPayload,
+        });
+        toast.success(
+          `Added "${formName.trim()}" offline`,
+          'Queued for sync when back online.',
+        );
+        finishSaved();
+      } else {
+        await createProduct(business.id, createPayload);
+        await stampEditedReference();
+        toast.success(`Added "${formName.trim()}"`);
+        finishSaved();
+      }
     } catch (err: unknown) {
+      if (!editingProduct && isNetworkSyncError(err)) {
+        try {
+          await enqueueOfflineCreateProduct({
+            businessId: business.id,
+            payload: createPayload,
+          });
+          toast.success(
+            `Added "${formName.trim()}" offline`,
+            'Connection lost — queued for sync.',
+          );
+          finishSaved();
+          return;
+        } catch (queueErr: unknown) {
+          const queueMsg =
+            queueErr instanceof Error
+              ? queueErr.message
+              : 'Offline storage unavailable.';
+          setFormError(queueMsg);
+          toast.error('Could not save product offline', queueMsg);
+          return;
+        }
+      }
       const msg = err instanceof Error ? err.message : 'Failed to save product';
       setFormError(msg);
       toast.error('Could not save product', msg);
@@ -1257,13 +1364,24 @@ export function InventoryView({
                                   type="checkbox"
                                   aria-label={`Select ${p.name}`}
                                   checked={isSelected}
+                                  disabled={isPendingSyncProduct(p)}
+                                  title={
+                                    isPendingSyncProduct(p)
+                                      ? 'Pending offline sync'
+                                      : undefined
+                                  }
                                   onChange={() => toggleProductSelection(p.id)}
-                                  className="h-4 w-4 accent-emerald-500 rounded cursor-pointer"
+                                  className="h-4 w-4 accent-emerald-500 rounded cursor-pointer disabled:opacity-40"
                                 />
                               </td>
                             )}
                             <td className="py-3 px-4">
-                              <div className="font-semibold text-zinc-100">{p.name}</div>
+                              <div className="font-semibold text-zinc-100 flex flex-wrap items-center gap-1.5">
+                                <span>{p.name}</span>
+                                {isPendingSyncProduct(p) && (
+                                  <Badge variant="warning">Pending sync</Badge>
+                                )}
+                              </div>
                               <div className="text-zinc-400">
                                 {[p.brand, p.packSize, `Unit: ${p.unit}`]
                                   .filter(Boolean)

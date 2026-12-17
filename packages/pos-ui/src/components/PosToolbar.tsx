@@ -4,6 +4,8 @@ import React from 'react';
 import {
   Building2,
   ClipboardList,
+  Cloud,
+  CloudOff,
   ExternalLink,
   KeyRound,
   Lock,
@@ -50,6 +52,10 @@ export interface PosToolbarProps {
   onOpenCustomers?: () => void;
   activeShift?: PosShift | null;
   onOpenShift?: () => void;
+  isOnline?: boolean;
+  offlinePendingCount?: number;
+  offlineConflictCount?: number;
+  onOpenOfflineSync?: () => void;
 }
 
 export function PosToolbar({
@@ -71,6 +77,10 @@ export function PosToolbar({
   onOpenCustomers,
   activeShift,
   onOpenShift,
+  isOnline = true,
+  offlinePendingCount = 0,
+  offlineConflictCount = 0,
+  onOpenOfflineSync,
 }: PosToolbarProps) {
   const currentBusiness = businesses.find((b) => b.id === selectedBusinessId);
   const spaceLabel =
@@ -195,6 +205,38 @@ export function PosToolbar({
                   <span>{requireCashierPin ? 'PIN Required' : 'Cashier PIN'}</span>
                 </Button>
               ) : null)}
+
+            {onOpenOfflineSync && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onOpenOfflineSync}
+                className={
+                  offlineConflictCount > 0
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                    : !isOnline || offlinePendingCount > 0
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : undefined
+                }
+                title="View IndexedDB offline catalog cache & queued sync bills"
+              >
+                {isOnline ? (
+                  <Cloud className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                )}
+                <span>
+                  {offlineConflictCount > 0
+                    ? `${offlineConflictCount} Conflict${offlineConflictCount === 1 ? '' : 's'}`
+                    : offlinePendingCount > 0
+                      ? `Sync (${offlinePendingCount})`
+                      : isOnline
+                        ? 'Offline Ready'
+                        : 'Offline'}
+                </span>
+              </Button>
+            )}
 
             {onOpenShift && activeShift !== undefined && (
               <Button

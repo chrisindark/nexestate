@@ -270,10 +270,20 @@ function mapOrderPayment(row: SalesOrderPaymentRow): SalesOrderPayment {
  * silently returning the original order. Auth-adjacent fields (manager
  * override PIN) and transport metadata (offlineCreatedAt) are excluded.
  */
-function computeCheckoutPayloadHash(dto: CheckoutDto): string {
+function computeCheckoutPayloadHash(
+  dto: CheckoutDto,
+  options?: { includeTerminalPrefix?: boolean },
+): string {
   const canonical = {
     documentType: dto.documentType ?? 'TAX_INVOICE',
-    terminalPrefix: dto.terminalPrefix?.trim() || null,
+    // terminalPrefix is excluded from the current hash: a network-after-
+    // commit retry may legitimately add the offline device prefix when
+    // queueing, which must not change the sale's identity. The legacy
+    // variant (with prefix) is still accepted on replay for orders
+    // created before this change.
+    terminalPrefix: options?.includeTerminalPrefix
+      ? dto.terminalPrefix?.trim() || null
+      : null,
     customerId: dto.customerId ?? null,
     paymentMethod: dto.paymentMethod ?? null,
     postToLedger: dto.postToLedger ?? null,
@@ -322,8 +332,9 @@ function computeCheckoutPayloadHash(dto: CheckoutDto): string {
 function assertIdempotencyPayloadMatches(
   storedHash: string | null | undefined,
   incomingHash: string,
+  legacyHash?: string,
 ): void {
-  if (storedHash && storedHash !== incomingHash) {
+  if (storedHash && storedHash !== incomingHash && storedHash !== legacyHash) {
     throw new ConflictException(
       'This idempotency key was already used for a different checkout payload. Refresh the cart or use a new key to place this order.',
     );
@@ -810,6 +821,9 @@ export class PosService {
               assertIdempotencyPayloadMatches(
                 idemRes.rows[0].client_idempotency_payload_hash,
                 payloadHash!,
+                computeCheckoutPayloadHash(dto, {
+                  includeTerminalPrefix: true,
+                }),
               );
               existingIdempotentId = idemRes.rows[0].id;
               return null;
@@ -1752,6 +1766,7 @@ export class PosService {
           assertIdempotencyPayloadMatches(
             dupRes.rows[0].client_idempotency_payload_hash,
             computeCheckoutPayloadHash(dto),
+            computeCheckoutPayloadHash(dto, { includeTerminalPrefix: true }),
           );
           return this.getOrderById(orgId, dupRes.rows[0].id);
         }

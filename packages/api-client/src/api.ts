@@ -16,6 +16,7 @@ import {
   InventoryTransaction,
   InventoryTransactionType,
   BarcodeReference,
+  BarcodeReferenceSyncPage,
   BarcodeScanResult,
   BarcodeKind,
   BulkImportProductsResult,
@@ -845,6 +846,23 @@ export async function fetchBarcodeReferenceStats(): Promise<{ count: number }> {
     cache: 'no-store',
   });
   return handleResponse<{ count: number }>(res);
+}
+
+export async function syncBarcodeReferencePage(query?: {
+  updatedAfter?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<BarcodeReferenceSyncPage> {
+  const params = new URLSearchParams();
+  if (query?.updatedAfter) params.set('updatedAfter', query.updatedAfter);
+  if (query?.cursor) params.set('cursor', query.cursor);
+  if (query?.limit) params.set('limit', String(query.limit));
+  const qs = params.toString();
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/barcode-reference/sync${qs ? `?${qs}` : ''}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<BarcodeReferenceSyncPage>(res);
 }
 
 export async function fetchLowStockProducts(businessId: string): Promise<Product[]> {
