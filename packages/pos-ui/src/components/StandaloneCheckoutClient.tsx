@@ -14,6 +14,8 @@ import {
   ArrowLeft,
   Briefcase,
   Building2,
+  Cloud,
+  CloudOff,
   KeyRound,
   Lock,
   Plus,
@@ -30,6 +32,7 @@ import type {
   PosCashier,
   PosCashierSettings,
   PosShift,
+  PrintableReceipt,
   Product,
   Space,
 } from '@nexestate/types';
@@ -57,8 +60,19 @@ import {
 } from '@nexestate/ui';
 import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
+import { OfflineSyncModal } from './OfflineSyncModal';
 import { PosShiftModal } from './PosShiftModal';
+import { PrintableReceiptModal } from './PrintableReceiptModal';
 import { PosView } from './PosView';
+import {
+  cacheBusinessOtcItems,
+  cacheBusinessProducts,
+  flushOfflineQueue,
+  listOfflineQueue,
+  loadCachedBusinessOtcItems,
+  loadCachedBusinessProducts,
+  syncBarcodeReferenceCatalogToIdb,
+} from '../lib/offline-pos';
 
 const CHECKOUT_BUSINESS_STORAGE_KEY = 'nexestate:pos:checkoutBusinessId';
 
@@ -104,6 +118,15 @@ export function StandaloneCheckoutClient({
   const [isCashierPinOpen, setIsCashierPinOpen] = useState<boolean>(false);
   const [activeShift, setActiveShift] = useState<PosShift | null>(null);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  const [offlinePendingCount, setOfflinePendingCount] = useState<number>(0);
+  const [offlineConflictCount, setOfflineConflictCount] = useState<number>(0);
+  const [isOfflineSyncOpen, setIsOfflineSyncOpen] = useState<boolean>(false);
+  const [offlineReceiptPreview, setOfflineReceiptPreview] =
+    useState<PrintableReceipt | null>(null);
+  const catalogSyncedRef = useRef(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -146,81 +169,191 @@ export function StandaloneCheckoutClient({
     loadInitial();
   }, [loadInitial]);
 
+  const refreshOfflineStatus = useCallback(async (bId: string) => {
+    if (!bId) {
+      setOfflinePendingCount(0);
+      setOfflineConflictCount(0);
+      return;
+    }
+    const generation = ++offlineStatusGenerationRef.current;
+    const q = await listOfflineQueue(bId);
+    if (generation !== offlineStatusGenerationRef.current) return;
+    if (selectedBusinessIdRef.current && selectedBusinessIdRef.current !== bId) {
+      return;
+    }
+    const conflicts = q.filter((item) => item.status === 'conflict').length;
+    setOfflineConflictCount(conflicts);
+    setOfflinePendingCount(q.length - conflicts);
+  }, []);
+
   const catalogGenerationRef = useRef(0);
+  const offlineStatusGenerationRef = useRef(0);
+  const selectedBusinessIdRef = useRef<string>('');
+  const lastCatalogBusinessRef = useRef<string>('');
 
   const loadBusinessCatalog = useCallback(async (bId: string, bypassCache = false) => {
     if (!bId) return;
     const generation = ++catalogGenerationRef.current;
-    try {
-      const [prods, items, cashierRes, shiftRes] = await Promise.all([
-        fetchProducts(bId, undefined, { bypassCache }),
-        fetchOtcItems(bId, { bypassCache }).catch(() => [] as OtcItem[]),
-        fetchPosCashiers(bId).catch(() => null),
-        fetchPosShifts(bId, { limit: 1 }).catch(() => null),
-      ]);
+    const [prodRes, otcRes, cashierRes, shiftRes] = await Promise.all([
+      fetchProducts(bId, undefined, { bypassCache }).then(
+        (v) => ({ ok: true as const, value: v }),
+        () => ({ ok: false as const, value: null }),
+      ),
+      fetchOtcItems(bId, { bypassCache }).then(
+        (v) => ({ ok: true as const, value: v }),
+        () => ({ ok: false as const, value: null }),
+      ),
+      fetchPosCashiers(bId).catch(() => null),
+      fetchPosShifts(bId, { limit: 1 }).catch(() => null),
+    ]);
+    if (generation !== catalogGenerationRef.current) return;
+    if (prodRes.ok && prodRes.value) {
+      const merged = await cacheBusinessProducts(bId, prodRes.value);
       if (generation !== catalogGenerationRef.current) return;
-      setProducts(prods);
-      setOtcItems(items);
-      if (cashierRes) {
-        setCashiers(cashierRes.cashiers);
-        setCashierSettings(cashierRes.settings);
-      }
-      if (shiftRes) {
-        setActiveShift(shiftRes.activeShift);
-      } else {
-        // Failed loads must not leave another business's shift on screen.
-        setActiveShift(null);
-      }
-    } catch (err: unknown) {
-      console.error('Error loading checkout catalog:', err);
+      setProducts(merged);
+    } else {
+      setProducts(await loadCachedBusinessProducts(bId));
+    }
+    if (generation !== catalogGenerationRef.current) return;
+    if (otcRes.ok && otcRes.value) {
+      await cacheBusinessOtcItems(bId, otcRes.value);
+      if (generation !== catalogGenerationRef.current) return;
+      setOtcItems(otcRes.value);
+    } else {
+      setOtcItems(await loadCachedBusinessOtcItems(bId));
+    }
+    if (generation !== catalogGenerationRef.current) return;
+    if (cashierRes) {
+      setCashiers(cashierRes.cashiers);
+      setCashierSettings(cashierRes.settings);
+    }
+    if (shiftRes) {
+      setActiveShift(shiftRes.activeShift);
+    } else {
+      // Failed loads must not leave another business's shift on screen.
+      setActiveShift(null);
     }
   }, []);
 
   useEffect(() => {
     if (!selectedBusinessId) return;
+    selectedBusinessIdRef.current = selectedBusinessId;
+    if (lastCatalogBusinessRef.current !== selectedBusinessId) {
+      lastCatalogBusinessRef.current = selectedBusinessId;
+      setProducts([]);
+      setOtcItems([]);
+      setActiveShift(null);
+    }
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(CHECKOUT_BUSINESS_STORAGE_KEY, selectedBusinessId);
     }
     const saved = getPosCashierSession(selectedBusinessId);
     setActiveCashier(saved?.cashier ?? null);
+    void refreshOfflineStatus(selectedBusinessId);
+
+    // Flush any queue left over from a previous session on a
+    // connectivity-restored cold start.
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void flushOfflineQueue(selectedBusinessId, {
+        onQueueChanged: () => void refreshOfflineStatus(selectedBusinessId),
+      }).then(() => {
+        if (selectedBusinessIdRef.current !== selectedBusinessId) return;
+        void loadBusinessCatalog(selectedBusinessId);
+      });
+    }
+
+    if (!catalogSyncedRef.current && (typeof navigator === 'undefined' || navigator.onLine)) {
+      catalogSyncedRef.current = true;
+      void syncBarcodeReferenceCatalogToIdb().catch(() => {
+        catalogSyncedRef.current = false;
+      });
+    }
 
     let active = true;
-    Promise.all([
-      fetchProducts(selectedBusinessId),
-      fetchOtcItems(selectedBusinessId).catch(() => [] as OtcItem[]),
-      fetchPosCashiers(selectedBusinessId).catch(() => null),
-      fetchPosShifts(selectedBusinessId, { limit: 1 }).catch(() => null),
-    ])
-      .then(([prods, items, cashierRes, shiftRes]) => {
-        if (!active) return;
-        setProducts(prods);
-        setOtcItems(items);
-        setActiveShift(shiftRes?.activeShift ?? null);
-        if (cashierRes) {
-          setCashiers(cashierRes.cashiers);
-          setCashierSettings(cashierRes.settings);
-          if (saved?.cashier) {
-            const matched = cashierRes.cashiers.find(
-              (c) => c.id === saved.cashier.id && c.isActive,
-            );
-            setActiveCashier(matched ?? null);
-            if (!matched) {
-              clearPosCashierSession(selectedBusinessId);
-            }
+    const businessId = selectedBusinessId;
+    void (async () => {
+      const [prodRes, otcRes, cashierRes, shiftRes] = await Promise.all([
+        fetchProducts(businessId).then(
+          (v) => ({ ok: true as const, value: v }),
+          () => ({ ok: false as const, value: null }),
+        ),
+        fetchOtcItems(businessId).then(
+          (v) => ({ ok: true as const, value: v }),
+          () => ({ ok: false as const, value: null }),
+        ),
+        fetchPosCashiers(businessId).catch(() => null),
+        fetchPosShifts(businessId, { limit: 1 }).catch(() => null),
+      ]);
+      if (!active) return;
+      if (prodRes.ok && prodRes.value) {
+        const merged = await cacheBusinessProducts(businessId, prodRes.value);
+        if (active) setProducts(merged);
+      } else {
+        const cached = await loadCachedBusinessProducts(businessId);
+        if (active) setProducts(cached);
+      }
+      if (!active) return;
+      if (otcRes.ok && otcRes.value) {
+        await cacheBusinessOtcItems(businessId, otcRes.value);
+        if (active) setOtcItems(otcRes.value);
+      } else {
+        const cached = await loadCachedBusinessOtcItems(businessId);
+        if (active) setOtcItems(cached);
+      }
+      if (!active) return;
+      setActiveShift(shiftRes?.activeShift ?? null);
+      if (cashierRes) {
+        setCashiers(cashierRes.cashiers);
+        setCashierSettings(cashierRes.settings);
+        if (saved?.cashier) {
+          const matched = cashierRes.cashiers.find(
+            (c) => c.id === saved.cashier.id && c.isActive,
+          );
+          setActiveCashier(matched ?? null);
+          if (!matched) {
+            clearPosCashierSession(businessId);
           }
-        } else {
-          setCashiers([]);
-          setCashierSettings(null);
         }
-      })
-      .catch((err) => {
-        console.error('Error loading checkout catalog:', err);
-      });
+      } else {
+        setCashiers([]);
+        setCashierSettings(null);
+      }
+    })();
 
     return () => {
       active = false;
     };
-  }, [selectedBusinessId]);
+  }, [selectedBusinessId, loadBusinessCatalog, refreshOfflineStatus]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (selectedBusinessId) {
+        const bId = selectedBusinessId;
+        void flushOfflineQueue(bId, {
+          onQueueChanged: () => void refreshOfflineStatus(bId),
+        }).then(() => {
+          if (selectedBusinessIdRef.current !== bId) return;
+          void loadBusinessCatalog(bId);
+          void refreshOfflineStatus(bId);
+        });
+        if (!catalogSyncedRef.current) {
+          catalogSyncedRef.current = true;
+          void syncBarcodeReferenceCatalogToIdb().catch(() => {
+            catalogSyncedRef.current = false;
+          });
+        }
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [selectedBusinessId, loadBusinessCatalog, refreshOfflineStatus]);
 
   const handleSelectBusiness = (nextId: string) => {
     setSelectedBusinessId(nextId);
@@ -353,6 +486,36 @@ export function StandaloneCheckoutClient({
             {currentBusiness && (
               <button
                 type="button"
+                onClick={() => setIsOfflineSyncOpen(true)}
+                title="IndexedDB offline catalog cache & queued sync bills"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  offlineConflictCount > 0
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                    : !isOnline || offlinePendingCount > 0
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : 'border-zinc-800 bg-zinc-900/70 hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100'
+                }`}
+              >
+                {isOnline ? (
+                  <Cloud className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <CloudOff className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                )}
+                <span>
+                  {offlineConflictCount > 0
+                    ? `${offlineConflictCount} Conflict${offlineConflictCount === 1 ? '' : 's'}`
+                    : offlinePendingCount > 0
+                      ? `Sync (${offlinePendingCount})`
+                      : isOnline
+                        ? 'Offline Ready'
+                        : 'Offline'}
+                </span>
+              </button>
+            )}
+
+            {currentBusiness && (
+              <button
+                type="button"
                 onClick={() => setIsShiftModalOpen(true)}
                 title={
                   activeShift
@@ -471,6 +634,15 @@ export function StandaloneCheckoutClient({
               onOtcItemsUpdated={() => {
                 void loadBusinessCatalog(currentBusiness.id);
               }}
+              onOfflineProductCreated={(localProduct) => {
+                setProducts((prev) => [
+                  localProduct,
+                  ...prev.filter((p) => p.id !== localProduct.id),
+                ]);
+              }}
+              onOfflineQueueChanged={() => {
+                void refreshOfflineStatus(currentBusiness.id);
+              }}
             />
           </div>
         ) : (
@@ -531,6 +703,27 @@ export function StandaloneCheckoutClient({
             businessName={currentBusiness.name}
             onClose={() => setIsShiftModalOpen(false)}
             onShiftChanged={setActiveShift}
+          />
+
+          <OfflineSyncModal
+            open={isOfflineSyncOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            isOnline={isOnline}
+            cachedProductCount={products.length}
+            onClose={() => setIsOfflineSyncOpen(false)}
+            onQueueSynced={() => {
+              void loadBusinessCatalog(currentBusiness.id);
+              void refreshOfflineStatus(currentBusiness.id);
+            }}
+            onPreviewReceipt={setOfflineReceiptPreview}
+          />
+
+          <PrintableReceiptModal
+            receipt={offlineReceiptPreview}
+            businessId={currentBusiness.id}
+            propertyName={propertyName}
+            onClose={() => setOfflineReceiptPreview(null)}
           />
         </>
       )}

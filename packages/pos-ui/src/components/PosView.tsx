@@ -83,6 +83,20 @@ import {
   triggerHardwareDrawerKick,
 } from '../lib/escpos-printer';
 import {
+  buildProvisionalOfflineReceipt,
+  cacheBusinessCustomers,
+  enqueueOfflineCheckout,
+  enqueueOfflineCreateProduct,
+  findOfflineBarcodeReference,
+  findOfflineProductByBarcode,
+  getOfflineDeviceTerminalPrefix,
+  isNetworkSyncError,
+  loadCachedBusinessCustomers,
+  saveEditedBarcodeReferenceOffline,
+  saveOfflineProductToCache,
+  type OfflineCheckoutPayload,
+} from '../lib/offline-pos';
+import {
   Badge,
   Button,
   Card,
@@ -110,6 +124,8 @@ interface PosViewProps {
   onProductUpdated?: () => void;
   onOtcItemsUpdated?: () => void;
   onOpenInventory?: () => void;
+  onOfflineProductCreated?: (product: Product) => void;
+  onOfflineQueueChanged?: () => void;
 }
 
 function defaultAccountForMethod(
@@ -169,6 +185,8 @@ export function PosView({
   onCashierSessionExpired,
   onProductUpdated,
   onOtcItemsUpdated,
+  onOfflineProductCreated,
+  onOfflineQueueChanged,
 }: PosViewProps) {
   const toast = useToast();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -363,13 +381,15 @@ export function PosView({
   const refreshCustomersAndHolds = useCallback(async () => {
     try {
       const [custList, holds] = await Promise.all([
-        fetchPosCustomers(business.id).catch(() => [] as PosCustomer[]),
+        fetchPosCustomers(business.id),
         fetchHeldOrders(business.id).catch(() => [] as PosHeldOrder[]),
       ]);
       setCustomers(custList);
       setHeldOrders(holds);
+      void cacheBusinessCustomers(business.id, custList);
     } catch {
-      // ignore non-critical counter prefetch failures
+      const cached = await loadCachedBusinessCustomers(business.id);
+      if (cached.length > 0) setCustomers(cached);
     }
   }, [business.id]);
 
@@ -841,6 +861,16 @@ export function PosView({
     setCart((prev) => prev.filter((item) => item.key !== key));
   };
 
+  const newCartIdempotencyKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `pos-${crypto.randomUUID()}`
+      : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  // Synchronous in-flight guards (state alone races on burst double-submit).
+  const checkoutInFlightRef = useRef(false);
+  const quickRegisterInFlightRef = useRef(false);
+  const failedCartSnapshotRef = useRef<{ sig: string } | null>(null);
+
   const clearCart = () => {
     setCart([]);
     setDiscountRupees('');
@@ -853,15 +883,24 @@ export function PosView({
     setManagerOverridePin('');
     setManagerOverrideCashierId('');
     setRequireOverrideFromServer(false);
-    setCartIdempotencyKey(
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `pos-${crypto.randomUUID()}`
-        : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    );
+    failedCartSnapshotRef.current = null;
+    setCartIdempotencyKey(newCartIdempotencyKey());
   };
 
   const handleHoldCurrentCart = async () => {
     if (cart.length === 0 || holdingBill) return;
+    if (
+      cart.some(
+        (i) =>
+          i.itemType === 'inventory' && i.product?.id.startsWith('offprod-'),
+      )
+    ) {
+      toast.error(
+        'Offline items cannot be parked yet',
+        'Sync the queued item first, or remove it from this bill.',
+      );
+      return;
+    }
     setHoldingBill(true);
     try {
       const label =
@@ -929,6 +968,7 @@ export function PosView({
     setTaxRupees(hold.taxPaise > 0 ? (hold.taxPaise / 100).toFixed(2) : '');
     setCustomerNotes(hold.customerNotes ?? '');
     setResumedHoldId(hold.id);
+    setCartIdempotencyKey(newCartIdempotencyKey());
     setIsHeldDrawerOpen(false);
     toast.success(`Resumed held bill${hold.holdLabel ? `: ${hold.holdLabel}` : ''}`);
   };
@@ -955,6 +995,7 @@ export function PosView({
 
   const handleQuickRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (quickRegisterInFlightRef.current) return;
     setQuickError(null);
 
     const name = quickName.trim();
@@ -991,40 +1032,119 @@ export function PosView({
     const rawSku = quickSku.trim() || suggestSku(name, quickBarcode);
     const sku = rawSku.replace(/\s+/g, '-').toUpperCase();
 
-    setIsQuickSaving(true);
-    try {
-      const created = await createProduct(business.id, {
-        name,
-        sku,
-        barcode: quickBarcode.trim() || undefined,
-        category: quickCategory.trim() || 'General',
-        brand: quickBrand.trim() || undefined,
-        packSize: quickPackSize.trim() || undefined,
-        hsnSacCode: quickHsnSac.trim() || undefined,
-        costPricePaise: costPaise,
-        mrpPaise,
-        sellingPricePaise: sellingPaise,
-        gstRateBps: Number.isFinite(gstPct) ? Math.round(gstPct * 100) : 0,
-        taxInclusive: quickTaxInclusive,
-        currentStock: stock,
-        unit: quickUnit,
-      });
+    const finalPayload = {
+      name,
+      sku,
+      barcode: quickBarcode.trim() || undefined,
+      category: quickCategory.trim() || 'General',
+      brand: quickBrand.trim() || undefined,
+      packSize: quickPackSize.trim() || undefined,
+      hsnSacCode: quickHsnSac.trim() || undefined,
+      costPricePaise: costPaise,
+      mrpPaise,
+      sellingPricePaise: sellingPaise,
+      gstRateBps: Number.isFinite(gstPct) ? Math.round(gstPct * 100) : 0,
+      taxInclusive: quickTaxInclusive,
+      currentStock: stock,
+      unit: quickUnit,
+    };
+
+    const duplicateProduct = products.find(
+      (p) =>
+        p.sku?.toUpperCase() === sku ||
+        (finalPayload.barcode && p.barcode === finalPayload.barcode),
+    );
+    if (duplicateProduct) {
+      const msg = `"${duplicateProduct.name}" already exists in this shop's catalog (same SKU or barcode).`;
+      setQuickError(msg);
+      toast.error('Duplicate item', msg);
+      return;
+    }
+
+    const addSavedProductToCartAndCache = async (
+      savedProduct: Product,
+      isOfflineCreated: boolean,
+    ) => {
+      await saveOfflineProductToCache(savedProduct, isOfflineCreated);
+      if (savedProduct.barcode) {
+        await saveEditedBarcodeReferenceOffline(
+          {
+            barcode: savedProduct.barcode,
+            name: savedProduct.name,
+            brand: savedProduct.brand,
+            packSize: savedProduct.packSize,
+            category: savedProduct.category,
+          },
+          business.id,
+        );
+      }
+      if (isOfflineCreated) {
+        onOfflineProductCreated?.(savedProduct);
+        onOfflineQueueChanged?.();
+      } else {
+        onProductUpdated?.();
+      }
       setQuickRegisterOpen(false);
       setUnmatchedBarcode(null);
-      if (created.currentStock > 0) {
+      if (savedProduct.currentStock > 0) {
         const requestedQty = Math.max(1, Number.parseInt(scanQty, 10) || 1);
-        const addQty = Math.min(created.currentStock, requestedQty);
-        addInventoryToCart(created, addQty);
+        const addQty = Math.min(savedProduct.currentStock, requestedQty);
+        addInventoryToCart(savedProduct, addQty);
         if (scanQty !== '1') setScanQty('1');
       } else {
-        toast.success(`Saved "${created.name}" to inventory`);
+        toast.success(
+          isOfflineCreated
+            ? `Saved "${savedProduct.name}" offline (queued for sync)`
+            : `Saved "${savedProduct.name}" to inventory`,
+        );
       }
-      onProductUpdated?.();
+    };
+
+    quickRegisterInFlightRef.current = true;
+    setIsQuickSaving(true);
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const { localProduct } = await enqueueOfflineCreateProduct({
+          businessId: business.id,
+          payload: finalPayload,
+        });
+        await addSavedProductToCartAndCache(localProduct, true);
+        toast.success(
+          `Saved "${localProduct.name}" offline`,
+          'Edited details cached locally and queued for sync.',
+        );
+        return;
+      }
+
+      const created = await createProduct(business.id, finalPayload);
+      await addSavedProductToCartAndCache(created, false);
     } catch (err: unknown) {
+      if (isNetworkSyncError(err)) {
+        try {
+          const { localProduct } = await enqueueOfflineCreateProduct({
+            businessId: business.id,
+            payload: finalPayload,
+          });
+          await addSavedProductToCartAndCache(localProduct, true);
+          toast.success(
+            `Saved "${localProduct.name}" offline`,
+            'Connection lost — edited SKU cached & queued for sync.',
+          );
+        } catch (queueErr: unknown) {
+          const queueMsg =
+            queueErr instanceof Error
+              ? queueErr.message
+              : 'Offline storage unavailable.';
+          setQuickError(queueMsg);
+          toast.error('Could not save product offline', queueMsg);
+        }
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Failed to save product';
       setQuickError(msg);
       toast.error('Could not save product', msg);
     } finally {
+      quickRegisterInFlightRef.current = false;
       setIsQuickSaving(false);
     }
   };
@@ -1043,6 +1163,44 @@ export function PosView({
       );
       addInventoryToCart(localMatch, qtyToAdd);
       if (scanQty !== '1') setScanQty('1');
+      return;
+    }
+
+    const resolveFromOfflineCache = async () => {
+      const cachedProduct = await findOfflineProductByBarcode(business.id, code);
+      if (cachedProduct) {
+        if (soundEnabled) playScanFeedback('success');
+        setLastCameraItemLabel(
+          `${cachedProduct.name} × ${qtyToAdd} · ${formatPaise(cachedProduct.sellingPricePaise)}`,
+        );
+        addInventoryToCart(cachedProduct, qtyToAdd);
+        if (scanQty !== '1') setScanQty('1');
+        return true;
+      }
+
+      const cachedRef = await findOfflineBarcodeReference(code, business.id);
+      if (soundEnabled) playScanFeedback('error');
+      setLastCameraItemLabel(null);
+      setIsCameraOpen(false);
+      setUnmatchedBarcode(code);
+      if (cachedRef) {
+        openQuickRegisterModal(code, cachedRef);
+        toast.success(
+          `Found "${cachedRef.name}" in offline barcode catalog`,
+          'Review or edit details below to save locally & add to bill.',
+        );
+      } else {
+        openQuickRegisterModal(code, null);
+        toast.error(
+          `Barcode "${code}" not found offline`,
+          'Enter item details once to queue for sync, or bill as OTC.',
+        );
+      }
+      return true;
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await resolveFromOfflineCache();
       return;
     }
 
@@ -1076,12 +1234,16 @@ export function PosView({
           'Enter details once to save to catalog, or bill as OTC.',
         );
       }
-    } catch {
-      if (soundEnabled) playScanFeedback('error');
-      setLastCameraItemLabel(null);
-      setIsCameraOpen(false);
-      setUnmatchedBarcode(code);
-      openQuickRegisterModal(code, null);
+    } catch (err: unknown) {
+      if (isNetworkSyncError(err)) {
+        await resolveFromOfflineCache();
+      } else {
+        playScanFeedback('error');
+        toast.error(
+          'Barcode lookup failed',
+          err instanceof Error ? err.message : 'Request failed.',
+        );
+      }
     }
   };
 
@@ -1242,6 +1404,33 @@ export function PosView({
   const showManagerOverrideField =
     needsManagerDiscountOverride || requireOverrideFromServer;
 
+  const cartSignature = () =>
+    JSON.stringify({
+      items: cart.map((i) => [
+        i.itemType,
+        i.product?.id ?? i.otcItemId ?? i.name,
+        i.quantity,
+        i.unitPricePaise,
+      ]),
+      discountPaise,
+      manualTaxPaise,
+      documentType,
+      customerId: selectedCustomerId,
+    });
+
+  // If a checkout attempt failed and the cashier edits the cart, the old
+  // idempotency key must rotate — reusing it with a different payload is
+  // a permanent 409. An unchanged retry keeps the same key (safe replay).
+  useEffect(() => {
+    const snapshot = failedCartSnapshotRef.current;
+    if (!snapshot) return;
+    if (cartSignature() !== snapshot.sig) {
+      failedCartSnapshotRef.current = null;
+      setCartIdempotencyKey(newCartIdempotencyKey());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, discountPaise, manualTaxPaise, documentType, selectedCustomerId]);
+
   const totalItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
     [cart],
@@ -1318,8 +1507,135 @@ export function PosView({
           },
     );
 
+  const queueCheckoutOfflineFromCart = async (
+    payload: OfflineCheckoutPayload,
+    opts: {
+      paymentLabel: string;
+      paidPaise: number;
+      amountDuePaise: number;
+      cashTendered?: number;
+      changeReturnedPaise?: number;
+      openReceiptModal: boolean;
+    },
+  ): Promise<boolean> => {
+    const terminalPrefix = await getOfflineDeviceTerminalPrefix();
+    const provisionalSeq = `OFF-${terminalPrefix}-${Date.now().toString().slice(-4)}`;
+    const offlineCreatedAt = new Date().toISOString();
+    const lineItems = cart.map((item) => {
+      const taxCfg = resolveCartTaxConfig(item);
+      return {
+        productName: item.name,
+        itemType: item.itemType,
+        hsnSacCode: item.product?.hsnSacCode ?? null,
+        gstRateBps: taxCfg.rateBps,
+        taxInclusive: taxCfg.taxInclusive,
+        quantity: item.quantity,
+        unitPricePaise: item.unitPricePaise,
+        totalPaise: item.unitPricePaise * item.quantity,
+      };
+    });
+    const receiptPreview = buildProvisionalOfflineReceipt({
+      business,
+      propertyName,
+      provisionalRef: provisionalSeq,
+      terminalPrefix,
+      offlineCreatedAt,
+      cashierName: activeCashier?.displayName ?? null,
+      customerName: selectedCustomer?.name ?? null,
+      customerPhone: selectedCustomer?.phone ?? null,
+      lineItems,
+      subtotalPaise,
+      discountPaise,
+      taxPaise,
+      roundOffPaise,
+      totalPaise,
+      paidPaise: opts.paidPaise,
+      amountDuePaise: opts.amountDuePaise,
+      paymentMethod: payload.paymentMethod,
+      payments: payload.payments,
+      cashTenderedPaise: opts.cashTendered,
+      changeReturnedPaise:
+        opts.changeReturnedPaise ??
+        (opts.cashTendered !== undefined && opts.cashTendered > totalPaise
+          ? opts.cashTendered - totalPaise
+          : 0),
+      documentType: payload.documentType,
+    });
+
+    let queued: Awaited<ReturnType<typeof enqueueOfflineCheckout>>;
+    try {
+      queued = await enqueueOfflineCheckout({
+        business,
+        propertyName,
+        payload: {
+          ...payload,
+          terminalPrefix,
+          offlineCreatedAt,
+        },
+        totalPaise,
+        paymentLabel: opts.paymentLabel,
+        cashierName: activeCashier?.displayName ?? null,
+        customerName: selectedCustomer?.name ?? null,
+        printableReceiptPreview: receiptPreview,
+      });
+    } catch (err: unknown) {
+      // Persistence failed: cart stays intact, no success claim, no kick.
+      toast.error(
+        'Could not save bill offline',
+        err instanceof Error
+          ? `${err.message} Cart kept — free storage / leave private mode and try again.`
+          : 'Offline storage unavailable. Cart kept.',
+      );
+      return false;
+    }
+
+    if (opts.openReceiptModal) {
+      setReceipt(queued.printableReceiptPreview);
+    }
+
+    const hwCfg = loadPrinterConfig();
+    const hasCapturedCash =
+      payload.paymentMethod === 'CASH' ||
+      Boolean(
+        payload.payments?.some(
+          (p) =>
+            p.paymentMethod === 'CASH' &&
+            p.paymentState !== 'PENDING' &&
+            p.paymentState !== 'FAILED',
+        ),
+      );
+    if (hwCfg.transport !== 'browser' && hwCfg.autoKickOnCash && hasCapturedCash) {
+      const kickRes = await triggerHardwareDrawerKick(hwCfg);
+      if (!kickRes.ok) {
+        toast.error(
+          'Cash drawer pulse failed',
+          kickRes.error ?? 'Check the printer connection.',
+        );
+      }
+    }
+
+    clearCart();
+    setIsPaymentOpen(false);
+    setCashTenderedRupees('');
+    onOfflineQueueChanged?.();
+    onProductUpdated?.();
+    void refreshCustomersAndHolds();
+    toast.success(
+      `Bill ${queued.provisionalRef} saved offline`,
+      'Queued in IndexedDB — will auto-sync & assign GST invoice on reconnect.',
+    );
+    if (payload.managerOverridePin) {
+      toast.info(
+        'Manager override not stored',
+        'Discounts above the counter limit need manager re-approval when this bill syncs.',
+      );
+    }
+    if (keepScannerFocused) focusBarcodeInput();
+    return true;
+  };
+
   const submitDirectCheckout = async (method: 'CASH' | 'UPI') => {
-    if (cart.length === 0 || isSubmitting) return;
+    if (cart.length === 0 || checkoutInFlightRef.current) return;
 
     if (cashierSettings?.requireCashierPin && !activeCashier) {
       toast.error('Cashier PIN required', 'Unlock the terminal with your staff PIN before charging.');
@@ -1338,27 +1654,41 @@ export function PosView({
       return;
     }
 
+    checkoutInFlightRef.current = true;
     setPaymentError(null);
     setIsSubmitting(true);
+    const accountId = defaultAccountForMethod(financeAccounts, method);
+    const directPayload: OfflineCheckoutPayload = {
+      paymentMethod: method,
+      documentType,
+      autoRoundOff,
+      clientIdempotencyKey: cartIdempotencyKey,
+      customerId: selectedCustomerId || undefined,
+      resumedHoldId: resumedHoldId || undefined,
+      cashTenderedPaise: method === 'CASH' ? totalPaise : undefined,
+      discountPaise: discountPaise > 0 ? discountPaise : undefined,
+      taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
+      customerNotes: customerNotes.trim() || undefined,
+      postToLedger: true,
+      financeAccountId: accountId || undefined,
+      managerOverrideCashierId: managerOverrideCashierId || undefined,
+      managerOverridePin: managerOverridePin.trim() || undefined,
+      items: buildCheckoutItems(cart),
+    };
+
     try {
-      const accountId = defaultAccountForMethod(financeAccounts, method);
-      const order = await checkoutOrder(business.id, {
-        paymentMethod: method,
-        documentType,
-        autoRoundOff,
-        clientIdempotencyKey: cartIdempotencyKey,
-        customerId: selectedCustomerId || undefined,
-        resumedHoldId: resumedHoldId || undefined,
-        cashTenderedPaise: method === 'CASH' ? totalPaise : undefined,
-        discountPaise: discountPaise > 0 ? discountPaise : undefined,
-        taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
-        customerNotes: customerNotes.trim() || undefined,
-        postToLedger: true,
-        financeAccountId: accountId || undefined,
-        managerOverrideCashierId: managerOverrideCashierId || undefined,
-        managerOverridePin: managerOverridePin.trim() || undefined,
-        items: buildCheckoutItems(cart),
-      });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueCheckoutOfflineFromCart(directPayload, {
+          paymentLabel: method,
+          paidPaise: documentType === 'ESTIMATE' ? 0 : totalPaise,
+          amountDuePaise: 0,
+          cashTendered: method === 'CASH' ? totalPaise : undefined,
+          openReceiptModal: false,
+        });
+        return;
+      }
+
+      const order = await checkoutOrder(business.id, directPayload);
 
       setLastCompletedOrder({
         id: order.id,
@@ -1382,7 +1712,22 @@ export function PosView({
       void refreshCustomersAndHolds();
       if (keepScannerFocused) focusBarcodeInput();
     } catch (err: unknown) {
+      if (isNetworkSyncError(err)) {
+        await queueCheckoutOfflineFromCart(directPayload, {
+          paymentLabel: method,
+          paidPaise: documentType === 'ESTIMATE' ? 0 : totalPaise,
+          amountDuePaise: 0,
+          cashTendered: method === 'CASH' ? totalPaise : undefined,
+          openReceiptModal: false,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Checkout failed';
+      failedCartSnapshotRef.current = { sig: cartSignature() };
+      if (/idempotency key/i.test(msg)) {
+        failedCartSnapshotRef.current = null;
+        setCartIdempotencyKey(newCartIdempotencyKey());
+      }
       if (/manager|override/i.test(msg)) {
         setRequireOverrideFromServer(true);
       } else if (/cashier pin|expired/i.test(msg)) {
@@ -1391,6 +1736,7 @@ export function PosView({
       }
       toast.error('Checkout failed', msg);
     } finally {
+      checkoutInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -1435,7 +1781,7 @@ export function PosView({
   }, [isPaymentOpen, receipt, quickRegisterOpen, isCameraOpen, isManageOtcOpen]);
 
   const submitCheckout = async (shouldPrintReceipt: boolean) => {
-    if (cart.length === 0) return;
+    if (cart.length === 0 || checkoutInFlightRef.current) return;
 
     if (cashierSettings?.requireCashierPin && !activeCashier) {
       setPaymentError('Cashier PIN unlock is required before completing this sale.');
@@ -1489,31 +1835,80 @@ export function PosView({
       ];
     }
 
+    checkoutInFlightRef.current = true;
     setIsSubmitting(true);
+    const checkoutPayload: OfflineCheckoutPayload = {
+      paymentMethod: isSplitMode ? 'SPLIT' : paymentMethod,
+      payments: paymentsPayload,
+      documentType,
+      autoRoundOff,
+      clientIdempotencyKey: cartIdempotencyKey,
+      customerId: selectedCustomerId || undefined,
+      resumedHoldId: resumedHoldId || undefined,
+      cashTenderedPaise:
+        !isSplitMode && paymentMethod === 'CASH'
+          ? cashTenderedPaise
+          : undefined,
+      discountPaise: discountPaise > 0 ? discountPaise : undefined,
+      taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
+      customerNotes: customerNotes.trim() || undefined,
+      postToLedger:
+        !isSplitMode && paymentMethod === 'CREDIT' ? false : postToLedger,
+      financeAccountId:
+        postToLedger && selectedAccountId ? selectedAccountId : undefined,
+      managerOverrideCashierId: managerOverrideCashierId || undefined,
+      managerOverridePin: managerOverridePin.trim() || undefined,
+      items: buildCheckoutItems(cart),
+    };
+
+    const computedPaidPaise =
+      documentType === 'ESTIMATE'
+        ? 0
+        : paymentsPayload
+          ? paymentsPayload
+              .filter(
+                (p) =>
+                  p.paymentMethod !== 'CREDIT' &&
+                  p.paymentState !== 'PENDING',
+              )
+              .reduce((sum, p) => sum + p.amountPaise, 0)
+          : paymentMethod === 'CREDIT'
+            ? 0
+            : totalPaise;
+    const computedDuePaise =
+      documentType === 'ESTIMATE'
+        ? 0
+        : Math.max(0, totalPaise - computedPaidPaise);
+    const labelSummary = isSplitMode
+      ? 'SPLIT'
+      : paymentMethod;
+    const splitCashLeg = paymentsPayload?.find(
+      (p) => p.paymentMethod === 'CASH' && p.paymentState !== 'PENDING',
+    );
+    const offlineCashTendered = isSplitMode
+      ? splitCashLeg?.tenderedPaise
+      : paymentMethod === 'CASH'
+        ? cashTenderedPaise
+        : undefined;
+    const offlineCashChange =
+      splitCashLeg && splitCashLeg.tenderedPaise !== undefined
+        ? Math.max(0, splitCashLeg.tenderedPaise - splitCashLeg.amountPaise)
+        : undefined;
+
     try {
-      const order = await checkoutOrder(business.id, {
-        paymentMethod: isSplitMode ? 'SPLIT' : paymentMethod,
-        payments: paymentsPayload,
-        documentType,
-        autoRoundOff,
-        clientIdempotencyKey: cartIdempotencyKey,
-        customerId: selectedCustomerId || undefined,
-        resumedHoldId: resumedHoldId || undefined,
-        cashTenderedPaise:
-          !isSplitMode && paymentMethod === 'CASH'
-            ? cashTenderedPaise
-            : undefined,
-        discountPaise: discountPaise > 0 ? discountPaise : undefined,
-        taxPaise: manualTaxPaise > 0 ? manualTaxPaise : undefined,
-        customerNotes: customerNotes.trim() || undefined,
-        postToLedger:
-          !isSplitMode && paymentMethod === 'CREDIT' ? false : postToLedger,
-        financeAccountId:
-          postToLedger && selectedAccountId ? selectedAccountId : undefined,
-        managerOverrideCashierId: managerOverrideCashierId || undefined,
-        managerOverridePin: managerOverridePin.trim() || undefined,
-        items: buildCheckoutItems(cart),
-      });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueCheckoutOfflineFromCart(checkoutPayload, {
+          paymentLabel: labelSummary,
+          paidPaise: computedPaidPaise,
+          amountDuePaise: computedDuePaise,
+          cashTendered: offlineCashTendered,
+          changeReturnedPaise: offlineCashChange,
+          openReceiptModal: shouldPrintReceipt,
+        });
+        return;
+      }
+
+      const order = await checkoutOrder(business.id, checkoutPayload);
 
       setLastCompletedOrder({
         id: order.id,
@@ -1588,7 +1983,23 @@ export function PosView({
       void refreshQuickPickOrders();
       void refreshCustomersAndHolds();
     } catch (err: unknown) {
+      if (isNetworkSyncError(err)) {
+        await queueCheckoutOfflineFromCart(checkoutPayload, {
+          paymentLabel: labelSummary,
+          paidPaise: computedPaidPaise,
+          amountDuePaise: computedDuePaise,
+          cashTendered: offlineCashTendered,
+          changeReturnedPaise: offlineCashChange,
+          openReceiptModal: shouldPrintReceipt,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Checkout failed';
+      failedCartSnapshotRef.current = { sig: cartSignature() };
+      if (/idempotency key/i.test(msg)) {
+        failedCartSnapshotRef.current = null;
+        setCartIdempotencyKey(newCartIdempotencyKey());
+      }
       if (/manager|override/i.test(msg)) {
         setRequireOverrideFromServer(true);
       } else if (/cashier pin|expired/i.test(msg)) {
@@ -1598,6 +2009,7 @@ export function PosView({
       setPaymentError(msg);
       toast.error('Checkout failed', msg);
     } finally {
+      checkoutInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };

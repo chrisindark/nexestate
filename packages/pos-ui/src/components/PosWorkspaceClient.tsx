@@ -17,6 +17,7 @@ import type {
   PosCashier,
   PosCashierSettings,
   PosShift,
+  PrintableReceipt,
   Product,
   Space,
 } from '@nexestate/types';
@@ -37,7 +38,18 @@ import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
 import { CashiersManageModal } from './CashiersManageModal';
 import { CustomerKhataModal } from './CustomerKhataModal';
+import { OfflineSyncModal } from './OfflineSyncModal';
 import { PosShiftModal } from './PosShiftModal';
+import { PrintableReceiptModal } from './PrintableReceiptModal';
+import {
+  cacheBusinessOtcItems,
+  cacheBusinessProducts,
+  flushOfflineQueue,
+  listOfflineQueue,
+  loadCachedBusinessOtcItems,
+  loadCachedBusinessProducts,
+  syncBarcodeReferenceCatalogToIdb,
+} from '../lib/offline-pos';
 import { PosToolbar, type PosWorkspaceTab } from './PosToolbar';
 import { PosView } from './PosView';
 import { PosOrdersView } from './PosOrdersView';
@@ -142,6 +154,15 @@ export function PosWorkspaceClient({
   );
   const shiftLoadGenerationRef = useRef(0);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  const [offlinePendingCount, setOfflinePendingCount] = useState<number>(0);
+  const [offlineConflictCount, setOfflineConflictCount] = useState<number>(0);
+  const [isOfflineSyncOpen, setIsOfflineSyncOpen] = useState<boolean>(false);
+  const [offlineReceiptPreview, setOfflineReceiptPreview] =
+    useState<PrintableReceipt | null>(null);
+  const catalogSyncedRef = useRef(false);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -189,24 +210,57 @@ export function PosWorkspaceClient({
     return businesses.find((b) => b.id === routeBusinessId);
   }, [businesses, routeBusinessId]);
 
+  const productsGenerationRef = useRef(0);
+  const otcGenerationRef = useRef(0);
+  const offlineStatusGenerationRef = useRef(0);
+  const currentBusinessIdRef = useRef<string>('');
+  const lastCatalogBusinessRef = useRef<string>('');
+
   const loadProducts = useCallback(async (bId: string) => {
     if (!bId) return;
+    const generation = ++productsGenerationRef.current;
     try {
       const prods = await fetchProducts(bId);
-      setProducts(prods);
-    } catch (err: unknown) {
-      console.error('Error loading products:', err);
+      const merged = await cacheBusinessProducts(bId, prods);
+      if (generation !== productsGenerationRef.current) return;
+      setProducts(merged);
+    } catch {
+      const cached = await loadCachedBusinessProducts(bId);
+      if (generation !== productsGenerationRef.current) return;
+      setProducts(cached);
     }
   }, []);
 
   const loadOtcItems = useCallback(async (bId: string) => {
     if (!bId) return;
+    const generation = ++otcGenerationRef.current;
     try {
       const items = await fetchOtcItems(bId);
+      await cacheBusinessOtcItems(bId, items);
+      if (generation !== otcGenerationRef.current) return;
       setOtcItems(items);
-    } catch (err: unknown) {
-      console.error('Error loading OTC items:', err);
+    } catch {
+      const cached = await loadCachedBusinessOtcItems(bId);
+      if (generation !== otcGenerationRef.current) return;
+      setOtcItems(cached);
     }
+  }, []);
+
+  const refreshOfflineStatus = useCallback(async (bId: string) => {
+    if (!bId) {
+      setOfflinePendingCount(0);
+      setOfflineConflictCount(0);
+      return;
+    }
+    const generation = ++offlineStatusGenerationRef.current;
+    const q = await listOfflineQueue(bId);
+    if (generation !== offlineStatusGenerationRef.current) return;
+    if (currentBusinessIdRef.current && currentBusinessIdRef.current !== bId) {
+      return;
+    }
+    const conflicts = q.filter((item) => item.status === 'conflict').length;
+    setOfflineConflictCount(conflicts);
+    setOfflinePendingCount(q.length - conflicts);
   }, []);
 
   const loadCashierContext = useCallback(async (bId: string) => {
@@ -251,6 +305,7 @@ export function PosWorkspaceClient({
 
   useEffect(() => {
     if (!currentBusiness) {
+      currentBusinessIdRef.current = '';
       setProducts([]);
       setOtcItems([]);
       setCashiers([]);
@@ -260,31 +315,103 @@ export function PosWorkspaceClient({
       return;
     }
 
+    currentBusinessIdRef.current = currentBusiness.id;
+    // Clear the previous business's catalog synchronously so its products
+    // can never be scanned into the new business's bill while loading.
+    if (lastCatalogBusinessRef.current !== currentBusiness.id) {
+      lastCatalogBusinessRef.current = currentBusiness.id;
+      setProducts([]);
+      setOtcItems([]);
+    }
+
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(POS_BUSINESS_STORAGE_KEY, currentBusiness.id);
     }
 
     void loadCashierContext(currentBusiness.id);
     void loadActiveShift(currentBusiness.id);
+    void refreshOfflineStatus(currentBusiness.id);
+
+    // Flush any queue left over from a previous session on a
+    // connectivity-restored cold start.
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void flushOfflineQueue(currentBusiness.id, {
+        onQueueChanged: () =>
+          void refreshOfflineStatus(currentBusiness.id),
+      }).then(() => {
+        if (currentBusinessIdRef.current !== currentBusiness.id) return;
+        void loadProducts(currentBusiness.id);
+        void loadActiveShift(currentBusiness.id);
+      });
+    }
+
+    if (!catalogSyncedRef.current && (typeof navigator === 'undefined' || navigator.onLine)) {
+      catalogSyncedRef.current = true;
+      void syncBarcodeReferenceCatalogToIdb().catch(() => {
+        catalogSyncedRef.current = false;
+      });
+    }
 
     let active = true;
-    Promise.all([
-      fetchProducts(currentBusiness.id),
-      fetchOtcItems(currentBusiness.id).catch(() => [] as OtcItem[]),
-    ])
-      .then(([prods, items]) => {
-        if (!active) return;
-        setProducts(prods);
-        setOtcItems(items);
-      })
-      .catch((err) => {
-        console.error('Error loading products:', err);
-      });
+    const businessId = currentBusiness.id;
+    void (async () => {
+      const [prodRes, otcRes] = await Promise.allSettled([
+        fetchProducts(businessId),
+        fetchOtcItems(businessId),
+      ]);
+      if (!active) return;
+      if (prodRes.status === 'fulfilled') {
+        const merged = await cacheBusinessProducts(businessId, prodRes.value);
+        if (active) setProducts(merged);
+      } else {
+        const cached = await loadCachedBusinessProducts(businessId);
+        if (active) setProducts(cached);
+      }
+      if (!active) return;
+      if (otcRes.status === 'fulfilled') {
+        await cacheBusinessOtcItems(businessId, otcRes.value);
+        if (active) setOtcItems(otcRes.value);
+      } else {
+        const cached = await loadCachedBusinessOtcItems(businessId);
+        if (active) setOtcItems(cached);
+      }
+    })();
 
     return () => {
       active = false;
     };
-  }, [currentBusiness, loadCashierContext]);
+  }, [currentBusiness, loadCashierContext, loadActiveShift, loadProducts, refreshOfflineStatus]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (currentBusiness) {
+        const bId = currentBusiness.id;
+        void flushOfflineQueue(bId, {
+          onQueueChanged: () => void refreshOfflineStatus(bId),
+        }).then(() => {
+          if (currentBusinessIdRef.current !== bId) return;
+          void loadProducts(bId);
+          void loadActiveShift(bId);
+          void refreshOfflineStatus(bId);
+        });
+        if (!catalogSyncedRef.current) {
+          catalogSyncedRef.current = true;
+          void syncBarcodeReferenceCatalogToIdb().catch(() => {
+            catalogSyncedRef.current = false;
+          });
+        }
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [currentBusiness, loadProducts, loadActiveShift, refreshOfflineStatus]);
 
   const handleSelectBusiness = (nextId: string) => {
     if (!nextId || nextId === routeBusinessId) return;
@@ -343,6 +470,10 @@ export function PosWorkspaceClient({
           onOpenCustomers={() => setIsCustomersOpen(true)}
           activeShift={activeShift}
           onOpenShift={() => setIsShiftModalOpen(true)}
+          isOnline={isOnline}
+          offlinePendingCount={offlinePendingCount}
+          offlineConflictCount={offlineConflictCount}
+          onOpenOfflineSync={() => setIsOfflineSyncOpen(true)}
           onEditShop={
             canManageSelectedBusiness
               ? () => {
@@ -432,6 +563,15 @@ export function PosWorkspaceClient({
                   void loadOtcItems(currentBusiness.id);
                 }}
                 onOpenInventory={() => handleSelectTab('inventory')}
+                onOfflineProductCreated={(localProduct) => {
+                  setProducts((prev) => [
+                    localProduct,
+                    ...prev.filter((p) => p.id !== localProduct.id),
+                  ]);
+                }}
+                onOfflineQueueChanged={() => {
+                  void refreshOfflineStatus(currentBusiness.id);
+                }}
               />
             )}
 
@@ -593,6 +733,28 @@ export function PosWorkspaceClient({
             businessName={currentBusiness.name}
             onClose={() => setIsShiftModalOpen(false)}
             onShiftChanged={setActiveShift}
+          />
+
+          <OfflineSyncModal
+            open={isOfflineSyncOpen}
+            businessId={currentBusiness.id}
+            businessName={currentBusiness.name}
+            isOnline={isOnline}
+            cachedProductCount={products.length}
+            onClose={() => setIsOfflineSyncOpen(false)}
+            onQueueSynced={() => {
+              void loadProducts(currentBusiness.id);
+              void loadActiveShift(currentBusiness.id);
+              void refreshOfflineStatus(currentBusiness.id);
+            }}
+            onPreviewReceipt={setOfflineReceiptPreview}
+          />
+
+          <PrintableReceiptModal
+            receipt={offlineReceiptPreview}
+            businessId={currentBusiness.id}
+            propertyName={propertyName}
+            onClose={() => setOfflineReceiptPreview(null)}
           />
         </>
       )}

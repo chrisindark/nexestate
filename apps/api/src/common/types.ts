@@ -245,6 +245,13 @@ export interface BarcodeReference {
   updatedAt?: string;
 }
 
+export interface BarcodeReferenceSyncPage {
+  items: BarcodeReference[];
+  nextCursor: string | null;
+  totalCount: number;
+  syncedAt: string;
+}
+
 export const INVENTORY_TRANSACTION_TYPES = [
   'STOCK_IN',
   'STOCK_OUT',

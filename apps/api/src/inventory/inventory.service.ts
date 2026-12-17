@@ -18,6 +18,7 @@ import { FunnelService } from '../funnel/funnel.service.js';
 import {
   BarcodeKind,
   BarcodeReference,
+  BarcodeReferenceSyncPage,
   InventoryTransaction,
   Product,
 } from '../common/types.js';
@@ -372,6 +373,64 @@ export class InventoryService {
       'SELECT COUNT(*)::int AS cnt FROM barcode_reference',
     );
     return { count: Number(result.rows[0]?.cnt ?? 0) };
+  }
+
+  async syncBarcodeReference(
+    orgId: string,
+    query?: { updatedAfter?: string; cursor?: string; limit?: number },
+  ): Promise<BarcodeReferenceSyncPage> {
+    const pageLimit = Math.min(5000, Math.max(1, query?.limit ?? 2000));
+    const params: unknown[] = [];
+    const conditions: string[] = [];
+
+    if (query?.updatedAfter?.trim()) {
+      params.push(query.updatedAfter.trim());
+      conditions.push(`updated_at > $${params.length}::timestamptz`);
+    }
+    if (query?.cursor?.trim()) {
+      params.push(query.cursor.trim());
+      conditions.push(`barcode > $${params.length}`);
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    params.push(pageLimit + 1);
+
+    const [rowsRes, countRes] = await Promise.all([
+      this.db.tenantQuery<BarcodeReferenceRow>(
+        orgId,
+        `SELECT barcode, name, brand, pack_size, category, source, updated_at
+         FROM barcode_reference
+         ${whereClause}
+         ORDER BY barcode ASC
+         LIMIT $${params.length}`,
+        params,
+      ),
+      this.db.tenantQuery<{ cnt: string | number }>(
+        orgId,
+        'SELECT COUNT(*)::int AS cnt FROM barcode_reference',
+      ),
+    ]);
+
+    const hasMore = rowsRes.rows.length > pageLimit;
+    const sliced = hasMore ? rowsRes.rows.slice(0, pageLimit) : rowsRes.rows;
+    const nextCursor = hasMore ? sliced[sliced.length - 1].barcode : null;
+
+    // The watermark must never advance past the newest row actually
+    // returned: a row edited between the SELECT and `new Date()` would be
+    // skipped by every future delta (updatedAfter = syncedAt).
+    const maxUpdatedAt = sliced.reduce<string | null>((max, row) => {
+      const updatedAt = row.updated_at ? toIsoString(row.updated_at) : null;
+      return updatedAt && (!max || updatedAt > max) ? updatedAt : max;
+    }, null);
+
+    return {
+      items: sliced.map(mapBarcodeReference),
+      nextCursor,
+      totalCount: Number(countRes.rows[0]?.cnt ?? 0),
+      syncedAt:
+        maxUpdatedAt ?? query?.updatedAfter?.trim() ?? new Date().toISOString(),
+    };
   }
 
   async getBarcodeReference(

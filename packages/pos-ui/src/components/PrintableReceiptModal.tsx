@@ -157,6 +157,11 @@ export function PrintableReceiptModal({
           hw.error ?? 'Hardware print failed. You can still print via browser.',
         );
       } else if (receipt.orderId && reserved) {
+        // NOTE: for browser transport, printReceiptWithHardware resolves
+        // after window.print() returns — browsers fire afterprint on
+        // dialog cancel too, so a cancelled browser print still counts
+        // as dispatched. There is no reliable cancel signal; hardware
+        // transports above remain voidable on real dispatch failure.
         await recordPosOrderPrint(
           receipt.orderId,
           {
@@ -224,7 +229,7 @@ export function PrintableReceiptModal({
       open={Boolean(receipt)}
       onClose={onClose}
       title="Bill generated"
-      description={`${view === 'invoice' ? 'GST tax invoice' : docHeading} · ${resolvedInvoiceNumber}`}
+      description={`${receipt.documentTitle ?? (view === 'invoice' ? 'GST tax invoice' : docHeading)} · ${resolvedInvoiceNumber}`}
       size={view === 'invoice' ? 'lg' : 'sm'}
       dialogClassName={
         view === 'invoice' ? 'printable-receipt-dialog printable-invoice-dialog' : 'printable-receipt-dialog'
@@ -513,7 +518,7 @@ export function PrintableReceiptModal({
               invoice. Add them using Shop &amp; GST in POS or under Businesses → Edit business.
             </div>
           )}
-          {!receipt.isTaxInvoice && (
+          {!receipt.isTaxInvoice && receipt.orderId && (
             <div className="mt-2 p-2 rounded border border-zinc-300 bg-zinc-50 text-zinc-700 text-[10px]">
               This older order has no sequential invoice number; its order number is shown instead.
             </div>

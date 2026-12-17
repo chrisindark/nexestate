@@ -1,6 +1,7 @@
 import {
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Max,
@@ -53,5 +54,25 @@ export class InventoryTransactionsQueryDto {
   @IsInt()
   @Min(1)
   @Max(500)
+  limit?: number;
+}
+
+export class BarcodeReferenceSyncQueryDto {
+  @IsOptional()
+  @TrimOptionalString()
+  @IsISO8601()
+  updatedAfter?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(64)
+  cursor?: string;
+
+  @IsOptional()
+  @ToOptionalNumber()
+  @IsInt()
+  @Min(1)
+  @Max(5000)
   limit?: number;
 }
