@@ -27,5 +27,6 @@ export * from './components/PosWorkspaceClient';
 export * from './components/StandaloneCheckoutClient';
 export * from './components/SupportSection';
 export * from './components/settings/ActiveSessionsSection';
+export * from './components/settings/AuditLogSection';
 export * from './components/settings/TwoFactorSection';
 export * from './components/settings/UsageQuotasSection';
