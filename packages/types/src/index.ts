@@ -1764,7 +1764,7 @@ export interface OrgUsage {
     spaces: ResourceUsage;
     seats: ResourceUsage & { pendingInvites: number };
     posOrdersPerMonth: ResourceUsage & { month: string };
-    storageMb: ResourceUsage & { tracked: false };
+    storageMb: ResourceUsage & { tracked: boolean; usedBytes?: number };
   };
 }
 
@@ -2090,4 +2090,62 @@ export interface ImportTemplateMetadata {
   requiredColumns: string[];
   optionalColumns: string[];
   sampleCsv: string;
+}
+
+export const DOCUMENT_ENTITY_TYPES = [
+  'tenant_kyc',
+  'lease',
+  'lodge_guest_id',
+  'expense_receipt',
+  'vendor_bill',
+  'support_ticket',
+  'general',
+] as const;
+export type DocumentEntityType = (typeof DOCUMENT_ENTITY_TYPES)[number];
+
+export const DOCUMENT_CATEGORIES = [
+  'aadhaar_kyc',
+  'pan_kyc',
+  'signed_agreement',
+  'passport_visa',
+  'form_c_id',
+  'bill_receipt',
+  'screenshot',
+  'other',
+] as const;
+export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
+
+export type VaultDocumentStatus = 'pending_upload' | 'active' | 'deleted';
+
+export interface VaultDocument {
+  id: string;
+  organizationId: string;
+  entityType: DocumentEntityType;
+  entityId: string | null;
+  category: DocumentCategory;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  sha256: string | null;
+  status: VaultDocumentStatus;
+  uploadedBy: string;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  downloadUrl?: string | null;
+}
+
+export interface DocumentUploadIntent {
+  document: VaultDocument;
+  uploadUrl: string;
+  expiresInSeconds: number;
+}
+
+export interface DocumentDownloadLink {
+  documentId: string;
+  fileName: string;
+  mimeType: string;
+  downloadUrl: string;
+  expiresInSeconds: number;
 }

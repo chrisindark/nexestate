@@ -40,6 +40,7 @@ import { SupportModule } from './support/support.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { ExportsModule } from './exports/exports.module.js';
 import { DemoModule } from './demo/demo.module.js';
+import { DocumentsModule } from './documents/documents.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 
 @Module({
@@ -78,6 +79,7 @@ import { ImportsModule } from './imports/imports.module.js';
     JobsModule,
     ExportsModule,
     DemoModule,
+    DocumentsModule,
     ImportsModule,
   ],
   controllers: [AppController],

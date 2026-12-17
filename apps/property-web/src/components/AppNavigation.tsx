@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CircleHelp,
   FileText,
+  FolderLock,
   IndianRupee,
   Landmark,
   LayoutDashboard,
@@ -51,6 +52,7 @@ const NAV_ITEMS: NavEntry[] = [
 ];
 
 const STATIC_MORE_ITEMS = [
+  { label: 'Document Vault', href: '/vault', icon: FolderLock, description: 'KYC, signed leases, guest IDs & bills' },
   { label: 'Bulk Import', href: '/import', icon: Upload, description: 'Upload CSV or Excel sheets' },
   { label: 'Help', href: '/help', icon: CircleHelp, description: 'Glossary and tour' },
   { label: 'Settings', href: '/settings', icon: Settings, description: 'Workspace, team, and appearance' },

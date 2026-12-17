@@ -9,6 +9,7 @@ import {
   Calendar,
   DoorOpen,
   FileText,
+  FolderLock,
   History,
   IndianRupee,
   Pencil,
@@ -27,6 +28,7 @@ import type {
   Space,
   Tenant,
 } from '@/types';
+import { EntityDocumentsModal } from '@nexestate/pos-ui';
 import {
   activateLease,
   createLease,
@@ -186,6 +188,7 @@ function LeasesPageContent() {
   const [voidTarget, setVoidTarget] = useState<Lease | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [isVoiding, setIsVoiding] = useState(false);
+  const [docsLease, setDocsLease] = useState<Lease | null>(null);
 
   // Renew Modal
   const [renewTarget, setRenewTarget] = useState<Lease | null>(null);
@@ -852,6 +855,15 @@ function LeasesPageContent() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Lease documents for ${lease.leaseNumber}`}
+                      onClick={() => setDocsLease(lease)}
+                    >
+                      <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <span>Docs</span>
+                    </Button>
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1847,6 +1859,15 @@ function LeasesPageContent() {
           </div>
         </form>
       </Modal>
+
+      <EntityDocumentsModal
+        open={Boolean(docsLease)}
+        title={`Signed Agreement & Annexures · ${docsLease?.tenantName ?? ''}`}
+        entityType="lease"
+        entityId={docsLease?.id ?? ''}
+        defaultCategory="signed_agreement"
+        onClose={() => setDocsLease(null)}
+      />
     </main>
   );
 }

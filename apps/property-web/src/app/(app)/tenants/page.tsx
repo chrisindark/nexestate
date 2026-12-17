@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Building2,
   FileText,
+  FolderLock,
   Mail,
   Pencil,
   Phone,
@@ -17,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { Tenant, TenantStatus, TenantType } from '@/types';
+import { EntityDocumentsModal } from '@nexestate/pos-ui';
 import {
   createTenant,
   deleteTenant,
@@ -86,6 +88,7 @@ function TenantsPageContent() {
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [docsTenant, setDocsTenant] = useState<Tenant | null>(null);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -418,6 +421,13 @@ function TenantsPageContent() {
 
                     <div className="flex items-center gap-1 shrink-0">
                       <IconButton
+                        aria-label={`KYC documents for ${t.name}`}
+                        title="KYC Documents (Aadhaar / PAN / Agreement)"
+                        onClick={() => setDocsTenant(t)}
+                      >
+                        <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
                         aria-label={`Edit ${t.name}`}
                         onClick={() => openEditModal(t)}
                       >
@@ -673,6 +683,15 @@ function TenantsPageContent() {
           </Field>
         </form>
       </Modal>
+
+      <EntityDocumentsModal
+        open={Boolean(docsTenant)}
+        title={`KYC & Paperwork · ${docsTenant?.name ?? ''}`}
+        entityType="tenant_kyc"
+        entityId={docsTenant?.id ?? ''}
+        defaultCategory="aadhaar_kyc"
+        onClose={() => setDocsTenant(null)}
+      />
     </main>
   );
 }

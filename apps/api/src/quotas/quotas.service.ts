@@ -38,7 +38,7 @@ export interface OrgUsage {
     spaces: ResourceUsage;
     seats: ResourceUsage & { pendingInvites: number };
     posOrdersPerMonth: ResourceUsage & { month: string };
-    storageMb: ResourceUsage & { tracked: false };
+    storageMb: ResourceUsage & { tracked: boolean; usedBytes?: number };
   };
 }
 
@@ -81,6 +81,16 @@ const COUNT_SQL: Record<Exclude<QuotaResource, 'storageMb'>, string> = {
 const PENDING_INVITES_SQL = `SELECT COUNT(*)::int AS cnt FROM organization_invitations
                              WHERE organization_id = $1 AND status = 'pending'
                                AND expires_at > now()`;
+
+const STORAGE_BYTES_SQL = `SELECT COALESCE(SUM(byte_size), 0)::bigint AS "usedBytes"
+                           FROM public.documents
+                           WHERE organization_id = $1
+                             AND (
+                               status = 'active'
+                               OR (status = 'pending_upload' AND created_at > now() - interval '1 hour')
+                             )`;
+
+const BYTES_PER_MB = 1024 * 1024;
 
 /**
  * Owns per-organization dual-product plan quotas (P0.3 + P1.1 prep).
@@ -154,18 +164,51 @@ export class QuotasService {
     );
   }
 
+  async countStorageBytes(
+    client: pg.PoolClient,
+    orgId: string,
+  ): Promise<number> {
+    const res = await client.query<{ usedBytes: string | number }>(
+      STORAGE_BYTES_SQL,
+      [orgId],
+    );
+    return Number(res.rows[0]?.usedBytes ?? 0);
+  }
+
   private async countResource(
     client: pg.PoolClient,
     orgId: string,
     resource: QuotaResource,
   ): Promise<number> {
     if (resource === 'storageMb') {
-      // No document storage exists until the Document Vault (P2.4);
-      // usage is untracked and the limit is not yet enforceable.
-      return 0;
+      const bytes = await this.countStorageBytes(client, orgId);
+      return Math.ceil(bytes / BYTES_PER_MB);
     }
     const res = await client.query<CountRow>(COUNT_SQL[resource], [orgId]);
     return res.rows[0]?.cnt ?? 0;
+  }
+
+  async assertCanStoreBytes(
+    orgId: string,
+    additionalBytes: number,
+    client: pg.PoolClient,
+  ): Promise<void> {
+    const ctx = await this.getQuotaContext(orgId, client);
+    const limitMb = ctx.limits.storageMb;
+    if (limitMb === null) return;
+
+    const usedBytes = await this.countStorageBytes(client, orgId);
+    const limitBytes = limitMb * BYTES_PER_MB;
+    if (usedBytes + Math.max(0, additionalBytes) > limitBytes) {
+      const plan = planForResource('storageMb', ctx);
+      throw new QuotaExceededException({
+        organizationId: orgId,
+        resource: 'storageMb',
+        limit: limitMb,
+        used: Math.ceil(usedBytes / BYTES_PER_MB),
+        plan,
+      });
+    }
   }
 
   /**
@@ -179,7 +222,10 @@ export class QuotasService {
     client: pg.PoolClient,
     options?: { includePendingInvites?: boolean },
   ): Promise<void> {
-    if (resource === 'storageMb') return;
+    if (resource === 'storageMb') {
+      await this.assertCanStoreBytes(orgId, 1, client);
+      return;
+    }
     const ctx = await this.getQuotaContext(orgId, client);
     const limit = ctx.limits[resource];
     if (limit === null) return;
@@ -218,6 +264,7 @@ export class QuotasService {
         seats,
         pendingInvites,
         posOrdersPerMonth,
+        storageBytes,
         monthRow,
       ] = await Promise.all([
         this.countResource(client, orgId, 'properties'),
@@ -227,6 +274,7 @@ export class QuotasService {
           .query<CountRow>(PENDING_INVITES_SQL, [orgId])
           .then((r) => r.rows[0]?.cnt ?? 0),
         this.countResource(client, orgId, 'posOrdersPerMonth'),
+        this.countStorageBytes(client, orgId),
         client.query<{ month: string }>(
           `SELECT to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month`,
         ),
@@ -252,9 +300,10 @@ export class QuotasService {
             month: monthRow.rows[0]?.month ?? '',
           },
           storageMb: {
-            used: null,
+            used: Number((storageBytes / BYTES_PER_MB).toFixed(2)),
+            usedBytes: storageBytes,
             limit: ctx.limits.storageMb,
-            tracked: false,
+            tracked: true,
           },
         },
       };

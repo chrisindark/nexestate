@@ -146,7 +146,7 @@ export function UsageQuotasSection() {
             formatLimit={(n) =>
               n >= 1024 ? `${Math.round(n / 1024)} GB` : `${n} MB`
             }
-            hint="Limits apply once the document vault launches."
+            hint="Enforced across Document Vault files & support screenshots."
           />
           {usage.billingExempt && (
             <p className="text-xs text-zinc-500">

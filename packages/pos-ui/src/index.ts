@@ -14,6 +14,8 @@ export * from './components/BarcodeLabelModal';
 export * from './components/CashierPinModal';
 export * from './components/CashiersManageModal';
 export * from './components/CustomerKhataModal';
+export * from './components/DocumentVaultPanel';
+export * from './components/EntityDocumentsModal';
 export * from './components/OfflineSyncModal';
 export * from './components/PosShiftModal';
 export * from './components/PosToolbar';

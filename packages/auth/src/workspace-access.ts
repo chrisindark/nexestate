@@ -185,6 +185,13 @@ export function isRouteEnabled(
     );
   }
 
+  if (pathname === '/vault' || pathname.startsWith('/vault/')) {
+    // Document Vault spans modules and lists are filtered server-side by
+    // entity type; the API (per-type permissions in DocumentsService) is
+    // the enforcement boundary. Any authenticated member may open it.
+    return true;
+  }
+
   if (pathname === '/dashboard') {
     // Keep the wizard reachable until onboarding is finished.
     if (!profile.onboardingCompleted) return true;
