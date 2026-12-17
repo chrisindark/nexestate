@@ -1838,6 +1838,14 @@ export interface AdminOverview {
   activationFunnel: ActivationFunnelSummary;
 }
 
+export interface EffectiveAuditRetention {
+  configuredDays: number | null;
+  effectiveDays: number;
+  planDefaultDays: number;
+  planMaxDays: number;
+  globalMaxDays: number;
+}
+
 /** One row of the platform-admin organizations & quotas console. */
 export interface AdminOrganization {
   id: string;
@@ -1846,6 +1854,7 @@ export interface AdminOrganization {
   propertyPlan: OrgPlan;
   posPlan: OrgPlan;
   billingExempt: boolean;
+  auditRetention?: EffectiveAuditRetention;
   limits: PlanLimits;
   usage: {
     properties: number;
@@ -2148,4 +2157,105 @@ export interface DocumentDownloadLink {
   mimeType: string;
   downloadUrl: string;
   expiresInSeconds: number;
+}
+
+export const AUDIT_CATEGORIES = [
+  'auth',
+  'quota',
+  'admin',
+  'export',
+  'support',
+  'impersonation',
+  'member',
+  'onboarding',
+  'import',
+  'tenancy',
+  'pos',
+  'billing',
+  'document',
+  'notification',
+  'organization',
+  'system',
+] as const;
+
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
+
+export interface AuditLogEntry {
+  id: string;
+  organizationId: string | null;
+  category: string;
+  action: string;
+  actorUserId: string | null;
+  actorEmail: string | null;
+  impersonatorUserId: string | null;
+  impersonationId: string | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  correlationId: string | null;
+  ipAddress: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+/** Shared retention preset choices for owner viewer + platform admin UI. */
+export const AUDIT_RETENTION_PRESET_DAYS = [7, 14, 30, 60, 90, 180, 365] as const;
+
+export interface AuditRetentionSummary extends EffectiveAuditRetention {
+  systemRetentionDays: number;
+  totalRows: number;
+  estimatedBytes: number;
+  oldestEntryAt: string | null;
+}
+
+export interface AuditLogListResponse extends PaginatedResult<AuditLogEntry> {
+  retention: AuditRetentionSummary;
+}
+
+export type AdminJobStatus = 'running' | 'succeeded' | 'failed' | 'skipped';
+
+export interface AdminJobRow {
+  id: string;
+  jobName: string;
+  status: AdminJobStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AdminJobRunResult {
+  jobId?: string;
+  jobName: string;
+  idempotencyKey: string;
+  status: 'succeeded' | 'failed' | 'skipped';
+  reason?: 'disabled' | 'duplicate';
+  existingStatus?: AdminJobStatus;
+  result?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface AdminJobsListResponse {
+  registeredJobs: string[];
+  runs: AdminJobRow[];
+}
+
+export interface PurgeOrganizationInput {
+  confirmOrganizationId: string;
+  reason: string;
+  totpCode?: string;
+  recoveryCode?: string;
+  allowBillingExempt?: boolean;
+  deleteOrphanAuthUsers?: boolean;
+}
+
+export interface PurgeOrganizationResult {
+  purgedOrganizationId: string;
+  purgedOrganizationName: string;
+  storageObjectsAttempted: number;
+  storageObjectsDeleted: number;
+  storageWarnings: string[];
+  orphanUserIdsCount: number;
+  authUsersDeleted: number;
+  authUserWarnings: string[];
 }

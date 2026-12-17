@@ -131,3 +131,72 @@ export function unlimitedLimits(): PlanLimits {
     storageMb: null,
   };
 }
+
+/**
+ * Audit log retention ceilings (days) per tier.
+ * Keeps free-tier PostgreSQL storage bounded while giving paid plans longer
+ * compliance history. Tenants can configure a shorter override (>= 7 days).
+ */
+export const AUDIT_RETENTION_MIN_DAYS = 7;
+export const AUDIT_RETENTION_MAX_DAYS = 3650;
+
+export const AUDIT_RETENTION_DAYS_BY_PLAN: Record<OrgPlan, number> = {
+  free: 30,
+  starter: 90,
+  pro: 365,
+};
+
+const PLAN_RANK: Record<OrgPlan, number> = {
+  free: 0,
+  starter: 1,
+  pro: 2,
+};
+
+export interface EffectiveAuditRetention {
+  configuredDays: number | null;
+  effectiveDays: number;
+  planDefaultDays: number;
+  planMaxDays: number;
+  globalMaxDays: number;
+}
+
+export function resolveAuditRetentionPolicy(options: {
+  propertyPlan: OrgPlan;
+  posPlan: OrgPlan;
+  billingExempt: boolean;
+  configuredDays: number | null;
+  globalMaxDays: number;
+}): EffectiveAuditRetention {
+  const globalMaxDays = Math.min(
+    AUDIT_RETENTION_MAX_DAYS,
+    Math.max(AUDIT_RETENTION_MIN_DAYS, Math.trunc(options.globalMaxDays)),
+  );
+  const highestPlan: OrgPlan =
+    PLAN_RANK[options.posPlan] > PLAN_RANK[options.propertyPlan]
+      ? options.posPlan
+      : options.propertyPlan;
+  const tierCap = AUDIT_RETENTION_DAYS_BY_PLAN[highestPlan];
+  const planMaxDays = options.billingExempt
+    ? globalMaxDays
+    : Math.min(tierCap, globalMaxDays);
+  const planDefaultDays = planMaxDays;
+  const configuredDays =
+    options.configuredDays !== null && Number.isFinite(options.configuredDays)
+      ? Math.trunc(options.configuredDays)
+      : null;
+  const effectiveDays =
+    configuredDays === null
+      ? planDefaultDays
+      : Math.min(
+          Math.max(configuredDays, AUDIT_RETENTION_MIN_DAYS),
+          planMaxDays,
+        );
+
+  return {
+    configuredDays,
+    effectiveDays,
+    planDefaultDays,
+    planMaxDays,
+    globalMaxDays,
+  };
+}

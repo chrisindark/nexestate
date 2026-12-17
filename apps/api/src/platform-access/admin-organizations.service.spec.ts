@@ -1,8 +1,14 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import type { DatabaseService } from '../database/database.service.js';
+import type { TwoFactorService } from '../two-factor/two-factor.service.js';
 import { AdminOrganizationsService } from './admin-organizations.service.js';
 
 const adminUser: AuthenticatedUser = {
@@ -80,11 +86,15 @@ function setup(options?: { updateFound?: boolean; row?: unknown }) {
   const audit = {
     record: vi.fn().mockResolvedValue(undefined),
   };
+  const twoFactor = {
+    verifyStepUpCode: vi.fn().mockResolvedValue({ method: 'totp' }),
+  };
   const service = new AdminOrganizationsService(
     db as unknown as DatabaseService,
     audit as unknown as AuditService,
+    twoFactor as unknown as TwoFactorService,
   );
-  return { service, calls, audit };
+  return { service, calls, audit, twoFactor, db };
 }
 
 describe('AdminOrganizationsService.listOrganizations', () => {
@@ -212,5 +222,163 @@ describe('AdminOrganizationsService.updateQuota', () => {
     await expect(
       service.updateQuota('org-missing', { billingExempt: true }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('updates auditRetentionDays and returns resolved auditRetention policy', async () => {
+    const { service, calls, audit } = setup({
+      row: {
+        ...sampleRow,
+        auditRetentionDays: 60,
+      },
+    });
+
+    const updated = await service.updateQuota(
+      'org-1',
+      { auditRetentionDays: 60 },
+      adminUser,
+    );
+
+    expect(updated.auditRetention).toMatchObject({
+      configuredDays: 60,
+      effectiveDays: 60,
+      planMaxDays: 90,
+      globalMaxDays: 365,
+    });
+    const updateCall = calls.find((c) => c.sql.startsWith('UPDATE'));
+    expect(updateCall?.sql).toContain('audit_retention_days = $2');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin.organization.quota_updated',
+        metadata: expect.objectContaining({
+          after: expect.objectContaining({
+            auditRetentionDays: 60,
+          }),
+        }),
+      }),
+    );
+  });
+});
+
+describe('AdminOrganizationsService.purgeWorkspace', () => {
+  it('enforces self-org guard, billing-exempt confirmation, 2FA step-up, and purges atomically', async () => {
+    const { service, db, twoFactor, audit } = setup();
+
+    // Cannot purge the admin's current workspace
+    await expect(
+      service.purgeWorkspace(
+        'org-admin',
+        {
+          confirmOrganizationId: 'org-admin',
+          reason: 'test',
+          totpCode: '123456',
+        },
+        adminUser,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // Rejects mismatched confirmation ID
+    await expect(
+      service.purgeWorkspace(
+        'org-target',
+        {
+          confirmOrganizationId: 'wrong-id',
+          reason: 'test',
+          totpCode: '123456',
+        },
+        adminUser,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // Blocks billing-exempt org unless allowBillingExempt=true
+    db.userContextQuery.mockResolvedValueOnce({
+      rows: [{ id: 'org-target', name: 'Exempt Org', billingExempt: true }],
+    });
+    await expect(
+      service.purgeWorkspace(
+        'org-target',
+        {
+          confirmOrganizationId: 'org-target',
+          reason: 'test',
+          totpCode: '123456',
+        },
+        adminUser,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // Blocks when 2FA step-up fails
+    db.userContextQuery.mockResolvedValueOnce({
+      rows: [{ id: 'org-target', name: 'Test Org', billingExempt: false }],
+    });
+    twoFactor.verifyStepUpCode.mockRejectedValueOnce(
+      new ForbiddenException('2FA required'),
+    );
+    await expect(
+      service.purgeWorkspace(
+        'org-target',
+        {
+          confirmOrganizationId: 'org-target',
+          reason: 'test',
+          totpCode: '000000',
+        },
+        adminUser,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // Successful purge calls SQL function and emits platform audit log
+    db.userContextQuery.mockImplementation(
+      async (_ctx: Record<string, unknown>, sql: string) => {
+        if (sql.includes('billing_exempt AS "billingExempt"')) {
+          return {
+            rows: [
+              { id: 'org-target', name: 'Test Org', billingExempt: false },
+            ],
+          };
+        }
+        if (sql.includes('purge_organization_workspace')) {
+          return {
+            rows: [
+              {
+                deleted_organization_id: 'org-target',
+                deleted_organization_name: 'Test Org',
+                orphan_user_ids: ['user-orphan-1'],
+                storage_objects: [],
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    );
+
+    const res = await service.purgeWorkspace(
+      'org-target',
+      {
+        confirmOrganizationId: 'org-target',
+        reason: 'Beta test cleanup',
+        totpCode: '654321',
+      },
+      adminUser,
+    );
+
+    expect(twoFactor.verifyStepUpCode).toHaveBeenCalledWith(
+      adminUser,
+      '654321',
+      undefined,
+    );
+    expect(res).toMatchObject({
+      purgedOrganizationId: 'org-target',
+      purgedOrganizationName: 'Test Org',
+      orphanUserIdsCount: 1,
+      storageObjectsAttempted: 0,
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'admin',
+        action: 'admin.organization.purged',
+        organizationId: null,
+        platformAdmin: true,
+        resourceId: 'org-target',
+      }),
+    );
   });
 });

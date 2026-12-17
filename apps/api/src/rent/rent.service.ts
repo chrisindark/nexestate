@@ -36,6 +36,7 @@ import type {
   RentPaymentMethod,
   RentSummary,
 } from '../common/types.js';
+import { AuditService } from '../audit/audit.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import { AllocatePaymentDto } from './dto/allocate-payment.dto.js';
@@ -55,6 +56,7 @@ export class RentService {
   constructor(
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    private readonly audit: AuditService,
   ) {}
 
   private asOptionalString(value: unknown): string | undefined {
@@ -565,6 +567,7 @@ export class RentService {
   async createManualCharge(
     orgId: string,
     dto: CreateChargeDto,
+    actorId?: string,
   ): Promise<RentCharge> {
     if (dto.periodEnd < dto.periodStart) {
       throw new BadRequestException(
@@ -595,6 +598,7 @@ export class RentService {
         [orgId],
       );
       const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+      const chargeNumber = this.makeChargeNumber(dto.periodStart, seq);
 
       await client.query(
         `INSERT INTO rent_charges (
@@ -608,7 +612,7 @@ export class RentService {
           orgId,
           dto.leaseId,
           leaseRes.rows[0].tenant_id,
-          this.makeChargeNumber(dto.periodStart, seq),
+          chargeNumber,
           dto.chargeType,
           dto.periodStart,
           dto.periodEnd,
@@ -617,6 +621,24 @@ export class RentService {
           dto.notes?.trim() || null,
         ],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.charge_created',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_charge',
+        resourceId: chargeId,
+        metadata: {
+          leaseId: dto.leaseId,
+          tenantId: leaseRes.rows[0].tenant_id,
+          chargeNumber,
+          chargeType: dto.chargeType,
+          baseAmountPaise: dto.baseAmountPaise,
+          dueDate: dto.dueDate,
+        },
+      });
     });
 
     return this.getChargeById(orgId, chargeId);
@@ -715,6 +737,24 @@ export class RentService {
          WHERE organization_id = $4 AND id = $5;`,
         [nextAdjustment, nextNet, nextStatus, orgId, chargeId],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.charge_adjusted',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_charge',
+        resourceId: chargeId,
+        metadata: {
+          adjustmentType: dto.adjustmentType,
+          amountPaise: dto.amountPaise,
+          reason: dto.reason.trim(),
+          nextAdjustmentPaise: nextAdjustment,
+          nextNetPaise: nextNet,
+          nextStatus,
+        },
+      });
     });
 
     return this.getChargeById(orgId, chargeId);
@@ -724,6 +764,7 @@ export class RentService {
     orgId: string,
     chargeId: string,
     dto: VoidChargeDto,
+    actorId?: string,
   ): Promise<RentCharge> {
     const reason = dto.reason.trim();
 
@@ -780,6 +821,17 @@ export class RentService {
          WHERE organization_id = $2 AND id = $3;`,
         [nextNotes, orgId, chargeId],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.charge_voided',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_charge',
+        resourceId: chargeId,
+        metadata: { reason, previousStatus: row.status },
+      });
     });
 
     return this.getChargeById(orgId, chargeId);
@@ -788,6 +840,7 @@ export class RentService {
   async bulkVoidCharges(
     orgId: string,
     dto: BulkVoidChargesDto,
+    actorId?: string,
   ): Promise<BulkVoidChargesResult> {
     const uniqueIds = Array.from(new Set(dto.chargeIds));
     const reason = dto.reason.trim();
@@ -854,6 +907,20 @@ export class RentService {
          WHERE organization_id = $2 AND id = ANY($3::varchar[]);`,
         [voidNote, orgId, uniqueIds],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.charges_bulk_voided',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_charge',
+        metadata: {
+          chargeIds: uniqueIds,
+          voidedCount: uniqueIds.length,
+          reason,
+        },
+      });
     });
 
     const today = getTodayKolkata();
@@ -1386,6 +1453,25 @@ export class RentService {
           [newlyAllocatedPaise, unallocated, orgId, paymentId],
         );
       }
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.payment_recorded',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_payment',
+        resourceId: paymentId,
+        metadata: {
+          receiptNumber,
+          tenantId: dto.tenantId,
+          leaseId: dto.leaseId ?? null,
+          amountPaise: dto.amountPaise,
+          allocatedPaise: newlyAllocatedPaise,
+          paymentMethod: dto.paymentMethod,
+          paymentDate,
+        },
+      });
     });
 
     await this.funnel.recordMilestone(orgId, 'first_rent_payment_recorded', {
@@ -1400,6 +1486,7 @@ export class RentService {
     orgId: string,
     paymentId: string,
     dto: AllocatePaymentDto,
+    actorId?: string,
   ): Promise<RentPayment> {
     await this.db.tenantTransaction(orgId, async (client) => {
       const pRes = await client.query(
@@ -1447,6 +1534,21 @@ export class RentService {
          WHERE organization_id = $3 AND id = $4;`,
         [nextAllocated, nextUnallocated, orgId, paymentId],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.payment_allocated',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_payment',
+        resourceId: paymentId,
+        metadata: {
+          newlyAllocatedPaise,
+          nextAllocatedPaise: nextAllocated,
+          nextUnallocatedPaise: nextUnallocated,
+        },
+      });
     });
 
     return this.getPaymentById(orgId, paymentId);
@@ -1562,6 +1664,21 @@ export class RentService {
           paymentId,
         ],
       );
+
+      await this.audit.record({
+        client,
+        category: 'tenancy',
+        action: 'rent.payment_reversed',
+        organizationId: orgId,
+        actorUserId: actorId ?? null,
+        resourceType: 'rent_payment',
+        resourceId: paymentId,
+        metadata: {
+          receiptNumber: pRes.rows[0].receipt_number,
+          reason: dto.reason.trim(),
+          reversedAllocationsCount: allocsRes.rows.length,
+        },
+      });
     });
 
     return this.getPaymentById(orgId, paymentId);

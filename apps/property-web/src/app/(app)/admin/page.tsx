@@ -2,11 +2,21 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Building2, LifeBuoy, ShieldCheck } from 'lucide-react';
+import { Building2, LifeBuoy, Play, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
-import { fetchAdminFunnel, fetchAdminOverview } from '@/lib/api';
-import type { AdminFunnelResponse, AdminOverview } from '@/types';
-import { Badge, Card, Skeleton } from '@/components/ui';
+import {
+  fetchAdminFunnel,
+  fetchAdminJobs,
+  fetchAdminOverview,
+  runAdminJob,
+} from '@/lib/api';
+import type {
+  AdminFunnelResponse,
+  AdminJobRunResult,
+  AdminJobsListResponse,
+  AdminOverview,
+} from '@/types';
+import { Badge, Button, Card, Skeleton, useConfirm } from '@/components/ui';
 
 const ADMIN_SECTIONS = [
   {
@@ -88,25 +98,89 @@ function AdoptionBar({
   );
 }
 
+const JOB_DESCRIPTIONS: Record<string, string> = {
+  'audit-log-retention':
+    'Prunes expired audit_logs rows per tier, tenant override, and global ceiling.',
+  'export-jobs':
+    'Sweeps pending organization data export archives into private storage.',
+  'backup-artifact-check':
+    'Checks local backup dumps (for local runner only — expected to fail on Vercel/serverless).',
+};
+
+function formatKolkata(iso: string | null): string {
+  if (!iso) return '—';
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
 export default function AdminDashboardPage() {
   const { profile } = useAuth();
+  const confirm = useConfirm();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [funnel, setFunnel] = useState<AdminFunnelResponse | null>(null);
+  const [jobsData, setJobsData] = useState<AdminJobsListResponse | null>(null);
   const [overviewError, setOverviewError] = useState(false);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [runningJob, setRunningJob] = useState<string | null>(null);
+  const [lastJobResults, setLastJobResults] = useState<AdminJobRunResult[]>([]);
 
   const loadOverview = useCallback(async () => {
     try {
       setOverviewError(false);
-      const [ov, fn] = await Promise.all([
+      setJobsError(null);
+      const [ov, fn, jobs] = await Promise.all([
         fetchAdminOverview(),
         fetchAdminFunnel({ limit: 15 }).catch(() => null),
+        fetchAdminJobs().catch((err: unknown) => {
+          setJobsError(
+            err instanceof Error ? err.message : 'Could not load job runs.',
+          );
+          return null;
+        }),
       ]);
       setOverview(ov);
       setFunnel(fn);
+      if (jobs) setJobsData(jobs);
     } catch {
       setOverviewError(true);
     }
   }, []);
+
+  const handleRunJob = async (jobName?: string) => {
+    const key = jobName ?? 'all';
+    if (runningJob !== null) return;
+    const confirmed = await confirm({
+      title: jobName ? `Run job ${jobName} now?` : 'Run all maintenance jobs now?',
+      description: jobName
+        ? `${JOB_DESCRIPTIONS[jobName] ?? 'Registered platform background job.'} This runs immediately in the API server.`
+        : 'Every registered maintenance job will run immediately in sequence, including audit-log retention pruning. This cannot be undone.',
+      confirmLabel: 'Run now',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    setRunningJob(key);
+    setJobsError(null);
+    try {
+      const idempotencyKey = `manual:${key}:${Date.now()}`;
+      const res = await runAdminJob({ jobName, idempotencyKey });
+      setLastJobResults(res.results);
+      const refreshed = await fetchAdminJobs().catch(() => null);
+      if (refreshed) setJobsData(refreshed);
+    } catch (err: unknown) {
+      setJobsError(
+        err instanceof Error ? err.message : 'Job execution failed.',
+      );
+    } finally {
+      setRunningJob(null);
+    }
+  };
 
   useEffect(() => {
     if (profile?.isPlatformAdmin) {
@@ -349,6 +423,179 @@ export default function AdminDashboardPage() {
           </div>
         </>
       )}
+
+      <Card padding="lg" className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Wrench
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400"
+              aria-hidden="true"
+            />
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">
+                Maintenance &amp; scheduled jobs
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Trigger retention pruning or background sweeps manually before
+                configuring automated cloud cron triggers.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={runningJob !== null}
+              onClick={() => void loadOverview()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Refresh</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={runningJob === 'all'}
+              disabled={runningJob !== null && runningJob !== 'all'}
+              onClick={() => void handleRunJob(undefined)}
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Run all jobs</span>
+            </Button>
+          </div>
+        </div>
+
+        {jobsError && (
+          <p
+            role="alert"
+            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+          >
+            {jobsError}
+          </p>
+        )}
+
+        {lastJobResults.length > 0 && (
+          <div className="space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+            <p className="text-xs font-medium text-zinc-200">
+              Latest manual trigger result
+            </p>
+            {lastJobResults.map((res) => (
+              <div
+                key={`${res.jobName}-${res.idempotencyKey}`}
+                className="flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <span className="font-mono text-zinc-200">{res.jobName}</span>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant={
+                      res.status === 'succeeded'
+                        ? 'success'
+                        : res.status === 'failed'
+                          ? 'danger'
+                          : 'warning'
+                    }
+                  >
+                    {res.status}
+                  </Badge>
+                  {res.result && (
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {JSON.stringify(res.result)}
+                    </span>
+                  )}
+                  {res.error && (
+                    <span className="text-rose-300">{res.error}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {(jobsData?.registeredJobs ?? ['audit-log-retention', 'export-jobs']).map(
+            (jobName) => (
+              <div
+                key={jobName}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3.5"
+              >
+                <div>
+                  <p className="flex items-center gap-1 font-mono text-xs font-semibold text-zinc-100">
+                    {jobName}
+                    {jobName === 'backup-artifact-check' && (
+                      <span
+                        className="rounded-border px-1.5 py-0.5 text-[10px] font-normal text-zinc-400 bg-zinc-800/50"
+                        title="Local-only backup verification; not applicable on serverless/Vercel"
+                      >
+                        local-only
+                      </span>
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    {JOB_DESCRIPTIONS[jobName] ??
+                      'Registered platform background job.'}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={runningJob === jobName}
+                  disabled={runningJob !== null && runningJob !== jobName}
+                  onClick={() => void handleRunJob(jobName)}
+                >
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Run now</span>
+                </Button>
+              </div>
+            ),
+          )}
+        </div>
+
+        {jobsData && jobsData.runs.length > 0 && (
+          <details className="pt-1 text-xs text-zinc-400">
+            <summary className="cursor-pointer font-medium text-emerald-400 hover:underline">
+              Recent job runs ({jobsData.runs.length})
+            </summary>
+            <div className="mt-2 space-y-1.5">
+              {jobsData.runs.slice(0, 12).map((run) => (
+                <div
+                  key={run.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800/70 bg-zinc-950/60 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono text-zinc-200">{run.jobName}</span>
+                    <span className="ml-2 font-mono text-[11px] text-zinc-500">
+                      {run.idempotencyKey}
+                    </span>
+                    {run.error && (
+                      <p className="mt-0.5 text-[11px] text-rose-300">
+                        {run.error}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge
+                      variant={
+                        run.status === 'succeeded'
+                          ? 'success'
+                          : run.status === 'failed'
+                            ? 'danger'
+                            : 'warning'
+                      }
+                    >
+                      {run.status}
+                    </Badge>
+                    <span className="text-[11px] text-zinc-500">
+                      {formatKolkata(run.finishedAt ?? run.startedAt)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </Card>
     </main>
   );
 }

@@ -1,19 +1,24 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Building2, Search } from 'lucide-react';
+import { AlertTriangle, Building2, Search, Trash2 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import {
   fetchAdminOrganizations,
+  purgeAdminOrganization,
   updateAdminOrganizationQuota,
 } from '@/lib/api';
 import type { AdminOrganization, OrgPlan } from '@/types';
+import { AUDIT_RETENTION_PRESET_DAYS } from '@/types';
 import {
   Badge,
+  Button,
   Card,
   Checkbox,
+  Field,
   Input,
+  Modal,
   Pagination,
   Select,
   Skeleton,
@@ -28,19 +33,34 @@ function formatUsage(used: number, limit: number | null): string {
 
 function OrganizationRow({
   org,
+  isCurrentWorkspace,
   busy,
   onPropertyPlanChange,
   onPosPlanChange,
   onExemptChange,
+  onRetentionChange,
+  onRequestPurge,
 }: {
   org: AdminOrganization;
+  isCurrentWorkspace: boolean;
   busy: boolean;
   onPropertyPlanChange: (org: AdminOrganization, plan: OrgPlan) => void;
   onPosPlanChange: (org: AdminOrganization, plan: OrgPlan) => void;
   onExemptChange: (org: AdminOrganization, exempt: boolean) => void;
+  onRetentionChange: (org: AdminOrganization, days: number | null) => void;
+  onRequestPurge: (org: AdminOrganization) => void;
 }) {
   const propertyPlan = org.propertyPlan ?? org.plan;
   const posPlan = org.posPlan ?? org.plan;
+  const retention = org.auditRetention;
+  const planMaxRetentionDays =
+    retention?.planMaxDays ?? retention?.globalMaxDays ?? 365;
+  const retentionChoices = Array.from(
+    new Set([
+      ...AUDIT_RETENTION_PRESET_DAYS.filter((d) => d <= planMaxRetentionDays),
+      ...(retention?.configuredDays ? [retention.configuredDays] : []),
+    ]),
+  ).sort((a, b) => a - b);
 
   return (
     <Card padding="lg" className="space-y-3">
@@ -70,6 +90,12 @@ function OrganizationRow({
         {formatUsage(org.usage.seats, org.limits.seats)} seats ·{' '}
         {formatUsage(org.usage.posOrdersPerMonth, org.limits.posOrdersPerMonth)}{' '}
         POS orders this month
+        {retention && (
+          <>
+            {' · '}Audit retention: {retention.effectiveDays}d (max{' '}
+            {retention.planMaxDays}d)
+          </>
+        )}
       </p>
 
       <div className="flex flex-wrap items-end gap-4">
@@ -109,6 +135,40 @@ function OrganizationRow({
             ))}
           </Select>
         </label>
+        <label className="text-xs font-medium text-zinc-400">
+          Audit retention
+          <Select
+            className="mt-1 block w-44"
+            value={
+              retention?.configuredDays === null ||
+              retention?.configuredDays === undefined
+                ? 'default'
+                : String(retention.configuredDays)
+            }
+            disabled={busy}
+            onChange={(event) =>
+              onRetentionChange(
+                org,
+                event.target.value === 'default'
+                  ? null
+                  : Number(event.target.value),
+              )
+            }
+            aria-label={`Audit retention for ${org.name}`}
+          >
+            <option value="default">
+              Tier default ({retention?.planDefaultDays ?? 30}d)
+            </option>
+            {retentionChoices.map((days) => (
+              <option key={days} value={String(days)}>
+                {days} days
+                {days > planMaxRetentionDays
+                  ? ` (above plan cap — effective ${retention?.effectiveDays ?? planMaxRetentionDays}d)`
+                  : ''}
+              </option>
+            ))}
+          </Select>
+        </label>
         <label className="flex items-center gap-2 pb-1 text-sm text-zinc-300">
           <Checkbox
             checked={org.billingExempt}
@@ -122,13 +182,30 @@ function OrganizationRow({
             Plan tiers apply again once exempt is turned off.
           </span>
         )}
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            disabled={busy || isCurrentWorkspace}
+            title={
+              isCurrentWorkspace
+                ? 'Switch to another workspace before purging this organization'
+                : 'Permanently delete this workspace and all its data (2FA required)'
+            }
+            onClick={() => onRequestPurge(org)}
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isCurrentWorkspace ? 'Active workspace' : 'Purge workspace'}</span>
+          </Button>
+        </div>
       </div>
     </Card>
   );
 }
 
 export default function AdminOrganizationsPage() {
-  const { profile } = useAuth();
+  const { profile, organizationId } = useAuth();
   const toast = useToast();
   const [items, setItems] = useState<AdminOrganization[]>([]);
   const [total, setTotal] = useState(0);
@@ -141,6 +218,17 @@ export default function AdminOrganizationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const [purgeTarget, setPurgeTarget] = useState<AdminOrganization | null>(null);
+  const [confirmOrgId, setConfirmOrgId] = useState('');
+  const [purgeReason, setPurgeReason] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [allowBillingExempt, setAllowBillingExempt] = useState(false);
+  const [deleteOrphanAuthUsers, setDeleteOrphanAuthUsers] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setSearch(searchInput.trim());
@@ -149,7 +237,10 @@ export default function AdminOrganizationsPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  const loadGenerationRef = useRef(0);
+
   const load = useCallback(async () => {
+    const generation = ++loadGenerationRef.current;
     setLoading(true);
     try {
       setError(null);
@@ -158,16 +249,20 @@ export default function AdminOrganizationsPage() {
         page,
         limit: pageSize,
       });
+      if (generation !== loadGenerationRef.current) return;
       setItems(result.items);
       setTotal(result.total);
       setTotalPages(result.totalPages);
       setPage(result.page);
     } catch (err: unknown) {
+      if (generation !== loadGenerationRef.current) return;
       setError(
         err instanceof Error ? err.message : 'Could not load organizations.',
       );
     } finally {
-      setLoading(false);
+      if (generation === loadGenerationRef.current) {
+        setLoading(false);
+      }
     }
   }, [search, page, pageSize]);
 
@@ -184,8 +279,9 @@ export default function AdminOrganizationsPage() {
       propertyPlan?: OrgPlan;
       posPlan?: OrgPlan;
       billingExempt?: boolean;
+      auditRetentionDays?: number | null;
     },
-    successMessage: string,
+    successMessage: string | ((updated: AdminOrganization) => string),
   ) => {
     setBusyId(org.id);
     try {
@@ -193,7 +289,11 @@ export default function AdminOrganizationsPage() {
       setItems((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
-      toast.success(successMessage);
+      toast.success(
+        typeof successMessage === 'function'
+          ? successMessage(updated)
+          : successMessage,
+      );
     } catch (err: unknown) {
       toast.error(
         'Could not update quota',
@@ -201,6 +301,54 @@ export default function AdminOrganizationsPage() {
       );
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const openPurgeModal = (org: AdminOrganization) => {
+    setPurgeTarget(org);
+    setConfirmOrgId('');
+    setPurgeReason('');
+    setTotpCode('');
+    setRecoveryCode('');
+    setUseRecoveryCode(false);
+    setAllowBillingExempt(false);
+    setDeleteOrphanAuthUsers(false);
+    setPurgeError(null);
+  };
+
+  const handleConfirmPurge = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!purgeTarget) return;
+    setPurgeError(null);
+    setPurging(true);
+    try {
+      const result = await purgeAdminOrganization(purgeTarget.id, {
+        confirmOrganizationId: confirmOrgId.trim(),
+        reason: purgeReason.trim(),
+        totpCode: useRecoveryCode ? undefined : totpCode.trim(),
+        recoveryCode: useRecoveryCode ? recoveryCode.trim() : undefined,
+        allowBillingExempt: purgeTarget.billingExempt ? allowBillingExempt : undefined,
+        deleteOrphanAuthUsers,
+      });
+      setItems((prev) => prev.filter((item) => item.id !== purgeTarget.id));
+      setTotal((prev) => Math.max(0, prev - 1));
+      setPurgeTarget(null);
+      toast.success(
+        `Purged ${result.purgedOrganizationName}`,
+        `Storage deleted: ${result.storageObjectsDeleted}/${result.storageObjectsAttempted} · Orphan Auth users deleted: ${result.authUsersDeleted}`,
+      );
+      if (result.storageWarnings.length > 0 || result.authUserWarnings.length > 0) {
+        toast.info(
+          'Cleanup completed with warnings',
+          [...result.storageWarnings, ...result.authUserWarnings].slice(0, 2).join('; '),
+        );
+      }
+    } catch (err: unknown) {
+      setPurgeError(
+        err instanceof Error ? err.message : 'Workspace purge failed.',
+      );
+    } finally {
+      setPurging(false);
     }
   };
 
@@ -268,6 +416,7 @@ export default function AdminOrganizationsPage() {
               <OrganizationRow
                 key={org.id}
                 org={org}
+                isCurrentWorkspace={org.id === organizationId}
                 busy={busyId === org.id}
                 onPropertyPlanChange={(target, propertyPlan) =>
                   void applyUpdate(
@@ -292,6 +441,14 @@ export default function AdminOrganizationsPage() {
                       : `${target.name} is now subject to plan limits.`,
                   )
                 }
+                onRetentionChange={(target, auditRetentionDays) =>
+                  void applyUpdate(target, { auditRetentionDays }, (updated) =>
+                    auditRetentionDays === null
+                      ? `${updated.name} audit retention reset to tier default (${updated.auditRetention?.effectiveDays ?? '—'} days effective).`
+                      : `${updated.name} audit retention set to ${updated.auditRetention?.effectiveDays ?? auditRetentionDays} days effective.`,
+                  )
+                }
+                onRequestPurge={openPurgeModal}
               />
             ))}
           </div>
@@ -319,6 +476,154 @@ export default function AdminOrganizationsPage() {
           ← Admin dashboard
         </Link>
       </p>
+
+      <Modal
+        open={Boolean(purgeTarget)}
+        onClose={() => {
+          if (!purging) setPurgeTarget(null);
+        }}
+        title="Permanently purge workspace"
+        size="md"
+      >
+        {purgeTarget && (
+          <form onSubmit={(e) => void handleConfirmPurge(e)} className="space-y-4">
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="font-semibold text-rose-100">
+                  Irreversible deletion of {purgeTarget.name}
+                </p>
+                <p>
+                  This deletes all properties, tenants, leases, rent receipts,
+                  finance ledger entries, lodge/dormitory data, POS orders,
+                  Document Vault files, and exports for{' '}
+                  <span className="font-mono">{purgeTarget.id}</span>. Platform
+                  audit history is preserved with organization ID cleared.
+                </p>
+              </div>
+            </div>
+
+            {purgeError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+              >
+                {purgeError}
+              </p>
+            )}
+
+            <Field
+              label={`Type "${purgeTarget.id}" to confirm`}
+              required
+            >
+              <Input
+                value={confirmOrgId}
+                onChange={(e) => setConfirmOrgId(e.target.value)}
+                placeholder={purgeTarget.id}
+                autoComplete="off"
+                required
+              />
+            </Field>
+
+            <Field label="Termination / purge reason" required>
+              <Input
+                value={purgeReason}
+                onChange={(e) => setPurgeReason(e.target.value)}
+                placeholder="e.g. Test account cleanup or formal user deletion request"
+                maxLength={500}
+                required
+              />
+            </Field>
+
+            <div className="space-y-2">
+              {useRecoveryCode ? (
+                <Field label="Backup recovery code (2FA step-up)" required>
+                  <Input
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                    placeholder="Enter one-time backup code"
+                    autoComplete="off"
+                    required
+                  />
+                </Field>
+              ) : (
+                <Field label="Fresh 6-digit authenticator code (2FA step-up)" required>
+                  <Input
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="123456"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={12}
+                    required
+                  />
+                </Field>
+              )}
+              <button
+                type="button"
+                onClick={() => setUseRecoveryCode((prev) => !prev)}
+                className="text-xs text-emerald-400 hover:underline cursor-pointer"
+              >
+                {useRecoveryCode
+                  ? 'Use 6-digit authenticator app code instead'
+                  : 'Use a backup recovery code instead'}
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3">
+              <label className="flex items-start gap-2 text-xs text-zinc-300">
+                <Checkbox
+                  checked={deleteOrphanAuthUsers}
+                  onChange={(e) => setDeleteOrphanAuthUsers(e.target.checked)}
+                />
+                <span>
+                  Also delete orphaned Supabase Auth users who have zero
+                  remaining workspace memberships (platform admins are always
+                  protected).
+                </span>
+              </label>
+
+              {purgeTarget.billingExempt && (
+                <label className="flex items-start gap-2 text-xs text-amber-200">
+                  <Checkbox
+                    checked={allowBillingExempt}
+                    onChange={(e) => setAllowBillingExempt(e.target.checked)}
+                  />
+                  <span>
+                    I confirm purging a billing-exempt (complimentary) workspace.
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={purging}
+                onClick={() => setPurgeTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="danger"
+                size="sm"
+                loading={purging}
+                disabled={
+                  confirmOrgId.trim() !== purgeTarget.id ||
+                  !purgeReason.trim() ||
+                  (purgeTarget.billingExempt && !allowBillingExempt) ||
+                  (useRecoveryCode ? !recoveryCode.trim() : !totpCode.trim())
+                }
+              >
+                Permanently purge workspace
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </main>
   );
 }

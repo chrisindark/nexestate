@@ -7,6 +7,7 @@ import {
   Put,
 } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { AuditService } from '../audit/audit.service.js';
 import { isOrganizationOwner } from '../auth/access-control.util.js';
 import { CurrentUser } from '../auth/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
@@ -51,6 +52,7 @@ export class OrganizationsController {
     private readonly organizationsService: OrganizationsService,
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get('current')
@@ -117,6 +119,21 @@ export class OrganizationsController {
       enabledModules: nextModules,
       onboardingPreset: dto.onboardingPreset,
       onboardingCompleted: dto.onboardingCompleted,
+    });
+
+    await this.audit.record({
+      category: 'organization',
+      action: 'organization.modules_updated',
+      organizationId: orgId,
+      user: user ?? null,
+      resourceType: 'organization',
+      resourceId: orgId,
+      metadata: {
+        name: dto.name ?? null,
+        enabledModules: nextModules ?? null,
+        onboardingPreset: dto.onboardingPreset ?? null,
+        onboardingCompleted: dto.onboardingCompleted ?? null,
+      },
     });
 
     if (dto.onboardingCompleted === true) {
