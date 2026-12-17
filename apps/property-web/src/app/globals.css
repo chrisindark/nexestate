@@ -308,12 +308,18 @@ html .text-\[11px\] {
     overflow: visible !important;
   }
 
-  /* A4 GST tax invoice uses the full page width, unlike the 80mm thermal bill. */
-  dialog.printable-receipt-dialog.printable-invoice-dialog {
+  /* A4 GST tax invoice & A4 barcode sheets use the full page width, unlike 80mm thermal receipts. */
+  dialog.printable-receipt-dialog.printable-invoice-dialog,
+  dialog.printable-receipt-dialog.printable-labels-dialog {
     max-width: 210mm !important;
   }
 
-  .printable-invoice-sheet {
+  dialog.printable-receipt-dialog.printable-labels-dialog.printable-labels-thermal_50x25 {
+    max-width: 54mm !important;
+  }
+
+  .printable-invoice-sheet,
+  .printable-labels-sheet {
     padding: 0 !important;
   }
 

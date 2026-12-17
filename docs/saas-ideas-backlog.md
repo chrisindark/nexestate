@@ -327,8 +327,8 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 ### [x] POS-P2. Shift Open/Close & Counter Cash Control
 - **Slice 2E shipped (`037_pos_shifts_and_print_audit.sql`):** Persisted `public.pos_shifts` (partial unique open terminal constraint, opening float, live/closing expected cash computed across captured Cash sales excluding `ESTIMATE`, Cash customer collections, Cash refunds, Cash shop expenses, and Cash vendor payouts, physical counted cash, over/short variance, cashier attribution, and `sales_orders.shift_id` auto-tagging) with `PosShiftModal` integrated in both `PosWorkspaceClient`, `StandaloneCheckoutClient`, and `ExpensesView` (`expenses` day-end reconciliation stays intact as the reporting view).
 
-### [ ] POS-P2. Barcode Shelf-Label Printing
-- **Labels:** Barcode shelf-label printing from product data; product CSV import is covered by P1.3.
+### [x] POS-P2. Barcode Shelf-Label Printing
+- **Slice 2G shipped:** Zero-dependency SVG barcode encoder (`packages/pos-ui/src/lib/barcode-svg.ts` — valid GS1 `EAN-13` + universal `Code 128B` fallback for SKUs/custom barcodes) and `BarcodeLabelModal` wired into `InventoryView` (`Print Labels` toolbar button, row checkboxes & selection bar across single or multi-business shops, per-row `Labels` action, A4 24-up / 12-up shelf strips + 50×25mm thermal roll layouts, per-SKU copy counts / `Match stock qty`, toggleable shop name, MRP strikethrough, selling price, pack size, and dedicated `@media print` sheet rules in `property-web` & `pos-web`).
 
 ---
 

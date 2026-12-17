@@ -1,4 +1,5 @@
 export * from './lib/date';
+export * from './lib/barcode-svg';
 export * from './lib/csv';
 export * from './lib/escpos-printer';
 export * from './lib/offline-pos';
@@ -9,6 +10,7 @@ export * from './hooks/useBarcodeScanner';
 export * from './components/CameraBarcodeModal';
 export * from './components/PrintableReceiptModal';
 export * from './components/BusinessProfileModal';
+export * from './components/BarcodeLabelModal';
 export * from './components/CashierPinModal';
 export * from './components/CashiersManageModal';
 export * from './components/CustomerKhataModal';
