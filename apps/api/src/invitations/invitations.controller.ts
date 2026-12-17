@@ -95,6 +95,6 @@ export class InvitationsController {
         'Only organization owners can revoke invitations.',
       );
     }
-    return this.invitationsService.revokeInvitation(orgId, id);
+    return this.invitationsService.revokeInvitation(orgId, id, user?.userId);
   }
 }

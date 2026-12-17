@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import configuration, {
   type AppConfigService,
@@ -140,11 +141,15 @@ describe('Supabase secret key handling & InvitationsService', () => {
       lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
       assertCanCreate: vi.fn().mockResolvedValue(undefined),
     } as unknown as QuotasService;
+    const mockAudit = {
+      record: vi.fn().mockResolvedValue(undefined),
+    } as unknown as AuditService;
     return new InvitationsService(
       mockDb,
       mockConfig,
       mockPlatformAccess,
       mockQuotas,
+      mockAudit,
     );
   }
 

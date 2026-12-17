@@ -133,12 +133,14 @@ env var is set in the Vercel project, Vercel attaches it automatically as
 the job then executes inside that single short-lived invocation (subject to
 the function's max duration) and records its run in `public.jobs`.
 
-`apps/api/vercel.json` has **no `crons` entry yet — by design.** Add one only
-for server-side jobs (today: none worth scheduling until the exports slice
-registers `export-jobs`), e.g. after exports ships:
+`apps/api/vercel.json` has **no `crons` entry yet — by design.** Add entries only
+for server-side jobs (`export-jobs` and `audit-log-retention`), e.g.:
 
 ```json
-"crons": [{ "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" }]
+"crons": [
+  { "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" },
+  { "path": "/api/v1/internal/jobs/run?jobName=audit-log-retention", "schedule": "30 20 * * *" }
+]
 ```
 
 (Hobby tier allows daily crons.) Do **not** schedule

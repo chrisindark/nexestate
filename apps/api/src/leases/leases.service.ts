@@ -28,6 +28,7 @@ import type {
   RentPaymentMethod,
   SpaceType,
 } from '../common/types.js';
+import { AuditService } from '../audit/audit.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import { CreateLeaseDto } from './dto/create-lease.dto.js';
@@ -44,6 +45,7 @@ export class LeasesService {
   constructor(
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    private readonly audit: AuditService,
   ) {}
 
   private asOptionalString(value: unknown): string | undefined {
@@ -121,6 +123,22 @@ export class LeasesService {
         JSON.stringify(changes),
       ],
     );
+
+    await this.audit.record({
+      client,
+      category: 'tenancy',
+      action: `lease.${action}`,
+      organizationId: orgId,
+      user: typeof actor === 'object' ? actor : undefined,
+      actorUserId: normalized.userId,
+      actorEmail,
+      resourceType: 'lease',
+      resourceId: leaseId,
+      metadata: {
+        reason: reason?.trim() || null,
+        changes,
+      },
+    });
   }
 
   private async hasFinancialActivityInTx(

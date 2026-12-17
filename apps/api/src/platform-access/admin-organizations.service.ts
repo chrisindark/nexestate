@@ -1,19 +1,57 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { createClient } from '@supabase/supabase-js';
 import type { PaginatedResult } from '../common/types.js';
+import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
   limitsForDualPlans,
+  resolveAuditRetentionPolicy,
   resolveOrgPlan,
+  type EffectiveAuditRetention,
   type OrgPlan,
   type PlanLimits,
 } from '../quotas/quota.constants.js';
-import type { UpdateOrganizationQuotaDto } from './dto/admin-organizations.dto.js';
+import { TwoFactorService } from '../two-factor/two-factor.service.js';
+import type {
+  PurgeOrganizationDto,
+  UpdateOrganizationQuotaDto,
+} from './dto/admin-organizations.dto.js';
+
+export interface PurgeOrganizationResult {
+  purgedOrganizationId: string;
+  purgedOrganizationName: string;
+  storageObjectsAttempted: number;
+  storageObjectsDeleted: number;
+  storageWarnings: string[];
+  orphanUserIdsCount: number;
+  authUsersDeleted: number;
+  authUserWarnings: string[];
+}
+
+interface PurgeStorageRef {
+  bucketName: string;
+  objectPath: string;
+}
+
+const SUPABASE_ADMIN_TIMEOUT_MS = 15_000;
+
+function encodeStoragePath(objectPath: string): string {
+  return objectPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
 
 export interface AdminOrganization {
   id: string;
@@ -22,6 +60,7 @@ export interface AdminOrganization {
   propertyPlan: OrgPlan;
   posPlan: OrgPlan;
   billingExempt: boolean;
+  auditRetention: EffectiveAuditRetention;
   limits: PlanLimits;
   usage: {
     properties: number;
@@ -41,6 +80,7 @@ export interface AdminOrganizationRow {
   propertyPlan?: string | null;
   posPlan?: string | null;
   billingExempt: boolean | null;
+  auditRetentionDays?: number | null;
   createdAt: string | Date;
   lastActiveAt: string | Date | null;
   propertyCount: number;
@@ -61,6 +101,7 @@ export const ADMIN_ORG_SELECT = `
     o.property_plan AS "propertyPlan",
     o.pos_plan AS "posPlan",
     o.billing_exempt AS "billingExempt",
+    o.audit_retention_days AS "auditRetentionDays",
     o.created_at AS "createdAt",
     (SELECT MAX(ts) FROM (
       (SELECT MAX(p.updated_at) AS ts FROM properties p WHERE p.organization_id = o.id)
@@ -87,9 +128,13 @@ export const ADMIN_ORG_SELECT = `
  */
 @Injectable()
 export class AdminOrganizationsService {
+  private readonly logger = new Logger(AdminOrganizationsService.name);
+
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly twoFactor: TwoFactorService,
+    @Optional() private readonly config?: AppConfigService,
   ) {}
 
   private mapRow(row: AdminOrganizationRow): AdminOrganization {
@@ -97,6 +142,18 @@ export class AdminOrganizationsService {
     const posPlan = resolveOrgPlan(row.posPlan ?? row.plan);
     const plan = resolveOrgPlan(row.plan ?? propertyPlan);
     const billingExempt = row.billingExempt === true;
+    const globalMaxDays =
+      this.config?.get('audit', { infer: true })?.globalMaxRetentionDays ?? 365;
+    const auditRetention = resolveAuditRetentionPolicy({
+      propertyPlan,
+      posPlan,
+      billingExempt,
+      configuredDays:
+        row.auditRetentionDays !== null && row.auditRetentionDays !== undefined
+          ? Number(row.auditRetentionDays)
+          : null,
+      globalMaxDays,
+    });
     return {
       id: row.id,
       name: row.name,
@@ -104,6 +161,7 @@ export class AdminOrganizationsService {
       propertyPlan,
       posPlan,
       billingExempt,
+      auditRetention,
       limits: limitsForDualPlans(propertyPlan, posPlan, billingExempt),
       usage: {
         properties: row.propertyCount,
@@ -173,10 +231,23 @@ export class AdminOrganizationsService {
       dto.plan === undefined &&
       dto.propertyPlan === undefined &&
       dto.posPlan === undefined &&
-      dto.billingExempt === undefined
+      dto.billingExempt === undefined &&
+      dto.auditRetentionDays === undefined
     ) {
       throw new BadRequestException(
-        'Provide at least one of propertyPlan, posPlan, plan, or billingExempt.',
+        'Provide at least one of propertyPlan, posPlan, plan, billingExempt, or auditRetentionDays.',
+      );
+    }
+
+    const globalMaxDays =
+      this.config?.get('audit', { infer: true })?.globalMaxRetentionDays ?? 365;
+    if (
+      dto.auditRetentionDays !== undefined &&
+      dto.auditRetentionDays !== null &&
+      dto.auditRetentionDays > globalMaxDays
+    ) {
+      throw new BadRequestException(
+        `auditRetentionDays cannot exceed the global ceiling (${globalMaxDays} days).`,
       );
     }
 
@@ -202,6 +273,10 @@ export class AdminOrganizationsService {
       params.push(dto.billingExempt);
       sets.push(`billing_exempt = $${params.length}`);
     }
+    if (dto.auditRetentionDays !== undefined) {
+      params.push(dto.auditRetentionDays);
+      sets.push(`audit_retention_days = $${params.length}`);
+    }
     params.push(orgId);
 
     // Before-read, update, re-read, and audit row commit atomically so the
@@ -214,9 +289,11 @@ export class AdminOrganizationsService {
           propertyPlan: string | null;
           posPlan: string | null;
           billingExempt: boolean | null;
+          auditRetentionDays?: number | null;
         }>(
           `SELECT plan, property_plan AS "propertyPlan", pos_plan AS "posPlan",
-                  billing_exempt AS "billingExempt"
+                  billing_exempt AS "billingExempt",
+                  audit_retention_days AS "auditRetentionDays"
            FROM organizations
            WHERE id = $1
            LIMIT 1;`,
@@ -243,6 +320,25 @@ export class AdminOrganizationsService {
         );
         const result = this.mapRow(res.rows[0]);
 
+        const beforeMeta: Record<string, unknown> = {
+          plan: resolveOrgPlan(beforeRow.plan ?? beforeRow.propertyPlan),
+          propertyPlan: resolveOrgPlan(
+            beforeRow.propertyPlan ?? beforeRow.plan,
+          ),
+          posPlan: resolveOrgPlan(beforeRow.posPlan ?? beforeRow.plan),
+          billingExempt: beforeRow.billingExempt === true,
+        };
+        const afterMeta: Record<string, unknown> = {
+          plan: result.plan,
+          propertyPlan: result.propertyPlan,
+          posPlan: result.posPlan,
+          billingExempt: result.billingExempt,
+        };
+        if (dto.auditRetentionDays !== undefined) {
+          beforeMeta.auditRetentionDays = beforeRow.auditRetentionDays ?? null;
+          afterMeta.auditRetentionDays = result.auditRetention.configuredDays;
+        }
+
         await this.audit.record({
           category: 'admin',
           action: 'admin.organization.quota_updated',
@@ -253,25 +349,243 @@ export class AdminOrganizationsService {
           resourceType: 'organization',
           resourceId: orgId,
           metadata: {
-            before: {
-              plan: resolveOrgPlan(beforeRow.plan ?? beforeRow.propertyPlan),
-              propertyPlan: resolveOrgPlan(
-                beforeRow.propertyPlan ?? beforeRow.plan,
-              ),
-              posPlan: resolveOrgPlan(beforeRow.posPlan ?? beforeRow.plan),
-              billingExempt: beforeRow.billingExempt === true,
-            },
-            after: {
-              plan: result.plan,
-              propertyPlan: result.propertyPlan,
-              posPlan: result.posPlan,
-              billingExempt: result.billingExempt,
-            },
+            before: beforeMeta,
+            after: afterMeta,
           },
         });
 
         return result;
       },
     );
+  }
+
+  async purgeWorkspace(
+    orgId: string,
+    dto: PurgeOrganizationDto,
+    admin?: AuthenticatedUser,
+  ): Promise<PurgeOrganizationResult> {
+    if (!admin) {
+      throw new UnauthorizedException(
+        'Platform administrator authentication required.',
+      );
+    }
+    if (admin.impersonation) {
+      throw new ForbiddenException(
+        'Cannot purge workspaces while impersonating a customer.',
+      );
+    }
+    if (orgId === admin.organizationId) {
+      throw new ConflictException(
+        'Switch to another workspace before purging this organization.',
+      );
+    }
+    if (dto.confirmOrganizationId.trim() !== orgId) {
+      throw new BadRequestException(
+        'Confirmation organization ID does not match the target workspace.',
+      );
+    }
+
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('A termination/purge reason is required.');
+    }
+
+    const orgLookup = await this.db.userContextQuery<{
+      id: string;
+      name: string;
+      billingExempt: boolean | null;
+    }>(
+      { platformAdmin: true },
+      `SELECT id, name, billing_exempt AS "billingExempt"
+       FROM public.organizations
+       WHERE id = $1
+       LIMIT 1;`,
+      [orgId],
+    );
+    const orgRow = orgLookup.rows[0];
+    if (!orgRow) {
+      throw new NotFoundException(`Organization '${orgId}' not found.`);
+    }
+    if (orgRow.billingExempt === true && dto.allowBillingExempt !== true) {
+      throw new ConflictException(
+        'Billing-exempt workspaces require explicit confirmation override to purge.',
+      );
+    }
+
+    // Require a fresh 6-digit TOTP or recovery code directly on this call.
+    const stepUp = await this.twoFactor.verifyStepUpCode(
+      admin,
+      dto.totpCode,
+      dto.recoveryCode,
+    );
+
+    const platformCfg = this.config?.get('platform', { infer: true });
+    const protectedUserIds = Array.from(
+      new Set([admin.userId, ...(platformCfg?.adminUserIds ?? [])]),
+    );
+
+    const purged = await this.db.userContextTransaction<{
+      deletedName: string;
+      orphanUserIds: string[];
+      storageObjects: PurgeStorageRef[];
+    }>({ platformAdmin: true }, async (client) => {
+      const purgeRes = await client.query<{
+        deleted_organization_id: string;
+        deleted_organization_name: string;
+        orphan_user_ids: string[] | null;
+        storage_objects: PurgeStorageRef[] | null;
+      }>(
+        `SELECT
+           deleted_organization_id,
+           deleted_organization_name,
+           orphan_user_ids,
+           storage_objects
+         FROM public.purge_organization_workspace($1, $2, $3);`,
+        [admin.userId, orgId, protectedUserIds],
+      );
+      const row = purgeRes.rows[0];
+      if (!row) {
+        throw new NotFoundException(`Organization '${orgId}' not found.`);
+      }
+
+      const storageObjects = Array.isArray(row.storage_objects)
+        ? row.storage_objects.filter((item): item is PurgeStorageRef =>
+            Boolean(item?.bucketName && item?.objectPath),
+          )
+        : [];
+      const orphanUserIds = Array.isArray(row.orphan_user_ids)
+        ? row.orphan_user_ids.filter(Boolean)
+        : [];
+
+      await this.audit.record({
+        client,
+        category: 'admin',
+        action: 'admin.organization.purged',
+        organizationId: null,
+        user: admin,
+        platformAdmin: true,
+        resourceType: 'organization',
+        resourceId: orgId,
+        metadata: {
+          organizationName: row.deleted_organization_name,
+          reason,
+          billingExempt: orgRow.billingExempt === true,
+          twoFactorMethod: stepUp.method,
+          storageObjectsCount: storageObjects.length,
+          orphanUserIdsCount: orphanUserIds.length,
+          deleteOrphanAuthUsers: dto.deleteOrphanAuthUsers === true,
+        },
+      });
+
+      return {
+        deletedName: row.deleted_organization_name,
+        orphanUserIds,
+        storageObjects,
+      };
+    });
+
+    const authCfg = this.config?.get('auth', { infer: true });
+    const supabaseUrl = authCfg?.supabaseUrl?.replace(/\/+$/, '') ?? '';
+    const secretKey = authCfg?.secretKey ?? '';
+
+    let storageObjectsDeleted = 0;
+    const storageWarnings: string[] = [];
+    if (purged.storageObjects.length > 0) {
+      if (!supabaseUrl || !secretKey) {
+        storageWarnings.push(
+          'SUPABASE_URL / SUPABASE_SECRET_KEY not configured; Storage files were not removed automatically.',
+        );
+      } else {
+        const storage = createClient(supabaseUrl, secretKey, {
+          auth: { persistSession: false },
+          global: { headers: { apikey: secretKey } },
+        }).storage;
+        for (const obj of purged.storageObjects) {
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(
+              () => controller.abort(),
+              SUPABASE_ADMIN_TIMEOUT_MS,
+            );
+            const res = await storage
+              .from(obj.bucketName)
+              .remove([encodeStoragePath(obj.objectPath)])
+              .then(() => ({ error: null }))
+              .catch((error) => ({ error }))
+              .finally(() => clearTimeout(timeout));
+            if (!res.error) {
+              storageObjectsDeleted += 1;
+            } else {
+              storageWarnings.push(
+                `${obj.bucketName}/${obj.objectPath}: ${res.error?.message ?? String(res.error)}`,
+              );
+            }
+          } catch (error) {
+            storageWarnings.push(
+              `${obj.bucketName}/${obj.objectPath}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+    }
+
+    let authUsersDeleted = 0;
+    const authUserWarnings: string[] = [];
+    if (dto.deleteOrphanAuthUsers === true && purged.orphanUserIds.length > 0) {
+      if (!supabaseUrl || !secretKey) {
+        authUserWarnings.push(
+          'SUPABASE_URL / SUPABASE_SECRET_KEY not configured; Supabase Auth users were not deleted.',
+        );
+      } else {
+        const auth = createClient(supabaseUrl, secretKey, {
+          auth: { persistSession: false },
+          global: { headers: { apikey: secretKey } },
+        }).auth;
+        const protectedSet = new Set(protectedUserIds);
+        for (const uid of purged.orphanUserIds) {
+          if (protectedSet.has(uid)) continue;
+          try {
+            const controller = new AbortController();
+            const timeout = setTimeout(
+              () => controller.abort(),
+              SUPABASE_ADMIN_TIMEOUT_MS,
+            );
+            const res = await auth.admin
+              .deleteUser(uid)
+              .then(() => ({ error: null }))
+              .catch((error) => ({ error }))
+              .finally(() => clearTimeout(timeout));
+            if (!res.error) {
+              authUsersDeleted += 1;
+            } else {
+              authUserWarnings.push(
+                `Auth user ${uid}: ${res.error?.message ?? String(res.error)}`,
+              );
+            }
+          } catch (error) {
+            authUserWarnings.push(
+              `Auth user ${uid}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+    }
+
+    if (storageWarnings.length > 0 || authUserWarnings.length > 0) {
+      this.logger.warn(
+        `Workspace purge ${orgId} completed with cleanup warnings: storage=${storageWarnings.length}, auth=${authUserWarnings.length}`,
+      );
+    }
+
+    return {
+      purgedOrganizationId: orgId,
+      purgedOrganizationName: purged.deletedName,
+      storageObjectsAttempted: purged.storageObjects.length,
+      storageObjectsDeleted,
+      storageWarnings,
+      orphanUserIdsCount: purged.orphanUserIds.length,
+      authUsersDeleted,
+      authUserWarnings,
+    };
   }
 }

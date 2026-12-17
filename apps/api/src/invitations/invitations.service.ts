@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { AuditService } from '../audit/audit.service.js';
 import { hasScopeAccess } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { resolveTrustedAppUrl } from '../common/origin.util.js';
@@ -79,6 +80,7 @@ export class InvitationsService {
     private readonly config: AppConfigService,
     private readonly platformAccess: PlatformAccessService,
     private readonly quotas: QuotasService,
+    private readonly audit: AuditService,
   ) {}
 
   private mapRow(row: InvitationRow): OrganizationInvitation {
@@ -586,6 +588,22 @@ export class InvitationsService {
           user?.userId ?? 'system',
         ],
       );
+
+      await this.audit.record({
+        client,
+        category: 'member',
+        action: 'member.invited',
+        organizationId: orgId,
+        user: user ?? null,
+        resourceType: 'organization_invitation',
+        resourceId: id,
+        metadata: {
+          invitedEmail: maskEmail(email),
+          invitedRole: role,
+          roleTemplate,
+          scopesCount: scopes.length,
+        },
+      });
     });
 
     const configuredAppUrl = this.config.get('app.appUrl', { infer: true });
@@ -633,20 +651,35 @@ export class InvitationsService {
     };
   }
 
-  async revokeInvitation(orgId: string, invitationId: string): Promise<void> {
-    const res = await this.db.tenantQuery(
-      orgId,
-      `UPDATE organization_invitations
-       SET status = 'revoked', updated_at = CURRENT_TIMESTAMP
-       WHERE organization_id = $1 AND id = $2 AND status = 'pending'
-       RETURNING id;`,
-      [orgId, invitationId],
-    );
-    if (res.rows.length === 0) {
-      throw new NotFoundException(
-        `Pending invitation '${invitationId}' not found.`,
+  async revokeInvitation(
+    orgId: string,
+    invitationId: string,
+    actorUserId?: string,
+  ): Promise<void> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const res = await client.query(
+        `UPDATE organization_invitations
+         SET status = 'revoked', updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $2 AND status = 'pending'
+         RETURNING id;`,
+        [orgId, invitationId],
       );
-    }
+      if (res.rows.length === 0) {
+        throw new NotFoundException(
+          `Pending invitation '${invitationId}' not found.`,
+        );
+      }
+
+      await this.audit.record({
+        client,
+        category: 'member',
+        action: 'member.invitation_revoked',
+        organizationId: orgId,
+        actorUserId: actorUserId ?? null,
+        resourceType: 'organization_invitation',
+        resourceId: invitationId,
+      });
+    });
   }
 
   async previewInvitation(rawToken: string) {
@@ -945,6 +978,21 @@ export class InvitationsService {
          WHERE organization_id = $2 AND id = $3;`,
           [user.userId, invite.organizationId, invite.id],
         );
+
+        await this.audit.record({
+          client,
+          category: 'member',
+          action: 'member.invitation_accepted',
+          organizationId: invite.organizationId,
+          user,
+          resourceType: 'organization_member',
+          resourceId: resolvedMemberId,
+          metadata: {
+            invitationId: invite.id,
+            role: invite.invitedRole,
+            roleTemplate: invite.roleTemplate,
+          },
+        });
 
         return resolvedMemberId;
       },

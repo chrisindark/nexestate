@@ -134,6 +134,13 @@ import {
   VaultDocument,
   DocumentUploadIntent,
   DocumentDownloadLink,
+  AuditCategory,
+  AuditLogListResponse,
+  AuditRetentionSummary,
+  AdminJobsListResponse,
+  AdminJobRunResult,
+  PurgeOrganizationInput,
+  PurgeOrganizationResult,
 } from '@nexestate/types';
 
 import {
@@ -416,6 +423,7 @@ export async function updateAdminOrganizationQuota(
     propertyPlan?: OrgPlan;
     posPlan?: OrgPlan;
     billingExempt?: boolean;
+    auditRetentionDays?: number | null;
   },
 ): Promise<AdminOrganization> {
   const res = await apiFetch(
@@ -427,6 +435,40 @@ export async function updateAdminOrganizationQuota(
     },
   );
   return handleResponse<AdminOrganization>(res);
+}
+
+export async function purgeAdminOrganization(
+  orgId: string,
+  data: PurgeOrganizationInput,
+): Promise<PurgeOrganizationResult> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/organizations/${encodeURIComponent(orgId)}/purge`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PurgeOrganizationResult>(res);
+}
+
+export async function fetchAdminJobs(): Promise<AdminJobsListResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/internal/jobs`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AdminJobsListResponse>(res);
+}
+
+export async function runAdminJob(options?: {
+  jobName?: string;
+  idempotencyKey?: string;
+}): Promise<{ results: AdminJobRunResult[] }> {
+  const res = await apiFetch(`${API_BASE}/api/v1/internal/jobs/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options ?? {}),
+  });
+  return handleResponse<{ results: AdminJobRunResult[] }>(res);
 }
 
 export function dispatchUnauthorized(status = 401): void {
@@ -3553,4 +3595,85 @@ export async function fetchSupportTicketScreenshotsAdmin(
     { cache: 'no-store' },
   );
   return handleResponse<VaultDocument[]>(res);
+}
+
+// --- Audit Logs & Retention (P2.1) ---
+
+export interface AuditLogFilterParams {
+  category?: AuditCategory | '';
+  action?: string;
+  actor?: string;
+  resourceType?: string;
+  resourceId?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+}
+
+function buildAuditQueryString(filters?: AuditLogFilterParams): string {
+  const params = new URLSearchParams();
+  if (filters?.category) params.set('category', filters.category);
+  if (filters?.action) params.set('action', filters.action);
+  if (filters?.actor) params.set('actor', filters.actor);
+  if (filters?.resourceType) params.set('resourceType', filters.resourceType);
+  if (filters?.resourceId) params.set('resourceId', filters.resourceId);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function fetchAuditLogs(
+  filters?: AuditLogFilterParams,
+): Promise<AuditLogListResponse> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/audit-logs${buildAuditQueryString(filters)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<AuditLogListResponse>(res);
+}
+
+export async function fetchAuditRetention(): Promise<AuditRetentionSummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/audit-logs/retention`, {
+    cache: 'no-store',
+  });
+  return handleResponse<AuditRetentionSummary>(res);
+}
+
+export async function updateAuditRetention(
+  retentionDays: number | null,
+): Promise<AuditRetentionSummary> {
+  const res = await apiFetch(`${API_BASE}/api/v1/audit-logs/retention`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionDays }),
+  });
+  return handleResponse<AuditRetentionSummary>(res);
+}
+
+export async function downloadAuditLogsCsv(
+  filters?: Omit<AuditLogFilterParams, 'page' | 'limit'>,
+): Promise<void> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/audit-logs/export${buildAuditQueryString(filters)}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) {
+    throw new ApiError(`Audit export failed (${res.status})`, res.status);
+  }
+  const blob = await res.blob();
+  if (typeof window === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }

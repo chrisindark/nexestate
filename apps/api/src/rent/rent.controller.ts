@@ -144,7 +144,7 @@ export class RentController {
       dto.leaseId,
     );
     if (propIds.length > 0) this.assertPropertyIds(user, 'manage', propIds);
-    return this.rentService.createManualCharge(orgId, dto);
+    return this.rentService.createManualCharge(orgId, dto, user?.userId);
   }
 
   @Post('charges/:id/adjustments')
@@ -173,10 +173,14 @@ export class RentController {
       uniqueIds,
     );
     if (propIds.length > 0) this.assertPropertyIds(user, 'manage', propIds);
-    return this.rentService.bulkVoidCharges(orgId, {
-      chargeIds: uniqueIds,
-      reason: dto.reason,
-    });
+    return this.rentService.bulkVoidCharges(
+      orgId,
+      {
+        chargeIds: uniqueIds,
+        reason: dto.reason,
+      },
+      user?.userId,
+    );
   }
 
   @Post('charges/:id/void')
@@ -189,7 +193,7 @@ export class RentController {
   ) {
     const propIds = await this.rentService.getPropertyIdsForCharge(orgId, id);
     if (propIds.length > 0) this.assertPropertyIds(user, 'manage', propIds);
-    return this.rentService.voidCharge(orgId, id, dto);
+    return this.rentService.voidCharge(orgId, id, dto, user?.userId);
   }
 
   @Get('payments')
@@ -286,7 +290,7 @@ export class RentController {
       if (chargeProps.length > 0)
         this.assertPropertyIds(user, 'operate', chargeProps);
     }
-    return this.rentService.allocatePayment(orgId, id, dto);
+    return this.rentService.allocatePayment(orgId, id, dto, user?.userId);
   }
 
   @Post('payments/:id/reverse')

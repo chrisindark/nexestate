@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { AuditService } from '../audit/audit.service.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -58,6 +59,7 @@ export class MembersService {
   constructor(
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
+    private readonly audit: AuditService,
   ) {}
 
   async listMembers(orgId: string): Promise<OrganizationMemberDetail[]> {
@@ -134,6 +136,7 @@ export class MembersService {
     orgId: string,
     memberId: string,
     dto: UpdateMemberDto,
+    actorUserId?: string,
   ): Promise<OrganizationMemberDetail> {
     if (dto.scopes) {
       for (const s of dto.scopes) {
@@ -239,6 +242,33 @@ export class MembersService {
           }
         }
       }
+
+      await this.audit.record({
+        client,
+        category: 'member',
+        action: 'member.updated',
+        organizationId: orgId,
+        actorUserId: actorUserId ?? null,
+        resourceType: 'organization_member',
+        resourceId: memberId,
+        metadata: {
+          before: {
+            role: target.role,
+            status: target.status,
+          },
+          after: {
+            role: nextRole,
+            status: nextStatus,
+            scopesUpdated: dto.scopes !== undefined,
+            scopesCount:
+              dto.scopes !== undefined
+                ? nextRole === 'owner'
+                  ? 0
+                  : dto.scopes.length
+                : undefined,
+          },
+        },
+      });
     });
 
     const members = await this.listMembers(orgId);
@@ -300,6 +330,20 @@ export class MembersService {
         `DELETE FROM organization_members WHERE organization_id = $1 AND id = $2;`,
         [orgId, memberId],
       );
+
+      await this.audit.record({
+        client,
+        category: 'member',
+        action: 'member.removed',
+        organizationId: orgId,
+        actorUserId: actorUserId ?? null,
+        resourceType: 'organization_member',
+        resourceId: memberId,
+        metadata: {
+          removedUserId: target.user_id,
+          removedRole: target.role,
+        },
+      });
     });
   }
 }

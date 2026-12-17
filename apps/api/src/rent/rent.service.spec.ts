@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import type { AuditService } from '../audit/audit.service.js';
 import type { RentCharge } from '../common/types.js';
 import type { FunnelService } from '../funnel/funnel.service.js';
 import { RentService } from './rent.service.js';
@@ -45,8 +46,11 @@ function setup() {
   const funnel = {
     recordMilestone: vi.fn().mockResolvedValue(undefined),
   } as unknown as FunnelService;
-  const service = new RentService(db as never, funnel);
-  return { service, db, client, queries, funnel };
+  const audit = {
+    record: vi.fn().mockResolvedValue(undefined),
+  } as unknown as AuditService;
+  const service = new RentService(db as never, funnel, audit);
+  return { service, db, client, queries, funnel, audit };
 }
 
 describe('RentService.voidCharge', () => {

@@ -46,7 +46,7 @@ export class MembersController {
         'Only organization owners can update team roles and scopes.',
       );
     }
-    return this.membersService.updateMember(orgId, id, dto);
+    return this.membersService.updateMember(orgId, id, dto, user?.userId);
   }
 
   @Delete(':id')

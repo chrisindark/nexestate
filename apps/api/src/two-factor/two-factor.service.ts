@@ -491,6 +491,73 @@ export class TwoFactorService implements OnModuleInit {
     return this.registerFailure(row, user);
   }
 
+  /**
+   * Fresh step-up TOTP verification for destructive platform-admin actions
+   * (e.g. hard-purging a workspace). Always requires 2FA to be enabled and
+   * rejects long-lived session grants in favor of a fresh authenticator code.
+   */
+  async verifyStepUpCode(
+    user: AuthenticatedUser,
+    code?: string,
+    recoveryCode?: string,
+  ): Promise<{ method: 'totp' | 'recovery_code' }> {
+    this.assertConfigured();
+    const row = await this.findRow(user.userId);
+    if (!row || row.status !== 'enabled' || !row.secretEncrypted) {
+      throw new ForbiddenException(
+        'Enable TOTP two-factor authentication on your admin account before performing this action.',
+      );
+    }
+    this.assertUnlocked(row);
+
+    const trimmedRecovery = recoveryCode?.trim();
+    const trimmedCode = code?.trim() ?? '';
+    if (!trimmedRecovery && !trimmedCode) {
+      throw new BadRequestException(
+        'Enter a fresh 6-digit authenticator code or backup recovery code.',
+      );
+    }
+
+    const totpResult = trimmedRecovery
+      ? null
+      : await this.verifyTotp(
+          this.decrypt(row.secretEncrypted),
+          trimmedCode,
+          row.lastTotpStep,
+        );
+    const accepted = trimmedRecovery
+      ? await this.consumeRecoveryCode(row, trimmedRecovery)
+      : Boolean(totpResult?.valid);
+
+    if (!accepted) {
+      return this.registerFailure(row, user);
+    }
+
+    await this.saveRow({
+      userId: user.userId,
+      secretEncrypted: row.secretEncrypted,
+      status: row.status,
+      recoveryCodes: row.recoveryCodes,
+      failedAttempts: 0,
+      lockedUntil: null,
+      lastTotpStep: totpResult?.timeStep ?? row.lastTotpStep,
+      skippedAt: asDate(row.skippedAt),
+      enabledAt: asDate(row.enabledAt),
+    });
+
+    await this.audit.record({
+      category: 'auth',
+      action: 'auth.totp.step_up_verified',
+      organizationId: user.organizationId,
+      user,
+      resourceType: 'two_factor',
+      resourceId: user.userId,
+      metadata: { method: trimmedRecovery ? 'recovery_code' : 'totp' },
+    });
+
+    return { method: trimmedRecovery ? 'recovery_code' : 'totp' };
+  }
+
   async disable(
     user: AuthenticatedUser,
     code: string,

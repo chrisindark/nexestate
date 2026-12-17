@@ -42,6 +42,7 @@ const TABLES = [
   'vendor_bill_payments',
   'pos_shifts',
   'documents',
+  'audit_logs',
 ];
 
 function appConnectionString(migrationUrl) {

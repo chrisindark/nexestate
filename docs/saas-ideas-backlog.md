@@ -33,7 +33,7 @@
 | **P1** | `[x] Done` | Scheduler / Cron Infrastructure (Idempotent, Audited) | `apps/api/src/jobs/`, `025_jobs.sql`, `POST/GET /internal/jobs/run` (`CRON_SECRET` timing-safe / admin JWT), `backup-artifact-check` registered (local-only) + `export-jobs` sweeper (exports slice); Vercel Cron founder-applied for server-side jobs (`docs/observability.md`) |
 | **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
 | **P1** | `[~] Partial` | Activation Funnel Analytics | `apps/api/src/funnel/`, `030_demo_and_activation_funnel.sql`, `GET /admin/funnel` + `/admin` funnel card; `trial_converted` awaits P1.1 billing |
-| **P2** | `[~] Partial` | User-Facing Audit Log Viewer | Recording half shipped (`029_audit_logs.sql`, `apps/api/src/audit/`, auth/quota/admin/export/support events); `/settings` viewer UI arrives in Wave 5 |
+| **P2** | `[x] Done` | User-Facing Audit Log Viewer | Shipped: Slice 4B (`041_audit_retention_and_policies.sql`, `AuditController` `/audit-logs` + CSV export + `audit-log-retention` job, global/tier/tenant retention ceilings, `/settings` viewer in both apps, operational lease/rent/member/org wiring) |
 | **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
 | **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
 | **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
@@ -87,7 +87,7 @@
 
 ### Wave 5 — Retention (P2, dependency order)
 21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts *(shipped: Slice 4A — `040_document_vault.sql`, private `org-vault` bucket + `docs/document-vault-setup.md`, live `storageMb` enforcement, `/vault` + entity KYC/Lease/Guest/Expense/Vendor/Support attachments).*
-22. **P2.1 audit log viewer** — UI over events captured since Wave 1.
+22. **P2.1 audit log viewer** — UI over events captured since Wave 1 *(shipped: Slice 4B — `041_audit_retention_and_policies.sql`, owner-only `/audit-logs` + CSV export, global/tier/tenant retention + `audit-log-retention` cron job, shared `AuditLogSection` in `property-web` + `pos-web`, operational lease/rent/member/org audit events).*
 23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Khata reminders (POS-P2) ride on this.
 24. **P2.5 GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked.
 25. **P2.6 payment collection links** — reuses P1.1 provider/webhook machinery; needs P0.2 complete.
@@ -239,11 +239,12 @@
 
 ## P2 — Trust, Governance & Customer Retention Multipliers
 
-### [~] P2.1. User-Facing Audit Log Viewer
+### [x] P2.1. User-Facing Audit Log Viewer
 **Goal:** Build owner confidence when delegating operations to managers, accountants, and cashiers.
-- **Implemented (recording half):** `apps/api/migrations/029_audit_logs.sql` (append-only `audit_logs` with tenant + platform-admin RLS, `UPDATE`/`DELETE`/`TRUNCATE` revoked from `nexestate_app`), global `AuditService` (`apps/api/src/audit/`, automatic correlation ID, IP, impersonator attribution, secret-key redaction), emitting events for auth (`auth.totp.*`, `auth.sessions.revoked_others`), quotas (`quota.exceeded`), admin (`admin.organization.quota_updated`, `admin.account.*`), impersonation (`impersonation.*`, recorded atomically with session create/revoke), exports (`export.completed`, `export.failed`), and support (`support.ticket.*`).
-- **Remaining Scope:**
-  - Surface an immutable, filterable Activity & Audit Log viewer in `/settings` (Wave 5) and wire remaining operational modules (rent payment edits, POS voids/refunds, lease changes, member/scope changes).
+- **Slice 4B shipped (`041_audit_retention_and_policies.sql`):**
+  - **Recording & operational coverage (`apps/api/src/audit/`):** Append-only `audit_logs` (`029_audit_logs.sql`, `UPDATE`/`DELETE`/`TRUNCATE` revoked from `nexestate_app`), global `AuditService` (automatic correlation ID, IP, impersonator attribution, secret-key redaction), capturing auth, quotas, admin, impersonation, exports, support, documents, POS (`pos.*`), tenancy (`lease.*`, `rent.*`), team/invitations (`member.*`), and workspace config (`organization.modules_updated`, `audit.retention_updated`).
+  - **User-facing viewer & CSV export (`AuditController` + `AuditLogSection`):** Owner-only `GET /audit-logs` (category, action/actor/resource search, `Asia/Kolkata` date range, pagination), `GET /audit-logs/export` (formula-safe CSV), and shared `AuditLogSection` in `/settings` across both `apps/property-web` and `apps/pos-web`.
+  - **Global & tenant retention policies (free-tier DB protection):** Tier ceilings (`free` 30d, `starter` 90d, `pro` 365d, `billing_exempt` up to `AUDIT_LOG_GLOBAL_MAX_RETENTION_DAYS`), optional per-tenant `organizations.audit_retention_days` (`7..planMaxDays`, configurable in `/settings` and `/admin/organizations`), and daily `audit-log-retention` job (`AuditRetentionJob` via `JobRunnerService`) pruning expired rows in bounded batches through `SECURITY DEFINER` `public.prune_expired_audit_logs(...)`.
 
 ### [ ] P2.2. Active Sessions & "Sign Out All Devices" — Promoted to P1.7
 Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 above; this heading is kept so existing references to "P2.2" still resolve.

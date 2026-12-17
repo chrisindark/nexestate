@@ -77,6 +77,11 @@ export interface AppConfiguration {
   jobs: {
     cronSecret?: string;
   };
+  audit: {
+    globalMaxRetentionDays: number;
+    systemRetentionDays: number;
+    retentionBatchSize: number;
+  };
 }
 
 export type SignupGateMode =
@@ -362,6 +367,26 @@ export default function configuration(): AppConfiguration {
     },
     jobs: {
       cronSecret: readOptionalString('CRON_SECRET'),
+    },
+    audit: {
+      globalMaxRetentionDays: readInteger(
+        'AUDIT_LOG_GLOBAL_MAX_RETENTION_DAYS',
+        365,
+        7,
+        3650,
+      ),
+      systemRetentionDays: readInteger(
+        'AUDIT_LOG_SYSTEM_RETENTION_DAYS',
+        90,
+        7,
+        3650,
+      ),
+      retentionBatchSize: readInteger(
+        'AUDIT_LOG_RETENTION_BATCH_SIZE',
+        5000,
+        100,
+        25000,
+      ),
     },
   };
 }

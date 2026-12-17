@@ -269,4 +269,38 @@ describe('TwoFactorGuard', () => {
     } as never;
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
+
+  it('requires enabled 2FA and a fresh valid TOTP code for step-up verification', async () => {
+    const { service, audit } = setup();
+    await service.skipSetup(user);
+    await expect(service.verifyStepUpCode(user, '123456')).rejects.toThrow(
+      'Enable TOTP two-factor authentication on your admin account',
+    );
+
+    const pending = await service.startSetup(user);
+    await service.confirmSetup(user, generateSync({ secret: pending.secret }));
+
+    await expect(service.verifyStepUpCode(user, '000000')).rejects.toThrow(
+      TWO_FACTOR_INVALID_CODE,
+    );
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      await expect(
+        service.verifyStepUpCode(
+          user,
+          generateSync({ secret: pending.secret }),
+        ),
+      ).resolves.toEqual({ method: 'totp' });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'auth',
+        action: 'auth.totp.step_up_verified',
+      }),
+    );
+  });
 });

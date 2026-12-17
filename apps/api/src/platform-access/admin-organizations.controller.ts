@@ -2,8 +2,11 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -13,6 +16,7 @@ import { IdParamDto } from '../common/dto/params.dto.js';
 import { AdminOrganizationsService } from './admin-organizations.service.js';
 import {
   ListAdminOrganizationsQueryDto,
+  PurgeOrganizationDto,
   UpdateOrganizationQuotaDto,
 } from './dto/admin-organizations.dto.js';
 import { PlatformAdminGuard } from './platform-admin.guard.js';
@@ -39,5 +43,15 @@ export class AdminOrganizationsController {
     @CurrentUser() admin?: AuthenticatedUser,
   ) {
     return this.adminOrgs.updateQuota(id, dto, admin);
+  }
+
+  @Post(':id/purge')
+  @HttpCode(HttpStatus.OK)
+  purgeWorkspace(
+    @Param() { id }: IdParamDto,
+    @Body() dto: PurgeOrganizationDto,
+    @CurrentUser() admin?: AuthenticatedUser,
+  ) {
+    return this.adminOrgs.purgeWorkspace(id, dto, admin);
   }
 }
