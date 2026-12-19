@@ -24,6 +24,7 @@ import {
   type BillingFrequency,
   type BillingTiming,
 } from '../common/rent-calculator.util.js';
+import { computeTaxBreakdown } from '../common/tax.util.js';
 import type {
   BulkVoidChargesResult,
   PaginatedResult,
@@ -107,6 +108,16 @@ export class RentService {
       baseAmountPaise: Number(row.baseAmountPaise ?? 0),
       adjustmentPaise: Number(row.adjustmentPaise ?? 0),
       netAmountPaise,
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
+      taxablePaise: Number(row.taxablePaise ?? netAmountPaise),
+      cgstPaise: Number(row.cgstPaise ?? 0),
+      sgstPaise: Number(row.sgstPaise ?? 0),
+      igstPaise: Number(row.igstPaise ?? 0),
+      taxPaise: Number(row.taxPaise ?? 0),
+      tdsRateBps: Number(row.tdsRateBps ?? 0),
+      tdsPaise: Number(row.tdsPaise ?? 0),
       paidAmountPaise,
       balancePaise,
       status,
@@ -129,6 +140,7 @@ export class RentService {
       receiptNumber: String(row.receiptNumber),
       paymentDate: toYmdString(row.paymentDate as string | Date) ?? '',
       amountPaise: Number(row.amountPaise ?? 0),
+      tdsDeductedPaise: Number(row.tdsDeductedPaise ?? 0),
       allocatedPaise: Number(row.allocatedPaise ?? 0),
       unallocatedPaise: Number(row.unallocatedPaise ?? 0),
       paymentMethod: row.paymentMethod as RentPaymentMethod,
@@ -276,6 +288,16 @@ export class RentService {
         rc.base_amount_paise AS "baseAmountPaise",
         rc.adjustment_paise AS "adjustmentPaise",
         rc.net_amount_paise AS "netAmountPaise",
+        rc.sac_code AS "sacCode",
+        rc.gst_rate_bps AS "gstRateBps",
+        rc.tax_inclusive AS "taxInclusive",
+        rc.taxable_paise AS "taxablePaise",
+        rc.cgst_paise AS "cgstPaise",
+        rc.sgst_paise AS "sgstPaise",
+        rc.igst_paise AS "igstPaise",
+        rc.tax_paise AS "taxPaise",
+        rc.tds_rate_bps AS "tdsRateBps",
+        rc.tds_paise AS "tdsPaise",
         rc.paid_amount_paise AS "paidAmountPaise",
         rc.status,
         rc.notes,
@@ -336,6 +358,16 @@ export class RentService {
         rc.base_amount_paise AS "baseAmountPaise",
         rc.adjustment_paise AS "adjustmentPaise",
         rc.net_amount_paise AS "netAmountPaise",
+        rc.sac_code AS "sacCode",
+        rc.gst_rate_bps AS "gstRateBps",
+        rc.tax_inclusive AS "taxInclusive",
+        rc.taxable_paise AS "taxablePaise",
+        rc.cgst_paise AS "cgstPaise",
+        rc.sgst_paise AS "sgstPaise",
+        rc.igst_paise AS "igstPaise",
+        rc.tax_paise AS "taxPaise",
+        rc.tds_rate_bps AS "tdsRateBps",
+        rc.tds_paise AS "tdsPaise",
         rc.paid_amount_paise AS "paidAmountPaise",
         rc.status,
         rc.notes,
@@ -371,6 +403,16 @@ export class RentService {
         rc.base_amount_paise AS "baseAmountPaise",
         rc.adjustment_paise AS "adjustmentPaise",
         rc.net_amount_paise AS "netAmountPaise",
+        rc.sac_code AS "sacCode",
+        rc.gst_rate_bps AS "gstRateBps",
+        rc.tax_inclusive AS "taxInclusive",
+        rc.taxable_paise AS "taxablePaise",
+        rc.cgst_paise AS "cgstPaise",
+        rc.sgst_paise AS "sgstPaise",
+        rc.igst_paise AS "igstPaise",
+        rc.tax_paise AS "taxPaise",
+        rc.tds_rate_bps AS "tdsRateBps",
+        rc.tds_paise AS "tdsPaise",
         rc.paid_amount_paise AS "paidAmountPaise",
         rc.status,
         rc.notes,
@@ -432,13 +474,30 @@ export class RentService {
     const createdIds: string[] = [];
 
     await this.db.tenantTransaction(orgId, async (client) => {
+      const orgTaxRes = await client.query<{
+        tax_registration_number: string | null;
+        tax_state_name: string | null;
+      }>(
+        `SELECT tax_registration_number, tax_state_name
+         FROM public.organizations WHERE id = $1 LIMIT 1;`,
+        [orgId],
+      );
+      const supplierTaxId = orgTaxRes.rows[0]?.tax_registration_number ?? null;
+      const supplierState = orgTaxRes.rows[0]?.tax_state_name ?? null;
+
       const leaseQuery = dto.leaseId
-        ? `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
-           FROM leases
-           WHERE organization_id = $1 AND id = $2 AND status = 'active';`
-        : `SELECT id, tenant_id, start_date, end_date, monthly_rent_paise, billing_frequency, due_day, billing_timing
-           FROM leases
-           WHERE organization_id = $1 AND status = 'active';`;
+        ? `SELECT l.id, l.tenant_id, l.start_date, l.end_date, l.monthly_rent_paise, l.billing_frequency, l.due_day, l.billing_timing,
+                  l.sac_code, l.gst_rate_bps, l.tax_inclusive, l.tds_rate_bps,
+                  t.tax_id AS tenant_tax_id, t.tax_state_name AS tenant_tax_state
+           FROM leases l
+           JOIN tenants t ON t.id = l.tenant_id
+           WHERE l.organization_id = $1 AND l.id = $2 AND l.status = 'active';`
+        : `SELECT l.id, l.tenant_id, l.start_date, l.end_date, l.monthly_rent_paise, l.billing_frequency, l.due_day, l.billing_timing,
+                  l.sac_code, l.gst_rate_bps, l.tax_inclusive, l.tds_rate_bps,
+                  t.tax_id AS tenant_tax_id, t.tax_state_name AS tenant_tax_state
+           FROM leases l
+           JOIN tenants t ON t.id = l.tenant_id
+           WHERE l.organization_id = $1 AND l.status = 'active';`;
 
       const leaseRes = await client.query(
         leaseQuery,
@@ -520,16 +579,34 @@ export class RentService {
 
           const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
           const chargeNumber = this.makeChargeNumber(p.periodStart, seq++);
+          const sacCode = (lease.sac_code as string | null) ?? null;
+          const gstRateBps = Number(lease.gst_rate_bps ?? 0);
+          const taxInclusive = Boolean(lease.tax_inclusive);
+          const tdsRateBps = Number(lease.tds_rate_bps ?? 0);
+          const tax = computeTaxBreakdown({
+            amountPaise: p.baseAmountPaise,
+            gstRateBps,
+            taxInclusive,
+            tdsRateBps,
+            supplierState,
+            supplierTaxId,
+            recipientState: (lease.tenant_tax_state as string | null) ?? null,
+            recipientTaxId: (lease.tenant_tax_id as string | null) ?? null,
+          });
           const initialStatus: RentChargeStatus =
-            p.baseAmountPaise === 0 ? 'paid' : 'pending';
+            tax.totalPaise === 0 ? 'paid' : 'pending';
 
           await client.query(
             `INSERT INTO rent_charges (
               id, organization_id, lease_id, tenant_id, charge_number, charge_type,
               period_start, period_end, due_date,
-              base_amount_paise, adjustment_paise, net_amount_paise, paid_amount_paise, status
+              base_amount_paise, adjustment_paise, net_amount_paise,
+              sac_code, gst_rate_bps, tax_inclusive,
+              taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+              tds_rate_bps, tds_paise,
+              paid_amount_paise, status
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $10, 0, $11);`,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, $22);`,
             [
               chargeId,
               orgId,
@@ -541,6 +618,17 @@ export class RentService {
               p.periodEnd,
               p.dueDate,
               p.baseAmountPaise,
+              tax.totalPaise,
+              sacCode,
+              gstRateBps,
+              taxInclusive,
+              tax.taxablePaise,
+              tax.cgstPaise,
+              tax.sgstPaise,
+              tax.igstPaise,
+              tax.taxPaise,
+              tdsRateBps,
+              tax.tdsPaise,
               initialStatus,
             ],
           );
@@ -578,12 +666,32 @@ export class RentService {
     const chargeId = `chg-${crypto.randomUUID().slice(0, 12)}`;
 
     await this.db.tenantTransaction(orgId, async (client) => {
+      const orgTaxRes = await client.query<{
+        tax_registration_number: string | null;
+        tax_state_name: string | null;
+      }>(
+        `SELECT tax_registration_number, tax_state_name
+         FROM public.organizations WHERE id = $1 LIMIT 1;`,
+        [orgId],
+      );
+
       const leaseRes = await client.query<{
         id: string;
         tenant_id: string;
         status: string;
+        sac_code: string | null;
+        gst_rate_bps: number | null;
+        tax_inclusive: boolean | null;
+        tds_rate_bps: number | null;
+        tenant_tax_id: string | null;
+        tenant_tax_state: string | null;
       }>(
-        `SELECT id, tenant_id, status FROM leases WHERE organization_id = $1 AND id = $2;`,
+        `SELECT l.id, l.tenant_id, l.status,
+                l.sac_code, l.gst_rate_bps, l.tax_inclusive, l.tds_rate_bps,
+                t.tax_id AS tenant_tax_id, t.tax_state_name AS tenant_tax_state
+         FROM leases l
+         JOIN tenants t ON t.id = l.tenant_id
+         WHERE l.organization_id = $1 AND l.id = $2;`,
         [orgId, dto.leaseId],
       );
       if (leaseRes.rows.length === 0) {
@@ -599,25 +707,68 @@ export class RentService {
       );
       const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
       const chargeNumber = this.makeChargeNumber(dto.periodStart, seq);
+      const leaseRow = leaseRes.rows[0];
+      const inheritLeaseTax =
+        dto.chargeType === 'rent' || dto.chargeType === 'prorated_rent';
+      const sacCode =
+        dto.sacCode !== undefined
+          ? dto.sacCode?.trim().toUpperCase() || null
+          : inheritLeaseTax
+            ? leaseRow.sac_code
+            : null;
+      const gstRateBps =
+        dto.gstRateBps ??
+        (inheritLeaseTax ? Number(leaseRow.gst_rate_bps ?? 0) : 0);
+      const taxInclusive =
+        dto.taxInclusive ??
+        (inheritLeaseTax ? Boolean(leaseRow.tax_inclusive) : false);
+      const tdsRateBps =
+        dto.tdsRateBps ??
+        (inheritLeaseTax ? Number(leaseRow.tds_rate_bps ?? 0) : 0);
+      const tax = computeTaxBreakdown({
+        amountPaise: dto.baseAmountPaise,
+        gstRateBps,
+        taxInclusive,
+        tdsRateBps,
+        supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+        supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+        recipientState: leaseRow.tenant_tax_state ?? null,
+        recipientTaxId: leaseRow.tenant_tax_id ?? null,
+      });
 
       await client.query(
         `INSERT INTO rent_charges (
           id, organization_id, lease_id, tenant_id, charge_number, charge_type,
           period_start, period_end, due_date,
-          base_amount_paise, adjustment_paise, net_amount_paise, paid_amount_paise, status, notes
+          base_amount_paise, adjustment_paise, net_amount_paise,
+          sac_code, gst_rate_bps, tax_inclusive,
+          taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+          tds_rate_bps, tds_paise,
+          paid_amount_paise, status, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $10, 0, 'pending', $11);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 0, 'pending', $22);`,
         [
           chargeId,
           orgId,
           dto.leaseId,
-          leaseRes.rows[0].tenant_id,
+          leaseRow.tenant_id,
           chargeNumber,
           dto.chargeType,
           dto.periodStart,
           dto.periodEnd,
           dto.dueDate,
           dto.baseAmountPaise,
+          tax.totalPaise,
+          sacCode,
+          gstRateBps,
+          taxInclusive,
+          tax.taxablePaise,
+          tax.cgstPaise,
+          tax.sgstPaise,
+          tax.igstPaise,
+          tax.taxPaise,
+          tdsRateBps,
+          tax.tdsPaise,
           dto.notes?.trim() || null,
         ],
       );
@@ -669,9 +820,12 @@ export class RentService {
 
     await this.db.tenantTransaction(orgId, async (client) => {
       const chargeRes = await client.query(
-        `SELECT id, base_amount_paise, adjustment_paise, paid_amount_paise, status
-         FROM rent_charges
-         WHERE organization_id = $1 AND id = $2
+        `SELECT rc.id, rc.base_amount_paise, rc.adjustment_paise, rc.paid_amount_paise, rc.status,
+                rc.gst_rate_bps, rc.tax_inclusive, rc.tds_rate_bps,
+                t.tax_id AS tenant_tax_id, t.tax_state_name AS tenant_tax_state
+         FROM rent_charges rc
+         LEFT JOIN tenants t ON t.id = rc.tenant_id
+         WHERE rc.organization_id = $1 AND rc.id = $2
          FOR UPDATE;`,
         [orgId, chargeId],
       );
@@ -691,6 +845,9 @@ export class RentService {
       const baseAmount = Number(row.base_amount_paise);
       const currentAdjustment = Number(row.adjustment_paise);
       const paidAmount = Number(row.paid_amount_paise);
+      const gstRateBps = Number(row.gst_rate_bps ?? 0);
+      const taxInclusive = Boolean(row.tax_inclusive);
+      const tdsRateBps = Number(row.tds_rate_bps ?? 0);
 
       const nextAdjustment = currentAdjustment + dto.amountPaise;
       if (baseAmount + nextAdjustment < 0) {
@@ -699,7 +856,43 @@ export class RentService {
         );
       }
 
-      const nextNet = computeNetChargePaise(baseAmount, nextAdjustment);
+      const adjustedBase = computeNetChargePaise(baseAmount, nextAdjustment);
+      let nextNet = adjustedBase;
+      let nextTaxable = adjustedBase;
+      let nextCgst = 0;
+      let nextSgst = 0;
+      let nextIgst = 0;
+      let nextTax = 0;
+      let nextTds = 0;
+
+      if (gstRateBps > 0 || tdsRateBps > 0) {
+        const orgTaxRes = await client.query<{
+          tax_registration_number: string | null;
+          tax_state_name: string | null;
+        }>(
+          `SELECT tax_registration_number, tax_state_name
+           FROM public.organizations WHERE id = $1 LIMIT 1;`,
+          [orgId],
+        );
+        const tax = computeTaxBreakdown({
+          amountPaise: adjustedBase,
+          gstRateBps,
+          taxInclusive,
+          tdsRateBps,
+          supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+          supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+          recipientState: (row.tenant_tax_state as string | null) ?? null,
+          recipientTaxId: (row.tenant_tax_id as string | null) ?? null,
+        });
+        nextNet = tax.totalPaise;
+        nextTaxable = tax.taxablePaise;
+        nextCgst = tax.cgstPaise;
+        nextSgst = tax.sgstPaise;
+        nextIgst = tax.igstPaise;
+        nextTax = tax.taxPaise;
+        nextTds = tax.tdsPaise;
+      }
+
       if (nextNet < paidAmount) {
         throw new ConflictException(
           `Adjustment would make net amount (${nextNet} paise) lower than already paid amount (${paidAmount} paise). Reverse excess payment first.`,
@@ -732,10 +925,28 @@ export class RentService {
          SET
            adjustment_paise = $1,
            net_amount_paise = $2,
-           status = $3,
+           taxable_paise = $3,
+           cgst_paise = $4,
+           sgst_paise = $5,
+           igst_paise = $6,
+           tax_paise = $7,
+           tds_paise = $8,
+           status = $9,
            updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $4 AND id = $5;`,
-        [nextAdjustment, nextNet, nextStatus, orgId, chargeId],
+         WHERE organization_id = $10 AND id = $11;`,
+        [
+          nextAdjustment,
+          nextNet,
+          nextTaxable,
+          nextCgst,
+          nextSgst,
+          nextIgst,
+          nextTax,
+          nextTds,
+          nextStatus,
+          orgId,
+          chargeId,
+        ],
       );
 
       await this.audit.record({
@@ -942,6 +1153,16 @@ export class RentService {
         rc.base_amount_paise AS "baseAmountPaise",
         rc.adjustment_paise AS "adjustmentPaise",
         rc.net_amount_paise AS "netAmountPaise",
+        rc.sac_code AS "sacCode",
+        rc.gst_rate_bps AS "gstRateBps",
+        rc.tax_inclusive AS "taxInclusive",
+        rc.taxable_paise AS "taxablePaise",
+        rc.cgst_paise AS "cgstPaise",
+        rc.sgst_paise AS "sgstPaise",
+        rc.igst_paise AS "igstPaise",
+        rc.tax_paise AS "taxPaise",
+        rc.tds_rate_bps AS "tdsRateBps",
+        rc.tds_paise AS "tdsPaise",
         rc.paid_amount_paise AS "paidAmountPaise",
         rc.status,
         rc.notes,
@@ -1191,6 +1412,7 @@ export class RentService {
         rp.receipt_number AS "receiptNumber",
         rp.payment_date AS "paymentDate",
         rp.amount_paise AS "amountPaise",
+        rp.tds_deducted_paise AS "tdsDeductedPaise",
         rp.allocated_paise AS "allocatedPaise",
         rp.unallocated_paise AS "unallocatedPaise",
         rp.payment_method AS "paymentMethod",
@@ -1264,6 +1486,7 @@ export class RentService {
         rp.receipt_number AS "receiptNumber",
         rp.payment_date AS "paymentDate",
         rp.amount_paise AS "amountPaise",
+        rp.tds_deducted_paise AS "tdsDeductedPaise",
         rp.allocated_paise AS "allocatedPaise",
         rp.unallocated_paise AS "unallocatedPaise",
         rp.payment_method AS "paymentMethod",
@@ -1316,6 +1539,7 @@ export class RentService {
         rp.receipt_number AS "receiptNumber",
         rp.payment_date AS "paymentDate",
         rp.amount_paise AS "amountPaise",
+        rp.tds_deducted_paise AS "tdsDeductedPaise",
         rp.allocated_paise AS "allocatedPaise",
         rp.unallocated_paise AS "unallocatedPaise",
         rp.payment_method AS "paymentMethod",
@@ -1409,15 +1633,17 @@ export class RentService {
       );
       const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
       const receiptNumber = this.makeReceiptNumber(paymentDate, seq);
+      const tdsDeductedPaise = Math.max(0, dto.tdsDeductedPaise ?? 0);
+      const totalSettlementCredit = dto.amountPaise + tdsDeductedPaise;
 
-      // Insert receipt row first with unallocated_paise = amount_paise so FK for allocations exists
+      // Insert receipt row first with unallocated_paise = totalSettlementCredit so FK for allocations exists
       await client.query(
         `INSERT INTO rent_payments (
           id, organization_id, tenant_id, lease_id, receipt_number, payment_date,
-          amount_paise, allocated_paise, unallocated_paise,
+          amount_paise, tds_deducted_paise, allocated_paise, unallocated_paise,
           payment_method, reference_number, status, recorded_by, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $7, $8, $9, 'posted', $10, $11);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11, 'posted', $12, $13);`,
         [
           paymentId,
           orgId,
@@ -1426,6 +1652,8 @@ export class RentService {
           receiptNumber,
           paymentDate,
           dto.amountPaise,
+          tdsDeductedPaise,
+          totalSettlementCredit,
           dto.paymentMethod,
           dto.referenceNumber?.trim() || null,
           actorId ?? null,
@@ -1439,13 +1667,13 @@ export class RentService {
         paymentId,
         dto.tenantId,
         dto.leaseId ?? null,
-        dto.amountPaise,
+        totalSettlementCredit,
         dto.allocations,
         dto.autoAllocate,
       );
 
       if (newlyAllocatedPaise > 0) {
-        const unallocated = dto.amountPaise - newlyAllocatedPaise;
+        const unallocated = totalSettlementCredit - newlyAllocatedPaise;
         await client.query(
           `UPDATE rent_payments
            SET allocated_paise = $1, unallocated_paise = $2
@@ -1467,6 +1695,7 @@ export class RentService {
           tenantId: dto.tenantId,
           leaseId: dto.leaseId ?? null,
           amountPaise: dto.amountPaise,
+          tdsDeductedPaise,
           allocatedPaise: newlyAllocatedPaise,
           paymentMethod: dto.paymentMethod,
           paymentDate,

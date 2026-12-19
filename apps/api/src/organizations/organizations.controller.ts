@@ -17,12 +17,14 @@ import {
   type AppModuleKey,
   type BusinessType,
   type OnboardingPreset,
+  type OrganizationTaxProfile,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import {
   CompleteOnboardingDto,
   UpdateOrganizationModulesDto,
+  UpdateOrganizationTaxProfileDto,
 } from './dto/organization-settings.dto.js';
 import { OrganizationsService } from './organizations.service.js';
 
@@ -222,5 +224,43 @@ export class OrganizationsController {
       ...workspace,
       createdBusinessId,
     };
+  }
+
+  @Get('current/tax-profile')
+  async getTaxProfile(
+    @CurrentOrg() orgId: string,
+  ): Promise<OrganizationTaxProfile> {
+    return this.organizationsService.getTaxProfile(orgId);
+  }
+
+  @Put('current/tax-profile')
+  async updateTaxProfile(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateOrganizationTaxProfileDto,
+  ): Promise<OrganizationTaxProfile> {
+    if (!isOrganizationOwner(user)) {
+      throw new ForbiddenException(
+        'Only organization owners can update workspace tax identity.',
+      );
+    }
+
+    const updated = await this.organizationsService.updateTaxProfile(
+      orgId,
+      dto,
+    );
+    await this.audit.record({
+      category: 'organization',
+      action: 'organization.tax_profile_updated',
+      organizationId: orgId,
+      user: user ?? null,
+      resourceType: 'organization',
+      resourceId: orgId,
+      metadata: {
+        taxRegistrationNumber: updated.taxRegistrationNumber,
+        taxStateName: updated.taxStateName,
+      },
+    });
+    return updated;
   }
 }

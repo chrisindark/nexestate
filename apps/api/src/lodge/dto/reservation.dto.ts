@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -21,7 +22,9 @@ export class CreateLodgeReservationDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'checkInDate must be YYYY-MM-DD' })
   checkInDate: string;
 
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'checkOutDate must be YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'checkOutDate must be YYYY-MM-DD',
+  })
   checkOutDate: string;
 
   @IsOptional()
@@ -45,6 +48,21 @@ export class CreateLodgeReservationDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2000)
   notes?: string;
 }
@@ -53,6 +71,21 @@ export class CheckInReservationDto {
   @IsOptional()
   @IsBoolean()
   postRoomCharge?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
 
   @IsOptional()
   @IsString()

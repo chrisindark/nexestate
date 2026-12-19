@@ -220,6 +220,10 @@ export class LeasesService {
         (row.billingTiming as LeaseBillingTiming | undefined) ?? 'prepaid',
       gracePeriodDays: Number(row.gracePeriodDays ?? 0),
       escalationPercentBps: Number(row.escalationPercentBps ?? 0),
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
+      tdsRateBps: Number(row.tdsRateBps ?? 0),
       status,
       terminationDate: toYmdString(row.terminationDate as string | Date | null),
       terminationReason: (row.terminationReason as string | null) ?? null,
@@ -412,6 +416,10 @@ export class LeasesService {
         l.billing_timing AS "billingTiming",
         l.grace_period_days AS "gracePeriodDays",
         l.escalation_percent_bps AS "escalationPercentBps",
+        l.sac_code AS "sacCode",
+        l.gst_rate_bps AS "gstRateBps",
+        l.tax_inclusive AS "taxInclusive",
+        l.tds_rate_bps AS "tdsRateBps",
         l.status,
         l.termination_date AS "terminationDate",
         l.termination_reason AS "terminationReason",
@@ -500,6 +508,10 @@ export class LeasesService {
         l.billing_timing AS "billingTiming",
         l.grace_period_days AS "gracePeriodDays",
         l.escalation_percent_bps AS "escalationPercentBps",
+        l.sac_code AS "sacCode",
+        l.gst_rate_bps AS "gstRateBps",
+        l.tax_inclusive AS "taxInclusive",
+        l.tds_rate_bps AS "tdsRateBps",
         l.status,
         l.termination_date AS "terminationDate",
         l.termination_reason AS "terminationReason",
@@ -719,6 +731,10 @@ export class LeasesService {
     const billingTiming = dto.billingTiming ?? 'prepaid';
     const gracePeriodDays = dto.gracePeriodDays ?? 0;
     const escalationPercentBps = dto.escalationPercentBps ?? 0;
+    const sacCode = dto.sacCode?.trim().toUpperCase() || null;
+    const gstRateBps = dto.gstRateBps ?? 0;
+    const taxInclusive = dto.taxInclusive ?? false;
+    const tdsRateBps = dto.tdsRateBps ?? 0;
 
     await this.db.tenantTransaction(orgId, async (client) => {
       const tenantCheck = await client.query(
@@ -751,9 +767,10 @@ export class LeasesService {
           id, organization_id, tenant_id, lease_number, lease_type,
           start_date, end_date, monthly_rent_paise, security_deposit_paise, deposit_paid_paise,
           billing_frequency, due_day, billing_timing, grace_period_days, escalation_percent_bps,
+          sac_code, gst_rate_bps, tax_inclusive, tds_rate_bps,
           status, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21);`,
         [
           leaseId,
           orgId,
@@ -770,6 +787,10 @@ export class LeasesService {
           billingTiming,
           gracePeriodDays,
           escalationPercentBps,
+          sacCode,
+          gstRateBps,
+          taxInclusive,
+          tdsRateBps,
           status,
           dto.notes?.trim() || null,
         ],
@@ -931,6 +952,13 @@ export class LeasesService {
     const nextGracePeriod = dto.gracePeriodDays ?? existing.gracePeriodDays;
     const nextEscalationBps =
       dto.escalationPercentBps ?? existing.escalationPercentBps;
+    const nextSacCode =
+      dto.sacCode !== undefined
+        ? dto.sacCode?.trim().toUpperCase() || null
+        : (existing.sacCode ?? null);
+    const nextGstRateBps = dto.gstRateBps ?? existing.gstRateBps ?? 0;
+    const nextTaxInclusive = dto.taxInclusive ?? Boolean(existing.taxInclusive);
+    const nextTdsRateBps = dto.tdsRateBps ?? existing.tdsRateBps ?? 0;
     const nextNotes =
       dto.notes !== undefined
         ? dto.notes?.trim() || null
@@ -1062,9 +1090,13 @@ export class LeasesService {
            billing_timing = $9,
            grace_period_days = $10,
            escalation_percent_bps = $11,
-           notes = $12,
+           sac_code = $12,
+           gst_rate_bps = $13,
+           tax_inclusive = $14,
+           tds_rate_bps = $15,
+           notes = $16,
            updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $13 AND id = $14;`,
+         WHERE organization_id = $17 AND id = $18;`,
         [
           nextTenantId,
           nextLeaseType,
@@ -1077,6 +1109,10 @@ export class LeasesService {
           nextBillingTiming,
           nextGracePeriod,
           nextEscalationBps,
+          nextSacCode,
+          nextGstRateBps,
+          nextTaxInclusive,
+          nextTdsRateBps,
           nextNotes,
           orgId,
           id,
@@ -1343,15 +1379,23 @@ export class LeasesService {
       const gracePeriodDays = dto.gracePeriodDays ?? existing.gracePeriodDays;
       const escalationPercentBps =
         dto.escalationPercentBps ?? existing.escalationPercentBps;
+      const sacCode =
+        dto.sacCode !== undefined
+          ? dto.sacCode?.trim().toUpperCase() || null
+          : (existing.sacCode ?? null);
+      const gstRateBps = dto.gstRateBps ?? existing.gstRateBps ?? 0;
+      const taxInclusive = dto.taxInclusive ?? Boolean(existing.taxInclusive);
+      const tdsRateBps = dto.tdsRateBps ?? existing.tdsRateBps ?? 0;
 
       await client.query(
         `INSERT INTO leases (
           id, organization_id, tenant_id, lease_number, lease_type, previous_lease_id,
           start_date, end_date, monthly_rent_paise, security_deposit_paise, deposit_paid_paise,
           billing_frequency, due_day, billing_timing, grace_period_days, escalation_percent_bps,
+          sac_code, gst_rate_bps, tax_inclusive, tds_rate_bps,
           status, notes
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active', $17);`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 'active', $21);`,
         [
           newLeaseId,
           orgId,
@@ -1369,6 +1413,10 @@ export class LeasesService {
           billingTiming,
           gracePeriodDays,
           escalationPercentBps,
+          sacCode,
+          gstRateBps,
+          taxInclusive,
+          tdsRateBps,
           dto.notes?.trim() || `Renewed from ${existing.leaseNumber}`,
         ],
       );

@@ -33,6 +33,8 @@ import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { AuditLogSection } from '@/components/settings/AuditLogSection';
 import { NotificationSettingsSection } from '@/components/settings/NotificationSettingsSection';
+import { TaxProfileSection } from '@/components/settings/TaxProfileSection';
+import { AccountantPackSection } from '@/components/settings/AccountantPackSection';
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { DataExportSection } from '@/components/settings/DataExportSection';
@@ -382,6 +384,10 @@ export default function SettingsPage() {
               Open bulk importer
             </LinkButton>
           </Card>
+
+          {/* Workspace Tax Profile & Accountant Pack */}
+          <TaxProfileSection />
+          <AccountantPackSection />
 
           {/* Self-Serve Workspace Data Export (owner-only) */}
           <DataExportSection />

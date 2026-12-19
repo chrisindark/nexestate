@@ -148,6 +148,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/current/tax-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["OrganizationsController_getTaxProfile_v1"];
+        put: operations["OrganizationsController_updateTaxProfile_v1"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/accounts": {
         parameters: {
             query?: never;
@@ -3077,6 +3093,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounting/tax-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountingController_getTaxSummary_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounting/export/gstr1.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountingController_exportGstr1Json_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounting/export/accountant-pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountingController_exportAccountantPack_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3099,6 +3163,12 @@ export interface components {
             /** @enum {string} */
             businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "service" | "other";
             extraModules?: ("properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos")[];
+        };
+        UpdateOrganizationTaxProfileDto: {
+            taxRegistrationNumber?: string | null;
+            taxLegalName?: string | null;
+            taxAddress?: string | null;
+            taxStateName?: string | null;
         };
         DecisionDto: {
             note?: string;
@@ -3324,6 +3394,10 @@ export interface components {
             periodEnd: string;
             dueDate: string;
             baseAmountPaise: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            tdsRateBps?: number;
             notes?: string;
         };
         CreateAdjustmentDto: {
@@ -3348,6 +3422,7 @@ export interface components {
             leaseId?: string;
             paymentDate?: string;
             amountPaise: number;
+            tdsDeductedPaise?: number;
             /** @enum {string} */
             paymentMethod: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE" | "CARD" | "OTHER";
             referenceNumber?: string;
@@ -3470,6 +3545,8 @@ export interface components {
             idProofNumber?: string;
             address?: string;
             nationality?: string;
+            taxId?: string;
+            taxStateName?: string;
             notes?: string;
         };
         UpdateLodgeGuestDto: {
@@ -3480,6 +3557,8 @@ export interface components {
             idProofNumber?: string;
             address?: string;
             nationality?: string;
+            taxId?: string;
+            taxStateName?: string;
             notes?: string;
             /** @enum {string} */
             status?: "active" | "inactive";
@@ -3493,10 +3572,16 @@ export interface components {
             childrenCount?: number;
             nightlyRatePaise?: number;
             postRoomCharge?: boolean;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
             notes?: string;
         };
         CheckInReservationDto: {
             postRoomCharge?: boolean;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
             notes?: string;
         };
         CheckOutReservationDto: {
@@ -3513,6 +3598,9 @@ export interface components {
             description: string;
             quantity?: number;
             unitAmountPaise: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
         };
         VoidLodgeChargeDto: {
             reason: string;
@@ -3609,6 +3697,9 @@ export interface components {
             /** @enum {string} */
             status?: "reserved" | "active";
             generateInitialCharge?: boolean;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
             notes?: string;
         };
         MoveOutDormAllocationDto: {
@@ -3632,6 +3723,9 @@ export interface components {
             periodEnd: string;
             dueDate: string;
             baseAmountPaise: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
             notes?: string;
         };
         RecordDormPaymentDto: {
@@ -3671,6 +3765,8 @@ export interface components {
             emergencyContactName?: string;
             emergencyContactPhone?: string;
             notes?: string;
+            taxId?: string;
+            taxStateName?: string;
             /** @enum {string} */
             status?: "active" | "inactive";
         };
@@ -3689,6 +3785,8 @@ export interface components {
             emergencyContactName?: string;
             emergencyContactPhone?: string;
             notes?: string;
+            taxId?: string;
+            taxStateName?: string;
             /** @enum {string} */
             status?: "active" | "inactive";
         };
@@ -3715,6 +3813,10 @@ export interface components {
             billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            tdsRateBps?: number;
             /** @enum {string} */
             status?: "draft" | "active";
             notes?: string;
@@ -3736,6 +3838,10 @@ export interface components {
             billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            tdsRateBps?: number;
             notes?: string;
             effectiveFrom?: string;
             changeReason?: string;
@@ -3752,6 +3858,10 @@ export interface components {
             billingTiming?: "prepaid" | "postpaid";
             gracePeriodDays?: number;
             escalationPercentBps?: number;
+            sacCode?: string;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            tdsRateBps?: number;
             spaceIds?: string[];
             notes?: string;
         };
@@ -4407,6 +4517,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    OrganizationsController_getTaxProfile_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    OrganizationsController_updateTaxProfile_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrganizationTaxProfileDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
             };
         };
     };
@@ -9682,6 +9834,72 @@ export interface operations {
                 "application/json": components["schemas"]["SendNotificationDto"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccountingController_getTaxSummary_v1: {
+        parameters: {
+            query?: {
+                fromDate?: string;
+                toDate?: string;
+                businessId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    AccountingController_exportGstr1Json_v1: {
+        parameters: {
+            query?: {
+                fromDate?: string;
+                toDate?: string;
+                businessId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AccountingController_exportAccountantPack_v1: {
+        parameters: {
+            query?: {
+                fromDate?: string;
+                toDate?: string;
+                businessId?: string;
+                format?: "xlsx" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

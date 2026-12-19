@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -13,6 +14,7 @@ import {
   type MemberRole,
   type MemberScope,
   type OnboardingPreset,
+  type OrganizationTaxProfile,
   type ScopeType,
   type WorkspaceMembership,
 } from '../common/types.js';
@@ -325,6 +327,89 @@ export class OrganizationsService implements OnModuleInit {
       `UPDATE organizations SET ${fields.join(', ')} WHERE id = $${idx};`,
       values,
     );
+  }
+
+  async getTaxProfile(organizationId: string): Promise<OrganizationTaxProfile> {
+    const res = await this.db.tenantQuery<{
+      organizationId: string;
+      organizationName: string;
+      taxRegistrationNumber: string | null;
+      taxLegalName: string | null;
+      taxAddress: string | null;
+      taxStateName: string | null;
+    }>(
+      organizationId,
+      `SELECT
+        id AS "organizationId",
+        name AS "organizationName",
+        tax_registration_number AS "taxRegistrationNumber",
+        tax_legal_name AS "taxLegalName",
+        tax_address AS "taxAddress",
+        tax_state_name AS "taxStateName"
+       FROM public.organizations
+       WHERE id = $1
+       LIMIT 1;`,
+      [organizationId],
+    );
+    const row = res.rows[0];
+    return {
+      organizationId: row?.organizationId ?? organizationId,
+      organizationName: row?.organizationName ?? 'Workspace',
+      taxRegistrationNumber: row?.taxRegistrationNumber ?? null,
+      taxLegalName: row?.taxLegalName ?? null,
+      taxAddress: row?.taxAddress ?? null,
+      taxStateName: row?.taxStateName ?? null,
+    };
+  }
+
+  async updateTaxProfile(
+    organizationId: string,
+    updates: {
+      taxRegistrationNumber?: string | null;
+      taxLegalName?: string | null;
+      taxAddress?: string | null;
+      taxStateName?: string | null;
+    },
+  ): Promise<OrganizationTaxProfile> {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let idx = 1;
+
+    if (updates.taxRegistrationNumber !== undefined) {
+      const normalized =
+        updates.taxRegistrationNumber?.trim().toUpperCase() || null;
+      if (normalized && !/^[A-Z0-9-]{6,32}$/.test(normalized)) {
+        throw new BadRequestException(
+          'Tax registration number must be 6-32 uppercase alphanumeric characters.',
+        );
+      }
+      fields.push(`tax_registration_number = $${idx++}`);
+      values.push(normalized);
+    }
+    if (updates.taxLegalName !== undefined) {
+      fields.push(`tax_legal_name = $${idx++}`);
+      values.push(updates.taxLegalName?.trim() || null);
+    }
+    if (updates.taxAddress !== undefined) {
+      fields.push(`tax_address = $${idx++}`);
+      values.push(updates.taxAddress?.trim() || null);
+    }
+    if (updates.taxStateName !== undefined) {
+      fields.push(`tax_state_name = $${idx++}`);
+      values.push(updates.taxStateName?.trim() || null);
+    }
+
+    if (fields.length > 0) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      values.push(organizationId);
+      await this.db.tenantQuery(
+        organizationId,
+        `UPDATE public.organizations SET ${fields.join(', ')} WHERE id = $${idx};`,
+        values,
+      );
+    }
+
+    return this.getTaxProfile(organizationId);
   }
 
   async getMembershipProfile(

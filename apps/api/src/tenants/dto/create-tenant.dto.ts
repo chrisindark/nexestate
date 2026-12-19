@@ -6,6 +6,7 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { IsAcceptableTaxId } from '../../common/dto/tax-id.validator.js';
 import {
   TENANT_STATUSES,
   TENANT_TYPES,
@@ -71,6 +72,17 @@ export class CreateTenantDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  @IsAcceptableTaxId()
+  taxId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  taxStateName?: string;
 
   @IsOptional()
   @IsIn(TENANT_STATUSES)

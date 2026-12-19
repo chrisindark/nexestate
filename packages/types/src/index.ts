@@ -538,6 +538,7 @@ export interface PosCustomerPayment {
   terminalPrefix: string;
   paymentDate: string;
   amountPaise: number;
+  tdsDeductedPaise?: number;
   allocatedPaise: number;
   unallocatedPaise: number;
   paymentMethod: 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE' | 'OTHER';
@@ -854,6 +855,8 @@ export interface Tenant {
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
   notes?: string | null;
+  taxId?: string | null;
+  taxStateName?: string | null;
   status: TenantStatus;
   activeLeaseCount?: number;
   outstandingPaise?: number;
@@ -974,6 +977,10 @@ export interface Lease {
   billingTiming: LeaseBillingTiming;
   gracePeriodDays: number;
   escalationPercentBps: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  tdsRateBps?: number;
   status: LeaseStatus;
   terminationDate?: string | null;
   terminationReason?: string | null;
@@ -1027,6 +1034,16 @@ export interface RentCharge {
   baseAmountPaise: number;
   adjustmentPaise: number;
   netAmountPaise: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  taxablePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  taxPaise?: number;
+  tdsRateBps?: number;
+  tdsPaise?: number;
   paidAmountPaise: number;
   balancePaise: number;
   status: RentChargeStatus;
@@ -1073,6 +1090,7 @@ export interface RentPayment {
   receiptNumber: string;
   paymentDate: string;
   amountPaise: number;
+  tdsDeductedPaise?: number;
   allocatedPaise: number;
   unallocatedPaise: number;
   paymentMethod: RentPaymentMethod;
@@ -1392,6 +1410,8 @@ export interface LodgeGuest {
   idProofNumber?: string | null;
   address?: string | null;
   nationality?: string | null;
+  taxId?: string | null;
+  taxStateName?: string | null;
   notes?: string | null;
   status: 'active' | 'inactive';
   totalStaysCount?: number;
@@ -1410,6 +1430,14 @@ export interface LodgeCharge {
   quantity: number;
   unitAmountPaise: number;
   totalPaise: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  taxablePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  taxPaise?: number;
   status: 'posted' | 'void';
   voidReason?: string | null;
   createdBy?: string | null;
@@ -1453,6 +1481,9 @@ export interface LodgeReservation {
   adultsCount: number;
   childrenCount: number;
   nightlyRatePaise: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
   status: LodgeReservationStatus;
   checkedInAt?: string | null;
   checkedOutAt?: string | null;
@@ -1572,6 +1603,14 @@ export interface DormFeeCharge {
   baseAmountPaise: number;
   adjustmentPaise: number;
   netAmountPaise: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  taxablePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  taxPaise?: number;
   paidAmountPaise: number;
   balancePaise: number;
   isOverdue: boolean;
@@ -1635,6 +1674,9 @@ export interface DormAllocation {
   securityDepositPaise: number;
   depositPaidPaise: number;
   dueDay: number;
+  sacCode?: string | null;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
   status: DormAllocationStatus;
   checkedInAt?: string | null;
   checkedOutAt?: string | null;
@@ -2353,3 +2395,52 @@ export type NotificationSweepResult = {
   skipped: number;
   failed: number;
 };
+
+export interface OrganizationTaxProfile {
+  organizationId: string;
+  organizationName: string;
+  taxRegistrationNumber: string | null;
+  taxLegalName: string | null;
+  taxAddress: string | null;
+  taxStateName: string | null;
+}
+
+export interface AccountingRateSlabRow {
+  sourceModule: 'pos' | 'rent' | 'lodge' | 'dormitory';
+  supplyCategory: 'b2b' | 'b2c' | 'credit_note';
+  hsnSacCode: string | null;
+  gstRateBps: number;
+  invoiceCount: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalTaxPaise: number;
+  grossPaise: number;
+}
+
+export interface AccountingTaxTotals {
+  invoiceCount: number;
+  b2bCount: number;
+  b2cCount: number;
+  creditNoteCount: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalTaxPaise: number;
+  grossPaise: number;
+  expectedTdsPaise: number;
+  tdsDeductedPaise: number;
+  financeIncomePaise: number;
+  financeExpensePaise: number;
+  vendorBillsTotalPaise: number;
+}
+
+export interface AccountingTaxSummary {
+  fromDate: string;
+  toDate: string;
+  taxProfile: OrganizationTaxProfile;
+  totals: AccountingTaxTotals;
+  slabs: AccountingRateSlabRow[];
+}

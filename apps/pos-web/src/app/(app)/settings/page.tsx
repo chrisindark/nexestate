@@ -4,6 +4,8 @@ import React from 'react';
 import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { AuditLogSection } from '@/components/settings/AuditLogSection';
 import { NotificationSettingsSection } from '@/components/settings/NotificationSettingsSection';
+import { TaxProfileSection } from '@/components/settings/TaxProfileSection';
+import { AccountantPackSection } from '@/components/settings/AccountantPackSection';
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { SupportSection } from '@/components/SupportSection';
@@ -25,6 +27,8 @@ export default function PosSettingsPage() {
       <TwoFactorSection />
       <ActiveSessionsSection />
       <NotificationSettingsSection />
+      <TaxProfileSection />
+      <AccountantPackSection />
       <AuditLogSection />
       <SupportSection />
     </main>

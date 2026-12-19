@@ -35,8 +35,8 @@
 | **P1** | `[~] Partial` | Activation Funnel Analytics | `apps/api/src/funnel/`, `030_demo_and_activation_funnel.sql`, `GET /admin/funnel` + `/admin` funnel card; `trial_converted` awaits P1.1 billing |
 | **P2** | `[x] Done` | User-Facing Audit Log Viewer | Shipped: Slice 4B (`041_audit_retention_and_policies.sql`, `AuditController` `/audit-logs` + CSV export + `audit-log-retention` job, global/tier/tenant retention ceilings, `/settings` viewer in both apps, operational lease/rent/member/org wiring) |
 | **P2** | `[x] Done` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Shipped: Slice 4C (`043_notifications.sql`, `NotificationsModule` + `notifications-sweep` job, Brevo email + pre-filled `wa.me` links for rent due/overdue/receipt, lease expiry, lodge confirmation, dorm fees & POS credit balances, `/settings` preferences & log) |
-| **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
-| **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
+| **P2** | `[x] Done` | Document Vault (KYC, Leases, Guest IDs & Bills) | Shipped: Slice 4A (`040_document_vault.sql`, private `org-vault` bucket + quota enforcement, `/vault` + entity attachments) |
+| **P2** | `[x] Done` | Tax / GST & Accountant Export Pack | Implemented: Slice 4D (`045_tax_and_accountant_pack.sql`, org tax profile, lease/rent GST & TDS withholding, lodge/dormitory GST, `AccountingModule` `/accounting/tax-summary` + `.xlsx`/`.csv`/`gstr1.json` export pack, `/settings` & `/finance` UI) — pending prod release |
 | **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
 | **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
 | **P2** | `[ ] Not Started` | Feature Flags / Staged Rollout | `enabledModules` is the crude flag today; formal flags once two apps ship independently |
@@ -89,7 +89,7 @@
 21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts *(shipped: Slice 4A — `040_document_vault.sql`, private `org-vault` bucket + `docs/document-vault-setup.md`, live `storageMb` enforcement, `/vault` + entity KYC/Lease/Guest/Expense/Vendor/Support attachments).*
 22. **P2.1 audit log viewer** — UI over events captured since Wave 1 *(shipped: Slice 4B — `041_audit_retention_and_policies.sql`, owner-only `/audit-logs` + CSV export, global/tier/tenant retention + `audit-log-retention` cron job, shared `AuditLogSection` in `property-web` + `pos-web`, operational lease/rent/member/org audit events).*
 23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Credit reminders (POS-P2) ride on this *(shipped: Slice 4C — `043_notifications.sql`, `NotificationsService` + `notifications-sweep` job, one-click `wa.me` & email actions across Rent/Leases/Lodge/Dormitory/POS Credit, `/settings` preferences + delivery log).*
-24. **P2.5 GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked.
+24. **P2.5 Tax / GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked *(shipped: Slice 4D — `045_tax_and_accountant_pack.sql`, `AccountingModule` + `tax.util.ts`, org tax profile, lease/rent GST & TDS, hospitality GST, one-click `.xlsx`/`.csv`/`gstr1.json` exports across `/settings` & `/finance`).*
 25. **P2.6 payment collection links** — reuses P1.1 provider/webhook machinery; needs P0.2 complete.
 26. **P2.7 tenant self-service portal** — needs Vault (receipts) + mail (magic links).
 27. **P2.8 feature flags** — only once `pos-web` ships independently.
@@ -263,10 +263,12 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
   - **Live P0.3 `storageMb` Quota Enforcement:** `QuotasService.assertCanStoreBytes` + `getUsage` now track real byte consumption (`tracked: true`) across active and pending vault uploads and enforce plan limits under per-org advisory locks.
   - **UI Integration:** `/vault` workspace page (`DocumentVaultPanel`), `EntityDocumentsModal` linked directly from Tenants (`tenant_kyc`), Leases (`lease`), Lodge reservations & guests (`lodge_guest_id`), Shop Expenses (`expense_receipt`) & Vendor Bills (`vendor_bill`), plus Support Ticket screenshot upload in `SupportSection` and admin screenshot viewer in `/admin/support`.
 
-### [~] P2.5. GST & Accountant Export Pack
-**Current State:** B2C GST-compliant tax invoices for POS are shipped (`4e55ac4` / `017_gst_tax_invoices.sql`).
-- **Remaining Scope:**
-  - Extend GST invoicing (CGST/SGST/IGST, HSN/SAC codes) to commercial leases and lodge/dormitory stays, add TDS tracking on commercial rent, and provide one-click CA/Tally-ready export packs (GSTR-1 summary + ledger CSV/XLSX).
+### [x] P2.5. Tax / GST & Accountant Export Pack
+- **Slice 4D implemented (`045_tax_and_accountant_pack.sql`, pending prod release):**
+  - **Organization & Counterparty Tax Profile:** Added `organizations` tax identity (`tax_registration_number`, `tax_legal_name`, `tax_address`, `tax_state_name` via `GET/PUT /organizations/current/tax-profile`) and B2B `tax_id`/`tax_state_name` fields on `tenants` and `lodge_guests` (`TaxProfileSection` in `/settings`).
+  - **Leases, Rent TDS & Hospitality Tax:** Added SAC code, GST rate (bps), tax-inclusive mode, and commercial rent TDS rate on `leases` (`rent_charges` tax/TDS breakdown + `rent_payments.tds_deducted_paise` settlement parity) and `lodge_reservations`/`lodge_charges` + `dorm_allocations`/`dorm_fee_charges`, computed deterministically in integer paise via `computeTaxBreakdown` (`apps/api/src/common/tax.util.ts`).
+  - **Accountant Export Pack (`apps/api/src/accounting/`):** `GET /accounting/tax-summary`, `GET /accounting/export/gstr1.json`, and `GET /accounting/export/accountant-pack?format=xlsx|csv` producing a 6-sheet Excel `.xlsx` workbook (`Summary`, `Tax_Invoices`, `HSN_SAC_Summary`, `TDS_Register`, `Finance_Ledger`, `Vendor_Bills`), audited via `accounting.pack_downloaded`, and wired via `AccountantPackSection` across `/settings` (`property-web` + `pos-web`) and `/finance`.
+  - **Follow-ups (recorded):** portal-format GSTR-1 JSON (CTIN-grouped B2B blocks, HSN summary schema) if CAs need direct portal upload instead of the summary JSON; streaming/chunked exports beyond the 366-day-per-request cap for very large workspaces; GSTIN check-digit (mod-36) validation beyond current shape checks; place-of-supply completeness prompts when org/counterparty state is missing (supply defaults to intra-state) and POS customer state capture for B2C place-of-supply.
 
 ### [ ] P2.6. Tenant / Guest Payment Collection Links (UPI / Payment Gateway)
 **Goal:** Let Nexestate customers collect rent and booking advances directly from their tenants/guests with automatic ledger reconciliation.
