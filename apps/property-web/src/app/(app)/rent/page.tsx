@@ -28,6 +28,7 @@ import type {
   RentSummary,
   Tenant,
 } from '@/types';
+import { NotificationActionButtons } from '@nexestate/pos-ui';
 import {
   addChargeAdjustment,
   allocateRentPayment,
@@ -1101,13 +1102,20 @@ function RentPageContent() {
                           </Button>
                         )}
                         {c.balancePaise > 0 && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => openPaymentForCharge(c)}
-                          >
-                            Collect
-                          </Button>
+                          <>
+                            <NotificationActionButtons
+                              triggerType={c.isOverdue ? 'rent_overdue' : 'rent_due'}
+                              entityId={c.id}
+                              whatsAppLabel="Remind"
+                            />
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => openPaymentForCharge(c)}
+                            >
+                              Collect
+                            </Button>
+                          </>
                         )}
                       </div>
                     )}
@@ -1206,6 +1214,12 @@ function RentPageContent() {
                     </Button>
                     {p.status === 'posted' && (
                       <>
+                        <NotificationActionButtons
+                          triggerType="rent_receipt"
+                          entityId={p.id}
+                          whatsAppLabel="Send receipt"
+                          emailLabel="Email receipt"
+                        />
                         {p.unallocatedPaise > 0 && (
                           <Button
                             variant="secondary"
@@ -1848,7 +1862,7 @@ function RentPageContent() {
                 Receipt No: {receiptTarget.receiptNumber}
               </div>
               <div className="text-[11px] text-zinc-600">
-                Payment Date: {receiptTarget.paymentDate} (IST)
+                Payment Date: {receiptTarget.paymentDate}
               </div>
               {receiptTarget.status === 'reversed' && (
                 <div className="mt-1 inline-block px-2 py-0.5 bg-rose-100 text-rose-800 font-bold uppercase text-[10px] rounded">

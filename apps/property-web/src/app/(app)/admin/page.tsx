@@ -101,6 +101,8 @@ function AdoptionBar({
 const JOB_DESCRIPTIONS: Record<string, string> = {
   'audit-log-retention':
     'Prunes expired audit_logs rows per tier, tenant override, and global ceiling.',
+  'notifications-sweep':
+    'Sends due rent, overdue, lease expiry, lodge arrival, and dormitory fee email reminders.',
   'export-jobs':
     'Sweeps pending organization data export archives into private storage.',
   'backup-artifact-check':

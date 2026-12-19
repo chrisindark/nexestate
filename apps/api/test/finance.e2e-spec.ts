@@ -395,7 +395,7 @@ describe('Phase 3 - Finance, Cash Flow, Audit Trail & Reconciliation (e2e)', () 
       .set('x-organization-id', orgA)
       .expect(200);
     expect(csvRes.headers['content-type']).toContain('text/csv');
-    expect(csvRes.text).toContain('Transaction No,Date (IST),Type,Status');
+    expect(csvRes.text).toContain('Transaction No,Date,Type,Status');
     expect(csvRes.text).toContain('Billboard Ad Partner');
   });
 

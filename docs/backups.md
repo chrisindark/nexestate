@@ -96,7 +96,7 @@ Keep at least 30 days off-site even though the local retention is shorter.
 
 ## Schedule it
 
-`.github/workflows/backup.yml` runs nightly (03:00 IST) and on manual
+`.github/workflows/backup.yml` runs nightly (03:00 Asia/Kolkata) and on manual
 dispatch: installs the PG17 client, runs `pnpm db:backup` (dump + Auth
 export, each with a `.sha256` sidecar), encrypts with AES-256/PBKDF2 when
 the `BACKUP_ENCRYPTION_PASSPHRASE` secret is set (plaintext is deleted on

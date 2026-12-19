@@ -37,7 +37,7 @@ import {
 export const VAULT_ENTITY_LABELS: Record<DocumentEntityType, string> = {
   tenant_kyc: 'Tenant KYC',
   lease: 'Signed Lease',
-  lodge_guest_id: 'Lodge Guest ID / Form-C',
+  lodge_guest_id: 'Guest Registration ID',
   expense_receipt: 'Expense Receipt',
   vendor_bill: 'Vendor Bill',
   support_ticket: 'Support Screenshot',
@@ -45,11 +45,11 @@ export const VAULT_ENTITY_LABELS: Record<DocumentEntityType, string> = {
 };
 
 export const VAULT_CATEGORY_LABELS: Record<DocumentCategory, string> = {
-  aadhaar_kyc: 'Aadhaar KYC',
-  pan_kyc: 'PAN Card',
+  aadhaar_kyc: 'Government ID',
+  pan_kyc: 'Tax ID',
   signed_agreement: 'Signed Agreement',
   passport_visa: 'Passport / Visa',
-  form_c_id: 'Form-C Guest ID',
+  form_c_id: 'Guest Registration ID',
   bill_receipt: 'Bill / Receipt',
   screenshot: 'Screenshot',
   other: 'Other Document',
@@ -347,7 +347,7 @@ export function DocumentVaultPanel({
               type="text"
               value={uploadTitle}
               onChange={(e) => setUploadTitle(e.target.value)}
-              placeholder="e.g. Aadhaar front & back scan"
+              placeholder="e.g. Government ID front & back scan"
               maxLength={200}
               required
             />

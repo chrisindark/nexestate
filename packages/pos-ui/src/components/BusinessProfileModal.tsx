@@ -86,7 +86,7 @@ export function BusinessProfileModal({
 
       toast.success(
         business ? `Updated ${saved.name}` : `Created ${saved.name}`,
-        'GSTIN and shop address will appear on new tax invoices and receipts.',
+        'Tax ID and shop address will appear on new tax invoices and receipts.',
       );
       await onSaved(saved);
       onClose();
@@ -106,7 +106,7 @@ export function BusinessProfileModal({
       open={open}
       onClose={onClose}
       title={business ? `Shop & GST details · ${business.name}` : 'Register standalone shop'}
-      description="Shop identity, GSTIN, and invoice address live directly on the business—no property setup required."
+      description="Shop identity, tax ID, and invoice address live directly on the business—no property setup required."
       size="md"
       footer={
         <>
@@ -192,7 +192,7 @@ export function BusinessProfileModal({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="GSTIN" hint="Optional 15-char GSTIN">
+            <Field label="Tax ID (GSTIN)" hint="Optional 15-character business tax ID">
               <Input
                 value={gstin}
                 onChange={(e) => setGstin(e.target.value.toUpperCase())}
@@ -216,7 +216,7 @@ export function BusinessProfileModal({
             <Input
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              placeholder="Door no, street, locality, city, PIN code"
+              placeholder="Door no, street, locality, city, postal code"
               maxLength={500}
             />
           </Field>

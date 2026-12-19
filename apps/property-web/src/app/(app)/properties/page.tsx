@@ -230,8 +230,8 @@ function PropertiesPageContent() {
     setPincodeError(null);
 
     const trimmedPincode = formData.pincode.trim();
-    if (!/^[1-9][0-9]{5}$/.test(trimmedPincode)) {
-      setPincodeError('Enter a valid 6-digit Indian PIN code (e.g. 560001).');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 -]{1,18}[A-Za-z0-9]$/.test(trimmedPincode)) {
+      setPincodeError('Enter a valid postal code (3-20 alphanumeric characters).');
       return;
     }
 
@@ -404,7 +404,7 @@ function PropertiesPageContent() {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search by property name, city, or PIN code..."
+                placeholder="Search by property name, city, or postal code..."
                 aria-label="Search properties"
                 className="pl-10"
               />
@@ -712,7 +712,7 @@ function PropertiesPageContent() {
                 type="text"
                 required
                 autoComplete="city-address"
-                placeholder="e.g. Odisha"
+                placeholder="e.g. California"
                 value={formData.state}
                 onChange={(e) => setFormData({ ...formData, state: e.target.value })}
               />
@@ -720,20 +720,19 @@ function PropertiesPageContent() {
           </div>
 
           <Field
-            label="PIN Code"
+            label="Postal Code"
             required
-            hint="6-digit Indian postal code"
+            hint="Alphanumeric postal or ZIP code"
             error={pincodeError}
           >
             <Input
               name="pincode"
               type="text"
-              inputMode="numeric"
               autoComplete="postal-code"
               required
-              maxLength={6}
+              maxLength={20}
               hasError={Boolean(pincodeError)}
-              placeholder="e.g. 560001"
+              placeholder="e.g. 10001 or SW1A 1AA"
               className="font-mono tabular-nums"
               value={formData.pincode}
               onChange={(e) => {

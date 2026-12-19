@@ -1,5 +1,5 @@
 /**
- * Calendar date utilities anchored to Asia/Kolkata (IST, UTC+05:30).
+ * Calendar date utilities anchored to the configured workspace timezone (Asia/Kolkata, UTC+05:30).
  * Keeps date-only concepts (YYYY-MM-DD) strictly separate from timestamps.
  */
 
@@ -67,7 +67,11 @@ export function daysInMonth(year: number, month: number): number {
   }
 }
 
-export function clampDueDate(year: number, month: number, dueDay: number): string {
+export function clampDueDate(
+  year: number,
+  month: number,
+  dueDay: number,
+): string {
   const safeDay = Math.max(1, Math.min(dueDay, daysInMonth(year, month)));
   return formatYmd(year, month, safeDay);
 }
@@ -79,7 +83,11 @@ export function addDaysYmd(ymd: string, days: number): string {
   return formatYmd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
-export function addMonthsToYm(year: number, month: number, deltaMonths: number): {
+export function addMonthsToYm(
+  year: number,
+  month: number,
+  deltaMonths: number,
+): {
   year: number;
   month: number;
 } {
@@ -105,7 +113,9 @@ export function diffDaysBetween(fromYmd: string, toYmd: string): number {
   return Math.floor((endMs - startMs) / 86_400_000);
 }
 
-export function toYmdString(value: string | Date | null | undefined): string | null {
+export function toYmdString(
+  value: string | Date | null | undefined,
+): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') {
     const trimmed = value.trim();

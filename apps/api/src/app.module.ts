@@ -42,6 +42,7 @@ import { ExportsModule } from './exports/exports.module.js';
 import { DemoModule } from './demo/demo.module.js';
 import { DocumentsModule } from './documents/documents.module.js';
 import { ImportsModule } from './imports/imports.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 
 @Module({
   imports: [
@@ -81,6 +82,7 @@ import { ImportsModule } from './imports/imports.module.js';
     DemoModule,
     DocumentsModule,
     ImportsModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [

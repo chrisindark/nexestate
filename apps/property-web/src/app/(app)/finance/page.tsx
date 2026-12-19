@@ -572,7 +572,7 @@ function FinancePageContent() {
     >
       <PageHeader
         title="Finance & Cash Flow"
-        description="Income & expense register, financial accounts, property/business summaries, and rent reconciliation (India time, IST)."
+        description="Income & expense register, financial accounts, property/business summaries, and rent reconciliation."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -797,7 +797,7 @@ function FinancePageContent() {
             id="finance-filters"
             className="mt-3 pt-3 border-t border-zinc-800/80 flex flex-wrap items-end gap-3"
           >
-            <Field label="From (IST)">
+            <Field label="From">
               <DateInput
 
                 value={fromDate}
@@ -805,7 +805,7 @@ function FinancePageContent() {
                 className="w-40"
               />
             </Field>
-            <Field label="To (IST)">
+            <Field label="To">
               <DateInput
 
                 value={toDate}
@@ -1473,7 +1473,7 @@ function FinancePageContent() {
                 <option value="transfer">Account Transfer</option>
               </Select>
             </Field>
-            <Field label="Date (IST)" required>
+            <Field label="Date" required>
               <DateInput
 
                 value={txDate}
@@ -1674,7 +1674,7 @@ function FinancePageContent() {
       >
         <form id="correct-fin-form" onSubmit={handleCorrect} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Corrected date (IST)" required>
+            <Field label="Corrected date" required>
               <DateInput
 
                 value={corrDate}

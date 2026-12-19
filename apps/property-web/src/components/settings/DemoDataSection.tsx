@@ -117,7 +117,7 @@ export function DemoDataSection() {
               {status?.demoSeeded && <Badge variant="accent">Demo active</Badge>}
             </div>
             <p className="text-xs text-zinc-400">
-              Load a realistic Indian sample portfolio and POS catalog to test
+              Load a realistic sample portfolio and POS catalog to test
               billing, rent, and occupancy, or reset it cleanly anytime.
             </p>
           </div>

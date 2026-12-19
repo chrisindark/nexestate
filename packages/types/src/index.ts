@@ -2259,3 +2259,97 @@ export interface PurgeOrganizationResult {
   authUsersDeleted: number;
   authUserWarnings: string[];
 }
+
+export const NOTIFICATION_TRIGGER_TYPES = [
+  'rent_due',
+  'rent_overdue',
+  'rent_receipt',
+  'lease_expiry',
+  'lodge_confirmation',
+  'dorm_fee_due',
+  'credit_reminder',
+] as const;
+
+export type NotificationTriggerType =
+  (typeof NOTIFICATION_TRIGGER_TYPES)[number];
+
+export const NOTIFICATION_CHANNELS = ['email', 'whatsapp_link'] as const;
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
+
+export const NOTIFICATION_RECIPIENT_TYPES = [
+  'tenant',
+  'lodge_guest',
+  'dorm_resident',
+  'pos_customer',
+] as const;
+export type NotificationRecipientType =
+  (typeof NOTIFICATION_RECIPIENT_TYPES)[number];
+
+export const NOTIFICATION_STATUSES = [
+  'pending',
+  'sent',
+  'prepared',
+  'skipped',
+  'failed',
+] as const;
+export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+
+export interface NotificationSettings {
+  organizationId: string;
+  emailEnabled: boolean;
+  whatsappLinksEnabled: boolean;
+  rentDueReminderEnabled: boolean;
+  rentDueDaysBefore: number;
+  rentOverdueReminderEnabled: boolean;
+  rentReceiptEmailEnabled: boolean;
+  leaseExpiryAlertEnabled: boolean;
+  leaseExpiryDaysBefore: number;
+  lodgeConfirmationEnabled: boolean;
+  dormFeeReminderEnabled: boolean;
+  creditReminderEnabled: boolean;
+  updatedAt: string | null;
+}
+
+export interface NotificationLogEntry {
+  id: string;
+  organizationId: string;
+  triggerType: NotificationTriggerType;
+  channel: NotificationChannel;
+  recipientType: NotificationRecipientType;
+  recipientId: string;
+  recipientName: string;
+  recipientContact: string | null;
+  entityType: string;
+  entityId: string;
+  subject: string | null;
+  messagePreview: string;
+  whatsappUrl: string | null;
+  status: NotificationStatus;
+  idempotencyKey: string;
+  errorMessage: string | null;
+  triggeredBy: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export interface SendNotificationInput {
+  triggerType: NotificationTriggerType;
+  channel: NotificationChannel;
+  entityId: string;
+}
+
+export interface SendNotificationResult {
+  log: NotificationLogEntry;
+  whatsappUrl?: string | null;
+  delivered?: boolean;
+  skipped?: boolean;
+  error?: string;
+}
+
+export type NotificationSweepResult = {
+  mailConfigured: boolean;
+  organizationsScanned: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+};

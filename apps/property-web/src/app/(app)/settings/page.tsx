@@ -32,6 +32,7 @@ import { TeamAndInvitesSection } from '@/components/settings/TeamAndInvitesSecti
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { AuditLogSection } from '@/components/settings/AuditLogSection';
+import { NotificationSettingsSection } from '@/components/settings/NotificationSettingsSection';
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { DataExportSection } from '@/components/settings/DataExportSection';
@@ -384,6 +385,9 @@ export default function SettingsPage() {
 
           {/* Self-Serve Workspace Data Export (owner-only) */}
           <DataExportSection />
+
+          {/* Tenant & Guest Notifications (owner-only) */}
+          <NotificationSettingsSection />
 
           {/* User-Facing Activity & Audit Log Viewer (owner-only) */}
           <AuditLogSection />

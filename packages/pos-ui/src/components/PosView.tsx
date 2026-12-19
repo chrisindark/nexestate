@@ -2789,7 +2789,7 @@ export function PosView({
             {cart.length > 0 && (
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
-                  <Field label="Customer (Udhaar / Adv)">
+                  <Field label="Customer (Credit / Adv)">
                     <Select
                       value={selectedCustomerId}
                       onChange={(e) => setSelectedCustomerId(e.target.value)}
@@ -2833,7 +2833,7 @@ export function PosView({
                       )}
                       {selectedCustomer.outstandingCreditPaise > 0 && (
                         <Badge variant="warning">
-                          Open Udhaar: {formatPaise(selectedCustomer.outstandingCreditPaise)}
+                          Open Credit: {formatPaise(selectedCustomer.outstandingCreditPaise)}
                         </Badge>
                       )}
                     </div>
@@ -3237,7 +3237,7 @@ export function PosView({
                         <option value="CASH">Cash</option>
                         <option value="UPI">UPI</option>
                         <option value="CARD">Card</option>
-                        <option value="CREDIT">Credit / Udhaar</option>
+                        <option value="CREDIT">Credit</option>
                         {selectedCustomer && selectedCustomer.advanceBalancePaise > 0 && (
                           <option value="ADVANCE">Customer Advance</option>
                         )}

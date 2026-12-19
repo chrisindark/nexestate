@@ -37,7 +37,7 @@ import { useAuth } from '@nexestate/auth';
 import { BusinessProfileModal } from './BusinessProfileModal';
 import { CashierPinModal } from './CashierPinModal';
 import { CashiersManageModal } from './CashiersManageModal';
-import { CustomerKhataModal } from './CustomerKhataModal';
+import { CustomerCreditModal } from './CustomerCreditModal';
 import { OfflineSyncModal } from './OfflineSyncModal';
 import { PosShiftModal } from './PosShiftModal';
 import { PrintableReceiptModal } from './PrintableReceiptModal';
@@ -657,7 +657,7 @@ export function PosWorkspaceClient({
             <EmptyState
               icon={Briefcase}
               title="No businesses registered yet"
-              description="Register a standalone shop with its GSTIN and address first to use POS billing, track product inventory, and reconcile daily cash."
+              description="Register a standalone shop with its tax details and address first to use POS billing, track product inventory, and reconcile daily cash."
               primaryAction={
                 canManageAnyBusiness ? (
                   <Button
@@ -720,7 +720,7 @@ export function PosWorkspaceClient({
             onChanged={() => loadCashierContext(currentBusiness.id)}
           />
 
-          <CustomerKhataModal
+          <CustomerCreditModal
             open={isCustomersOpen}
             businessId={currentBusiness.id}
             businessName={currentBusiness.name}

@@ -31,8 +31,9 @@ import {
   Select,
   useToast,
 } from '@nexestate/ui';
+import { NotificationActionButtons } from './NotificationActionButtons';
 
-export interface CustomerKhataModalProps {
+export interface CustomerCreditModalProps {
   open: boolean;
   businessId: string;
   businessName: string;
@@ -40,13 +41,13 @@ export interface CustomerKhataModalProps {
   onUpdated?: () => void | Promise<void>;
 }
 
-export function CustomerKhataModal({
+export function CustomerCreditModal({
   open,
   businessId,
   businessName,
   onClose,
   onUpdated,
-}: CustomerKhataModalProps) {
+}: CustomerCreditModalProps) {
   const toast = useToast();
   const [customers, setCustomers] = useState<PosCustomer[]>([]);
   const [search, setSearch] = useState('');
@@ -261,8 +262,8 @@ export function CustomerKhataModal({
       onClose={onClose}
       title={
         ledger
-          ? `${ledger.customer.name} · Udhaar & Advances`
-          : `Customers, Udhaar & Advances · ${businessName}`
+          ? `${ledger.customer.name} · Credit & Advances`
+          : `Customers, Credit & Advances · ${businessName}`
       }
       description="Track customer credit dues across open invoices, take unallocated advance deposits, or settle multiple bills in one lump-sum."
       size="lg"
@@ -303,7 +304,7 @@ export function CustomerKhataModal({
                       : 'neutral'
                   }
                 >
-                  Open Udhaar:{' '}
+                  Open Credit:{' '}
                   {formatPaise(ledger.customer.outstandingCreditPaise)}
                 </Badge>
                 <Badge
@@ -315,6 +316,15 @@ export function CustomerKhataModal({
                 >
                   Advance: {formatPaise(ledger.customer.advanceBalancePaise)}
                 </Badge>
+                {ledger.customer.outstandingCreditPaise > 0 && (
+                  <NotificationActionButtons
+                    triggerType="credit_reminder"
+                    entityId={ledger.customer.id}
+                    hasEmail={Boolean(ledger.customer.email)}
+                    showWhatsApp={Boolean(ledger.customer.phone)}
+                    whatsAppLabel="Remind (WA)"
+                  />
+                )}
               </div>
             </div>
 
@@ -328,7 +338,7 @@ export function CustomerKhataModal({
                   className="w-4 h-4 text-emerald-400"
                   aria-hidden="true"
                 />
-                <span>Collect Udhaar Settlement or Advance Deposit</span>
+                <span>Collect Credit Settlement or Advance Deposit</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -382,7 +392,7 @@ export function CustomerKhataModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                <Field label="Reference / UTR (optional)">
+                <Field label="Reference (optional)">
                   <Input
                     value={payExtRef}
                     onChange={(e) => setPayExtRef(e.target.value)}
@@ -393,7 +403,7 @@ export function CustomerKhataModal({
                   <Input
                     value={payNotes}
                     onChange={(e) => setPayNotes(e.target.value)}
-                    placeholder="Monthly khata settlement"
+                    placeholder="Monthly credit settlement"
                   />
                 </Field>
               </div>
@@ -407,7 +417,7 @@ export function CustomerKhataModal({
                     className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
                   />
                   <span>
-                    Save as PENDING digital settlement (awaiting UPI/bank confirmation)
+                    Save as PENDING digital settlement (awaiting payment confirmation)
                   </span>
                 </label>
               )}
@@ -561,7 +571,7 @@ export function CustomerKhataModal({
                   <Input
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="e.g. Anand Kirana"
+                    placeholder="e.g. Corner Mart"
                   />
                 </Field>
                 <Field label="Phone">
@@ -620,7 +630,7 @@ export function CustomerKhataModal({
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       {c.outstandingCreditPaise > 0 && (
                         <Badge variant="warning">
-                          Udhaar {formatPaise(c.outstandingCreditPaise)}
+                          Credit {formatPaise(c.outstandingCreditPaise)}
                         </Badge>
                       )}
                       {c.advanceBalancePaise > 0 && (

@@ -19,7 +19,7 @@ export function DateInput({
   className = '',
   disabled,
   readOnly,
-  title = 'YYYY-MM-DD, India time (IST)',
+  title = 'YYYY-MM-DD',
   ...props
 }: DateInputProps) {
   const pickerRef = useRef<HTMLInputElement>(null);

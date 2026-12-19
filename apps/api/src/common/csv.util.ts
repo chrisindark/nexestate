@@ -1,7 +1,7 @@
 import { parse } from 'csv-parse/sync';
 
 /**
- * RFC-4180 CSV / TSV parsing plus Indian POS row normalization helpers.
+ * RFC-4180 CSV / TSV parsing plus POS row normalization helpers.
  * CSV syntax is handled by `csv-parse`; domain-specific normalization stays here.
  */
 

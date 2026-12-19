@@ -84,10 +84,12 @@ function escapeCsvCell(raw: string | number | null | undefined): string {
   return safeValue;
 }
 
-export function buildFinanceTransactionsCsv(transactions: FinanceTransaction[]): string {
+export function buildFinanceTransactionsCsv(
+  transactions: FinanceTransaction[],
+): string {
   const headers = [
     'Transaction No',
-    'Date (IST)',
+    'Date',
     'Type',
     'Status',
     'Account',

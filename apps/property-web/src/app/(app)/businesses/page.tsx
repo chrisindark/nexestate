@@ -451,7 +451,7 @@ function BusinessesPageContent() {
         description={
           propertiesEnabled
             ? 'Register tenant or owner-operated businesses, manage GST details, and link spaces.'
-            : 'Register standalone shops with self-contained GSTIN and registered addresses—no properties required.'
+            : 'Register standalone shops with self-contained tax details and registered addresses—no properties required.'
         }
         actions={
           canCreateBusiness ? (
@@ -521,7 +521,7 @@ function BusinessesPageContent() {
           {!propertiesEnabled ? (
             <Card padding="sm">
               <div className="flex items-center justify-between text-zinc-400">
-                <span className="text-xs font-medium">GSTIN Configured</span>
+                <span className="text-xs font-medium">Tax ID Configured</span>
                 <Store className="w-4 h-4 text-emerald-400" aria-hidden="true" />
               </div>
               <div className="mt-2 text-2xl font-bold text-zinc-100 tabular-nums">
@@ -672,7 +672,7 @@ function BusinessesPageContent() {
           description={
             propertiesEnabled
               ? 'Register shops, food outlets, lodges, or tenant operations to assign them to your physical spaces.'
-              : 'Register a standalone shop with its GSTIN and address—no property setup needed.'
+              : 'Register a standalone shop with its tax details and address—no property setup needed.'
           }
           primaryAction={
             canCreateBusiness ? (
@@ -790,7 +790,7 @@ function BusinessesPageContent() {
                         {biz.gstin && (
                           <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
                             <FileText className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-                            <span>GSTIN {biz.gstin}</span>
+                            <span>Tax ID {biz.gstin}</span>
                           </span>
                         )}
                         {(biz.address || biz.stateName) && (
@@ -1089,7 +1089,7 @@ function BusinessesPageContent() {
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="GSTIN">
+              <Field label="Tax ID (GSTIN)">
                 <Input
                   name="gstin"
                   maxLength={15}
@@ -1111,7 +1111,7 @@ function BusinessesPageContent() {
             <Field label="Registered Address">
               <Input
                 name="address"
-                placeholder="Shop address, city, PIN code"
+                placeholder="Shop address, city, postal code"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
               />
@@ -1237,7 +1237,7 @@ function BusinessesPageContent() {
               <Field
                 label="Effective Start Date"
                 required
-                hint="Stored as YYYY-MM-DD in India time (IST)."
+                hint="Stored as YYYY-MM-DD in workspace time."
               >
                 <DateInput
                   name="startDate"

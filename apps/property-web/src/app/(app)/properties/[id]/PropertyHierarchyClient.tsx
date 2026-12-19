@@ -523,8 +523,8 @@ export default function PropertyHierarchyClient({
     setPropPincodeError(null);
 
     const trimmedPincode = propForm.pincode.trim();
-    if (!/^[1-9][0-9]{5}$/.test(trimmedPincode)) {
-      setPropPincodeError('Enter a valid 6-digit Indian PIN code (e.g. 560001).');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 -]{1,18}[A-Za-z0-9]$/.test(trimmedPincode)) {
+      setPropPincodeError('Enter a valid postal code (3-20 alphanumeric characters).');
       return;
     }
 
@@ -1438,13 +1438,12 @@ export default function PropertyHierarchyClient({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="PIN Code" required error={propPincodeError}>
+            <Field label="Postal Code" required error={propPincodeError}>
               <Input
                 name="pincode"
                 type="text"
-                inputMode="numeric"
                 autoComplete="postal-code"
-                maxLength={6}
+                maxLength={20}
                 required
                 hasError={Boolean(propPincodeError)}
                 className="font-mono tabular-nums"
@@ -1872,7 +1871,7 @@ export default function PropertyHierarchyClient({
               <Field
                 label="Start Date"
                 required
-                hint="Stored as YYYY-MM-DD in India time (IST)."
+                hint="Stored as YYYY-MM-DD in workspace time."
               >
                 <DateInput
                   name="startDate"

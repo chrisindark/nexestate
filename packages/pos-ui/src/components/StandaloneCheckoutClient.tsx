@@ -424,7 +424,7 @@ export function StandaloneCheckoutClient({
                     <Store className="w-3 h-3 text-emerald-400" aria-hidden="true" />
                     <span>
                       {currentBusiness.gstin
-                        ? `GSTIN ${currentBusiness.gstin}`
+                        ? `Tax ID ${currentBusiness.gstin}`
                         : currentBusiness.stateName || 'Standalone shop'}
                     </span>
                   </Badge>
@@ -649,7 +649,7 @@ export function StandaloneCheckoutClient({
           <EmptyState
             icon={Briefcase}
             title="No businesses registered yet"
-            description="Register a standalone shop with its GSTIN and address—no property setup required."
+            description="Register a standalone shop with its tax details and address—no property setup required."
             primaryAction={
               canManageBusiness ? (
                 <Button

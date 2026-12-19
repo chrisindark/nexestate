@@ -1,6 +1,6 @@
 # Document Vault Setup (P2.4)
 
-Nexestate's **Document Vault** centralizes sensitive workspace files—tenant Aadhaar/PAN KYC documents, signed rental agreements, lodge guest IDs (Form-C), expense/vendor bill receipts, and support ticket screenshots—under strict organization isolation and **P0.3** `storageMb` plan quotas.
+Nexestate's **Document Vault** centralizes sensitive workspace files—tenant KYC IDs and tax documents, signed rental agreements, lodge guest IDs, expense/vendor bill receipts, and support ticket screenshots—under strict organization isolation and **P0.3** `storageMb` plan quotas.
 
 Every file is uploaded directly to a **private** Supabase Storage bucket named `org-vault` at `{organization_id}/{document_id}/{filename}` and accessed via 1-hour signed download URLs.
 

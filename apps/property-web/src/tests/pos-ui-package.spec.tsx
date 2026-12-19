@@ -17,7 +17,7 @@ describe('@nexestate/pos-ui extraction & standalone zero-property businesses', (
       {
         id: 'biz-1',
         organizationId: 'org-1',
-        name: 'Indiranagar Kirana',
+        name: 'Corner Mart',
         businessType: 'retail_fmcg',
         gstin: '29AABCU9603R1ZM',
         stateName: 'Karnataka',
@@ -40,14 +40,14 @@ describe('@nexestate/pos-ui extraction & standalone zero-property businesses', (
       />,
     );
 
-    expect(html).toContain('GSTIN 29AABCU9603R1ZM');
+    expect(html).toContain('Tax ID 29AABCU9603R1ZM');
     expect(html).toContain('/checkout?businessId=biz-1');
     expect(html).toContain('Shop &amp; GST');
   });
 
   it('renders PrintableReceiptModal for standalone zero-property businesses cleanly', () => {
     const receipt: PrintableReceipt = {
-      shopName: 'Indiranagar Kirana',
+      shopName: 'Corner Mart',
       businessType: 'retail_fmcg',
       spaceIdentifier: 'Shop',
       orderNumber: 'ORD-001',
@@ -84,7 +84,7 @@ describe('@nexestate/pos-ui extraction & standalone zero-property businesses', (
       <PrintableReceiptModal receipt={receipt} onClose={vi.fn()} />,
     );
 
-    expect(html).toContain('Indiranagar Kirana');
+    expect(html).toContain('Corner Mart');
     expect(html).toContain('29AABCU9603R1ZM');
     expect(html).toContain('100 Feet Road, Bengaluru 560038');
     expect(html).not.toContain('Supplier GSTIN, state and registered address are required');

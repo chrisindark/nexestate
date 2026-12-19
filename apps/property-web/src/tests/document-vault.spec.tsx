@@ -64,7 +64,7 @@ describe('Slice 4A Document Vault & Support Screenshots (P2.4)', () => {
       </ToastProvider>,
     );
     expect(modalHtml).toContain('KYC Documents');
-    expect(modalHtml).toContain('Aadhaar KYC');
+    expect(modalHtml).toContain('Government ID');
   });
 
   it('validates vault file selections against the server limits', () => {

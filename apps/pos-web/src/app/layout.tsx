@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     template: '%s | Nexestate POS',
   },
   description:
-    'Fast Indian retail, kirana, and cafe point-of-sale counter with barcode scanning, B2C GST tax invoices, and daily cash reconciliation.',
+    'Fast retail, store, and cafe point-of-sale counter with barcode scanning, tax invoices, and daily cash reconciliation.',
   applicationName: 'Nexestate POS',
 };
 

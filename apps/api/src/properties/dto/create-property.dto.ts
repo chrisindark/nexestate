@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsString, MaxLength, Matches, IsOptional, IsIn } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  MaxLength,
+  Matches,
+  IsOptional,
+  IsIn,
+} from 'class-validator';
 
 export class CreatePropertyDto {
   @IsNotEmpty()
@@ -23,8 +30,9 @@ export class CreatePropertyDto {
 
   @IsNotEmpty()
   @IsString()
-  @Matches(/^[1-9][0-9]{5}$/, {
-    message: 'pincode must be a valid 6-digit Indian PIN code (e.g. 560001)',
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9 -]{1,18}[A-Za-z0-9]$/, {
+    message:
+      'pincode must be a valid postal code (3-20 alphanumeric characters)',
   })
   pincode!: string;
 

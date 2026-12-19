@@ -423,7 +423,7 @@ function mapOrder(
 }
 
 function orderNumberFor(date: Date): string {
-  // Invoice dates follow business time (IST), matching day-end reconciliation.
+  // Invoice dates follow configured business time, matching day-end reconciliation.
   const datePart = getTodayKolkata(date).replace(/-/g, '');
   const sequence = `${Date.now().toString().slice(-6)}${Math.floor(
     Math.random() * 1000,

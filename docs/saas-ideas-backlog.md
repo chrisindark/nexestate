@@ -34,18 +34,18 @@
 | **P1** | `[~] Partial` | Active Sessions & "Sign Out All Devices" (ex-P2.2, promoted) | `GET /auth/sessions` + `POST /auth/sessions/revoke-others` (`apps/api/src/auth/sessions.*`), `useActiveSessions` in `packages/auth`, UI in `/settings` & `/settings/two-factor`; per-device listing limited by Supabase Auth Admin API |
 | **P1** | `[~] Partial` | Activation Funnel Analytics | `apps/api/src/funnel/`, `030_demo_and_activation_funnel.sql`, `GET /admin/funnel` + `/admin` funnel card; `trial_converted` awaits P1.1 billing |
 | **P2** | `[x] Done` | User-Facing Audit Log Viewer | Shipped: Slice 4B (`041_audit_retention_and_policies.sql`, `AuditController` `/audit-logs` + CSV export + `audit-log-retention` job, global/tier/tenant retention ceilings, `/settings` viewer in both apps, operational lease/rent/member/org wiring) |
-| **P2** | `[ ] Not Started` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Rent reminders, receipts, lease expiry, lodge confirmations |
+| **P2** | `[x] Done` | Automated Tenant & Guest Notifications (WhatsApp + Email) | Shipped: Slice 4C (`043_notifications.sql`, `NotificationsModule` + `notifications-sweep` job, Brevo email + pre-filled `wa.me` links for rent due/overdue/receipt, lease expiry, lodge confirmation, dorm fees & POS credit balances, `/settings` preferences & log) |
 | **P2** | `[ ] Not Started` | Document Vault (KYC, Leases, Lodge IDs, Expense Bills) | Supabase Storage scoped by `organization_id` + quota |
 | **P2** | `[~] Partial` | GST & Accountant Export Pack | POS B2C GST shipped (`017_gst_tax_invoices.sql`); lease/lodge GST & CA exports pending |
 | **P2** | `[ ] Not Started` | Tenant / Guest Payment Collection Links (UPI / Gateway) | Customers collect rent/advance payments with auto-reconciliation |
 | **P2** | `[ ] Not Started` | Tenant & Guest Self-Service Portal (Magic-Link) | Zero-seat receipt download, lease summary & issue reporting |
 | **P2** | `[ ] Not Started` | Feature Flags / Staged Rollout | `enabledModules` is the crude flag today; formal flags once two apps ship independently |
-| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` (Slice 2A), vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B), hardened Cashier PIN (`031`/`032`, Slice 2C), and unified payments redesign (`034_pos_payments_redesign.sql`: split tenders, partial returns/credit notes, held orders, customer advances & Udhaar, vendor bills, document-scoped/terminal-prefixed sequences, round-off, async digital states, offline idempotency — Slice 2D) shipped; IndexedDB offline sync & ESC/POS hardware drawer seam (Slice 2E) queued |
+| **POS-P1** | `[~] Partial` | Separate POS Frontend (`apps/pos-web`) on Shared API/DB/Auth | Shared `packages/pos-ui` (Slice 2A), vouch-gated `apps/pos-web` Next 16 MVP (Slice 2B), hardened Cashier PIN (`031`/`032`, Slice 2C), and unified payments redesign (`034_pos_payments_redesign.sql`: split tenders, partial returns/credit notes, held orders, customer advances & credit ledger, vendor bills, document-scoped/terminal-prefixed sequences, round-off, async digital states, offline idempotency — Slice 2D) shipped; IndexedDB offline sync & ESC/POS hardware drawer seam (Slice 2E) queued |
 | **P3** | `[ ] Not Started` | Maintenance & Housekeeping Tickets (Linked to Expenses) | Track repairs/cleaning and post costs to P&L |
 | **P3** | `[ ] Not Started` | Utility Sub-Metering (Electricity / Water) | Meter readings & auto-billed monthly utility charges |
 | **P3** | `[ ] Not Started` | Scheduled Automated Owner Digest Reports | Weekly/monthly email summary of collections & occupancy |
 | **P3** | `[ ] Not Started` | Org-Level Currency & Timezone Settings | Configurable beyond `INR` / `Asia/Kolkata` for global expansion |
-| **P3 (deferred)** | `[ ] Not Started` | Phone / SMS OTP 2FA Evaluation | Deferred indefinitely: TOTP shipped; India DLT/per-SMS costs make SMS the worst option. Revisit only via WhatsApp OTP |
+| **P3 (deferred)** | `[ ] Not Started` | Phone / SMS OTP 2FA Evaluation | Deferred indefinitely: TOTP shipped; carrier DLT/per-SMS costs make SMS the worst option. Revisit only via WhatsApp OTP |
 
 ---
 
@@ -88,7 +88,7 @@
 ### Wave 5 — Retention (P2, dependency order)
 21. **P2.4 Document Vault** — unlocks P0.3 storage-quota enforcement, ticket screenshots, portal receipts *(shipped: Slice 4A — `040_document_vault.sql`, private `org-vault` bucket + `docs/document-vault-setup.md`, live `storageMb` enforcement, `/vault` + entity KYC/Lease/Guest/Expense/Vendor/Support attachments).*
 22. **P2.1 audit log viewer** — UI over events captured since Wave 1 *(shipped: Slice 4B — `041_audit_retention_and_policies.sql`, owner-only `/audit-logs` + CSV export, global/tier/tenant retention + `audit-log-retention` cron job, shared `AuditLogSection` in `property-web` + `pos-web`, operational lease/rent/member/org audit events).*
-23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Khata reminders (POS-P2) ride on this.
+23. **P2.3 notifications** — mail + scheduler ready; email/`wa.me` first, WhatsApp API later. Credit reminders (POS-P2) ride on this *(shipped: Slice 4C — `043_notifications.sql`, `NotificationsService` + `notifications-sweep` job, one-click `wa.me` & email actions across Rent/Leases/Lodge/Dormitory/POS Credit, `/settings` preferences + delivery log).*
 24. **P2.5 GST & accountant export pack** — after the payments model settles (Wave 3, step 16), else tax handling for split tenders/returns gets reworked.
 25. **P2.6 payment collection links** — reuses P1.1 provider/webhook machinery; needs P0.2 complete.
 26. **P2.7 tenant self-service portal** — needs Vault (receipts) + mail (magic links).
@@ -99,7 +99,7 @@
 29. **P3.1 maintenance tickets** — value rises after P2.7 (tenants submit requests).
 30. **P3.2 utility sub-metering** — independent; build when a property customer asks.
 31. **Hard-delete purge productization** — after export + Vault + billing all exist.
-32. **P3.4 org currency/timezone** — last; only for a first non-India customer.
+32. **P3.4 org currency/timezone** — last; when expanding to multi-currency/multi-timezone organizations.
 33. **P3.5 SMS OTP** — dropped; no sequence position.
 
 **Critical path:** `P0.5 backups → P0.4 mail → P1.6 scheduler → dual entitlement → P1.1 billing → P1.4 MRR`, with POS extraction/MVP (Wave 3) in parallel from Wave 1 and legal (P0.2) as a long-lead parallel track gating Waves 4–5. Longest poles: counsel review and offline-POS design — start both early, finish both late.
@@ -146,7 +146,7 @@
   - Replace every placeholder (entity name/address, jurisdiction, grievance officer/email, support email, effective/last-updated dates, refund window, payment provider, retention periods).
   - Have the completed policies reviewed by qualified counsel before publishing them to customers or submitting them for payment-gateway approval.
   - Add links to checkout/billing screens when those screens exist (P1 Billing).
-- **Decisions to Confirm:** Jurisdiction/entity details (India business entity, grievance officer contact, refund window policy).
+- **Decisions to Confirm:** Jurisdiction/entity details (legal business entity, grievance officer contact, refund window policy).
 
 ### [~] P0.3. Per-Organization Usage Quotas & Tier Resource Limits
 **Goal:** Prevent any single workspace from exhausting shared PostgreSQL rows or Supabase Storage before/after billing launches.
@@ -186,7 +186,7 @@
   - **Server-Side Paywall:** NestJS entitlement guard/service as the authoritative boundary (`trialing`, `active`, `past_due`, `canceled`, `paused`), with idempotent webhook sync and `apps/property-web` upgrade/billing UI.
   - **Dual Product Entitlement (POS split):** The current single `OrgPlan` (`apps/api/src/quotas/quota.constants.ts`) couples property and POS limits (e.g. free = 1 property **and** 100 POS orders/mo). Split into independent `propertyPlan` + `posPlan` entitlements per organization so a standalone POS customer is not metered on properties and vice versa; a bundle discount applies when both are active. `billing_exempt` remains organization-level and bypasses both.
   - **Owner & Co-Owner Paywall Bypass:** Server-enforced `billing_exempt` / `complimentary` flag (at organization and/or internal allowlist level) checked before external subscription checks, never mutable from client signup flows. Co-owners in exempt orgs inherit full access automatically.
-  - **Money & Tax:** Store amounts as integer paise (`INR`) and handle GST invoice fields if billing Indian customers.
+  - **Money & Tax:** Store amounts as integer paise (`INR`) and handle tax/GST invoice fields.
 - **Decisions to Confirm:** Payment provider (Razorpay vs. Stripe vs. Lemon Squeezy/Paddle); pricing model (flat per-org vs. tiered by properties/units vs. per-seat, per product); grace-period read-only mode on expired subscriptions; bundle pricing when both products are active.
 
 ### [~] P1.2. Self-Serve Data Export (Anytime); Portfolio Hard Delete Deferred
@@ -214,7 +214,7 @@
 ### [x] P1.5. Resettable Demo Portfolio & Guided Onboarding Checklist
 **Goal:** Help new trial signups experience Dashboard, Rentals, Lodge, Dormitory, and POS value within 2 minutes.
 - **Implemented:** `apps/api/src/demo/` (`GET /organizations/current/demo`, `POST /organizations/current/demo/seed`, `POST /organizations/current/demo/reset`), `030_demo_and_activation_funnel.sql` (`demo_seed_records` + `organizations.demo_seeded_at` / `demo_mode`), `GettingStartedCard` + "What's new" toggle on `/dashboard`, and `DemoDataSection` on `/settings`.
-- **What's Live:** Owner-only, quota-checked, idempotent seeding of a sample Indian portfolio (1 property, 2 floors, 5 spaces, tenant + active lease + pending rent bill, lodge room, dorm bed) and a sample POS catalog (standalone GSTIN-ready shop, 5 GS1 EAN-13 products, 1 saved OTC cafe menu item with recipe BOM). Reset removes unreferenced demo records cleanly and soft-archives any item with live downstream transactions.
+- **What's Live:** Owner-only, quota-checked, idempotent seeding of a sample portfolio (1 property, 2 floors, 5 spaces, tenant + active lease + pending rent bill, lodge room, dorm bed) and a sample POS catalog (standalone tax-ready shop, 5 GS1 EAN-13 products, 1 saved OTC cafe menu item with recipe BOM). Reset removes unreferenced demo records cleanly and soft-archives any item with live downstream transactions.
 
 ### [x] P1.6. Scheduler / Cron Infrastructure (Idempotent, Audited)
 **Goal:** One trustworthy job runner before building automated notifications/digests on top of it.
@@ -249,11 +249,13 @@
 ### [ ] P2.2. Active Sessions & "Sign Out All Devices" — Promoted to P1.7
 Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 above; this heading is kept so existing references to "P2.2" still resolve.
 
-### [ ] P2.3. Automated Tenant & Guest Notifications (WhatsApp + Email)
+### [x] P2.3. Automated Tenant & Guest Notifications (WhatsApp + Email)
 **Goal:** Improve rent collection speed and guest professionalism.
-- **Scope:**
-  - Automated/scheduled triggers for rent due reminders, overdue nudges, PDF rent receipts, lease expiry alerts, and lodge/dormitory booking confirmations.
-  - Phased rollout: Email + one-click pre-filled WhatsApp (`wa.me`) links first, followed by WhatsApp Business API integration.
+- **Slice 4C shipped (`043_notifications.sql`):**
+  - **Channels & Templates (`apps/api/src/notifications/`):** Email via `MailService` (Brevo) and pre-filled `https://wa.me/<digits>?text=...` share links (`normalizeWhatsAppDigits` + localized templates) for rent due, overdue nudges, rent receipts, lease expiry alerts, lodge booking confirmations, dormitory fee reminders, and POS credit balances.
+  - **Idempotent Scheduler & Opt-Out Controls:** `notification_settings` (per-org channel & trigger toggles + lead-day thresholds) and `notification_logs` (`UNIQUE (organization_id, idempotency_key)` preventing duplicate sends); `notifications-sweep` job registered on `JobRunnerService` (also manually runnable from `/admin`).
+  - **UI Integration:** `NotificationSettingsSection` in `/settings` across both `apps/property-web` and `apps/pos-web`, plus inline `NotificationActionButtons` (`WhatsApp` + `Email`) across Rent, Leases, Lodge, Dormitory, and POS `CustomerCreditModal`.
+- **Future Phase:** Official WhatsApp Business API delivery when justified by customer volume.
 
 ### [x] P2.4. Document Vault (KYC, Signed Leases, Lodge Guest IDs & Bills)
 - **Slice 4A shipped (`040_document_vault.sql`):**
@@ -320,11 +322,11 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
   - **Split tenders + async states:** `sales_order_payments` supports mixed `CASH`/`UPI`/`CARD`/`CREDIT`/`ADVANCE` legs with per-leg `PENDING` / `CAPTURED` / `FAILED` tracking (`PATCH /pos/order/:orderId/payments/:paymentId`), `round_off_paise`, and Finance posting per captured leg (`pos_payment`).
   - **Partial settlements & open dues:** `UNPAID` / `PARTIALLY_PAID` / `PAID` + `amount_due_paise` across POS orders, `vendor_bills` + `vendor_bill_payments`, and `rent_charges` / `rent_payments` parity columns.
   - **Document-scoped & device-prefixed numbering + offline idempotency:** `pos_invoice_sequences` scoped by `(document_type, financial_year, terminal_prefix)` for `TAX_INVOICE`, `ESTIMATE`, `CREDIT_NOTE`, and `ADVANCE_RECEIPT`; `sales_orders.client_idempotency_key` deduplicates offline sync replays cleanly.
-  - **Partial returns & Credit Notes:** `sales_returns` + `sales_return_items` restock returned quantities safely (`returned_quantity <= quantity`), issue sequential `CREDIT_NOTE` numbers, adjust Finance/open Udhaar/customer advance, and enforce Shift Manager PIN overrides.
+  - **Partial returns & Credit Notes:** `sales_returns` + `sales_return_items` restock returned quantities safely (`returned_quantity <= quantity`), issue sequential `CREDIT_NOTE` numbers, adjust Finance/open customer credit/customer advance, and enforce Shift Manager PIN overrides.
   - **Held/parked orders:** `pos_held_orders` parks/resumes counter carts via `PosLedgerService`.
 
-### [x] POS-P2. Customer Credit (Khata) & Advances Ledger
-- **Slice 2D shipped (`034_pos_payments_redesign.sql`):** `pos_customers`, `pos_customer_payments` (`ADVANCE_RECEIPT`), and `pos_payment_allocations` track open customer Udhaar (`outstanding_credit_paise`), unallocated advance deposits (`advance_balance_paise`), `ADVANCE` redemptions at checkout, and lump-sum multi-invoice credit settlements (auto-oldest FIFO or explicit allocation map) with Finance ledger sync and `CustomerKhataModal` in `packages/pos-ui`.
+### [x] POS-P2. Customer Credit & Advances Ledger
+- **Slice 2D shipped (`034_pos_payments_redesign.sql`):** `pos_customers`, `pos_customer_payments` (`ADVANCE_RECEIPT`), and `pos_payment_allocations` track open customer credit (`outstanding_credit_paise`), unallocated advance deposits (`advance_balance_paise`), `ADVANCE` redemptions at checkout, and lump-sum multi-invoice credit settlements (auto-oldest FIFO or explicit allocation map) with Finance ledger sync and `CustomerCreditModal` in `packages/pos-ui`.
 
 ### [x] POS-P2. Shift Open/Close & Counter Cash Control
 - **Slice 2E shipped (`037_pos_shifts_and_print_audit.sql`):** Persisted `public.pos_shifts` (partial unique open terminal constraint, opening float, live/closing expected cash computed across captured Cash sales excluding `ESTIMATE`, Cash customer collections, Cash refunds, Cash shop expenses, and Cash vendor payouts, physical counted cash, over/short variance, cashier attribution, and `sales_orders.shift_id` auto-tagging) with `PosShiftModal` integrated in both `PosWorkspaceClient`, `StandaloneCheckoutClient`, and `ExpensesView` (`expenses` day-end reconciliation stays intact as the reporting view).
@@ -349,4 +351,4 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 - Move `INR` and `Asia/Kolkata` from hardcoded defaults into per-organization configuration to support international property owners later.
 
 ### [ ] P3.5. Phone / SMS OTP 2FA Evaluation — Deferred Indefinitely
-- Deferred: TOTP (S2) is shipped; Indian DLT registration and per-SMS costs make SMS the most expensive, weakest option. Revisit only as WhatsApp-based OTP if a user segment demonstrably cannot use TOTP.
+- Deferred: TOTP (S2) is shipped; carrier DLT registration and per-SMS costs make SMS the most expensive, weakest option. Revisit only as WhatsApp-based OTP if a user segment demonstrably cannot use TOTP.

@@ -66,7 +66,7 @@ const ENTITY_MODULE_MAP: Record<ImportEntityType, AppModuleKey> = {
 };
 
 const MAX_PREVIEW_ROWS = 100;
-const INDIAN_PINCODE_RE = /^[1-9][0-9]{5}$/;
+const POSTAL_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{1,18}[A-Za-z0-9]$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const SPACE_TYPE_ALIASES: Record<string, SpaceType> = {
@@ -504,10 +504,10 @@ export class ImportsService {
           fail('state', 'State is required.');
           continue;
         }
-        if (!pincode || !INDIAN_PINCODE_RE.test(pincode)) {
+        if (!pincode || !POSTAL_CODE_RE.test(pincode)) {
           fail(
             'pincode',
-            `Invalid PIN code '${pincode ?? ''}' (expected 6 digits not starting with 0).`,
+            `Invalid postal code '${pincode ?? ''}' (expected 3-20 alphanumeric characters).`,
           );
           continue;
         }

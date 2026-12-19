@@ -259,7 +259,7 @@ describe('ImportsService (P1.3 bulk CSV / Excel importer)', () => {
     const csvText = [
       'name,address_line1,city,state,pincode,status',
       'Existing Tower,1 MG Road,Bengaluru,Karnataka,560001,active',
-      'Bad Pincode Heights,22 Brigade Rd,Bengaluru,Karnataka,012345,active',
+      'Bad Pincode Heights,22 Brigade Rd,Bengaluru,Karnataka,X,active',
       'Banyan Enclave,44 Indiranagar,Bengaluru,Karnataka,560038,active',
     ].join('\n');
 

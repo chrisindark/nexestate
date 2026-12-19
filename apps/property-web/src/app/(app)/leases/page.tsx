@@ -28,7 +28,10 @@ import type {
   Space,
   Tenant,
 } from '@/types';
-import { EntityDocumentsModal } from '@nexestate/pos-ui';
+import {
+  EntityDocumentsModal,
+  NotificationActionButtons,
+} from '@nexestate/pos-ui';
 import {
   activateLease,
   createLease,
@@ -1099,7 +1102,7 @@ function LeasesPageContent() {
               <Field
                 label="Start date"
                 required
-                hint="Stored as YYYY-MM-DD in India time (IST)."
+                hint="Stored as YYYY-MM-DD in workspace time."
               >
                 <DateInput
 
@@ -1242,6 +1245,13 @@ function LeasesPageContent() {
               )}
               {detailLease.status === 'active' && (
                 <>
+                  {detailLease.endDate && (
+                    <NotificationActionButtons
+                      triggerType="lease_expiry"
+                      entityId={detailLease.id}
+                      whatsAppLabel="Expiry alert"
+                    />
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"

@@ -58,7 +58,7 @@ export default function ShopsPage() {
     <main id="main-content" className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6">
       <PageHeader
         title="Shops & GST Details"
-        description="Manage standalone retail outlets and cafes with self-contained GSTIN and invoice addresses."
+        description="Manage standalone retail outlets and cafes with self-contained tax details and invoice addresses."
         breadcrumbs={[
           { label: 'POS Counter', href: '/pos' },
           { label: 'Shops & GST' },
@@ -104,7 +104,7 @@ export default function ShopsPage() {
         <EmptyState
           icon={Store}
           title="No shops registered yet"
-          description="Register your shop with GSTIN and billing address—zero property setup required."
+          description="Register your shop with tax details and billing address—zero property setup required."
           primaryAction={
             canCreate ? (
               <Button
@@ -141,7 +141,7 @@ export default function ShopsPage() {
                         </Badge>
                         {shop.gstin && (
                           <Badge variant="neutral" className="font-mono">
-                            GSTIN {shop.gstin}
+                            Tax ID {shop.gstin}
                           </Badge>
                         )}
                       </div>

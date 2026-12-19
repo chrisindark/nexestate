@@ -41,7 +41,7 @@ interface GettingStartedStep {
 const WHATS_NEW_ITEMS = [
   {
     title: 'Sample portfolio & POS catalog',
-    detail: 'Seed a realistic Indian property + barcode POS catalog in one click and reset anytime.',
+    detail: 'Seed a realistic sample property + barcode POS catalog in one click and reset anytime.',
   },
   {
     title: 'Anytime workspace data export',
@@ -354,7 +354,7 @@ export function GettingStartedCard({
             Want to explore first?{' '}
             <span className="text-zinc-400">
               {!propertiesEnabled && posEnabled
-                ? 'Load a sample shop with Indian GST products and a recipe cafe item.'
+                ? 'Load a sample shop with tax-ready products and a recipe cafe item.'
                 : 'Load a sample property, tenant lease, and POS catalog (resettable anytime).'}
             </span>
           </div>

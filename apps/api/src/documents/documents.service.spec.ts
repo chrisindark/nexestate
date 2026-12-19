@@ -280,8 +280,8 @@ describe('DocumentsService (P2.4 Document Vault)', () => {
       entityType: 'tenant_kyc',
       entityId: 'ten-1',
       category: 'aadhaar_kyc',
-      title: 'Aadhaar Card - Ramesh',
-      fileName: '../../secret/ramesh aadhaar?.pdf',
+      title: 'Government ID Card - Ramesh',
+      fileName: '../../secret/ramesh id?.pdf',
       mimeType: 'application/pdf',
       byteSize: 4096,
     });
@@ -289,9 +289,9 @@ describe('DocumentsService (P2.4 Document Vault)', () => {
     expect(intent.uploadUrl).toBe(
       'https://demo.supabase.co/storage/v1/object/upload/sign/org-vault/signed-path?token=up1',
     );
-    expect(intent.document.fileName).toBe('ramesh_aadhaar_.pdf');
+    expect(intent.document.fileName).toBe('ramesh_id_.pdf');
     expect(docs[0].object_path).toMatch(
-      /^org-1\/doc-[a-f0-9]+\/ramesh_aadhaar_\.pdf$/,
+      /^org-1\/doc-[a-f0-9]+\/ramesh_id_\.pdf$/,
     );
 
     const active = await service.confirmUpload(OWNER_USER, intent.document.id, {
