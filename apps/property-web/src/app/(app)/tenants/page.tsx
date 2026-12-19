@@ -422,7 +422,7 @@ function TenantsPageContent() {
                     <div className="flex items-center gap-1 shrink-0">
                       <IconButton
                         aria-label={`KYC documents for ${t.name}`}
-                        title="KYC Documents (Aadhaar / PAN / Agreement)"
+                        title="KYC Documents (Government ID / Tax ID / Agreement)"
                         onClick={() => setDocsTenant(t)}
                       >
                         <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
@@ -635,9 +635,9 @@ function TenantsPageContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="ID proof type" hint={PRIVATE_RECORD_HINT}>
               <Select value={idProofType} onChange={(e) => setIdProofType(e.target.value)}>
-                <option value="aadhaar">Aadhaar</option>
-                <option value="pan">PAN</option>
-                <option value="gstin">GSTIN</option>
+                <option value="aadhaar">Government ID</option>
+                <option value="pan">Tax ID</option>
+                <option value="gstin">Business Tax ID</option>
                 <option value="passport">Passport</option>
                 <option value="other">Other</option>
               </Select>
@@ -655,7 +655,7 @@ function TenantsPageContent() {
             <Textarea
               value={permanentAddress}
               onChange={(e) => setPermanentAddress(e.target.value)}
-              placeholder="Street, city, state, PIN"
+              placeholder="Street, city, state, postal code"
             />
           </Field>
 

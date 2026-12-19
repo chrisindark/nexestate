@@ -415,7 +415,7 @@ export class PosController {
     return this.ledgerService.cancelHeldOrder(orgId, businessId, holdId, user);
   }
 
-  // Customers (Advances & Udhaar Ledger)
+  // Customers (Advances & Credit Ledger)
   @Get(':businessId/customers')
   @RequireAccess('pos', 'read')
   listCustomers(

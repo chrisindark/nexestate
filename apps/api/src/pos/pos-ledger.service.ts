@@ -370,7 +370,7 @@ export class PosLedgerService {
   }
 
   // =========================================================================
-  // Customers (Advances & Udhaar Ledger)
+  // Customers (Advances & Credit Ledger)
   // =========================================================================
 
   async listCustomers(

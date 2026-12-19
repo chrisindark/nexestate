@@ -42,7 +42,7 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 | **OSPOS-03** | Parked / Suspended Orders & Cafe Table Slots | **P1** | POS / Cafe | `[ ] Not Started` |
 | **OSPOS-04** | Split Payments, UTR/Terminal Ref & Cash Rounding | **P1** | POS / Finance | `[ ] Not Started` |
 | **OSPOS-05** | Stateful Shift Cashup (Open/Close Register) | **P1** | POS / Finance | `[ ] Not Started` |
-| **OSPOS-06** | Customer Directory, Credit/Khata & B2B GSTIN | **P1** | POS / Customers | `[ ] Not Started` |
+| **OSPOS-06** | Customer Directory, Store Credit & B2B Tax ID | **P1** | POS / Customers | `[ ] Not Started` |
 | **OSPOS-07** | Item Kits / Combos & Recipe/BOM Stock Deduction | **P2** | Inventory / Cafe | `[ ] Not Started` |
 | **OSPOS-08** | Inter-Business / Inter-Space Stock Transfers | **P2** | Inventory | `[ ] Not Started` |
 | **OSPOS-09** | GST Split (CGST/SGST/IGST) & Formal A4 Tax Invoice / Quotes | **P2** | POS / Invoicing | `[ ] Not Started` |
@@ -126,9 +126,9 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 
 ---
 
-### OSPOS-06 — Customer Directory, Credit / Khata & B2B GSTIN
+### OSPOS-06 — Customer Directory, Store Credit & B2B Tax ID
 * **OSPOS Reference:** `Customers` (`ospos_people` + `ospos_customers`), `tax_id`, `discount_percent`, `due` payments, `Giftcards` / `Customer_rewards`.
-* **Gap in Nexestate:** `CheckoutDto` accepts `paymentMethod: 'CREDIT'`, yet `sales_orders` has no `customer_id`, so credit ("udhaar/khata") sales cannot be attributed to a person or settled later, and B2B invoices cannot include customer GSTIN/address.
+* **Gap in Nexestate:** `CheckoutDto` accepts `paymentMethod: 'CREDIT'`, yet `sales_orders` has no `customer_id`, so credit sales cannot be attributed to a person or settled later, and B2B invoices cannot include customer tax ID/address.
 * **Proposed Nexestate Implementation:**
   * **DB Migration:**
     * `pos_customers` (`id`, `organization_id`, `business_id` nullable for org-wide sharing, `name`, `phone`, `email`, `gstin`, `address`, `default_discount_bps`, `credit_limit_paise`, `is_active`).
@@ -191,7 +191,7 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 * **OSPOS Reference:** `20260506000000_AddShortcutKeys.php`, `register.php` keyboard listener, `Token_lib` (`{ISEQ}`, `{YSEQ}`, date format tokens).
 * **Gap in Nexestate:** `PosService.orderNumberFor` currently generates timestamp+random `INV-YYYYMMDD-XXXXXXRRR`, and `PosView` has no keyboard shortcuts for rapid counter billing (`F2` search, `F4` hold, `F8` checkout, `F9` clear).
 * **Proposed Nexestate Implementation:**
-  * Monotonic per-business/per-year invoice sequence (`pos_sequences` or PostgreSQL sequence/counter) supporting customizable prefixes (e.g., `CAFE-2627-0001` for Indian financial year).
+  * Monotonic per-business/per-year invoice sequence (`pos_sequences` or PostgreSQL sequence/counter) supporting customizable prefixes (e.g., `CAFE-2627-0001` for fiscal year).
   * Keyboard shortcuts overlay (`?` / Help button) in `PosView` for mouse-free cashier operation.
 
 ---

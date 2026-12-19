@@ -35,7 +35,10 @@ import type {
   RentPaymentMethod,
   Space,
 } from '@/types';
-import { EntityDocumentsModal } from '@nexestate/pos-ui';
+import {
+  EntityDocumentsModal,
+  NotificationActionButtons,
+} from '@nexestate/pos-ui';
 import {
   addLodgeFolioCharge,
   cancelLodgeReservation,
@@ -159,7 +162,7 @@ function LodgePageContent() {
   const [gName, setGName] = useState('');
   const [gPhone, setGPhone] = useState('');
   const [gEmail, setGEmail] = useState('');
-  const [gIdType, setGIdType] = useState('Aadhaar');
+  const [gIdType, setGIdType] = useState('Passport');
   const [gIdNumber, setGIdNumber] = useState('');
   const [gAddress, setGAddress] = useState('');
   const [isSavingGuest, setIsSavingGuest] = useState(false);
@@ -790,6 +793,13 @@ function LodgePageContent() {
                         <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Folio</span>
                       </Button>
+                      {(res.status === 'confirmed' || res.status === 'checked_in') && (
+                        <NotificationActionButtons
+                          triggerType="lodge_confirmation"
+                          entityId={res.id}
+                          whatsAppLabel="Confirm (WA)"
+                        />
+                      )}
                       {res.status === 'confirmed' && (
                         <>
                           <Button
@@ -830,14 +840,14 @@ function LodgePageContent() {
       ) : tab === 'rooms' ? (
         <div className="space-y-4">
           <Card padding="sm" className="flex flex-wrap items-end gap-3">
-            <Field label="Check-in (IST)">
+            <Field label="Check-in">
               <DateInput
                 value={availCheckIn}
                 onChange={(e) => setAvailCheckIn(e.target.value)}
                 className="w-40"
               />
             </Field>
-            <Field label="Check-out (IST)">
+            <Field label="Check-out">
               <DateInput
                 value={availCheckOut}
                 onChange={(e) => setAvailCheckOut(e.target.value)}
@@ -1237,14 +1247,14 @@ function LodgePageContent() {
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field label="Check-in (IST)" required>
+            <Field label="Check-in" required>
               <DateInput
                 value={resCheckIn}
                 onChange={(e) => setResCheckIn(e.target.value)}
                 required
               />
             </Field>
-            <Field label="Check-out (IST)" required>
+            <Field label="Check-out" required>
               <DateInput
                 value={resCheckOut}
                 onChange={(e) => setResCheckOut(e.target.value)}
@@ -1463,7 +1473,7 @@ function LodgePageContent() {
 
       <EntityDocumentsModal
         open={Boolean(docsGuestTarget)}
-        title={`Guest ID / Form-C · ${docsGuestTarget?.name ?? ''}`}
+        title={`Guest ID · ${docsGuestTarget?.name ?? ''}`}
         entityType="lodge_guest_id"
         entityId={docsGuestTarget?.id ?? ''}
         defaultCategory="form_c_id"

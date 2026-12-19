@@ -472,7 +472,7 @@ export function PrintableReceiptModal({
                 </div>
               )}
               <div className="text-[11px] font-semibold text-zinc-700">
-                GSTIN: {receipt.sellerGstin || 'Not configured'}
+                Tax ID: {receipt.sellerGstin || 'Not configured'}
               </div>
               {resolvedProperty && (
                 <div className="text-[11px] text-zinc-600">{resolvedProperty}</div>
@@ -514,7 +514,7 @@ export function PrintableReceiptModal({
 
           {missingTaxDetails && (
             <div className="mt-3 p-2 rounded border border-amber-300 bg-amber-50 text-amber-900 text-[10px]">
-              Supplier GSTIN, state and registered address are required on a compliant GST tax
+              Supplier tax ID, state and registered address are required on a compliant GST tax
               invoice. Add them using Shop &amp; GST in POS or under Businesses → Edit business.
             </div>
           )}
@@ -714,7 +714,7 @@ export function PrintableReceiptModal({
             )}
             {receipt.sellerGstin && (
               <div className="text-[10px] font-semibold text-zinc-700">
-                GSTIN: {receipt.sellerGstin}
+                Tax ID: {receipt.sellerGstin}
               </div>
             )}
             {receipt.spaceIdentifier &&

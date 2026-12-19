@@ -12,12 +12,12 @@ const HIGHLIGHTS = [
   {
     icon: Receipt,
     title: 'GST tax invoices & 80mm bills',
-    description: 'Self-contained shop GSTIN, HSN codes, CGST/SGST splits, and print receipts.',
+    description: 'Self-contained shop tax details, tax codes, tax splits, and print receipts.',
   },
   {
     icon: Store,
     title: 'Zero property setup required',
-    description: 'Built for retail counters, kiranas, and cafes with daily cash drawer close.',
+    description: 'Built for retail counters, specialty stores, and cafes with daily cash drawer close.',
   },
   {
     icon: ShieldCheck,
@@ -81,10 +81,10 @@ export default function PosAuthLayout({
 
           <div className="space-y-2">
             <h2 className="text-2xl font-bold tracking-tight text-zinc-100">
-              Fast billing and GST-ready receipts for Indian shops
+              Fast billing and tax-ready receipts for retail shops
             </h2>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              Manage barcodes, live stock, saved OTC recipes, and end-of-day cash drawer reconciliation—all under INR and Asia/Kolkata timestamps.
+              Manage barcodes, live stock, saved OTC recipes, and end-of-day cash drawer reconciliation—built for speed and multi-branch control.
             </p>
           </div>
 

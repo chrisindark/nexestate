@@ -113,7 +113,7 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
     if (normalized.startsWith('SELECT id, name FROM businesses')) {
-      return { rows: [{ id: 'biz-1', name: 'Kirana Express' }] };
+      return { rows: [{ id: 'biz-1', name: 'Market Express' }] };
     }
     if (normalized.startsWith('SELECT id FROM businesses')) {
       return { rows: [{ id: 'biz-1' }] };
@@ -334,7 +334,7 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
     }
     if (normalized.includes('FROM pos_customers c JOIN businesses b')) {
       const c = customers.find((x) => x.id === params[2]);
-      return { rows: c ? [{ ...c, business_name: 'Kirana Express' }] : [] };
+      return { rows: c ? [{ ...c, business_name: 'Market Express' }] : [] };
     }
     if (
       normalized.startsWith(
@@ -590,7 +590,7 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
           {
             ...leg,
             order_number: ord.order_number,
-            business_name: 'Kirana Express',
+            business_name: 'Market Express',
             customer_id: ord.customer_id,
             order_status: ord.status,
             total_paise: ord.total_paise,
@@ -626,7 +626,7 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
 
     if (normalized.includes('FROM sales_orders so JOIN businesses b')) {
       const ord = orders.find((o) => o.id === params[1]);
-      return { rows: ord ? [{ ...ord, business_name: 'Kirana Express' }] : [] };
+      return { rows: ord ? [{ ...ord, business_name: 'Market Express' }] : [] };
     }
     if (
       normalized.includes('FROM sales_orders') &&
@@ -1123,7 +1123,7 @@ describe('Slice 2D unified payments data-model & workflows', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('allocates lump-sum Udhaar payments across multiple open invoices FIFO and handles partial returns', async () => {
+  it('allocates lump-sum credit payments across multiple open invoices FIFO and handles partial returns', async () => {
     const { posService, ledgerService, products } = createSlice2DHarness();
 
     const customer = await ledgerService.createCustomer(
@@ -1133,7 +1133,7 @@ describe('Slice 2D unified payments data-model & workflows', () => {
       OWNER_USER,
     );
 
-    // Create two ₹20 Udhaar orders (2x Parle-G each)
+    // Create two ₹20 credit orders (2x snack packs each)
     const ordA = await posService.checkout(
       'org-1',
       'biz-1',

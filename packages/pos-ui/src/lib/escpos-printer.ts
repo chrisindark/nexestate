@@ -219,7 +219,7 @@ export function buildEscPosReceiptBytes(
     }
   }
   if (receipt.sellerGstin) {
-    pushText(`GSTIN: ${receipt.sellerGstin}`);
+    pushText(`Tax ID: ${receipt.sellerGstin}`);
   }
   pushText(docTitle.toUpperCase());
 

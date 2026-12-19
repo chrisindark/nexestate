@@ -3029,6 +3029,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["NotificationsController_getSettings_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["NotificationsController_updateSettings_v1"];
+        trace?: never;
+    };
+    "/api/v1/notifications/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["NotificationsController_listLogs_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["NotificationsController_send_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4116,6 +4164,26 @@ export interface components {
             /** @enum {string} */
             stockMode?: "set" | "add";
             businessId?: string;
+        };
+        UpdateNotificationSettingsDto: {
+            emailEnabled?: boolean;
+            whatsappLinksEnabled?: boolean;
+            rentDueReminderEnabled?: boolean;
+            rentDueDaysBefore?: number;
+            rentOverdueReminderEnabled?: boolean;
+            rentReceiptEmailEnabled?: boolean;
+            leaseExpiryAlertEnabled?: boolean;
+            leaseExpiryDaysBefore?: number;
+            lodgeConfirmationEnabled?: boolean;
+            dormFeeReminderEnabled?: boolean;
+            creditReminderEnabled?: boolean;
+        };
+        SendNotificationDto: {
+            /** @enum {string} */
+            triggerType: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+            /** @enum {string} */
+            channel: "email" | "whatsapp_link";
+            entityId: string;
         };
     };
     responses: never;
@@ -9533,6 +9601,93 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
+            };
+        };
+    };
+    NotificationsController_getSettings_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    NotificationsController_updateSettings_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    NotificationsController_listLogs_v1: {
+        parameters: {
+            query?: {
+                triggerType?: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+                channel?: "email" | "whatsapp_link";
+                status?: "pending" | "sent" | "prepared" | "skipped" | "failed";
+                search?: string;
+                page?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_send_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendNotificationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

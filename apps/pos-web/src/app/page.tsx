@@ -28,7 +28,7 @@ const FEATURES = [
     icon: ReceiptText,
     title: 'GST Invoices & 80mm Thermal Receipts',
     description:
-      'Sequential per-financial-year GST invoice numbering, HSN/SAC tax summaries, CGST/SGST splits, and self-contained shop GSTIN & address.',
+      'Sequential per-financial-year invoice numbering, tax code summaries, tax splits, and self-contained shop tax details & address.',
   },
   {
     icon: LayoutGrid,
@@ -110,7 +110,7 @@ export default function PosLandingPage() {
           <div className="max-w-3xl space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
               <Store className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Standalone Point-of-Sale for Indian Shops &amp; Cafes · Vouch-Gated Beta</span>
+              <span>Standalone Point-of-Sale for Shops &amp; Cafes · Vouch-Gated Beta</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-zinc-100 leading-tight">
@@ -118,7 +118,7 @@ export default function PosLandingPage() {
             </h1>
 
             <p className="text-base sm:text-lg text-zinc-400 leading-relaxed max-w-2xl">
-              Built for neighborhood kiranas, specialty retail, tea stalls, and cafes. Start selling with self-contained shop GSTIN and address details—no property setup required.
+              Built for neighborhood stores, specialty retail, coffee shops, and cafes. Start selling with self-contained shop tax ID and address details—no property setup required.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">

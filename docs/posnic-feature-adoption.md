@@ -10,7 +10,7 @@
 
 ## 1. Purpose & Licensing Note
 
-`Posnic/POS` was cloned temporarily into `POS/` to review an India-first retail and restaurant/café POS system, compare its operational workflows against Nexestate's modules and [`roadmap.md`](../roadmap.md), and document features worth adopting into Nexestate before removing the reference folder.
+`Posnic/POS` was reviewed to analyze retail and restaurant/café POS workflows, compare them against Nexestate's modules and [`roadmap.md`](../roadmap.md), and document features worth adopting into Nexestate before removing the reference folder.
 
 * **Why a clean adoption plan instead of direct code reuse:** Posnic is Electron + Express 5 (CommonJS) + MongoDB/Mongoose + jQuery/Bootstrap HTML, whereas Nexestate is a TypeScript Next.js + NestJS v12 modular monolith backed by PostgreSQL/Supabase with strict `organization_id` RLS, integer paise arithmetic, and immutable financial reversal rules.
 * **Strict Licensing Boundary (`AGPL-3.0-only`):** Posnic's source is licensed under **GNU AGPL-3.0-only** (with bundled MongoDB Community Server under SSPL-1.0). **Do not copy Posnic source files or functions verbatim into Nexestate.** All items below capture *product requirements, UX workflows, and domain rules* to be designed and implemented cleanly from scratch in Nexestate.
@@ -32,7 +32,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 | **Finance Accounts, Ledger & Reconciliation** | `007_finance.sql`, `FinanceService` (accounts, categories, transfers, refunds, reversals, source reconciliation preventing double-counting) |
 | **Daily Cash/UPI Summary** | `ExpensesService.getDayEndReconciliation` (opening cash + cash/UPI sales − cash/UPI expenses) |
 
-> **Overlap with [`opensourcepos-feature-adoption.md`](./opensourcepos-feature-adoption.md):** Several foundational retail features (Batch Stock Receivings, Barcode Label Printing, Parked Orders, Split Payments, Customer/Khata Directory, GST Split & A4 Tax Invoice, Weighted Barcodes) were already captured in the OSPOS tracker. This document tracks **Posnic-specific capabilities** and **India-first café/hospitality/audit refinements** that extend or go beyond OSPOS.
+> **Overlap with [`opensourcepos-feature-adoption.md`](./opensourcepos-feature-adoption.md):** Several foundational retail features (Batch Stock Receivings, Barcode Label Printing, Parked Orders, Split Payments, Customer Credit Directory, Tax Split & A4 Invoice, Weighted Barcodes) were already captured in the OSPOS tracker. This document tracks **Posnic-specific capabilities** and **café/hospitality/audit refinements** that extend or go beyond OSPOS.
 
 ---
 
@@ -65,7 +65,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
     * `pos_register_shifts` (`id`, `organization_id`, `business_id`, `status` `open|closed`, `opened_at`, `closed_at`, `opened_by`, `closed_by`, `opening_float_paise`, `closing_expected_cash_paise`, `closing_counted_cash_paise`, `over_short_paise`, `expected_upi_paise`, `expected_card_paise`, `denomination_breakdown_jsonb`, `notes`).
     * `pos_cash_movements` (`id`, `organization_id`, `shift_id`, `direction` `in|out`, `amount_paise`, `reason`, `created_by`, `created_at`).
   * **Backend (`apps/api`):** Open shift guard (optional per business), cash-in/cash-out drawer endpoints, and an atomic `closeShift` transaction that snapshots expected vs. counted totals in `pos_register_shifts` so future order edits/voids never alter historical shift Z-reports.
-  * **Frontend (`apps/property-web`):** Shift open/close drawer in `PosToolbar` / `ExpensesView` with an Indian Rupee denomination calculator (`₹500`, `₹200`, `₹100`, `₹50`, `₹20`, `₹10`, `₹5`, `₹2`, `₹1` coins).
+  * **Frontend (`apps/property-web`):** Shift open/close drawer in `PosToolbar` / `ExpensesView` with a currency denomination calculator (`₹500`, `₹200`, `₹100`, `₹50`, `₹20`, `₹10`, `₹5`, `₹2`, `₹1` coins).
 * **Acceptance Criteria:**
   * [ ] Denomination input computes `closing_counted_cash_paise` deterministically in paise.
   * [ ] Mid-shift cash in/out entries adjust `closing_expected_cash_paise` and appear in the shift audit log.
@@ -76,7 +76,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 ### POSNIC-02 — Café Menu Metadata, Dietary Marks (`Veg/Non-Veg/Egg/Vegan`) & Dayparts
 * **Posnic Reference:** `item.model.js` (`diet`, `spice_choice`, `prep_note`, `prep_minutes`, `daypart_ids`, `show_on_menu`, `channel_off`, `channel_hours`, `food_tags`), `dish-icons.js`.
 * **Alignment with Nexestate Roadmap:** Directly enriches **Phase 6A (Cafe Menu and Sales)** in `roadmap.md`.
-* **Why Adopt:** In India, displaying `veg` / `non_veg` / `egg` / `vegan` marks on menus is both expected by guests and required by food-service norms. Dayparts (`Breakfast`, `Lunch`, `Evening`, `All Day`) prevent editing availability manually every shift, while `prep_note` ("Serve with mint chutney") and `prep_minutes` help kitchen staff without cluttering cashier notes.
+* **Why Adopt:** Displaying `veg` / `non_veg` / `egg` / `vegan` marks on menus is helpful for dietary preferences. Dayparts (`Breakfast`, `Lunch`, `Evening`, `All Day`) prevent editing availability manually every shift, while `prep_note` ("Serve with house sauce") and `prep_minutes` help kitchen staff without cluttering cashier notes.
 * **Proposed Nexestate Implementation:**
   * **DB Migration:**
     * Extend `products` (or `cafe_menu_metadata` linked to `products`/`otc_items`) with: `diet` (`veg|non_veg|egg|vegan|unspecified`), `prep_note`, `prep_minutes`, `show_on_menu` (`BOOLEAN DEFAULT TRUE`), `spice_choice_enabled` (`BOOLEAN DEFAULT FALSE`), `daypart_ids` (`TEXT[]`), and `food_tags` (`TEXT[]`).
@@ -124,7 +124,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 
 ### POSNIC-05 — Multi-Barcode Aliases, Pack/Selling Units & Scan-to-Restock
 * **Posnic Reference:** `items_write.html` (`items_barcodes_alt`, `Same as SKU`, GTIN validation), `item.model.js` (`selling_units`, `stock_locations`), `utils/item-barcodes.js`, `utils/gtin.js`.
-* **Why Adopt (Extends `OSPOS-01` / `OSPOS-02`):** Real-world Indian retail/FMCG products often arrive with updated manufacturer barcodes across batches, or are sold both as a single piece and as a 6-pack/carton (`selling_units` with conversion factor). Also, in Nexestate's `InventoryView`, scanning a barcode should jump straight to restocking or creating that product.
+* **Why Adopt (Extends `OSPOS-01` / `OSPOS-02`):** Retail/FMCG products often arrive with updated manufacturer barcodes across batches, or are sold both as a single piece and as a 6-pack/carton (`selling_units` with conversion factor). Also, in Nexestate's `InventoryView`, scanning a barcode should jump straight to restocking or creating that product.
 * **Proposed Nexestate Implementation:**
   * **DB Migration:**
     * `product_barcodes` (`id`, `organization_id`, `business_id`, `product_id`, `barcode`, `pack_multiplier` `INT DEFAULT 1`, `is_primary` `BOOLEAN`, unique on `(business_id, barcode)`).
@@ -180,7 +180,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 ### POSNIC-09 — GSTR-1 B2B JSON Export & Per-Head ITC Netting (`IGST→CGST→SGST`)
 * **Posnic Reference:** `docs/INDIA_GST_RETURNS_GAPS.md`, `api/src/utils/tax-netting.js`, `gstOneReportPageJson` in `sale.repository.js`.
 * **Why Adopt (Extends `OSPOS-09`):** Posnic's own GST gap audit (`INDIA_GST_RETURNS_GAPS.md`) highlights **two genuinely accurate components** worth adopting while discarding the rest:
-  1. **GSTR-1 B2B JSON export schema** grouped by `{ order_id, customer_gstin (ctin), rate }` with place-of-supply state code derived from GSTIN's first 2 digits (`pos`), ready for the Indian GST offline tool.
+  1. **GSTR-1 B2B JSON export schema** grouped by `{ order_id, customer_gstin (ctin), rate }` with place-of-supply state code derived from GSTIN's first 2 digits (`pos`), ready for tax filing tools.
   2. **Per-head statutory ITC netting (`tax-netting.js`):** Treating `IGST`, `CGST`, and `SGST` as separate ledgers and netting input credit in statutory order (**IGST credit offsets IGST → CGST → SGST; CGST credit never offsets SGST; SGST credit never offsets CGST**).
 * **Proposed Nexestate Implementation:**
   * `gst-netting.util.ts` in `apps/api/src/finance/` for monthly GST liability summaries.

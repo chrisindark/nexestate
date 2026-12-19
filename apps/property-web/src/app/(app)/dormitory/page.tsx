@@ -36,6 +36,7 @@ import type {
   RentPaymentMethod,
   Space,
 } from '@/types';
+import { NotificationActionButtons } from '@nexestate/pos-ui';
 import {
   addDormFeeCharge,
   cancelDormAllocation,
@@ -835,7 +836,7 @@ function DormitoryPageContent() {
       ) : tab === 'beds' ? (
         <div className="space-y-4">
           <Card padding="sm" className="flex flex-wrap items-end gap-3">
-            <Field label="Start date (IST)">
+            <Field label="Start date">
               <DateInput
                 value={availStart}
                 onChange={(e) => setAvailStart(e.target.value)}
@@ -1224,7 +1225,7 @@ function DormitoryPageContent() {
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field label="Start date (IST)" required>
+            <Field label="Start date" required>
               <DateInput
                 value={alStartDate}
                 onChange={(e) => setAlStartDate(e.target.value)}
@@ -1312,7 +1313,7 @@ function DormitoryPageContent() {
                 ))}
             </Select>
           </Field>
-          <Field label="Transfer date (IST)" required>
+          <Field label="Transfer date" required>
             <DateInput value={trDate} onChange={(e) => setTrDate(e.target.value)} required />
           </Field>
           <Field label="Reason" required>
@@ -1381,9 +1382,18 @@ function DormitoryPageContent() {
                       {c.periodStart} → {c.periodEnd} · Due {c.dueDate}
                     </div>
                   </div>
-                  <div className="text-right tabular-nums">
-                    <div className="font-semibold text-zinc-100">{formatPaise(c.netAmountPaise)}</div>
-                    <div className="text-zinc-400">Bal: {formatPaise(c.balancePaise)}</div>
+                  <div className="flex items-center gap-3">
+                    {c.balancePaise > 0 && c.status !== 'void' && (
+                      <NotificationActionButtons
+                        triggerType="dorm_fee_due"
+                        entityId={c.id}
+                        whatsAppLabel="Remind"
+                      />
+                    )}
+                    <div className="text-right tabular-nums">
+                      <div className="font-semibold text-zinc-100">{formatPaise(c.netAmountPaise)}</div>
+                      <div className="text-zinc-400">Bal: {formatPaise(c.balancePaise)}</div>
+                    </div>
                   </div>
                 </div>
               ))}

@@ -294,7 +294,7 @@ export function PosShiftModal({
               </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
                 <div className="text-[11px] text-zinc-400">
-                  + Cash Udhaar / Adv
+                  + Cash Credit / Adv
                 </div>
                 <div className="font-semibold text-emerald-300 mt-0.5">
                   {formatPaise(activeShift.cashCollectionsPaise)}

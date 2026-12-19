@@ -116,7 +116,7 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
     propertyId = res.body.id;
   });
 
-  it('3. POST /api/v1/properties - rejects invalid Indian pincode', async () => {
+  it('3. POST /api/v1/properties - rejects invalid postal code', async () => {
     await request(app.getHttpServer())
       .post('/api/v1/properties')
       .set('x-organization-id', testOrgId)
@@ -125,7 +125,7 @@ describe('Phase 1 - Property Hierarchy, Businesses & Dashboard (e2e)', () => {
         addressLine1: 'Some Road',
         city: 'Bengaluru',
         state: 'Karnataka',
-        pincode: 'ABC123',
+        pincode: '!',
       })
       .expect(400);
   });

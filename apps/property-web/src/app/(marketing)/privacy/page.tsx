@@ -35,7 +35,7 @@ const sections: readonly LegalSection[] = [
     title: '3. How and why we use it',
     paragraphs: [
       'Information is used to provide and secure the service, enforce workspace boundaries, investigate failures, meet legal obligations, and communicate about your account. We do not use it for advertising.',
-      'Legal basis and purpose mapping for processing personal data: [TODO: confirm basis under applicable law, including the Digital Personal Data Protection Act and other relevant Indian law].',
+      'Legal basis and purpose mapping for processing personal data: [TODO: confirm legal basis under applicable data protection law].',
     ],
   },
   {

@@ -61,6 +61,37 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Run `fn` only when a session-scoped PostgreSQL advisory lock can be
+   * acquired on a dedicated connection. The lock is explicitly released and
+   * the connection returned to the pool afterward. Returns `null` when another
+   * holder already has the lock.
+   */
+  async withSessionAdvisoryLock<T>(
+    key: number,
+    fn: () => Promise<T>,
+  ): Promise<T | null> {
+    const client = await this.pool.connect();
+    try {
+      const res = await client.query<{ pg_try_advisory_lock: boolean }>(
+        'SELECT pg_try_advisory_lock($1)',
+        [key],
+      );
+      if (!res.rows[0]?.pg_try_advisory_lock) {
+        return null;
+      }
+      try {
+        return await fn();
+      } finally {
+        await client
+          .query('SELECT pg_advisory_unlock($1)', [key])
+          .catch(() => undefined);
+      }
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * Run one statement under the tenant RLS context. The context is
    * transaction-local (`set_config(..., true)`), so it works with both direct
    * connections and Supabase's transaction pooler and is cleared on COMMIT.

@@ -9,12 +9,12 @@ import {
   type SplitLegInput,
 } from '@nexestate/pos-ui';
 
-describe('Slice 2D split tenders, round-off, estimate docs & customer Udhaar UI', () => {
-  it('renders Customers & Udhaar toolbar trigger cleanly', () => {
+describe('Slice 2D split tenders, round-off, estimate docs & customer credit UI', () => {
+  it('renders Customers & Credit toolbar trigger cleanly', () => {
     const business: Business = {
       id: 'biz-1',
       organizationId: 'org-1',
-      name: 'Indiranagar Kirana',
+      name: 'Corner Mart',
       businessType: 'retail_fmcg',
       status: 'active',
       assignedSpaces: [],
@@ -31,12 +31,12 @@ describe('Slice 2D split tenders, round-off, estimate docs & customer Udhaar UI'
       />,
     );
 
-    expect(html).toContain('Customers &amp; Udhaar');
+    expect(html).toContain('Customers &amp; Credit');
   });
 
   it('renders Estimate / Non-Tax Bill, Round-off, Split tenders, and Balance Due on PrintableReceiptModal', () => {
     const receipt: PrintableReceipt = {
-      shopName: 'Indiranagar Kirana',
+      shopName: 'Corner Mart',
       businessType: 'retail_fmcg',
       spaceIdentifier: 'Shop',
       orderNumber: 'ORD-202',

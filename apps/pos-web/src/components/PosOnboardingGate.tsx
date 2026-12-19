@@ -60,7 +60,7 @@ export function PosOnboardingGate({
         await updateOrganizationModules({ onboardingCompleted: true });
       }
       await refreshProfile();
-      toast.success('POS shop ready', 'Add GSTIN/address or start scanning items.');
+      toast.success('POS shop ready', 'Add tax details/address or start scanning items.');
       if (onCompleted) await onCompleted();
     } catch (err: unknown) {
       toast.error(
@@ -87,7 +87,7 @@ export function PosOnboardingGate({
               <Badge variant="accent">POS-Only</Badge>
             </div>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Start billing in 10 seconds with zero property setup. You can add GSTIN &amp; address anytime.
+              Start billing in 10 seconds with zero property setup. You can add tax details &amp; address anytime.
             </p>
           </div>
         </div>

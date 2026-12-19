@@ -134,12 +134,13 @@ the job then executes inside that single short-lived invocation (subject to
 the function's max duration) and records its run in `public.jobs`.
 
 `apps/api/vercel.json` has **no `crons` entry yet — by design.** Add entries only
-for server-side jobs (`export-jobs` and `audit-log-retention`), e.g.:
+for server-side jobs (`export-jobs`, `audit-log-retention`, `notifications-sweep`), e.g.:
 
 ```json
 "crons": [
   { "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" },
-  { "path": "/api/v1/internal/jobs/run?jobName=audit-log-retention", "schedule": "30 20 * * *" }
+  { "path": "/api/v1/internal/jobs/run?jobName=audit-log-retention", "schedule": "30 20 * * *" },
+  { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" }
 ]
 ```
 

@@ -32,7 +32,7 @@ import {
   rupeesToPaiseExact,
   updateVendorBillPaymentState,
 } from '@nexestate/api-client';
-import { getTodayIst } from '../lib/date';
+import { getTodayBusinessDate } from '../lib/date';
 import {
   Badge,
   Button,
@@ -73,7 +73,7 @@ export function ExpensesView({
   onOpenShift,
 }: ExpensesViewProps) {
   const toast = useToast();
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIst());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayBusinessDate());
   const [expenses, setExpenses] = useState<ShopExpense[]>([]);
   const [reconciliation, setReconciliation] =
     useState<DayEndReconciliation | null>(null);
@@ -208,12 +208,12 @@ export function ExpensesView({
 
         <div className="flex items-center gap-2 shrink-0">
           <label htmlFor="expense-date" className="text-xs font-medium text-zinc-400">
-            Date: <span className="text-[11px] text-zinc-500">(IST)</span>
+            Date:
           </label>
           <DateInput
             id="expense-date"
             value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value || getTodayIst())}
+            onChange={(e) => setSelectedDate(e.target.value || getTodayBusinessDate())}
             className="w-auto min-h-10 py-1.5 text-xs font-mono"
           />
         </div>

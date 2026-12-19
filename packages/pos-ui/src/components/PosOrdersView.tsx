@@ -34,7 +34,7 @@ import {
   updateOrderPaymentState,
   voidPosOrder,
 } from '@nexestate/api-client';
-import { getTodayIst } from '../lib/date';
+import { getTodayBusinessDate } from '../lib/date';
 import { PrintableReceiptModal } from './PrintableReceiptModal';
 import {
   Badge,
@@ -74,7 +74,7 @@ export function PosOrdersView({
 }: PosOrdersViewProps) {
   const toast = useToast();
   const [orders, setOrders] = useState<SalesOrder[]>([]);
-  const [summaryDate, setSummaryDate] = useState<string>(() => getTodayIst());
+  const [summaryDate, setSummaryDate] = useState<string>(() => getTodayBusinessDate());
   const [dailySummary, setDailySummary] = useState<PosDailySummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
@@ -322,14 +322,14 @@ export function PosOrdersView({
             Daily sales &amp; item summary
           </h2>
           <p className="text-xs text-zinc-400">
-            IST day totals, payment breakdown, GST collected, and items sold for {business.name}.
+            Daily totals, payment breakdown, GST collected, and items sold for {business.name}.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <DateInput
             aria-label="Summary date"
             value={summaryDate}
-            onChange={(e) => setSummaryDate(e.target.value || getTodayIst())}
+            onChange={(e) => setSummaryDate(e.target.value || getTodayBusinessDate())}
             className="text-xs min-h-8"
           />
           <Button
@@ -856,7 +856,7 @@ export function PosOrdersView({
                 <option value="CARD">Card Refund</option>
                 {(returnTarget?.amountDuePaise ?? 0) > 0 && (
                   <option value="CREDIT_ADJUSTMENT">
-                    Reduce Open Udhaar Due
+                    Reduce Open Credit Due
                   </option>
                 )}
                 {returnTarget?.customerId && (

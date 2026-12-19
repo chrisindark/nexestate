@@ -35,7 +35,12 @@ import type {
   Space,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
-import { CreateLodgeChargeDto, RecordLodgePaymentDto, ReverseLodgePaymentDto, VoidLodgeChargeDto } from './dto/folio.dto.js';
+import {
+  CreateLodgeChargeDto,
+  RecordLodgePaymentDto,
+  ReverseLodgePaymentDto,
+  VoidLodgeChargeDto,
+} from './dto/folio.dto.js';
 import { CreateLodgeGuestDto, UpdateLodgeGuestDto } from './dto/guest.dto.js';
 import {
   CancelReservationDto,
@@ -120,7 +125,9 @@ export class LodgeService {
       notes: (row.notes as string | null) ?? null,
       status: row.status as LodgeGuest['status'],
       totalStaysCount:
-        row.totalStaysCount !== undefined ? Number(row.totalStaysCount) : undefined,
+        row.totalStaysCount !== undefined
+          ? Number(row.totalStaysCount)
+          : undefined,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
     };
@@ -170,7 +177,9 @@ export class LodgeService {
     const checkInDate = toYmdString(row.checkInDate as string | Date) ?? '';
     const checkOutDate = toYmdString(row.checkOutDate as string | Date) ?? '';
     const nights =
-      checkInDate && checkOutDate ? computeStayNights(checkInDate, checkOutDate) : 1;
+      checkInDate && checkOutDate
+        ? computeStayNights(checkInDate, checkOutDate)
+        : 1;
     const totalChargesPaise = Number(row.totalChargesPaise ?? 0);
     const totalPaymentsPaise = Number(row.totalPaymentsPaise ?? 0);
 
@@ -217,10 +226,17 @@ export class LodgeService {
     childrenCount: number,
   ): Promise<void> {
     if (!room.is_sellable) {
-      throw new ConflictException('Selected lodge room is marked non-sellable.');
+      throw new ConflictException(
+        'Selected lodge room is marked non-sellable.',
+      );
     }
-    if (room.operational_status === 'maintenance' || room.housekeeping_status === 'out_of_order') {
-      throw new ConflictException('Selected lodge room is under maintenance or out of order.');
+    if (
+      room.operational_status === 'maintenance' ||
+      room.housekeeping_status === 'out_of_order'
+    ) {
+      throw new ConflictException(
+        'Selected lodge room is under maintenance or out of order.',
+      );
     }
     if (adultsCount + childrenCount > Number(room.max_occupancy)) {
       throw new BadRequestException(
@@ -451,9 +467,14 @@ export class LodgeService {
     return res.rows.map((r) => this.mapRoomRow(r));
   }
 
-  async configureRoom(orgId: string, dto: ConfigureLodgeRoomDto): Promise<LodgeRoom> {
+  async configureRoom(
+    orgId: string,
+    dto: ConfigureLodgeRoomDto,
+  ): Promise<LodgeRoom> {
     if (!dto.spaceId?.trim() && !dto.roomNumber?.trim()) {
-      throw new BadRequestException('Either spaceId or roomNumber is required.');
+      throw new BadRequestException(
+        'Either spaceId or roomNumber is required.',
+      );
     }
 
     const roomId = await this.db.tenantTransaction(orgId, async (client) => {
@@ -473,7 +494,11 @@ export class LodgeService {
       }
 
       if (spaceId) {
-        const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
+        const spaceRes = await client.query<{
+          id: string;
+          space_type: string;
+          status: string;
+        }>(
           `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
           [orgId, spaceId],
         );
@@ -482,7 +507,9 @@ export class LodgeService {
         }
         const sp = spaceRes.rows[0];
         if (sp.status === 'inactive') {
-          throw new ConflictException('Cannot configure an inactive space as a lodge room.');
+          throw new ConflictException(
+            'Cannot configure an inactive space as a lodge room.',
+          );
         }
         if (sp.space_type !== 'lodge_room') {
           throw new BadRequestException(
@@ -495,7 +522,9 @@ export class LodgeService {
           [orgId, spaceId],
         );
         if (existingRes.rows.length > 0) {
-          throw new ConflictException('This space is already configured as a lodge room.');
+          throw new ConflictException(
+            'This space is already configured as a lodge room.',
+          );
         }
       } else if (roomNumber) {
         const dupRes = await client.query<{ id: string }>(
@@ -504,7 +533,9 @@ export class LodgeService {
           [orgId, roomNumber],
         );
         if (dupRes.rows.length > 0) {
-          throw new ConflictException(`Standalone lodge room '${roomNumber}' already exists.`);
+          throw new ConflictException(
+            `Standalone lodge room '${roomNumber}' already exists.`,
+          );
         }
       }
 
@@ -538,7 +569,10 @@ export class LodgeService {
         ],
       );
 
-      if (spaceId && (opStatus === 'maintenance' || hkStatus === 'out_of_order')) {
+      if (
+        spaceId &&
+        (opStatus === 'maintenance' || hkStatus === 'out_of_order')
+      ) {
         await client.query(
           `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $1 AND id = $2;`,
@@ -552,7 +586,11 @@ export class LodgeService {
     return this.getRoomById(orgId, roomId);
   }
 
-  async updateRoom(orgId: string, id: string, dto: UpdateLodgeRoomDto): Promise<LodgeRoom> {
+  async updateRoom(
+    orgId: string,
+    id: string,
+    dto: UpdateLodgeRoomDto,
+  ): Promise<LodgeRoom> {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
@@ -571,14 +609,20 @@ export class LodgeService {
       }
       const existing = existingRes.rows[0];
 
-      if (dto.operationalStatus && dto.operationalStatus !== existing.operational_status) {
+      if (
+        dto.operationalStatus &&
+        dto.operationalStatus !== existing.operational_status
+      ) {
         const activeStay = await client.query(
           `SELECT id FROM lodge_reservations
            WHERE organization_id = $1 AND room_id = $2 AND status = 'checked_in'
            LIMIT 1;`,
           [orgId, id],
         );
-        if (activeStay.rows.length > 0 && dto.operationalStatus !== 'occupied') {
+        if (
+          activeStay.rows.length > 0 &&
+          dto.operationalStatus !== 'occupied'
+        ) {
           throw new ConflictException(
             'Cannot change operational status away from occupied while a guest is checked in.',
           );
@@ -649,7 +693,9 @@ export class LodgeService {
       const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
       if (existing.space_id && nextOp !== 'occupied') {
         const nextSpaceStatus =
-          nextOp === 'maintenance' || nextHk === 'out_of_order' ? 'maintenance' : 'available';
+          nextOp === 'maintenance' || nextHk === 'out_of_order'
+            ? 'maintenance'
+            : 'available';
         await client.query(
           `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $2 AND id = $3;`,
@@ -669,7 +715,9 @@ export class LodgeService {
     const where: string[] = ['g.organization_id = $1'];
     const params: unknown[] = [orgId];
     if (search?.trim()) {
-      where.push(`(g.name ILIKE $2 OR g.phone ILIKE $2 OR g.id_proof_number ILIKE $2)`);
+      where.push(
+        `(g.name ILIKE $2 OR g.phone ILIKE $2 OR g.id_proof_number ILIKE $2)`,
+      );
       params.push(`%${search.trim()}%`);
     }
 
@@ -729,7 +777,10 @@ export class LodgeService {
     return res.rows.map((r) => this.mapGuestRow(r));
   }
 
-  async createGuest(orgId: string, dto: CreateLodgeGuestDto): Promise<LodgeGuest> {
+  async createGuest(
+    orgId: string,
+    dto: CreateLodgeGuestDto,
+  ): Promise<LodgeGuest> {
     const id = `lgst-${crypto.randomUUID().slice(0, 12)}`;
     const res = await this.db.tenantQuery(
       orgId,
@@ -750,14 +801,18 @@ export class LodgeService {
         dto.idProofType?.trim() || null,
         dto.idProofNumber?.trim() || null,
         dto.address?.trim() || null,
-        dto.nationality?.trim() || 'Indian',
+        dto.nationality?.trim() || null,
         dto.notes?.trim() || null,
       ],
     );
     return this.mapGuestRow({ ...res.rows[0], totalStaysCount: 0 });
   }
 
-  async updateGuest(orgId: string, id: string, dto: UpdateLodgeGuestDto): Promise<LodgeGuest> {
+  async updateGuest(
+    orgId: string,
+    id: string,
+    dto: UpdateLodgeGuestDto,
+  ): Promise<LodgeGuest> {
     const fields: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
@@ -888,10 +943,14 @@ export class LodgeService {
       params.push(filters.toDate);
     }
     if (filters?.view === 'arrivals') {
-      where.push(`r.status = 'confirmed' AND r.check_in_date = $${idx++}::date`);
+      where.push(
+        `r.status = 'confirmed' AND r.check_in_date = $${idx++}::date`,
+      );
       params.push(today);
     } else if (filters?.view === 'departures') {
-      where.push(`r.status = 'checked_in' AND r.check_out_date = $${idx++}::date`);
+      where.push(
+        `r.status = 'checked_in' AND r.check_out_date = $${idx++}::date`,
+      );
       params.push(today);
     } else if (filters?.view === 'in_house') {
       where.push(`r.status = 'checked_in'`);
@@ -949,12 +1008,17 @@ export class LodgeService {
     return res.rows.map((r) => this.mapReservationRow(r));
   }
 
-  async getReservationById(orgId: string, id: string): Promise<LodgeReservation> {
-    const [resRows, chargeRows, paymentRows] = await this.db.tenantTransaction(orgId, (client) =>
-      runSequentially([
-        () =>
-          client.query(
-            `SELECT
+  async getReservationById(
+    orgId: string,
+    id: string,
+  ): Promise<LodgeReservation> {
+    const [resRows, chargeRows, paymentRows] = await this.db.tenantTransaction(
+      orgId,
+      (client) =>
+        runSequentially([
+          () =>
+            client.query(
+              `SELECT
               r.id,
               r.organization_id AS "organizationId",
               r.reservation_number AS "reservationNumber",
@@ -987,11 +1051,11 @@ export class LodgeService {
             LEFT JOIN properties p ON p.id = b.property_id
             JOIN lodge_guests g ON g.id = r.guest_id
             WHERE r.organization_id = $1 AND r.id = $2;`,
-            [orgId, id],
-          ),
-        () =>
-          client.query(
-            `SELECT
+              [orgId, id],
+            ),
+          () =>
+            client.query(
+              `SELECT
               id, organization_id AS "organizationId", reservation_id AS "reservationId",
               guest_id AS "guestId", charge_date AS "chargeDate", charge_type AS "chargeType",
               description, quantity, unit_amount_paise AS "unitAmountPaise",
@@ -1000,11 +1064,11 @@ export class LodgeService {
             FROM lodge_charges
             WHERE organization_id = $1 AND reservation_id = $2
             ORDER BY charge_date ASC, created_at ASC;`,
-            [orgId, id],
-          ),
-        () =>
-          client.query(
-            `SELECT
+              [orgId, id],
+            ),
+          () =>
+            client.query(
+              `SELECT
               id, organization_id AS "organizationId", reservation_id AS "reservationId",
               guest_id AS "guestId", receipt_number AS "receiptNumber",
               payment_date AS "paymentDate", amount_paise AS "amountPaise",
@@ -1015,9 +1079,9 @@ export class LodgeService {
             FROM lodge_payments
             WHERE organization_id = $1 AND reservation_id = $2
             ORDER BY payment_date DESC, created_at DESC;`,
-            [orgId, id],
-          ),
-      ]),
+              [orgId, id],
+            ),
+        ]),
     );
 
     if (resRows.rows.length === 0) {
@@ -1046,115 +1110,131 @@ export class LodgeService {
     try {
       nights = computeStayNights(dto.checkInDate, dto.checkOutDate);
     } catch (err) {
-      throw new BadRequestException(err instanceof Error ? err.message : 'Invalid stay dates.');
+      throw new BadRequestException(
+        err instanceof Error ? err.message : 'Invalid stay dates.',
+      );
     }
 
     const adultsCount = dto.adultsCount ?? 1;
     const childrenCount = dto.childrenCount ?? 0;
 
-    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const roomRes = await client.query<{
-        id: string;
-        base_nightly_rate_paise: string | number;
-        is_sellable: boolean;
-        operational_status: string;
-        housekeeping_status: string;
-        max_occupancy: number;
-      }>(
-        `SELECT id, base_nightly_rate_paise, is_sellable, operational_status,
+    const reservationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const roomRes = await client.query<{
+          id: string;
+          base_nightly_rate_paise: string | number;
+          is_sellable: boolean;
+          operational_status: string;
+          housekeeping_status: string;
+          max_occupancy: number;
+        }>(
+          `SELECT id, base_nightly_rate_paise, is_sellable, operational_status,
                 housekeeping_status, max_occupancy
          FROM lodge_rooms
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
-        [orgId, dto.roomId],
-      );
-      if (roomRes.rows.length === 0) {
-        throw new NotFoundException(`Lodge room '${dto.roomId}' not found.`);
-      }
-      const room = roomRes.rows[0];
-      await this.ensureRoomSellableForStay(room, adultsCount, childrenCount);
+          [orgId, dto.roomId],
+        );
+        if (roomRes.rows.length === 0) {
+          throw new NotFoundException(`Lodge room '${dto.roomId}' not found.`);
+        }
+        const room = roomRes.rows[0];
+        await this.ensureRoomSellableForStay(room, adultsCount, childrenCount);
 
-      const guestRes = await client.query<{ id: string; status: string }>(
-        `SELECT id, status FROM lodge_guests WHERE organization_id = $1 AND id = $2;`,
-        [orgId, dto.guestId],
-      );
-      if (guestRes.rows.length === 0) {
-        throw new NotFoundException(`Lodge guest '${dto.guestId}' not found.`);
-      }
-      if (guestRes.rows[0].status !== 'active') {
-        throw new ConflictException('Cannot create a reservation for an inactive guest.');
-      }
+        const guestRes = await client.query<{ id: string; status: string }>(
+          `SELECT id, status FROM lodge_guests WHERE organization_id = $1 AND id = $2;`,
+          [orgId, dto.guestId],
+        );
+        if (guestRes.rows.length === 0) {
+          throw new NotFoundException(
+            `Lodge guest '${dto.guestId}' not found.`,
+          );
+        }
+        if (guestRes.rows[0].status !== 'active') {
+          throw new ConflictException(
+            'Cannot create a reservation for an inactive guest.',
+          );
+        }
 
-      const existingRes = await client.query<{
-        id: string;
-        reservation_number: string;
-        check_in_date: string | Date;
-        check_out_date: string | Date;
-      }>(
-        `SELECT id, reservation_number, check_in_date, check_out_date
+        const existingRes = await client.query<{
+          id: string;
+          reservation_number: string;
+          check_in_date: string | Date;
+          check_out_date: string | Date;
+        }>(
+          `SELECT id, reservation_number, check_in_date, check_out_date
          FROM lodge_reservations
          WHERE organization_id = $1
            AND room_id = $2
            AND status IN ('confirmed', 'checked_in');`,
-        [orgId, dto.roomId],
-      );
+          [orgId, dto.roomId],
+        );
 
-      for (const ex of existingRes.rows) {
-        const exStart = toYmdString(ex.check_in_date) ?? '';
-        const exEnd = toYmdString(ex.check_out_date) ?? '';
-        if (halfOpenStaysOverlap(dto.checkInDate, dto.checkOutDate, exStart, exEnd)) {
-          throw new ConflictException(
-            `Room is already booked (${ex.reservation_number}: ${exStart} to ${exEnd}).`,
-          );
+        for (const ex of existingRes.rows) {
+          const exStart = toYmdString(ex.check_in_date) ?? '';
+          const exEnd = toYmdString(ex.check_out_date) ?? '';
+          if (
+            halfOpenStaysOverlap(
+              dto.checkInDate,
+              dto.checkOutDate,
+              exStart,
+              exEnd,
+            )
+          ) {
+            throw new ConflictException(
+              `Room is already booked (${ex.reservation_number}: ${exStart} to ${exEnd}).`,
+            );
+          }
         }
-      }
 
-      const countRes = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM lodge_reservations WHERE organization_id = $1;`,
-        [orgId],
-      );
-      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
-      const resNumber = this.makeCode('RES', dto.checkInDate, seq);
-      const id = `lres-${crypto.randomUUID().slice(0, 12)}`;
-      const nightlyRatePaise =
-        dto.nightlyRatePaise ?? Number(room.base_nightly_rate_paise ?? 0);
+        const countRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM lodge_reservations WHERE organization_id = $1;`,
+          [orgId],
+        );
+        const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+        const resNumber = this.makeCode('RES', dto.checkInDate, seq);
+        const id = `lres-${crypto.randomUUID().slice(0, 12)}`;
+        const nightlyRatePaise =
+          dto.nightlyRatePaise ?? Number(room.base_nightly_rate_paise ?? 0);
 
-      await client.query(
-        `INSERT INTO lodge_reservations (
+        await client.query(
+          `INSERT INTO lodge_reservations (
           id, organization_id, reservation_number, room_id, guest_id,
           check_in_date, check_out_date, adults_count, children_count,
           nightly_rate_paise, status, notes, created_by
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'confirmed', $11, $12);`,
-        [
-          id,
-          orgId,
-          resNumber,
-          dto.roomId,
-          dto.guestId,
-          dto.checkInDate,
-          dto.checkOutDate,
-          adultsCount,
-          childrenCount,
-          nightlyRatePaise,
-          dto.notes?.trim() || null,
-          actorId ?? null,
-        ],
-      );
+          [
+            id,
+            orgId,
+            resNumber,
+            dto.roomId,
+            dto.guestId,
+            dto.checkInDate,
+            dto.checkOutDate,
+            adultsCount,
+            childrenCount,
+            nightlyRatePaise,
+            dto.notes?.trim() || null,
+            actorId ?? null,
+          ],
+        );
 
-      if (dto.postRoomCharge !== false && nightlyRatePaise > 0) {
-        await this.insertRoomTariffChargeInTx(client, orgId, {
-          reservationId: id,
-          guestId: dto.guestId,
-          chargeDate: dto.checkInDate,
-          nights,
-          nightlyRatePaise,
-          reservationNumber: resNumber,
-          actorId,
-        });
-      }
+        if (dto.postRoomCharge !== false && nightlyRatePaise > 0) {
+          await this.insertRoomTariffChargeInTx(client, orgId, {
+            reservationId: id,
+            guestId: dto.guestId,
+            chargeDate: dto.checkInDate,
+            nights,
+            nightlyRatePaise,
+            reservationNumber: resNumber,
+            actorId,
+          });
+        }
 
-      return id;
-    });
+        return id;
+      },
+    );
 
     return this.getReservationById(orgId, reservationId);
   }
@@ -1204,7 +1284,9 @@ export class LodgeService {
         Number(res.children_count),
       );
       if (room.operational_status === 'occupied') {
-        throw new ConflictException('Room is currently occupied by another guest.');
+        throw new ConflictException(
+          'Room is currently occupied by another guest.',
+        );
       }
 
       const nextNotes = dto.notes?.trim()
@@ -1246,8 +1328,11 @@ export class LodgeService {
           [orgId, id],
         );
         if (existingTariff.rows.length === 0) {
-          const checkIn = toYmdString(res.check_in_date as string | Date) ?? getTodayKolkata();
-          const checkOut = toYmdString(res.check_out_date as string | Date) ?? checkIn;
+          const checkIn =
+            toYmdString(res.check_in_date as string | Date) ??
+            getTodayKolkata();
+          const checkOut =
+            toYmdString(res.check_out_date as string | Date) ?? checkIn;
           await this.insertRoomTariffChargeInTx(client, orgId, {
             reservationId: id,
             guestId: String(res.guest_id),
@@ -1284,7 +1369,10 @@ export class LodgeService {
         );
       }
 
-      const roomRes = await client.query<{ id: string; space_id: string | null }>(
+      const roomRes = await client.query<{
+        id: string;
+        space_id: string | null;
+      }>(
         `SELECT id, space_id FROM lodge_rooms WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, res.room_id],
       );
@@ -1405,7 +1493,9 @@ export class LodgeService {
     actorId?: string,
   ): Promise<LodgeReservation> {
     if (dto.chargeType !== 'discount' && dto.unitAmountPaise < 0) {
-      throw new BadRequestException('Only discount charges may have a negative unitAmountPaise.');
+      throw new BadRequestException(
+        'Only discount charges may have a negative unitAmountPaise.',
+      );
     }
     if (dto.chargeType === 'discount' && dto.unitAmountPaise === 0) {
       throw new BadRequestException('Discount amount cannot be zero.');
@@ -1418,15 +1508,26 @@ export class LodgeService {
         : quantity * dto.unitAmountPaise;
 
     await this.db.tenantTransaction(orgId, async (client) => {
-      const resRow = await client.query<{ id: string; guest_id: string; status: string }>(
+      const resRow = await client.query<{
+        id: string;
+        guest_id: string;
+        status: string;
+      }>(
         `SELECT id, guest_id, status FROM lodge_reservations WHERE organization_id = $1 AND id = $2;`,
         [orgId, reservationId],
       );
       if (resRow.rows.length === 0) {
-        throw new NotFoundException(`Lodge reservation '${reservationId}' not found.`);
+        throw new NotFoundException(
+          `Lodge reservation '${reservationId}' not found.`,
+        );
       }
-      if (resRow.rows[0].status === 'cancelled' || resRow.rows[0].status === 'no_show') {
-        throw new ConflictException('Cannot add charges to a cancelled or no-show reservation.');
+      if (
+        resRow.rows[0].status === 'cancelled' ||
+        resRow.rows[0].status === 'no_show'
+      ) {
+        throw new ConflictException(
+          'Cannot add charges to a cancelled or no-show reservation.',
+        );
       }
 
       await client.query(
@@ -1458,27 +1559,34 @@ export class LodgeService {
     chargeId: string,
     dto: VoidLodgeChargeDto,
   ): Promise<LodgeReservation> {
-    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const chRes = await client.query<{ id: string; reservation_id: string; status: string }>(
-        `SELECT id, reservation_id, status FROM lodge_charges
+    const reservationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const chRes = await client.query<{
+          id: string;
+          reservation_id: string;
+          status: string;
+        }>(
+          `SELECT id, reservation_id, status FROM lodge_charges
          WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
-        [orgId, chargeId],
-      );
-      if (chRes.rows.length === 0) {
-        throw new NotFoundException(`Lodge charge '${chargeId}' not found.`);
-      }
-      if (chRes.rows[0].status === 'void') {
-        throw new ConflictException('Charge is already void.');
-      }
+          [orgId, chargeId],
+        );
+        if (chRes.rows.length === 0) {
+          throw new NotFoundException(`Lodge charge '${chargeId}' not found.`);
+        }
+        if (chRes.rows[0].status === 'void') {
+          throw new ConflictException('Charge is already void.');
+        }
 
-      await client.query(
-        `UPDATE lodge_charges SET status = 'void', void_reason = $1
+        await client.query(
+          `UPDATE lodge_charges SET status = 'void', void_reason = $1
          WHERE organization_id = $2 AND id = $3;`,
-        [dto.reason.trim(), orgId, chargeId],
-      );
+          [dto.reason.trim(), orgId, chargeId],
+        );
 
-      return chRes.rows[0].reservation_id;
-    });
+        return chRes.rows[0].reservation_id;
+      },
+    );
 
     return this.getReservationById(orgId, reservationId);
   }
@@ -1514,7 +1622,9 @@ export class LodgeService {
         [orgId, reservationId],
       );
       if (resRow.rows.length === 0) {
-        throw new NotFoundException(`Lodge reservation '${reservationId}' not found.`);
+        throw new NotFoundException(
+          `Lodge reservation '${reservationId}' not found.`,
+        );
       }
       const res = resRow.rows[0];
 
@@ -1620,39 +1730,45 @@ export class LodgeService {
     dto: ReverseLodgePaymentDto,
     actorId?: string,
   ): Promise<LodgeReservation> {
-    const reservationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const pRes = await client.query<{
-        id: string;
-        reservation_id: string;
-        receipt_number: string;
-        status: string;
-      }>(
-        `SELECT id, reservation_id, receipt_number, status
+    const reservationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const pRes = await client.query<{
+          id: string;
+          reservation_id: string;
+          receipt_number: string;
+          status: string;
+        }>(
+          `SELECT id, reservation_id, receipt_number, status
          FROM lodge_payments
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
-        [orgId, paymentId],
-      );
-      if (pRes.rows.length === 0) {
-        throw new NotFoundException(`Lodge payment '${paymentId}' not found.`);
-      }
-      const p = pRes.rows[0];
-      if (p.status === 'reversed') {
-        throw new ConflictException('Lodge payment receipt has already been reversed.');
-      }
+          [orgId, paymentId],
+        );
+        if (pRes.rows.length === 0) {
+          throw new NotFoundException(
+            `Lodge payment '${paymentId}' not found.`,
+          );
+        }
+        const p = pRes.rows[0];
+        if (p.status === 'reversed') {
+          throw new ConflictException(
+            'Lodge payment receipt has already been reversed.',
+          );
+        }
 
-      await client.query(
-        `UPDATE lodge_payments
+        await client.query(
+          `UPDATE lodge_payments
          SET status = 'reversed',
              reversed_at = CURRENT_TIMESTAMP,
              reversal_reason = $1,
              reversed_by = $2
          WHERE organization_id = $3 AND id = $4;`,
-        [dto.reason.trim(), actorId ?? null, orgId, paymentId],
-      );
+          [dto.reason.trim(), actorId ?? null, orgId, paymentId],
+        );
 
-      await client.query(
-        `UPDATE finance_transactions
+        await client.query(
+          `UPDATE finance_transactions
          SET status = 'reversed',
              reversed_at = CURRENT_TIMESTAMP,
              reversal_reason = $1,
@@ -1661,16 +1777,17 @@ export class LodgeService {
            AND source_type = 'lodge_payment'
            AND source_id = $4
            AND status = 'posted';`,
-        [
-          `Lodge receipt ${p.receipt_number} reversed: ${dto.reason.trim()}`,
-          actorId ?? null,
-          orgId,
-          paymentId,
-        ],
-      );
+          [
+            `Lodge receipt ${p.receipt_number} reversed: ${dto.reason.trim()}`,
+            actorId ?? null,
+            orgId,
+            paymentId,
+          ],
+        );
 
-      return p.reservation_id;
-    });
+        return p.reservation_id;
+      },
+    );
 
     return this.getReservationById(orgId, reservationId);
   }
@@ -1685,7 +1802,11 @@ export class LodgeService {
     const today = getTodayKolkata();
     const parts = parseYmd(today);
     const monthStart = formatYmd(parts.year, parts.month, 1);
-    const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+    const monthEnd = formatYmd(
+      parts.year,
+      parts.month,
+      daysInMonth(parts.year, parts.month),
+    );
 
     const isScoped = Boolean(
       scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
@@ -1707,7 +1828,8 @@ export class LodgeService {
         conds.push(`b.property_id = ANY($${pIdx++}::text[])`);
         next.push(scope.propertyIds);
       }
-      if (conds.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      if (conds.length === 0)
+        return { clause: 'AND FALSE', params: baseParams };
       return { clause: `AND (${conds.join(' OR ')})`, params: next };
     };
 
@@ -1715,11 +1837,13 @@ export class LodgeService {
     const stayScope = buildRmScope([orgId, today]);
     const moneyScope = buildRmScope([orgId, monthStart, monthEnd]);
 
-    const [roomRes, stayRes, moneyRes] = await this.db.tenantTransaction(orgId, (client) =>
-      runSequentially([
-        () =>
-          client.query(
-            `SELECT
+    const [roomRes, stayRes, moneyRes] = await this.db.tenantTransaction(
+      orgId,
+      (client) =>
+        runSequentially([
+          () =>
+            client.query(
+              `SELECT
               COUNT(*)::int AS "totalRooms",
               COUNT(*) FILTER (WHERE rm.is_sellable = TRUE)::int AS "sellableRooms",
               COUNT(*) FILTER (
@@ -1738,11 +1862,11 @@ export class LodgeService {
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE rm.organization_id = $1 AND (s.id IS NULL OR s.status != 'inactive')
               ${roomScope.clause};`,
-            roomScope.params,
-          ),
-        () =>
-          client.query(
-            `SELECT
+              roomScope.params,
+            ),
+          () =>
+            client.query(
+              `SELECT
               COUNT(*) FILTER (WHERE r.status = 'confirmed' AND r.check_in_date = $2::date)::int AS "arrivalsTodayCount",
               COUNT(*) FILTER (WHERE r.status = 'checked_in' AND r.check_out_date = $2::date)::int AS "departuresTodayCount",
               COUNT(*) FILTER (WHERE r.status = 'checked_in')::int AS "inHouseCount",
@@ -1754,11 +1878,11 @@ export class LodgeService {
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE r.organization_id = $1
               ${stayScope.clause};`,
-            stayScope.params,
-          ),
-        () =>
-          client.query(
-            `SELECT
+              stayScope.params,
+            ),
+          () =>
+            client.query(
+              `SELECT
               COALESCE((
                 SELECT SUM(lp.amount_paise)
                 FROM lodge_payments lp
@@ -1789,9 +1913,9 @@ export class LodgeService {
                   AND lr.status IN ('confirmed', 'checked_in', 'checked_out')
                   ${moneyScope.clause}
               ), 0)::bigint AS "totalOutstandingFolioPaise";`,
-            moneyScope.params,
-          ),
-      ]),
+              moneyScope.params,
+            ),
+        ]),
     );
 
     const rm = roomRes.rows[0] ?? {};
@@ -1811,7 +1935,9 @@ export class LodgeService {
       maintenanceRooms: Number(rm.maintenanceRooms ?? 0),
       dirtyRooms: Number(rm.dirtyRooms ?? 0),
       occupancyPercent:
-        sellableRooms > 0 ? Math.round((occupiedRooms / sellableRooms) * 100) : 0,
+        sellableRooms > 0
+          ? Math.round((occupiedRooms / sellableRooms) * 100)
+          : 0,
       arrivalsTodayCount: Number(st.arrivalsTodayCount ?? 0),
       departuresTodayCount: Number(st.departuresTodayCount ?? 0),
       inHouseCount: Number(st.inHouseCount ?? 0),
@@ -1821,7 +1947,10 @@ export class LodgeService {
     };
   }
 
-  async getSpacePropertyId(orgId: string, spaceId: string): Promise<string | null> {
+  async getSpacePropertyId(
+    orgId: string,
+    spaceId: string,
+  ): Promise<string | null> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT b.property_id
@@ -1839,7 +1968,9 @@ export class LodgeService {
   async getGuestScope(
     orgId: string,
     guestId: string,
-  ): Promise<Array<{ businessId?: string | null; propertyId?: string | null }>> {
+  ): Promise<
+    Array<{ businessId?: string | null; propertyId?: string | null }>
+  > {
     const res = await this.db.tenantQuery<{
       business_id: string | null;
       property_id: string | null;

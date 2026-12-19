@@ -137,7 +137,7 @@ export function PosToolbar({
                 <Store className="w-3 h-3 text-emerald-400" aria-hidden="true" />
                 <span>
                   {currentBusiness?.gstin
-                    ? `GSTIN ${currentBusiness.gstin}`
+                    ? `Tax ID ${currentBusiness.gstin}`
                     : currentBusiness?.stateName || 'Standalone shop'}
                 </span>
               </Badge>
@@ -270,10 +270,10 @@ export function PosToolbar({
                 variant="secondary"
                 size="sm"
                 onClick={onOpenCustomers}
-                title="Customer Udhaar dues, advance deposits & lump-sum settlements"
+                title="Customer credit dues, advance deposits & lump-sum settlements"
               >
                 <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Customers &amp; Udhaar</span>
+                <span>Customers &amp; Credit</span>
               </Button>
             )}
 
@@ -296,7 +296,7 @@ export function PosToolbar({
                 variant="secondary"
                 size="sm"
                 onClick={onEditShop}
-                title="Update shop name, GSTIN, state, and address for tax invoices"
+                title="Update shop name, tax ID, state, and address for tax invoices"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Shop &amp; GST</span>

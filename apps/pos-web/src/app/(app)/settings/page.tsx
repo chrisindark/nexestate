@@ -3,6 +3,7 @@
 import React from 'react';
 import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { AuditLogSection } from '@/components/settings/AuditLogSection';
+import { NotificationSettingsSection } from '@/components/settings/NotificationSettingsSection';
 import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { UsageQuotasSection } from '@/components/settings/UsageQuotasSection';
 import { SupportSection } from '@/components/SupportSection';
@@ -23,6 +24,7 @@ export default function PosSettingsPage() {
       <UsageQuotasSection />
       <TwoFactorSection />
       <ActiveSessionsSection />
+      <NotificationSettingsSection />
       <AuditLogSection />
       <SupportSection />
     </main>

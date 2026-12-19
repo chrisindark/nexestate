@@ -50,7 +50,7 @@ describe('Cashier PIN quick-login UI & token helpers (Slice 2C)', () => {
   const business: Business = {
     id: 'biz-1',
     organizationId: 'org-1',
-    name: 'Indiranagar Kirana',
+    name: 'Corner Mart',
     businessType: 'retail_fmcg',
     gstin: '29AABCU9603R1ZM',
     stateName: 'Karnataka',
@@ -147,7 +147,7 @@ describe('Cashier PIN quick-login UI & token helpers (Slice 2C)', () => {
 
   it('prints attributed cashier name on PrintableReceiptModal tax invoices', () => {
     const receipt: PrintableReceipt = {
-      shopName: 'Indiranagar Kirana',
+      shopName: 'Corner Mart',
       businessType: 'retail_fmcg',
       spaceIdentifier: 'Shop',
       orderNumber: 'ORD-007',

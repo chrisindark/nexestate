@@ -1,1 +1,1 @@
-export { getTodayIst } from '@nexestate/pos-ui';
+export { getTodayBusinessDate } from '@nexestate/pos-ui';

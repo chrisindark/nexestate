@@ -199,7 +199,7 @@ export async function postPosFinanceTxInTx(
   return financeTxId;
 }
 
-/** Recalculate cached open Udhaar (`outstanding_credit_paise`) on a customer inside tx. */
+/** Recalculate cached open credit (`outstanding_credit_paise`) on a customer inside tx. */
 export async function syncCustomerCreditBalanceInTx(
   client: pg.PoolClient,
   orgId: string,

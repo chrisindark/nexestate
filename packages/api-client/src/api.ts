@@ -141,6 +141,13 @@ import {
   AdminJobRunResult,
   PurgeOrganizationInput,
   PurgeOrganizationResult,
+  NotificationTriggerType,
+  NotificationChannel,
+  NotificationStatus,
+  NotificationSettings,
+  NotificationLogEntry,
+  SendNotificationInput,
+  SendNotificationResult,
 } from '@nexestate/types';
 
 import {
@@ -469,6 +476,59 @@ export async function runAdminJob(options?: {
     body: JSON.stringify(options ?? {}),
   });
   return handleResponse<{ results: AdminJobRunResult[] }>(res);
+}
+
+// --- Tenant & Guest Notifications (P2.3) ---
+
+export async function fetchNotificationSettings(): Promise<NotificationSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/notifications/settings`, {
+    cache: 'no-store',
+  });
+  return handleResponse<NotificationSettings>(res);
+}
+
+export async function updateNotificationSettings(
+  data: Partial<Omit<NotificationSettings, 'organizationId' | 'updatedAt'>>,
+): Promise<NotificationSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/notifications/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<NotificationSettings>(res);
+}
+
+export async function fetchNotificationLogs(filters?: {
+  triggerType?: NotificationTriggerType | '';
+  channel?: NotificationChannel | '';
+  status?: NotificationStatus | '';
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedResult<NotificationLogEntry>> {
+  const params = new URLSearchParams();
+  if (filters?.triggerType) params.set('triggerType', filters.triggerType);
+  if (filters?.channel) params.set('channel', filters.channel);
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.search) params.set('search', filters.search);
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/notifications/logs${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaginatedResult<NotificationLogEntry>>(res);
+}
+
+export async function sendNotification(
+  data: SendNotificationInput,
+): Promise<SendNotificationResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/notifications/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<SendNotificationResult>(res);
 }
 
 export function dispatchUnauthorized(status = 401): void {

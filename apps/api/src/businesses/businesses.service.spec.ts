@@ -275,7 +275,7 @@ describe('BusinessesService space assignment & lease coexistence', () => {
         {
           id: 'biz-new',
           organizationId: 'org-1',
-          name: 'Indiranagar Kirana',
+          name: 'Corner Mart',
           businessType: 'retail_fmcg',
           gstin: '29AABCU9603R1ZM',
           address: '100 Feet Road, Indiranagar, Bengaluru 560038',
@@ -289,7 +289,7 @@ describe('BusinessesService space assignment & lease coexistence', () => {
     });
 
     const created = await service.createBusiness('org-1', {
-      name: 'Indiranagar Kirana',
+      name: 'Corner Mart',
       businessType: 'retail_fmcg',
       gstin: '29aabcu9603r1zm',
       address: ' 100 Feet Road, Indiranagar, Bengaluru 560038 ',
