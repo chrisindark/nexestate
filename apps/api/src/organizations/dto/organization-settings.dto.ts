@@ -60,3 +60,25 @@ export class CompleteOnboardingDto {
   @IsIn(ALL_APP_MODULES, { each: true })
   extraModules?: AppModuleKey[];
 }
+
+export class UpdateOrganizationTaxProfileDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  taxRegistrationNumber?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  taxLegalName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  taxAddress?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  taxStateName?: string | null;
+}

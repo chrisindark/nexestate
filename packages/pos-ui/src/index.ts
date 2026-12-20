@@ -30,5 +30,7 @@ export * from './components/SupportSection';
 export * from './components/settings/ActiveSessionsSection';
 export * from './components/settings/AuditLogSection';
 export * from './components/settings/NotificationSettingsSection';
+export * from './components/settings/TaxProfileSection';
+export * from './components/settings/AccountantPackSection';
 export * from './components/settings/TwoFactorSection';
 export * from './components/settings/UsageQuotasSection';

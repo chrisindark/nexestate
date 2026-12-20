@@ -148,6 +148,8 @@ import {
   NotificationLogEntry,
   SendNotificationInput,
   SendNotificationResult,
+  OrganizationTaxProfile,
+  AccountingTaxSummary,
 } from '@nexestate/types';
 
 import {
@@ -1893,6 +1895,8 @@ export async function createTenant(data: {
   permanentAddress?: string;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
+  taxId?: string;
+  taxStateName?: string;
   notes?: string;
 }): Promise<Tenant> {
   const res = await apiFetch(`${API_BASE}/api/v1/tenants`, {
@@ -1917,6 +1921,8 @@ export async function updateTenant(
     permanentAddress: string | null;
     emergencyContactName: string | null;
     emergencyContactPhone: string | null;
+    taxId: string | null;
+    taxStateName: string | null;
     notes: string | null;
     status: TenantStatus;
   }>,
@@ -1974,6 +1980,10 @@ export async function createLease(data: {
   dueDay?: number;
   billingTiming?: LeaseBillingTiming;
   gracePeriodDays?: number;
+  sacCode?: string;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  tdsRateBps?: number;
   notes?: string;
 }): Promise<Lease> {
   const res = await apiFetch(`${API_BASE}/api/v1/leases`, {
@@ -1999,6 +2009,10 @@ export async function updateLease(
     billingTiming: LeaseBillingTiming;
     gracePeriodDays: number;
     escalationPercentBps: number;
+    sacCode: string | null;
+    gstRateBps: number;
+    taxInclusive: boolean;
+    tdsRateBps: number;
     effectiveFrom: string;
     changeReason: string;
     notes: string | null;
@@ -2023,6 +2037,10 @@ export async function renewLease(
     dueDay?: number;
     billingTiming?: LeaseBillingTiming;
     gracePeriodDays?: number;
+    sacCode?: string;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
+    tdsRateBps?: number;
     notes?: string;
   },
 ): Promise<Lease> {
@@ -2169,6 +2187,10 @@ export async function createManualCharge(data: {
   periodEnd: string;
   dueDate: string;
   baseAmountPaise: number;
+  sacCode?: string;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
+  tdsRateBps?: number;
   notes?: string;
 }): Promise<RentCharge> {
   const res = await apiFetch(`${API_BASE}/api/v1/rent/charges`, {
@@ -2257,6 +2279,7 @@ export async function recordRentPayment(data: {
   leaseId?: string;
   paymentDate?: string;
   amountPaise: number;
+  tdsDeductedPaise?: number;
   paymentMethod: RentPaymentMethod;
   referenceNumber?: string;
   notes?: string;
@@ -2662,6 +2685,8 @@ export async function createLodgeGuest(data: {
   idProofNumber?: string;
   address?: string;
   nationality?: string;
+  taxId?: string;
+  taxStateName?: string;
   notes?: string;
 }): Promise<LodgeGuest> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests`, {
@@ -2710,6 +2735,9 @@ export async function createLodgeReservation(data: {
   childrenCount?: number;
   nightlyRatePaise?: number;
   postRoomCharge?: boolean;
+  sacCode?: string;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
   notes?: string;
 }): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations`, {
@@ -2776,6 +2804,9 @@ export async function addLodgeFolioCharge(
     description: string;
     quantity?: number;
     unitAmountPaise: number;
+    sacCode?: string;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
   },
 ): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${reservationId}/charges`, {
@@ -2986,6 +3017,9 @@ export async function createDormAllocation(data: {
   dueDay?: number;
   status?: 'reserved' | 'active';
   generateInitialCharge?: boolean;
+  sacCode?: string;
+  gstRateBps?: number;
+  taxInclusive?: boolean;
   notes?: string;
 }): Promise<DormAllocation> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations`, {
@@ -3049,6 +3083,9 @@ export async function addDormFeeCharge(
     periodEnd: string;
     dueDate: string;
     baseAmountPaise: number;
+    sacCode?: string;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
     notes?: string;
   },
 ): Promise<DormAllocation> {
@@ -3732,6 +3769,97 @@ export async function downloadAuditLogsCsv(
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+// --- Tax Profile & Accountant Pack (P2.5) ---
+
+export async function fetchOrganizationTaxProfile(): Promise<OrganizationTaxProfile> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/tax-profile`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationTaxProfile>(res);
+}
+
+export async function updateOrganizationTaxProfile(data: {
+  taxRegistrationNumber?: string | null;
+  taxLegalName?: string | null;
+  taxAddress?: string | null;
+  taxStateName?: string | null;
+}): Promise<OrganizationTaxProfile> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/tax-profile`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  const updated = await handleResponse<OrganizationTaxProfile>(res);
+  clearApiCache();
+  return updated;
+}
+
+export interface AccountingQueryFilters {
+  fromDate?: string;
+  toDate?: string;
+  businessId?: string;
+}
+
+function buildAccountingQueryString(
+  filters?: AccountingQueryFilters & { format?: 'xlsx' | 'csv' },
+): string {
+  const params = new URLSearchParams();
+  if (filters?.fromDate) params.set('fromDate', filters.fromDate);
+  if (filters?.toDate) params.set('toDate', filters.toDate);
+  if (filters?.businessId) params.set('businessId', filters.businessId);
+  if (filters?.format) params.set('format', filters.format);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function fetchAccountingTaxSummary(
+  filters?: AccountingQueryFilters,
+): Promise<AccountingTaxSummary> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/accounting/tax-summary${buildAccountingQueryString(filters)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<AccountingTaxSummary>(res);
+}
+
+export async function fetchAccountingGstr1Json(
+  filters?: AccountingQueryFilters,
+): Promise<Record<string, unknown>> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/accounting/export/gstr1.json${buildAccountingQueryString(filters)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<Record<string, unknown>>(res);
+}
+
+export async function downloadAccountingPack(
+  filters?: AccountingQueryFilters & { format?: 'xlsx' | 'csv' },
+): Promise<void> {
+  const format = filters?.format ?? 'xlsx';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/accounting/export/accountant-pack${buildAccountingQueryString({
+      ...filters,
+      format,
+    })}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) {
+    throw new ApiError(`Accountant pack download failed (${res.status})`, res.status);
+  }
+  const blob = await res.blob();
+  if (typeof window === 'undefined') return;
+  const from = filters?.fromDate ?? 'start';
+  const to = filters?.toDate ?? new Date().toISOString().slice(0, 10);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `nexestate-accountant-pack-${from}-to-${to}.${format}`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

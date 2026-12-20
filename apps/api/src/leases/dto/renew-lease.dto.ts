@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -58,6 +59,27 @@ export class RenewLeaseDto {
   @Min(0)
   @Max(10000)
   escalationPercentBps?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  tdsRateBps?: number;
 
   @IsOptional()
   @IsArray()

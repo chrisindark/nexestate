@@ -1,10 +1,12 @@
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -35,6 +37,21 @@ export class CreateLodgeChargeDto {
 
   @IsInt()
   unitAmountPaise: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
 }
 
 export class VoidLodgeChargeDto {

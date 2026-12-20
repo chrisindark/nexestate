@@ -85,6 +85,8 @@ function TenantsPageContent() {
   const [permanentAddress, setPermanentAddress] = useState('');
   const [emergencyContactName, setEmergencyContactName] = useState('');
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
+  const [taxId, setTaxId] = useState('');
+  const [taxStateName, setTaxStateName] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -143,6 +145,8 @@ function TenantsPageContent() {
     setPermanentAddress('');
     setEmergencyContactName('');
     setEmergencyContactPhone('');
+    setTaxId('');
+    setTaxStateName('');
     setNotes('');
     setFormError(null);
     setIsModalOpen(true);
@@ -168,6 +172,8 @@ function TenantsPageContent() {
     setPermanentAddress(t.permanentAddress || '');
     setEmergencyContactName(t.emergencyContactName || '');
     setEmergencyContactPhone(t.emergencyContactPhone || '');
+    setTaxId(t.taxId || '');
+    setTaxStateName(t.taxStateName || '');
     setNotes(t.notes || '');
     setFormError(null);
     setIsModalOpen(true);
@@ -196,6 +202,8 @@ function TenantsPageContent() {
           permanentAddress: permanentAddress.trim() || null,
           emergencyContactName: emergencyContactName.trim() || null,
           emergencyContactPhone: emergencyContactPhone.trim() || null,
+          taxId: taxId.trim().toUpperCase() || null,
+          taxStateName: taxStateName.trim() || null,
           notes: notes.trim() || null,
         });
         toast.success('Tenant updated', name.trim());
@@ -212,6 +220,8 @@ function TenantsPageContent() {
           permanentAddress: permanentAddress.trim() || undefined,
           emergencyContactName: emergencyContactName.trim() || undefined,
           emergencyContactPhone: emergencyContactPhone.trim() || undefined,
+          taxId: taxId.trim().toUpperCase() || undefined,
+          taxStateName: taxStateName.trim() || undefined,
           notes: notes.trim() || undefined,
         });
         toast.success('Tenant added', name.trim());
@@ -670,6 +680,26 @@ function TenantsPageContent() {
               <Input
                 value={emergencyContactPhone}
                 onChange={(e) => setEmergencyContactPhone(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Business Tax ID / GSTIN" hint="Optional — used to tag B2B tax invoices">
+              <Input
+                value={taxId}
+                onChange={(e) => setTaxId(e.target.value.toUpperCase())}
+                placeholder="e.g. 29AABCU9603R1ZM"
+                className="font-mono uppercase"
+                maxLength={32}
+              />
+            </Field>
+            <Field label="Tax State / Region" hint="Optional — for inter-state vs. intra-state split">
+              <Input
+                value={taxStateName}
+                onChange={(e) => setTaxStateName(e.target.value)}
+                placeholder="e.g. Karnataka"
+                maxLength={64}
               />
             </Field>
           </div>

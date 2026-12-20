@@ -72,6 +72,21 @@ export class CreateDormAllocationDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2000)
   notes?: string;
 }

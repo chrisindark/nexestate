@@ -6,6 +6,7 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { IsAcceptableTaxId } from '../../common/dto/tax-id.validator.js';
 
 export class CreateLodgeGuestDto {
   @IsString()
@@ -42,6 +43,17 @@ export class CreateLodgeGuestDto {
   @IsString()
   @MaxLength(100)
   nationality?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  @IsAcceptableTaxId()
+  taxId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  taxStateName?: string;
 
   @IsOptional()
   @IsString()

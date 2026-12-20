@@ -1,6 +1,7 @@
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -104,6 +105,27 @@ export class CreateLeaseDto {
   @Min(0)
   @Max(10000)
   escalationPercentBps?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  sacCode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  tdsRateBps?: number;
 
   @IsOptional()
   @IsIn(['draft', 'active'])

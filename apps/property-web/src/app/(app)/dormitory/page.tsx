@@ -156,6 +156,9 @@ function DormitoryPageContent() {
   const [alCycle, setAlCycle] = useState<DormBillingCycle>('monthly');
   const [alFeeRupees, setAlFeeRupees] = useState('');
   const [alDepositPaidRupees, setAlDepositPaidRupees] = useState('0');
+  const [alGstPercent, setAlGstPercent] = useState('0');
+  const [alSacCode, setAlSacCode] = useState('996311');
+  const [alTaxInclusive, setAlTaxInclusive] = useState(false);
   const [alStatus, setAlStatus] = useState<'active' | 'reserved'>('active');
   const [isSavingAlloc, setIsSavingAlloc] = useState(false);
 
@@ -357,6 +360,9 @@ function DormitoryPageContent() {
         billingCycle: alCycle,
         feeAmountPaise: feePaise,
         depositPaidPaise: Number.isNaN(depPaidPaise) ? 0 : depPaidPaise,
+        sacCode: alSacCode.trim() || undefined,
+        gstRateBps: Math.round((Number.parseFloat(alGstPercent || '0') || 0) * 100),
+        taxInclusive: alTaxInclusive,
         status: alStatus,
       });
       toast.success('Bed allocated', created.allocationNumber);
@@ -1274,6 +1280,34 @@ function DormitoryPageContent() {
                 onChange={(e) => setAlDepositPaidRupees(e.target.value)}
               />
             </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <Field label="Tax / GST Rate (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={alGstPercent}
+                onChange={(e) => setAlGstPercent(e.target.value)}
+              />
+            </Field>
+            <Field label="SAC Code">
+              <Input
+                value={alSacCode}
+                onChange={(e) => setAlSacCode(e.target.value.toUpperCase())}
+                maxLength={16}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-xs text-zinc-300 pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alTaxInclusive}
+                onChange={(e) => setAlTaxInclusive(e.target.checked)}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Fee includes tax</span>
+            </label>
           </div>
         </form>
       </Modal>

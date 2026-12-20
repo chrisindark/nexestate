@@ -44,6 +44,11 @@ export class RecordPaymentDto {
   @Min(1)
   amountPaise: number;
 
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  tdsDeductedPaise?: number;
+
   @IsIn(RENT_PAYMENT_METHODS)
   paymentMethod: RentPaymentMethod;
 

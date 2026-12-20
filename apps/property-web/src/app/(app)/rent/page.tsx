@@ -163,6 +163,7 @@ function RentPageContent() {
   const [payTenantId, setPayTenantId] = useState('');
   const [payLeaseId, setPayLeaseId] = useState('');
   const [payAmountRupees, setPayAmountRupees] = useState('');
+  const [payTdsRupees, setPayTdsRupees] = useState('');
   const [payDate, setPayDate] = useState(todayKolkataInput);
   const [payMethod, setPayMethod] = useState<RentPaymentMethod>('UPI');
   const [payRef, setPayRef] = useState('');
@@ -293,7 +294,10 @@ function RentPageContent() {
     setPayLeaseId(c.leaseId);
     setPayChargeId(c.id);
     setPayMode('specific');
-    setPayAmountRupees((c.balancePaise / 100).toFixed(2));
+    const expectedTdsPaise =
+      (c.tdsPaise ?? 0) > 0 && c.paidAmountPaise === 0 ? (c.tdsPaise ?? 0) : 0;
+    setPayAmountRupees(((c.balancePaise - expectedTdsPaise) / 100).toFixed(2));
+    setPayTdsRupees(expectedTdsPaise > 0 ? (expectedTdsPaise / 100).toFixed(2) : '');
     setPayDate(todayKolkataInput());
     setPayMethod('UPI');
     setPayRef('');
@@ -308,6 +312,7 @@ function RentPageContent() {
     setPayChargeId('');
     setPayMode('auto');
     setPayAmountRupees('');
+    setPayTdsRupees('');
     setPayDate(todayKolkataInput());
     setPayMethod('UPI');
     setPayRef('');
@@ -352,6 +357,13 @@ function RentPageContent() {
       toast.error('Invalid amount', 'Enter a positive payment amount in ₹.');
       return;
     }
+    const tdsDeductedPaise = payTdsRupees.trim()
+      ? rupeesToPaiseExact(payTdsRupees)
+      : 0;
+    if (Number.isNaN(tdsDeductedPaise) || tdsDeductedPaise < 0) {
+      toast.error('Invalid TDS amount', 'Enter a valid non-negative TDS withholding amount in ₹.');
+      return;
+    }
 
     setIsSavingPay(true);
     try {
@@ -360,13 +372,14 @@ function RentPageContent() {
         leaseId: payLeaseId || undefined,
         paymentDate: payDate,
         amountPaise,
+        tdsDeductedPaise: tdsDeductedPaise > 0 ? tdsDeductedPaise : undefined,
         paymentMethod: payMethod,
         referenceNumber: payRef.trim() || undefined,
         notes: payNotes.trim() || undefined,
         autoAllocate: payMode === 'auto',
         allocations:
           payMode === 'specific' && payChargeId
-            ? [{ chargeId: payChargeId, amountPaise }]
+            ? [{ chargeId: payChargeId, amountPaise: amountPaise + tdsDeductedPaise }]
             : undefined,
       });
       toast.success(
@@ -1449,6 +1462,16 @@ function RentPageContent() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="TDS Withheld / Deducted (₹)" hint="Optional — withheld rent TDS counts toward settling invoice due without inflating cash received">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={payTdsRupees}
+                onChange={(e) => setPayTdsRupees(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
             <Field label="Allocation rule">
               <Select
                 value={payMode}

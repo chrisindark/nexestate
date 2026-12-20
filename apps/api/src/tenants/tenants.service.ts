@@ -94,6 +94,8 @@ export class TenantsService {
       emergencyContactPhone:
         (row.emergencyContactPhone as string | null) ?? null,
       notes: (row.notes as string | null) ?? null,
+      taxId: (row.taxId as string | null) ?? null,
+      taxStateName: (row.taxStateName as string | null) ?? null,
       status: row.status as TenantStatus,
       activeLeaseCount: Number(row.activeLeaseCount ?? 0),
       outstandingPaise: Number(row.outstandingPaise ?? 0),
@@ -130,6 +132,8 @@ export class TenantsService {
         t.emergency_contact_name AS "emergencyContactName",
         t.emergency_contact_phone AS "emergencyContactPhone",
         t.notes,
+        t.tax_id AS "taxId",
+        t.tax_state_name AS "taxStateName",
         t.status,
         t.created_at AS "createdAt",
         t.updated_at AS "updatedAt",
@@ -190,6 +194,8 @@ export class TenantsService {
         t.emergency_contact_name AS "emergencyContactName",
         t.emergency_contact_phone AS "emergencyContactPhone",
         t.notes,
+        t.tax_id AS "taxId",
+        t.tax_state_name AS "taxStateName",
         t.status,
         t.created_at AS "createdAt",
         t.updated_at AS "updatedAt",
@@ -250,6 +256,8 @@ export class TenantsService {
         t.emergency_contact_name AS "emergencyContactName",
         t.emergency_contact_phone AS "emergencyContactPhone",
         t.notes,
+        t.tax_id AS "taxId",
+        t.tax_state_name AS "taxStateName",
         t.status,
         t.created_at AS "createdAt",
         t.updated_at AS "updatedAt",
@@ -284,9 +292,9 @@ export class TenantsService {
       `INSERT INTO tenants (
          id, organization_id, tenant_type, name, contact_person, phone, alternate_phone,
          email, id_proof_type, id_proof_number, permanent_address,
-         emergency_contact_name, emergency_contact_phone, notes, status
+         emergency_contact_name, emergency_contact_phone, notes, tax_id, tax_state_name, status
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);`,
       [
         id,
         orgId,
@@ -302,6 +310,8 @@ export class TenantsService {
         dto.emergencyContactName?.trim() || null,
         dto.emergencyContactPhone?.trim() || null,
         dto.notes?.trim() || null,
+        dto.taxId?.trim().toUpperCase() || null,
+        dto.taxStateName?.trim() || null,
         status,
       ],
     );
@@ -360,6 +370,10 @@ export class TenantsService {
         dto.emergencyContactPhone?.trim() || null,
       );
     if (dto.notes !== undefined) pushField('notes', dto.notes?.trim() || null);
+    if (dto.taxId !== undefined)
+      pushField('tax_id', dto.taxId?.trim().toUpperCase() || null);
+    if (dto.taxStateName !== undefined)
+      pushField('tax_state_name', dto.taxStateName?.trim() || null);
     if (dto.status !== undefined) pushField('status', dto.status);
 
     if (fields.length === 0) {

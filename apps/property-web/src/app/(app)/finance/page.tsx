@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  FileSpreadsheet,
   IndianRupee,
   Landmark,
   Paperclip,
@@ -56,6 +57,7 @@ import {
   reverseFinanceTransaction,
   rupeesToPaiseExact,
 } from '@/lib/api';
+import { AccountantPackSection } from '@/components/settings/AccountantPackSection';
 import {
   Badge,
   Button,
@@ -134,6 +136,7 @@ function FinancePageContent() {
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [accountantPackOpen, setAccountantPackOpen] = useState(false);
 
   // New Transaction Modal
   const [isTxOpen, setIsTxOpen] = useState(false);
@@ -592,6 +595,14 @@ function FinancePageContent() {
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>Export CSV</span>
             </Button>
+            <Button
+              variant={accountantPackOpen ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setAccountantPackOpen((v) => !v)}
+            >
+              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+              <span>Accountant Pack</span>
+            </Button>
             <span className="inline-flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -659,6 +670,8 @@ function FinancePageContent() {
             : 'Showing all properties and org-wide ledger entries.'}
         </p>
       </Card>
+
+      {accountantPackOpen && <AccountantPackSection compact />}
 
       {/* Summary KPI Cards */}
       {summary && (

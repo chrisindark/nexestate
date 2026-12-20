@@ -20,6 +20,7 @@ import {
   computeFolioBalance,
   openEndedAllocationsOverlap,
 } from '../common/stay.util.js';
+import { computeTaxBreakdown } from '../common/tax.util.js';
 import type {
   DormAllocation,
   DormAllocationStatus,
@@ -52,7 +53,10 @@ import {
   RecordDormPaymentDto,
   ReverseDormPaymentDto,
 } from './dto/fee.dto.js';
-import { CreateDormResidentDto, UpdateDormResidentDto } from './dto/resident.dto.js';
+import {
+  CreateDormResidentDto,
+  UpdateDormResidentDto,
+} from './dto/resident.dto.js';
 
 @Injectable()
 export class DormitoryService {
@@ -141,7 +145,8 @@ export class DormitoryService {
       idProofType: (row.idProofType as string | null) ?? null,
       idProofNumber: (row.idProofNumber as string | null) ?? null,
       emergencyContactName: (row.emergencyContactName as string | null) ?? null,
-      emergencyContactPhone: (row.emergencyContactPhone as string | null) ?? null,
+      emergencyContactPhone:
+        (row.emergencyContactPhone as string | null) ?? null,
       guardianOrOrg: (row.guardianOrOrg as string | null) ?? null,
       permanentAddress: (row.permanentAddress as string | null) ?? null,
       notes: (row.notes as string | null) ?? null,
@@ -149,19 +154,26 @@ export class DormitoryService {
       activeAllocationId: (row.activeAllocationId as string | null) ?? null,
       activeBedIdentifier: (row.activeBedIdentifier as string | null) ?? null,
       totalAllocationsCount:
-        row.totalAllocationsCount !== undefined ? Number(row.totalAllocationsCount) : undefined,
+        row.totalAllocationsCount !== undefined
+          ? Number(row.totalAllocationsCount)
+          : undefined,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
     };
   }
 
-  private mapChargeRow(row: Record<string, unknown>, today: string): DormFeeCharge {
+  private mapChargeRow(
+    row: Record<string, unknown>,
+    today: string,
+  ): DormFeeCharge {
     const netAmountPaise = Number(row.netAmountPaise ?? 0);
     const paidAmountPaise = Number(row.paidAmountPaise ?? 0);
     const dueDate = toYmdString(row.dueDate as string | Date) ?? '';
     const status = row.status as DormFeeCharge['status'];
     const balancePaise =
-      status === 'void' || status === 'waived' ? 0 : Math.max(0, netAmountPaise - paidAmountPaise);
+      status === 'void' || status === 'waived'
+        ? 0
+        : Math.max(0, netAmountPaise - paidAmountPaise);
     return {
       id: String(row.id),
       organizationId: String(row.organizationId),
@@ -175,9 +187,19 @@ export class DormitoryService {
       baseAmountPaise: Number(row.baseAmountPaise ?? 0),
       adjustmentPaise: Number(row.adjustmentPaise ?? 0),
       netAmountPaise,
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
+      taxablePaise: Number(row.taxablePaise ?? Math.max(0, netAmountPaise)),
+      cgstPaise: Number(row.cgstPaise ?? 0),
+      sgstPaise: Number(row.sgstPaise ?? 0),
+      igstPaise: Number(row.igstPaise ?? 0),
+      taxPaise: Number(row.taxPaise ?? 0),
       paidAmountPaise,
       balancePaise,
-      isOverdue: (status === 'pending' || status === 'partially_paid') && dueDate < today,
+      isOverdue:
+        (status === 'pending' || status === 'partially_paid') &&
+        dueDate < today,
       status,
       notes: (row.notes as string | null) ?? null,
       createdAt: String(row.createdAt),
@@ -212,7 +234,8 @@ export class DormitoryService {
       organizationId: String(row.organizationId),
       allocationId: String(row.allocationId),
       residentId: String(row.residentId),
-      transactionType: row.transactionType as DormDepositTransaction['transactionType'],
+      transactionType:
+        row.transactionType as DormDepositTransaction['transactionType'],
       amountPaise: Number(row.amountPaise ?? 0),
       transactionDate: toYmdString(row.transactionDate as string | Date) ?? '',
       paymentMethod: row.paymentMethod as RentPaymentMethod,
@@ -246,6 +269,9 @@ export class DormitoryService {
       securityDepositPaise: Number(row.securityDepositPaise ?? 0),
       depositPaidPaise: Number(row.depositPaidPaise ?? 0),
       dueDay: Number(row.dueDay ?? 5),
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
       status: row.status as DormAllocationStatus,
       checkedInAt: this.asOptionalTimestamp(row.checkedInAt),
       checkedOutAt: this.asOptionalTimestamp(row.checkedOutAt),
@@ -296,13 +322,22 @@ export class DormitoryService {
     }
     const bed = bedRes.rows[0];
     if (!bed.is_sellable) {
-      throw new ConflictException('Selected dormitory bed is marked non-sellable.');
+      throw new ConflictException(
+        'Selected dormitory bed is marked non-sellable.',
+      );
     }
-    if (bed.operational_status === 'maintenance' || bed.housekeeping_status === 'out_of_order') {
-      throw new ConflictException('Selected dormitory bed is under maintenance or out of order.');
+    if (
+      bed.operational_status === 'maintenance' ||
+      bed.housekeeping_status === 'out_of_order'
+    ) {
+      throw new ConflictException(
+        'Selected dormitory bed is under maintenance or out of order.',
+      );
     }
     if (targetStatus === 'active' && bed.operational_status === 'occupied') {
-      throw new ConflictException('Selected dormitory bed already has an active resident.');
+      throw new ConflictException(
+        'Selected dormitory bed already has an active resident.',
+      );
     }
 
     const existingRes = await client.query<{
@@ -483,7 +518,9 @@ export class DormitoryService {
     if (endDate) {
       parseYmd(endDate);
       if (endDate < startDate) {
-        throw new BadRequestException('endDate cannot be earlier than startDate.');
+        throw new BadRequestException(
+          'endDate cannot be earlier than startDate.',
+        );
       }
     }
 
@@ -500,7 +537,10 @@ export class DormitoryService {
       [orgId],
     );
 
-    const byBed = new Map<string, Array<{ start: string; end: string | null }>>();
+    const byBed = new Map<
+      string,
+      Array<{ start: string; end: string | null }>
+    >();
     for (const row of allocRes.rows) {
       const list = byBed.get(row.bed_id) ?? [];
       list.push({
@@ -511,19 +551,33 @@ export class DormitoryService {
     }
 
     return beds.filter((b) => {
-      if (!b.isSellable || b.operationalStatus === 'maintenance' || b.housekeepingStatus === 'out_of_order') {
+      if (
+        !b.isSellable ||
+        b.operationalStatus === 'maintenance' ||
+        b.housekeepingStatus === 'out_of_order'
+      ) {
         return false;
       }
       const existing = byBed.get(b.id) ?? [];
       return !existing.some((ex) =>
-        openEndedAllocationsOverlap(startDate, endDate ?? null, ex.start, ex.end),
+        openEndedAllocationsOverlap(
+          startDate,
+          endDate ?? null,
+          ex.start,
+          ex.end,
+        ),
       );
     });
   }
 
-  async configureBed(orgId: string, dto: ConfigureDormBedDto): Promise<DormBed> {
+  async configureBed(
+    orgId: string,
+    dto: ConfigureDormBedDto,
+  ): Promise<DormBed> {
     if (!dto.spaceId?.trim() && !dto.bedIdentifier?.trim()) {
-      throw new BadRequestException('Either spaceId or bedIdentifier is required.');
+      throw new BadRequestException(
+        'Either spaceId or bedIdentifier is required.',
+      );
     }
 
     const bedId = await this.db.tenantTransaction(orgId, async (client) => {
@@ -544,7 +598,11 @@ export class DormitoryService {
       }
 
       if (spaceId) {
-        const spaceRes = await client.query<{ id: string; space_type: string; status: string }>(
+        const spaceRes = await client.query<{
+          id: string;
+          space_type: string;
+          status: string;
+        }>(
           `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
           [orgId, spaceId],
         );
@@ -553,7 +611,9 @@ export class DormitoryService {
         }
         const sp = spaceRes.rows[0];
         if (sp.status === 'inactive') {
-          throw new ConflictException('Cannot configure an inactive space as a dormitory bed.');
+          throw new ConflictException(
+            'Cannot configure an inactive space as a dormitory bed.',
+          );
         }
         if (sp.space_type !== 'dorm_bed') {
           throw new BadRequestException(
@@ -566,7 +626,9 @@ export class DormitoryService {
           [orgId, spaceId],
         );
         if (existingRes.rows.length > 0) {
-          throw new ConflictException('This space is already configured as a dormitory bed.');
+          throw new ConflictException(
+            'This space is already configured as a dormitory bed.',
+          );
         }
       } else if (bedIdentifier) {
         const dupRes = await client.query<{ id: string }>(
@@ -612,7 +674,10 @@ export class DormitoryService {
         ],
       );
 
-      if (spaceId && (opStatus === 'maintenance' || hkStatus === 'out_of_order')) {
+      if (
+        spaceId &&
+        (opStatus === 'maintenance' || hkStatus === 'out_of_order')
+      ) {
         await client.query(
           `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $1 AND id = $2;`,
@@ -626,7 +691,11 @@ export class DormitoryService {
     return this.getBedById(orgId, bedId);
   }
 
-  async updateBed(orgId: string, id: string, dto: UpdateDormBedDto): Promise<DormBed> {
+  async updateBed(
+    orgId: string,
+    id: string,
+    dto: UpdateDormBedDto,
+  ): Promise<DormBed> {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
@@ -643,13 +712,19 @@ export class DormitoryService {
       }
       const existing = existingRes.rows[0];
 
-      if (dto.operationalStatus && dto.operationalStatus !== existing.operational_status) {
+      if (
+        dto.operationalStatus &&
+        dto.operationalStatus !== existing.operational_status
+      ) {
         const activeAlloc = await client.query(
           `SELECT id FROM dorm_allocations
            WHERE organization_id = $1 AND bed_id = $2 AND status = 'active' LIMIT 1;`,
           [orgId, id],
         );
-        if (activeAlloc.rows.length > 0 && dto.operationalStatus !== 'occupied') {
+        if (
+          activeAlloc.rows.length > 0 &&
+          dto.operationalStatus !== 'occupied'
+        ) {
           throw new ConflictException(
             'Cannot change operational status away from occupied while a resident is allocated.',
           );
@@ -723,7 +798,9 @@ export class DormitoryService {
       const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
       if (existing.space_id && nextOp !== 'occupied') {
         const nextSpaceStatus =
-          nextOp === 'maintenance' || nextHk === 'out_of_order' ? 'maintenance' : 'available';
+          nextOp === 'maintenance' || nextHk === 'out_of_order'
+            ? 'maintenance'
+            : 'available';
         await client.query(
           `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $2 AND id = $3;`,
@@ -743,7 +820,9 @@ export class DormitoryService {
     const where: string[] = ['r.organization_id = $1'];
     const params: unknown[] = [orgId];
     if (search?.trim()) {
-      where.push(`(r.name ILIKE $2 OR r.phone ILIKE $2 OR r.id_proof_number ILIKE $2)`);
+      where.push(
+        `(r.name ILIKE $2 OR r.phone ILIKE $2 OR r.id_proof_number ILIKE $2)`,
+      );
       params.push(`%${search.trim()}%`);
     }
 
@@ -752,7 +831,9 @@ export class DormitoryService {
       if (scope.businessIds === 'all') {
         parts.push('scoped_bed.business_id IS NOT NULL');
       } else if (scope.businessIds.length > 0) {
-        parts.push(`scoped_bed.business_id = ANY($${params.length + 1}::text[])`);
+        parts.push(
+          `scoped_bed.business_id = ANY($${params.length + 1}::text[])`,
+        );
         params.push(scope.businessIds);
       }
       if (scope.propertyIds === 'all') {
@@ -814,7 +895,10 @@ export class DormitoryService {
     return res.rows.map((r) => this.mapResidentRow(r));
   }
 
-  async createResident(orgId: string, dto: CreateDormResidentDto): Promise<DormResident> {
+  async createResident(
+    orgId: string,
+    dto: CreateDormResidentDto,
+  ): Promise<DormResident> {
     const id = `dres-${crypto.randomUUID().slice(0, 12)}`;
     const res = await this.db.tenantQuery(
       orgId,
@@ -1003,6 +1087,9 @@ export class DormitoryService {
         a.security_deposit_paise AS "securityDepositPaise",
         a.deposit_paid_paise AS "depositPaidPaise",
         a.due_day AS "dueDay",
+        a.sac_code AS "sacCode",
+        a.gst_rate_bps AS "gstRateBps",
+        a.tax_inclusive AS "taxInclusive",
         a.status,
         a.checked_in_at AS "checkedInAt",
         a.checked_out_at AS "checkedOutAt",
@@ -1038,9 +1125,8 @@ export class DormitoryService {
 
   async getAllocationById(orgId: string, id: string): Promise<DormAllocation> {
     const today = getTodayKolkata();
-    const [allocRows, chargeRows, paymentRows, depositRows] = await this.db.tenantTransaction(
-      orgId,
-      (client) =>
+    const [allocRows, chargeRows, paymentRows, depositRows] =
+      await this.db.tenantTransaction(orgId, (client) =>
         runSequentially([
           () =>
             client.query(
@@ -1064,6 +1150,9 @@ export class DormitoryService {
                 a.security_deposit_paise AS "securityDepositPaise",
                 a.deposit_paid_paise AS "depositPaidPaise",
                 a.due_day AS "dueDay",
+                a.sac_code AS "sacCode",
+                a.gst_rate_bps AS "gstRateBps",
+                a.tax_inclusive AS "taxInclusive",
                 a.status,
                 a.checked_in_at AS "checkedInAt",
                 a.checked_out_at AS "checkedOutAt",
@@ -1090,7 +1179,11 @@ export class DormitoryService {
                 charge_type AS "chargeType", period_start AS "periodStart",
                 period_end AS "periodEnd", due_date AS "dueDate",
                 base_amount_paise AS "baseAmountPaise", adjustment_paise AS "adjustmentPaise",
-                net_amount_paise AS "netAmountPaise", paid_amount_paise AS "paidAmountPaise",
+                net_amount_paise AS "netAmountPaise", sac_code AS "sacCode",
+                gst_rate_bps AS "gstRateBps", tax_inclusive AS "taxInclusive",
+                taxable_paise AS "taxablePaise", cgst_paise AS "cgstPaise",
+                sgst_paise AS "sgstPaise", igst_paise AS "igstPaise",
+                tax_paise AS "taxPaise", paid_amount_paise AS "paidAmountPaise",
                 status, notes, created_at AS "createdAt", updated_at AS "updatedAt"
               FROM dorm_fee_charges
               WHERE organization_id = $1 AND allocation_id = $2
@@ -1126,7 +1219,7 @@ export class DormitoryService {
               [orgId, id],
             ),
         ]),
-    );
+      );
 
     if (allocRows.rows.length === 0) {
       throw new NotFoundException(`Dormitory allocation '${id}' not found.`);
@@ -1138,7 +1231,10 @@ export class DormitoryService {
     const folio = computeFolioBalance(
       charges.map((c) => ({
         totalPaise: c.netAmountPaise,
-        status: c.status === 'void' || c.status === 'waived' ? ('void' as const) : ('posted' as const),
+        status:
+          c.status === 'void' || c.status === 'waived'
+            ? ('void' as const)
+            : ('posted' as const),
       })),
       payments,
     );
@@ -1165,6 +1261,9 @@ export class DormitoryService {
       periodEnd: string;
       dueDate: string;
       baseAmountPaise: number;
+      sacCode?: string | null;
+      gstRateBps?: number;
+      taxInclusive?: boolean;
       notes?: string | null;
       actorId?: string;
     },
@@ -1175,12 +1274,52 @@ export class DormitoryService {
     );
     const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
     const chargeNumber = this.makeCode('DFEE', params.periodStart, seq);
+    const sacCode = params.sacCode?.trim().toUpperCase() || null;
+    const gstRateBps =
+      params.chargeType === 'discount'
+        ? 0
+        : Math.max(0, Math.round(params.gstRateBps ?? 0));
+    const taxInclusive = Boolean(params.taxInclusive);
+
+    let netAmountPaise = params.baseAmountPaise;
+    let taxablePaise = Math.max(0, params.baseAmountPaise);
+    let cgstPaise = 0;
+    let sgstPaise = 0;
+    let igstPaise = 0;
+    let taxPaise = 0;
+
+    if (params.baseAmountPaise > 0 && gstRateBps > 0) {
+      const orgTaxRes = await client.query<{
+        tax_registration_number: string | null;
+        tax_state_name: string | null;
+      }>(
+        `SELECT tax_registration_number, tax_state_name
+         FROM public.organizations WHERE id = $1 LIMIT 1;`,
+        [orgId],
+      );
+      const tax = computeTaxBreakdown({
+        amountPaise: params.baseAmountPaise,
+        gstRateBps,
+        taxInclusive,
+        supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+        supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+      });
+      netAmountPaise = tax.totalPaise;
+      taxablePaise = tax.taxablePaise;
+      cgstPaise = tax.cgstPaise;
+      sgstPaise = tax.sgstPaise;
+      igstPaise = tax.igstPaise;
+      taxPaise = tax.taxPaise;
+    }
+
     await client.query(
       `INSERT INTO dorm_fee_charges (
         id, organization_id, allocation_id, resident_id, charge_number, charge_type,
         period_start, period_end, due_date, base_amount_paise, adjustment_paise,
-        net_amount_paise, paid_amount_paise, status, notes, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $10, 0, 'pending', $11, $12);`,
+        net_amount_paise, sac_code, gst_rate_bps, tax_inclusive,
+        taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+        paid_amount_paise, status, notes, created_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17, $18, $19, 0, 'pending', $20, $21);`,
       [
         `dchg-${crypto.randomUUID().slice(0, 12)}`,
         orgId,
@@ -1192,6 +1331,15 @@ export class DormitoryService {
         params.periodEnd,
         params.dueDate,
         params.baseAmountPaise,
+        netAmountPaise,
+        sacCode,
+        gstRateBps,
+        taxInclusive,
+        taxablePaise,
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+        taxPaise,
         params.notes ?? null,
         params.actorId ?? null,
       ],
@@ -1207,133 +1355,157 @@ export class DormitoryService {
     if (dto.endDate) {
       parseYmd(dto.endDate);
       if (dto.endDate < dto.startDate) {
-        throw new BadRequestException('endDate cannot be earlier than startDate.');
+        throw new BadRequestException(
+          'endDate cannot be earlier than startDate.',
+        );
       }
     }
 
     const targetStatus = dto.status ?? 'active';
     const cycle: DormBillingCycle = dto.billingCycle ?? 'monthly';
 
-    const allocationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const bedInfo = await this.ensureBedAvailableForWindowInTx(
-        client,
-        orgId,
-        dto.bedId,
-        dto.startDate,
-        dto.endDate ?? null,
-        targetStatus,
-      );
-
-      const resCheck = await client.query<{ id: string; status: string }>(
-        `SELECT id, status FROM dorm_residents WHERE organization_id = $1 AND id = $2;`,
-        [orgId, dto.residentId],
-      );
-      if (resCheck.rows.length === 0) {
-        throw new NotFoundException(`Dormitory resident '${dto.residentId}' not found.`);
-      }
-      if (resCheck.rows[0].status !== 'active') {
-        throw new ConflictException('Cannot allocate a bed to an inactive resident.');
-      }
-
-      const feeAmountPaise =
-        dto.feeAmountPaise ??
-        (cycle === 'daily' && bedInfo.dailyFeePaise > 0
-          ? bedInfo.dailyFeePaise
-          : bedInfo.monthlyFeePaise);
-      const secDepositPaise = dto.securityDepositPaise ?? bedInfo.securityDepositPaise;
-      const depositPaidPaise = dto.depositPaidPaise ?? 0;
-      const dueDay = dto.dueDay ?? 5;
-
-      const countRes = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM dorm_allocations WHERE organization_id = $1;`,
-        [orgId],
-      );
-      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
-      const allocNumber = this.makeCode('DALL', dto.startDate, seq);
-      const id = `dalc-${crypto.randomUUID().slice(0, 12)}`;
-
-      await client.query(
-        `INSERT INTO dorm_allocations (
-          id, organization_id, allocation_number, bed_id, resident_id,
-          start_date, end_date, billing_cycle, fee_amount_paise,
-          security_deposit_paise, deposit_paid_paise, due_day, status,
-          checked_in_at, notes, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
-        [
-          id,
+    const allocationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const bedInfo = await this.ensureBedAvailableForWindowInTx(
+          client,
           orgId,
-          allocNumber,
           dto.bedId,
-          dto.residentId,
           dto.startDate,
           dto.endDate ?? null,
-          cycle,
-          feeAmountPaise,
-          secDepositPaise,
-          depositPaidPaise,
-          dueDay,
           targetStatus,
-          targetStatus === 'active' ? new Date().toISOString() : null,
-          dto.notes?.trim() || null,
-          actorId ?? null,
-        ],
-      );
-
-      if (targetStatus === 'active') {
-        await client.query(
-          `UPDATE dorm_beds SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, dto.bedId],
         );
-        if (bedInfo.spaceId) {
-          await client.query(
-            `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-             WHERE organization_id = $1 AND id = $2;`,
-            [orgId, bedInfo.spaceId],
+
+        const resCheck = await client.query<{ id: string; status: string }>(
+          `SELECT id, status FROM dorm_residents WHERE organization_id = $1 AND id = $2;`,
+          [orgId, dto.residentId],
+        );
+        if (resCheck.rows.length === 0) {
+          throw new NotFoundException(
+            `Dormitory resident '${dto.residentId}' not found.`,
           );
         }
-      }
+        if (resCheck.rows[0].status !== 'active') {
+          throw new ConflictException(
+            'Cannot allocate a bed to an inactive resident.',
+          );
+        }
 
-      if (depositPaidPaise > 0) {
+        const feeAmountPaise =
+          dto.feeAmountPaise ??
+          (cycle === 'daily' && bedInfo.dailyFeePaise > 0
+            ? bedInfo.dailyFeePaise
+            : bedInfo.monthlyFeePaise);
+        const secDepositPaise =
+          dto.securityDepositPaise ?? bedInfo.securityDepositPaise;
+        const depositPaidPaise = dto.depositPaidPaise ?? 0;
+        const dueDay = dto.dueDay ?? 5;
+        const sacCode = dto.sacCode?.trim().toUpperCase() || null;
+        const gstRateBps = dto.gstRateBps ?? 0;
+        const taxInclusive = dto.taxInclusive ?? false;
+
+        const countRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM dorm_allocations WHERE organization_id = $1;`,
+          [orgId],
+        );
+        const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+        const allocNumber = this.makeCode('DALL', dto.startDate, seq);
+        const id = `dalc-${crypto.randomUUID().slice(0, 12)}`;
+
         await client.query(
-          `INSERT INTO dorm_deposit_transactions (
-            id, organization_id, allocation_id, resident_id, transaction_type,
-            amount_paise, transaction_date, payment_method, notes, created_by
-          ) VALUES ($1, $2, $3, $4, 'received', $5, $6, $7, $8, $9);`,
+          `INSERT INTO dorm_allocations (
+          id, organization_id, allocation_number, bed_id, resident_id,
+          start_date, end_date, billing_cycle, fee_amount_paise,
+          security_deposit_paise, deposit_paid_paise, due_day,
+          sac_code, gst_rate_bps, tax_inclusive, status,
+          checked_in_at, notes, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
-            `ddep-${crypto.randomUUID().slice(0, 12)}`,
-            orgId,
             id,
+            orgId,
+            allocNumber,
+            dto.bedId,
             dto.residentId,
-            depositPaidPaise,
             dto.startDate,
-            dto.depositPaymentMethod ?? 'UPI',
-            `Initial security deposit for ${allocNumber}`,
+            dto.endDate ?? null,
+            cycle,
+            feeAmountPaise,
+            secDepositPaise,
+            depositPaidPaise,
+            dueDay,
+            sacCode,
+            gstRateBps,
+            taxInclusive,
+            targetStatus,
+            targetStatus === 'active' ? new Date().toISOString() : null,
+            dto.notes?.trim() || null,
             actorId ?? null,
           ],
         );
-      }
 
-      if (dto.generateInitialCharge !== false && feeAmountPaise > 0) {
-        const periodEnd = this.deriveInitialPeriodEnd(dto.startDate, dto.endDate ?? null, cycle);
-        const { year, month } = parseYmd(dto.startDate);
-        const clamped = clampDueDate(year, month, dueDay);
-        const dueDate = clamped < dto.startDate ? dto.startDate : clamped;
-        await this.insertFeeChargeInTx(client, orgId, {
-          allocationId: id,
-          residentId: dto.residentId,
-          chargeType: 'bed_fee',
-          periodStart: dto.startDate,
-          periodEnd,
-          dueDate,
-          baseAmountPaise: feeAmountPaise,
-          notes: `Initial ${cycle} bed fee (${allocNumber})`,
-          actorId,
-        });
-      }
+        if (targetStatus === 'active') {
+          await client.query(
+            `UPDATE dorm_beds SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+            [orgId, dto.bedId],
+          );
+          if (bedInfo.spaceId) {
+            await client.query(
+              `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+              [orgId, bedInfo.spaceId],
+            );
+          }
+        }
 
-      return id;
-    });
+        if (depositPaidPaise > 0) {
+          await client.query(
+            `INSERT INTO dorm_deposit_transactions (
+            id, organization_id, allocation_id, resident_id, transaction_type,
+            amount_paise, transaction_date, payment_method, notes, created_by
+          ) VALUES ($1, $2, $3, $4, 'received', $5, $6, $7, $8, $9);`,
+            [
+              `ddep-${crypto.randomUUID().slice(0, 12)}`,
+              orgId,
+              id,
+              dto.residentId,
+              depositPaidPaise,
+              dto.startDate,
+              dto.depositPaymentMethod ?? 'UPI',
+              `Initial security deposit for ${allocNumber}`,
+              actorId ?? null,
+            ],
+          );
+        }
+
+        if (dto.generateInitialCharge !== false && feeAmountPaise > 0) {
+          const periodEnd = this.deriveInitialPeriodEnd(
+            dto.startDate,
+            dto.endDate ?? null,
+            cycle,
+          );
+          const { year, month } = parseYmd(dto.startDate);
+          const clamped = clampDueDate(year, month, dueDay);
+          const dueDate = clamped < dto.startDate ? dto.startDate : clamped;
+          await this.insertFeeChargeInTx(client, orgId, {
+            allocationId: id,
+            residentId: dto.residentId,
+            chargeType: 'bed_fee',
+            periodStart: dto.startDate,
+            periodEnd,
+            dueDate,
+            baseAmountPaise: feeAmountPaise,
+            sacCode,
+            gstRateBps,
+            taxInclusive,
+            notes: `Initial ${cycle} bed fee (${allocNumber})`,
+            actorId,
+          });
+        }
+
+        return id;
+      },
+    );
 
     return this.getAllocationById(orgId, allocationId);
   }
@@ -1425,10 +1597,15 @@ export class DormitoryService {
       }
       const startDate = toYmdString(alloc.start_date) ?? moveOutDate;
       if (moveOutDate < startDate) {
-        throw new BadRequestException('moveOutDate cannot be earlier than startDate.');
+        throw new BadRequestException(
+          'moveOutDate cannot be earlier than startDate.',
+        );
       }
 
-      const bedRes = await client.query<{ id: string; space_id: string | null }>(
+      const bedRes = await client.query<{
+        id: string;
+        space_id: string | null;
+      }>(
         `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, alloc.bed_id],
       );
@@ -1454,7 +1631,11 @@ export class DormitoryService {
                housekeeping_status = $1,
                updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $2 AND id = $3;`,
-          [dto.markDirty === false ? 'clean' : 'dirty', orgId, bedRes.rows[0].id],
+          [
+            dto.markDirty === false ? 'clean' : 'dirty',
+            orgId,
+            bedRes.rows[0].id,
+          ],
         );
         if (bedRes.rows[0].space_id) {
           await client.query(
@@ -1478,136 +1659,148 @@ export class DormitoryService {
     const transferDate = dto.transferDate ?? getTodayKolkata();
     parseYmd(transferDate);
 
-    const newAllocationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const oldRes = await client.query<{
-        id: string;
-        bed_id: string;
-        resident_id: string;
-        start_date: string | Date;
-        end_date: string | Date | null;
-        billing_cycle: DormBillingCycle;
-        fee_amount_paise: string | number;
-        security_deposit_paise: string | number;
-        deposit_paid_paise: string | number;
-        due_day: number;
-        status: string;
-        allocation_number: string;
-      }>(
-        `SELECT * FROM dorm_allocations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
-        [orgId, id],
-      );
-      if (oldRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory allocation '${id}' not found.`);
-      }
-      const oldAlloc = oldRes.rows[0];
-      if (oldAlloc.status !== 'active') {
-        throw new ConflictException(
-          `Only active allocations can be transferred (current status: '${oldAlloc.status}').`,
+    const newAllocationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const oldRes = await client.query<{
+          id: string;
+          bed_id: string;
+          resident_id: string;
+          start_date: string | Date;
+          end_date: string | Date | null;
+          billing_cycle: DormBillingCycle;
+          fee_amount_paise: string | number;
+          security_deposit_paise: string | number;
+          deposit_paid_paise: string | number;
+          due_day: number;
+          status: string;
+          allocation_number: string;
+        }>(
+          `SELECT * FROM dorm_allocations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+          [orgId, id],
         );
-      }
-      if (dto.targetBedId === oldAlloc.bed_id) {
-        throw new BadRequestException('Target bed must differ from the current bed.');
-      }
-      const oldStart = toYmdString(oldAlloc.start_date) ?? transferDate;
-      if (transferDate < oldStart) {
-        throw new BadRequestException('transferDate cannot be earlier than allocation startDate.');
-      }
+        if (oldRes.rows.length === 0) {
+          throw new NotFoundException(
+            `Dormitory allocation '${id}' not found.`,
+          );
+        }
+        const oldAlloc = oldRes.rows[0];
+        if (oldAlloc.status !== 'active') {
+          throw new ConflictException(
+            `Only active allocations can be transferred (current status: '${oldAlloc.status}').`,
+          );
+        }
+        if (dto.targetBedId === oldAlloc.bed_id) {
+          throw new BadRequestException(
+            'Target bed must differ from the current bed.',
+          );
+        }
+        const oldStart = toYmdString(oldAlloc.start_date) ?? transferDate;
+        if (transferDate < oldStart) {
+          throw new BadRequestException(
+            'transferDate cannot be earlier than allocation startDate.',
+          );
+        }
 
-      const oldBedRes = await client.query<{ id: string; space_id: string | null }>(
-        `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
-        [orgId, oldAlloc.bed_id],
-      );
+        const oldBedRes = await client.query<{
+          id: string;
+          space_id: string | null;
+        }>(
+          `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+          [orgId, oldAlloc.bed_id],
+        );
 
-      const oldEnd = toYmdString(oldAlloc.end_date);
-      const targetBedInfo = await this.ensureBedAvailableForWindowInTx(
-        client,
-        orgId,
-        dto.targetBedId,
-        transferDate,
-        oldEnd,
-        'active',
-      );
+        const oldEnd = toYmdString(oldAlloc.end_date);
+        const targetBedInfo = await this.ensureBedAvailableForWindowInTx(
+          client,
+          orgId,
+          dto.targetBedId,
+          transferDate,
+          oldEnd,
+          'active',
+        );
 
-      // Mark old allocation as transferred (preserving its charges, payments, and deposit records)
-      await client.query(
-        `UPDATE dorm_allocations
+        // Mark old allocation as transferred (preserving its charges, payments, and deposit records)
+        await client.query(
+          `UPDATE dorm_allocations
          SET status = 'transferred',
              end_date = $1,
              checked_out_at = CURRENT_TIMESTAMP,
              transfer_reason = $2,
              updated_at = CURRENT_TIMESTAMP
          WHERE organization_id = $3 AND id = $4;`,
-        [transferDate, dto.reason.trim(), orgId, id],
-      );
+          [transferDate, dto.reason.trim(), orgId, id],
+        );
 
-      if (oldBedRes.rows[0]) {
-        await client.query(
-          `UPDATE dorm_beds
+        if (oldBedRes.rows[0]) {
+          await client.query(
+            `UPDATE dorm_beds
            SET operational_status = 'available',
                housekeeping_status = 'dirty',
                updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $1 AND id = $2;`,
-          [orgId, oldBedRes.rows[0].id],
-        );
-        if (oldBedRes.rows[0].space_id) {
-          await client.query(
-            `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-             WHERE organization_id = $1 AND id = $2;`,
-            [orgId, oldBedRes.rows[0].space_id],
+            [orgId, oldBedRes.rows[0].id],
           );
+          if (oldBedRes.rows[0].space_id) {
+            await client.query(
+              `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+              [orgId, oldBedRes.rows[0].space_id],
+            );
+          }
         }
-      }
 
-      const countRes = await client.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM dorm_allocations WHERE organization_id = $1;`,
-        [orgId],
-      );
-      const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
-      const newNumber = this.makeCode('DALL', transferDate, seq);
-      const newId = `dalc-${crypto.randomUUID().slice(0, 12)}`;
-      const nextFee = dto.feeAmountPaise ?? Number(oldAlloc.fee_amount_paise);
+        const countRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM dorm_allocations WHERE organization_id = $1;`,
+          [orgId],
+        );
+        const seq = (countRes.rows[0]?.cnt ?? 0) + 1;
+        const newNumber = this.makeCode('DALL', transferDate, seq);
+        const newId = `dalc-${crypto.randomUUID().slice(0, 12)}`;
+        const nextFee = dto.feeAmountPaise ?? Number(oldAlloc.fee_amount_paise);
 
-      await client.query(
-        `INSERT INTO dorm_allocations (
+        await client.query(
+          `INSERT INTO dorm_allocations (
           id, organization_id, allocation_number, bed_id, resident_id,
           previous_allocation_id, start_date, end_date, billing_cycle,
           fee_amount_paise, security_deposit_paise, deposit_paid_paise,
           due_day, status, checked_in_at, notes, created_by
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'active', CURRENT_TIMESTAMP, $14, $15);`,
-        [
-          newId,
-          orgId,
-          newNumber,
-          dto.targetBedId,
-          oldAlloc.resident_id,
-          id,
-          transferDate,
-          oldEnd,
-          oldAlloc.billing_cycle,
-          nextFee,
-          Number(oldAlloc.security_deposit_paise),
-          Number(oldAlloc.deposit_paid_paise),
-          oldAlloc.due_day,
-          `Transferred from ${oldAlloc.allocation_number}: ${dto.reason.trim()}`,
-          actorId ?? null,
-        ],
-      );
-
-      await client.query(
-        `UPDATE dorm_beds SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $1 AND id = $2;`,
-        [orgId, dto.targetBedId],
-      );
-      if (targetBedInfo.spaceId) {
-        await client.query(
-          `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, targetBedInfo.spaceId],
+          [
+            newId,
+            orgId,
+            newNumber,
+            dto.targetBedId,
+            oldAlloc.resident_id,
+            id,
+            transferDate,
+            oldEnd,
+            oldAlloc.billing_cycle,
+            nextFee,
+            Number(oldAlloc.security_deposit_paise),
+            Number(oldAlloc.deposit_paid_paise),
+            oldAlloc.due_day,
+            `Transferred from ${oldAlloc.allocation_number}: ${dto.reason.trim()}`,
+            actorId ?? null,
+          ],
         );
-      }
 
-      return newId;
-    });
+        await client.query(
+          `UPDATE dorm_beds SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $2;`,
+          [orgId, dto.targetBedId],
+        );
+        if (targetBedInfo.spaceId) {
+          await client.query(
+            `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+            [orgId, targetBedInfo.spaceId],
+          );
+        }
+
+        return newId;
+      },
+    );
 
     return this.getAllocationById(orgId, newAllocationId);
   }
@@ -1626,7 +1819,9 @@ export class DormitoryService {
         throw new NotFoundException(`Dormitory allocation '${id}' not found.`);
       }
       if (allocRes.rows[0].status !== 'reserved') {
-        throw new ConflictException('Only reserved allocations can be cancelled.');
+        throw new ConflictException(
+          'Only reserved allocations can be cancelled.',
+        );
       }
 
       await client.query(
@@ -1662,7 +1857,9 @@ export class DormitoryService {
     actorId?: string,
   ): Promise<DormAllocation> {
     if (dto.periodEnd < dto.periodStart) {
-      throw new BadRequestException('periodEnd cannot be earlier than periodStart.');
+      throw new BadRequestException(
+        'periodEnd cannot be earlier than periodStart.',
+      );
     }
     if (dto.chargeType !== 'discount' && dto.baseAmountPaise < 0) {
       throw new BadRequestException('Only discount charges may be negative.');
@@ -1677,16 +1874,39 @@ export class DormitoryService {
         : dto.baseAmountPaise;
 
     await this.db.tenantTransaction(orgId, async (client) => {
-      const allocRes = await client.query<{ id: string; resident_id: string; status: string }>(
-        `SELECT id, resident_id, status FROM dorm_allocations WHERE organization_id = $1 AND id = $2;`,
+      const allocRes = await client.query<{
+        id: string;
+        resident_id: string;
+        status: string;
+        sac_code: string | null;
+        gst_rate_bps: number | null;
+        tax_inclusive: boolean | null;
+      }>(
+        `SELECT id, resident_id, status, sac_code, gst_rate_bps, tax_inclusive
+         FROM dorm_allocations WHERE organization_id = $1 AND id = $2;`,
         [orgId, allocationId],
       );
       if (allocRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory allocation '${allocationId}' not found.`);
+        throw new NotFoundException(
+          `Dormitory allocation '${allocationId}' not found.`,
+        );
       }
       if (allocRes.rows[0].status === 'cancelled') {
-        throw new ConflictException('Cannot add charges to a cancelled allocation.');
+        throw new ConflictException(
+          'Cannot add charges to a cancelled allocation.',
+        );
       }
+
+      const sacCode =
+        dto.sacCode !== undefined
+          ? dto.sacCode?.trim().toUpperCase() || null
+          : allocRes.rows[0].sac_code;
+      const gstRateBps =
+        dto.chargeType === 'discount'
+          ? 0
+          : (dto.gstRateBps ?? Number(allocRes.rows[0].gst_rate_bps ?? 0));
+      const taxInclusive =
+        dto.taxInclusive ?? Boolean(allocRes.rows[0].tax_inclusive);
 
       await this.insertFeeChargeInTx(client, orgId, {
         allocationId,
@@ -1696,6 +1916,9 @@ export class DormitoryService {
         periodEnd: dto.periodEnd,
         dueDate: dto.dueDate,
         baseAmountPaise: basePaise,
+        sacCode,
+        gstRateBps,
+        taxInclusive,
         notes: dto.notes?.trim() || null,
         actorId,
       });
@@ -1734,7 +1957,9 @@ export class DormitoryService {
         [orgId, allocationId],
       );
       if (allocRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory allocation '${allocationId}' not found.`);
+        throw new NotFoundException(
+          `Dormitory allocation '${allocationId}' not found.`,
+        );
       }
       const alloc = allocRes.rows[0];
 
@@ -1875,74 +2100,84 @@ export class DormitoryService {
     dto: ReverseDormPaymentDto,
     actorId?: string,
   ): Promise<DormAllocation> {
-    const allocationId = await this.db.tenantTransaction(orgId, async (client) => {
-      const pRes = await client.query<{
-        id: string;
-        allocation_id: string;
-        receipt_number: string;
-        amount_paise: string | number;
-        status: string;
-      }>(
-        `SELECT id, allocation_id, receipt_number, amount_paise, status
+    const allocationId = await this.db.tenantTransaction(
+      orgId,
+      async (client) => {
+        const pRes = await client.query<{
+          id: string;
+          allocation_id: string;
+          receipt_number: string;
+          amount_paise: string | number;
+          status: string;
+        }>(
+          `SELECT id, allocation_id, receipt_number, amount_paise, status
          FROM dorm_payments WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
-        [orgId, paymentId],
-      );
-      if (pRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory payment '${paymentId}' not found.`);
-      }
-      const p = pRes.rows[0];
-      if (p.status === 'reversed') {
-        throw new ConflictException('Dormitory payment receipt has already been reversed.');
-      }
+          [orgId, paymentId],
+        );
+        if (pRes.rows.length === 0) {
+          throw new NotFoundException(
+            `Dormitory payment '${paymentId}' not found.`,
+          );
+        }
+        const p = pRes.rows[0];
+        if (p.status === 'reversed') {
+          throw new ConflictException(
+            'Dormitory payment receipt has already been reversed.',
+          );
+        }
 
-      await client.query(
-        `UPDATE dorm_payments
+        await client.query(
+          `UPDATE dorm_payments
          SET status = 'reversed',
              reversed_at = CURRENT_TIMESTAMP,
              reversal_reason = $1,
              reversed_by = $2
          WHERE organization_id = $3 AND id = $4;`,
-        [dto.reason.trim(), actorId ?? null, orgId, paymentId],
-      );
+          [dto.reason.trim(), actorId ?? null, orgId, paymentId],
+        );
 
-      // Recompute paid_amount_paise on allocation charges from remaining posted payments
-      const totalPostedRes = await client.query<{ paid: string }>(
-        `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS paid
+        // Recompute paid_amount_paise on allocation charges from remaining posted payments
+        const totalPostedRes = await client.query<{ paid: string }>(
+          `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS paid
          FROM dorm_payments
          WHERE organization_id = $1 AND allocation_id = $2 AND status = 'posted';`,
-        [orgId, p.allocation_id],
-      );
-      let remaining = Number(totalPostedRes.rows[0]?.paid ?? 0);
+          [orgId, p.allocation_id],
+        );
+        let remaining = Number(totalPostedRes.rows[0]?.paid ?? 0);
 
-      const charges = await client.query<{
-        id: string;
-        net_amount_paise: string | number;
-        status: string;
-      }>(
-        `SELECT id, net_amount_paise, status
+        const charges = await client.query<{
+          id: string;
+          net_amount_paise: string | number;
+          status: string;
+        }>(
+          `SELECT id, net_amount_paise, status
          FROM dorm_fee_charges
          WHERE organization_id = $1 AND allocation_id = $2
            AND status NOT IN ('void', 'waived')
          ORDER BY due_date ASC, created_at ASC
          FOR UPDATE;`,
-        [orgId, p.allocation_id],
-      );
-      for (const ch of charges.rows) {
-        const net = Math.max(0, Number(ch.net_amount_paise));
-        const applied = Math.min(remaining, net);
-        const nextStatus =
-          applied === 0 ? 'pending' : applied >= net ? 'paid' : 'partially_paid';
-        await client.query(
-          `UPDATE dorm_fee_charges
+          [orgId, p.allocation_id],
+        );
+        for (const ch of charges.rows) {
+          const net = Math.max(0, Number(ch.net_amount_paise));
+          const applied = Math.min(remaining, net);
+          const nextStatus =
+            applied === 0
+              ? 'pending'
+              : applied >= net
+                ? 'paid'
+                : 'partially_paid';
+          await client.query(
+            `UPDATE dorm_fee_charges
            SET paid_amount_paise = $1, status = $2, updated_at = CURRENT_TIMESTAMP
            WHERE organization_id = $3 AND id = $4;`,
-          [applied, nextStatus, orgId, ch.id],
-        );
-        remaining -= applied;
-      }
+            [applied, nextStatus, orgId, ch.id],
+          );
+          remaining -= applied;
+        }
 
-      await client.query(
-        `UPDATE finance_transactions
+        await client.query(
+          `UPDATE finance_transactions
          SET status = 'reversed',
              reversed_at = CURRENT_TIMESTAMP,
              reversal_reason = $1,
@@ -1951,16 +2186,17 @@ export class DormitoryService {
            AND source_type = 'dorm_payment'
            AND source_id = $4
            AND status = 'posted';`,
-        [
-          `Dormitory receipt ${p.receipt_number} reversed: ${dto.reason.trim()}`,
-          actorId ?? null,
-          orgId,
-          paymentId,
-        ],
-      );
+          [
+            `Dormitory receipt ${p.receipt_number} reversed: ${dto.reason.trim()}`,
+            actorId ?? null,
+            orgId,
+            paymentId,
+          ],
+        );
 
-      return p.allocation_id;
-    });
+        return p.allocation_id;
+      },
+    );
 
     return this.getAllocationById(orgId, allocationId);
   }
@@ -1985,12 +2221,15 @@ export class DormitoryService {
         [orgId, allocationId],
       );
       if (allocRes.rows.length === 0) {
-        throw new NotFoundException(`Dormitory allocation '${allocationId}' not found.`);
+        throw new NotFoundException(
+          `Dormitory allocation '${allocationId}' not found.`,
+        );
       }
       const alloc = allocRes.rows[0];
       const currentHeld = Number(alloc.deposit_paid_paise ?? 0);
       if (
-        (dto.transactionType === 'refunded' || dto.transactionType === 'deducted') &&
+        (dto.transactionType === 'refunded' ||
+          dto.transactionType === 'deducted') &&
         dto.amountPaise > currentHeld
       ) {
         throw new BadRequestException(
@@ -2043,7 +2282,11 @@ export class DormitoryService {
     const today = getTodayKolkata();
     const parts = parseYmd(today);
     const monthStart = formatYmd(parts.year, parts.month, 1);
-    const monthEnd = formatYmd(parts.year, parts.month, daysInMonth(parts.year, parts.month));
+    const monthEnd = formatYmd(
+      parts.year,
+      parts.month,
+      daysInMonth(parts.year, parts.month),
+    );
 
     const isScoped = Boolean(
       scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all'),
@@ -2065,7 +2308,8 @@ export class DormitoryService {
         conds.push(`b.property_id = ANY($${pIdx++}::text[])`);
         next.push(scope.propertyIds);
       }
-      if (conds.length === 0) return { clause: 'AND FALSE', params: baseParams };
+      if (conds.length === 0)
+        return { clause: 'AND FALSE', params: baseParams };
       return { clause: `AND (${conds.join(' OR ')})`, params: next };
     };
 
@@ -2073,11 +2317,13 @@ export class DormitoryService {
     const allocScope = buildBedScope([orgId]);
     const moneyScope = buildBedScope([orgId, today, monthStart, monthEnd]);
 
-    const [bedRes, allocRes, moneyRes] = await this.db.tenantTransaction(orgId, (client) =>
-      runSequentially([
-        () =>
-          client.query(
-            `SELECT
+    const [bedRes, allocRes, moneyRes] = await this.db.tenantTransaction(
+      orgId,
+      (client) =>
+        runSequentially([
+          () =>
+            client.query(
+              `SELECT
               COUNT(*)::int AS "totalBeds",
               COUNT(*) FILTER (WHERE db.is_sellable = TRUE)::int AS "sellableBeds",
               COUNT(*) FILTER (
@@ -2096,11 +2342,11 @@ export class DormitoryService {
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE db.organization_id = $1 AND (s.id IS NULL OR s.status != 'inactive')
               ${bedScope.clause};`,
-            bedScope.params,
-          ),
-        () =>
-          client.query(
-            `SELECT
+              bedScope.params,
+            ),
+          () =>
+            client.query(
+              `SELECT
               COUNT(DISTINCT a.resident_id) FILTER (WHERE a.status = 'active')::int AS "activeResidentsCount",
               COUNT(*) FILTER (WHERE a.status = 'reserved')::int AS "reservedAllocationsCount"
             FROM dorm_allocations a
@@ -2110,11 +2356,11 @@ export class DormitoryService {
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE a.organization_id = $1
               ${allocScope.clause};`,
-            allocScope.params,
-          ),
-        () =>
-          client.query(
-            `SELECT
+              allocScope.params,
+            ),
+          () =>
+            client.query(
+              `SELECT
               COALESCE((
                 SELECT SUM(GREATEST(0, dc.net_amount_paise - dc.paid_amount_paise))
                 FROM dorm_fee_charges dc
@@ -2166,9 +2412,9 @@ export class DormitoryService {
                 WHERE ddt.organization_id = $1
                   ${moneyScope.clause}
               ), 0)::bigint AS "depositsHeldPaise";`,
-            moneyScope.params,
-          ),
-      ]),
+              moneyScope.params,
+            ),
+        ]),
     );
 
     const b = bedRes.rows[0] ?? {};
@@ -2187,7 +2433,8 @@ export class DormitoryService {
       occupiedBeds,
       maintenanceBeds: Number(b.maintenanceBeds ?? 0),
       dirtyBeds: Number(b.dirtyBeds ?? 0),
-      occupancyPercent: sellableBeds > 0 ? Math.round((occupiedBeds / sellableBeds) * 100) : 0,
+      occupancyPercent:
+        sellableBeds > 0 ? Math.round((occupiedBeds / sellableBeds) * 100) : 0,
       activeResidentsCount: Number(a.activeResidentsCount ?? 0),
       reservedAllocationsCount: Number(a.reservedAllocationsCount ?? 0),
       totalDueFeesPaise: Number(m.totalDueFeesPaise ?? 0),
@@ -2197,7 +2444,10 @@ export class DormitoryService {
     };
   }
 
-  async getSpacePropertyId(orgId: string, spaceId: string): Promise<string | null> {
+  async getSpacePropertyId(
+    orgId: string,
+    spaceId: string,
+  ): Promise<string | null> {
     const res = await this.db.tenantQuery<{ property_id: string }>(
       orgId,
       `SELECT b.property_id
@@ -2215,7 +2465,9 @@ export class DormitoryService {
   async getResidentScope(
     orgId: string,
     residentId: string,
-  ): Promise<Array<{ businessId?: string | null; propertyId?: string | null }>> {
+  ): Promise<
+    Array<{ businessId?: string | null; propertyId?: string | null }>
+  > {
     const res = await this.db.tenantQuery<{
       business_id: string | null;
       property_id: string | null;

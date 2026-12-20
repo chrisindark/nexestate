@@ -176,6 +176,9 @@ function LodgePageContent() {
   const [resAdults, setResAdults] = useState('1');
   const [resChildren, setResChildren] = useState('0');
   const [resRateRupees, setResRateRupees] = useState('');
+  const [resGstPercent, setResGstPercent] = useState('0');
+  const [resSacCode, setResSacCode] = useState('996311');
+  const [resTaxInclusive, setResTaxInclusive] = useState(false);
   const [resNotes, setResNotes] = useState('');
   const [isSavingRes, setIsSavingRes] = useState(false);
 
@@ -373,6 +376,9 @@ function LodgePageContent() {
         adultsCount: Number.parseInt(resAdults, 10) || 1,
         childrenCount: Number.parseInt(resChildren, 10) || 0,
         nightlyRatePaise: ratePaise,
+        sacCode: resSacCode.trim() || undefined,
+        gstRateBps: Math.round((Number.parseFloat(resGstPercent || '0') || 0) * 100),
+        taxInclusive: resTaxInclusive,
         notes: resNotes.trim() || undefined,
       });
       toast.success('Reservation confirmed', created.reservationNumber);
@@ -1288,6 +1294,34 @@ function LodgePageContent() {
                 onChange={(e) => setResChildren(e.target.value)}
               />
             </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <Field label="Tax / GST Rate (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={resGstPercent}
+                onChange={(e) => setResGstPercent(e.target.value)}
+              />
+            </Field>
+            <Field label="SAC Code">
+              <Input
+                value={resSacCode}
+                onChange={(e) => setResSacCode(e.target.value.toUpperCase())}
+                maxLength={16}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-xs text-zinc-300 pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={resTaxInclusive}
+                onChange={(e) => setResTaxInclusive(e.target.checked)}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Rate includes tax</span>
+            </label>
           </div>
           <Field label="Notes">
             <Textarea value={resNotes} onChange={(e) => setResNotes(e.target.value)} />

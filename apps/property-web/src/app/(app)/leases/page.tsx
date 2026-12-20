@@ -160,6 +160,10 @@ function LeasesPageContent() {
   const [dueDay, setDueDay] = useState('5');
   const [billingTiming, setBillingTiming] = useState<LeaseBillingTiming>('prepaid');
   const [gracePeriodDays, setGracePeriodDays] = useState('0');
+  const [sacCode, setSacCode] = useState('997212');
+  const [gstRatePercent, setGstRatePercent] = useState('0');
+  const [taxInclusive, setTaxInclusive] = useState(false);
+  const [tdsRatePercent, setTdsRatePercent] = useState('0');
   const [leaseNotes, setLeaseNotes] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -182,6 +186,10 @@ function LeasesPageContent() {
   const [editFrequency, setEditFrequency] = useState<LeaseBillingFrequency>('monthly');
   const [editBillingTiming, setEditBillingTiming] =
     useState<LeaseBillingTiming>('prepaid');
+  const [editSacCode, setEditSacCode] = useState('997212');
+  const [editGstRatePercent, setEditGstRatePercent] = useState('0');
+  const [editTaxInclusive, setEditTaxInclusive] = useState(false);
+  const [editTdsRatePercent, setEditTdsRatePercent] = useState('0');
   const [editNotes, setEditNotes] = useState('');
   const [editReason, setEditReason] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -263,6 +271,10 @@ function LeasesPageContent() {
     setBillingFrequency('monthly');
     setDueDay('5');
     setGracePeriodDays('0');
+    setSacCode('997212');
+    setGstRatePercent('0');
+    setTaxInclusive(false);
+    setTdsRatePercent('0');
     setLeaseNotes('');
     setCreateError(null);
     setIsCreateOpen(true);
@@ -338,6 +350,10 @@ function LeasesPageContent() {
         dueDay: Number.parseInt(dueDay, 10) || 5,
         billingTiming,
         gracePeriodDays: Number.parseInt(gracePeriodDays, 10) || 0,
+        sacCode: sacCode.trim() || undefined,
+        gstRateBps: Math.round((Number.parseFloat(gstRatePercent || '0') || 0) * 100),
+        taxInclusive,
+        tdsRateBps: Math.round((Number.parseFloat(tdsRatePercent || '0') || 0) * 100),
         notes: leaseNotes.trim() || undefined,
       });
       toast.success(
@@ -370,6 +386,10 @@ function LeasesPageContent() {
     setEditGracePeriodDays(String(lease.gracePeriodDays));
     setEditFrequency(lease.billingFrequency);
     setEditBillingTiming(lease.billingTiming ?? 'prepaid');
+    setEditSacCode(lease.sacCode ?? '997212');
+    setEditGstRatePercent(String(((lease.gstRateBps ?? 0) / 100)));
+    setEditTaxInclusive(Boolean(lease.taxInclusive));
+    setEditTdsRatePercent(String(((lease.tdsRateBps ?? 0) / 100)));
     setEditNotes(lease.notes || '');
     setEditReason('');
     setEditError(null);
@@ -476,6 +496,10 @@ function LeasesPageContent() {
         gracePeriodDays: Number.parseInt(editGracePeriodDays, 10) || 0,
         billingFrequency: editFrequency,
         billingTiming: editBillingTiming,
+        sacCode: editSacCode.trim() || undefined,
+        gstRateBps: Math.round((Number.parseFloat(editGstRatePercent || '0') || 0) * 100),
+        taxInclusive: editTaxInclusive,
+        tdsRateBps: Math.round((Number.parseFloat(editTdsRatePercent || '0') || 0) * 100),
         endDate: editEndDate || null,
         notes: editNotes.trim() || null,
         changeReason: editReason.trim() || 'Lease updated',
@@ -1169,6 +1193,52 @@ function LeasesPageContent() {
             </div>
           </section>
 
+          {/* Tax & Withholding (Commercial Leases) */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Tax &amp; Withholding (Optional)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field label="Tax / GST Rate (%)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  value={gstRatePercent}
+                  onChange={(e) => setGstRatePercent(e.target.value)}
+                />
+              </Field>
+              <Field label="SAC / Service Code">
+                <Input
+                  value={sacCode}
+                  onChange={(e) => setSacCode(e.target.value.toUpperCase())}
+                  placeholder="997212"
+                  maxLength={16}
+                />
+              </Field>
+              <Field label="Withholding / TDS (%)">
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  value={tdsRatePercent}
+                  onChange={(e) => setTdsRatePercent(e.target.value)}
+                />
+              </Field>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={taxInclusive}
+                onChange={(e) => setTaxInclusive(e.target.checked)}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Rent amount includes Tax / GST (reverse-compute taxable base)</span>
+            </label>
+          </section>
+
           {/* Notes */}
           <section className="space-y-3 border-t border-zinc-800/80 pt-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -1651,6 +1721,46 @@ function LeasesPageContent() {
               />
             </Field>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Tax / GST Rate (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={editGstRatePercent}
+                onChange={(e) => setEditGstRatePercent(e.target.value)}
+              />
+            </Field>
+            <Field label="SAC / Service Code">
+              <Input
+                value={editSacCode}
+                onChange={(e) => setEditSacCode(e.target.value.toUpperCase())}
+                maxLength={16}
+              />
+            </Field>
+            <Field label="Withholding / TDS (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={editTdsRatePercent}
+                onChange={(e) => setEditTdsRatePercent(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={editTaxInclusive}
+              onChange={(e) => setEditTaxInclusive(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+            />
+            <span>Rent amount includes Tax / GST</span>
+          </label>
 
           <Field label="Notes">
             <Textarea

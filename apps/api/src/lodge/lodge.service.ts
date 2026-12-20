@@ -19,6 +19,7 @@ import {
   computeStayNights,
   halfOpenStaysOverlap,
 } from '../common/stay.util.js';
+import { computeTaxBreakdown } from '../common/tax.util.js';
 import type {
   LodgeCharge,
   LodgeChargeType,
@@ -122,6 +123,8 @@ export class LodgeService {
       idProofNumber: (row.idProofNumber as string | null) ?? null,
       address: (row.address as string | null) ?? null,
       nationality: (row.nationality as string | null) ?? null,
+      taxId: (row.taxId as string | null) ?? null,
+      taxStateName: (row.taxStateName as string | null) ?? null,
       notes: (row.notes as string | null) ?? null,
       status: row.status as LodgeGuest['status'],
       totalStaysCount:
@@ -145,6 +148,16 @@ export class LodgeService {
       quantity: Number(row.quantity ?? 1),
       unitAmountPaise: Number(row.unitAmountPaise ?? 0),
       totalPaise: Number(row.totalPaise ?? 0),
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
+      taxablePaise: Number(
+        row.taxablePaise ?? Math.max(0, Number(row.totalPaise ?? 0)),
+      ),
+      cgstPaise: Number(row.cgstPaise ?? 0),
+      sgstPaise: Number(row.sgstPaise ?? 0),
+      igstPaise: Number(row.igstPaise ?? 0),
+      taxPaise: Number(row.taxPaise ?? 0),
       status: row.status as LodgeCharge['status'],
       voidReason: (row.voidReason as string | null) ?? null,
       createdBy: (row.createdBy as string | null) ?? null,
@@ -201,6 +214,9 @@ export class LodgeService {
       adultsCount: Number(row.adultsCount ?? 1),
       childrenCount: Number(row.childrenCount ?? 0),
       nightlyRatePaise: Number(row.nightlyRatePaise ?? 0),
+      sacCode: (row.sacCode as string | null) ?? null,
+      gstRateBps: Number(row.gstRateBps ?? 0),
+      taxInclusive: Boolean(row.taxInclusive),
       status: row.status as LodgeReservationStatus,
       checkedInAt: this.asOptionalTimestamp(row.checkedInAt),
       checkedOutAt: this.asOptionalTimestamp(row.checkedOutAt),
@@ -255,17 +271,68 @@ export class LodgeService {
       nights: number;
       nightlyRatePaise: number;
       reservationNumber: string;
+      sacCode?: string | null;
+      gstRateBps?: number;
+      taxInclusive?: boolean;
       actorId?: string;
     },
   ): Promise<void> {
-    const totalPaise = params.nights * params.nightlyRatePaise;
-    if (totalPaise <= 0) return;
+    const baseTotalPaise = params.nights * params.nightlyRatePaise;
+    if (baseTotalPaise <= 0) return;
+
+    const sacCode = params.sacCode?.trim().toUpperCase() || null;
+    const gstRateBps = Math.max(0, Math.round(params.gstRateBps ?? 0));
+    const taxInclusive = Boolean(params.taxInclusive);
+
+    let taxablePaise = baseTotalPaise;
+    let cgstPaise = 0;
+    let sgstPaise = 0;
+    let igstPaise = 0;
+    let taxPaise = 0;
+    let totalPaise = baseTotalPaise;
+
+    if (gstRateBps > 0) {
+      const orgTaxRes = await client.query<{
+        tax_registration_number: string | null;
+        tax_state_name: string | null;
+      }>(
+        `SELECT tax_registration_number, tax_state_name
+         FROM public.organizations WHERE id = $1 LIMIT 1;`,
+        [orgId],
+      );
+      const guestTaxRes = await client.query<{
+        tax_id: string | null;
+        tax_state_name: string | null;
+      }>(
+        `SELECT tax_id, tax_state_name FROM public.lodge_guests
+         WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, params.guestId],
+      );
+      const tax = computeTaxBreakdown({
+        amountPaise: baseTotalPaise,
+        gstRateBps,
+        taxInclusive,
+        supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+        supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+        recipientState: guestTaxRes.rows[0]?.tax_state_name ?? null,
+        recipientTaxId: guestTaxRes.rows[0]?.tax_id ?? null,
+      });
+      taxablePaise = tax.taxablePaise;
+      cgstPaise = tax.cgstPaise;
+      sgstPaise = tax.sgstPaise;
+      igstPaise = tax.igstPaise;
+      taxPaise = tax.taxPaise;
+      totalPaise = tax.totalPaise;
+    }
 
     await client.query(
       `INSERT INTO lodge_charges (
         id, organization_id, reservation_id, guest_id, charge_date, charge_type,
-        description, quantity, unit_amount_paise, total_paise, status, created_by
-      ) VALUES ($1, $2, $3, $4, $5, 'room_tariff', $6, $7, $8, $9, 'posted', $10);`,
+        description, quantity, unit_amount_paise, total_paise,
+        sac_code, gst_rate_bps, tax_inclusive,
+        taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+        status, created_by
+      ) VALUES ($1, $2, $3, $4, $5, 'room_tariff', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'posted', $18);`,
       [
         `lchg-${crypto.randomUUID().slice(0, 12)}`,
         orgId,
@@ -276,6 +343,14 @@ export class LodgeService {
         params.nights,
         params.nightlyRatePaise,
         totalPaise,
+        sacCode,
+        gstRateBps,
+        taxInclusive,
+        taxablePaise,
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+        taxPaise,
         params.actorId ?? null,
       ],
     );
@@ -761,6 +836,8 @@ export class LodgeService {
         g.id_proof_number AS "idProofNumber",
         g.address,
         g.nationality,
+        g.tax_id AS "taxId",
+        g.tax_state_name AS "taxStateName",
         g.notes,
         g.status,
         g.created_at AS "createdAt",
@@ -786,11 +863,12 @@ export class LodgeService {
       orgId,
       `INSERT INTO lodge_guests (
         id, organization_id, name, phone, email, id_proof_type, id_proof_number,
-        address, nationality, notes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        address, nationality, tax_id, tax_state_name, notes
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       RETURNING id, organization_id AS "organizationId", name, phone, email,
                 id_proof_type AS "idProofType", id_proof_number AS "idProofNumber",
-                address, nationality, notes, status,
+                address, nationality, tax_id AS "taxId", tax_state_name AS "taxStateName",
+                notes, status,
                 created_at AS "createdAt", updated_at AS "updatedAt";`,
       [
         id,
@@ -802,6 +880,8 @@ export class LodgeService {
         dto.idProofNumber?.trim() || null,
         dto.address?.trim() || null,
         dto.nationality?.trim() || null,
+        dto.taxId?.trim().toUpperCase() || null,
+        dto.taxStateName?.trim() || null,
         dto.notes?.trim() || null,
       ],
     );
@@ -844,6 +924,14 @@ export class LodgeService {
     if (dto.nationality !== undefined) {
       fields.push(`nationality = $${idx++}`);
       values.push(dto.nationality?.trim() || null);
+    }
+    if (dto.taxId !== undefined) {
+      fields.push(`tax_id = $${idx++}`);
+      values.push(dto.taxId?.trim().toUpperCase() || null);
+    }
+    if (dto.taxStateName !== undefined) {
+      fields.push(`tax_state_name = $${idx++}`);
+      values.push(dto.taxStateName?.trim() || null);
     }
     if (dto.notes !== undefined) {
       fields.push(`notes = $${idx++}`);
@@ -975,6 +1063,9 @@ export class LodgeService {
         r.adults_count AS "adultsCount",
         r.children_count AS "childrenCount",
         r.nightly_rate_paise AS "nightlyRatePaise",
+        r.sac_code AS "sacCode",
+        r.gst_rate_bps AS "gstRateBps",
+        r.tax_inclusive AS "taxInclusive",
         r.status,
         r.checked_in_at AS "checkedInAt",
         r.checked_out_at AS "checkedOutAt",
@@ -1035,6 +1126,9 @@ export class LodgeService {
               r.adults_count AS "adultsCount",
               r.children_count AS "childrenCount",
               r.nightly_rate_paise AS "nightlyRatePaise",
+              r.sac_code AS "sacCode",
+              r.gst_rate_bps AS "gstRateBps",
+              r.tax_inclusive AS "taxInclusive",
               r.status,
               r.checked_in_at AS "checkedInAt",
               r.checked_out_at AS "checkedOutAt",
@@ -1059,7 +1153,11 @@ export class LodgeService {
               id, organization_id AS "organizationId", reservation_id AS "reservationId",
               guest_id AS "guestId", charge_date AS "chargeDate", charge_type AS "chargeType",
               description, quantity, unit_amount_paise AS "unitAmountPaise",
-              total_paise AS "totalPaise", status, void_reason AS "voidReason",
+              total_paise AS "totalPaise", sac_code AS "sacCode",
+              gst_rate_bps AS "gstRateBps", tax_inclusive AS "taxInclusive",
+              taxable_paise AS "taxablePaise", cgst_paise AS "cgstPaise",
+              sgst_paise AS "sgstPaise", igst_paise AS "igstPaise",
+              tax_paise AS "taxPaise", status, void_reason AS "voidReason",
               created_by AS "createdBy", created_at AS "createdAt"
             FROM lodge_charges
             WHERE organization_id = $1 AND reservation_id = $2
@@ -1197,13 +1295,17 @@ export class LodgeService {
         const id = `lres-${crypto.randomUUID().slice(0, 12)}`;
         const nightlyRatePaise =
           dto.nightlyRatePaise ?? Number(room.base_nightly_rate_paise ?? 0);
+        const sacCode = dto.sacCode?.trim().toUpperCase() || null;
+        const gstRateBps = dto.gstRateBps ?? 0;
+        const taxInclusive = dto.taxInclusive ?? false;
 
         await client.query(
           `INSERT INTO lodge_reservations (
           id, organization_id, reservation_number, room_id, guest_id,
           check_in_date, check_out_date, adults_count, children_count,
-          nightly_rate_paise, status, notes, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'confirmed', $11, $12);`,
+          nightly_rate_paise, sac_code, gst_rate_bps, tax_inclusive,
+          status, notes, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'confirmed', $14, $15);`,
           [
             id,
             orgId,
@@ -1215,6 +1317,9 @@ export class LodgeService {
             adultsCount,
             childrenCount,
             nightlyRatePaise,
+            sacCode,
+            gstRateBps,
+            taxInclusive,
             dto.notes?.trim() || null,
             actorId ?? null,
           ],
@@ -1228,6 +1333,9 @@ export class LodgeService {
             nights,
             nightlyRatePaise,
             reservationNumber: resNumber,
+            sacCode,
+            gstRateBps,
+            taxInclusive,
             actorId,
           });
         }
@@ -1340,6 +1448,9 @@ export class LodgeService {
             nights: computeStayNights(checkIn, checkOut),
             nightlyRatePaise: Number(res.nightly_rate_paise),
             reservationNumber: String(res.reservation_number),
+            sacCode: (res.sac_code as string | null) ?? null,
+            gstRateBps: Number(res.gst_rate_bps ?? 0),
+            taxInclusive: Boolean(res.tax_inclusive),
             actorId,
           });
         }
@@ -1512,8 +1623,12 @@ export class LodgeService {
         id: string;
         guest_id: string;
         status: string;
+        sac_code: string | null;
+        gst_rate_bps: number | null;
+        tax_inclusive: boolean | null;
       }>(
-        `SELECT id, guest_id, status FROM lodge_reservations WHERE organization_id = $1 AND id = $2;`,
+        `SELECT id, guest_id, status, sac_code, gst_rate_bps, tax_inclusive
+         FROM lodge_reservations WHERE organization_id = $1 AND id = $2;`,
         [orgId, reservationId],
       );
       if (resRow.rows.length === 0) {
@@ -1530,11 +1645,66 @@ export class LodgeService {
         );
       }
 
+      const sacCode =
+        dto.sacCode !== undefined
+          ? dto.sacCode?.trim().toUpperCase() || null
+          : resRow.rows[0].sac_code;
+      const gstRateBps =
+        dto.chargeType === 'discount'
+          ? 0
+          : (dto.gstRateBps ?? Number(resRow.rows[0].gst_rate_bps ?? 0));
+      const taxInclusive =
+        dto.taxInclusive ?? Boolean(resRow.rows[0].tax_inclusive);
+
+      let finalTotalPaise = totalPaise;
+      let taxablePaise = Math.max(0, totalPaise);
+      let cgstPaise = 0;
+      let sgstPaise = 0;
+      let igstPaise = 0;
+      let taxPaise = 0;
+
+      if (totalPaise > 0 && gstRateBps > 0) {
+        const orgTaxRes = await client.query<{
+          tax_registration_number: string | null;
+          tax_state_name: string | null;
+        }>(
+          `SELECT tax_registration_number, tax_state_name
+           FROM public.organizations WHERE id = $1 LIMIT 1;`,
+          [orgId],
+        );
+        const guestTaxRes = await client.query<{
+          tax_id: string | null;
+          tax_state_name: string | null;
+        }>(
+          `SELECT tax_id, tax_state_name FROM public.lodge_guests
+           WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+          [orgId, resRow.rows[0].guest_id],
+        );
+        const tax = computeTaxBreakdown({
+          amountPaise: totalPaise,
+          gstRateBps,
+          taxInclusive,
+          supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+          supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+          recipientState: guestTaxRes.rows[0]?.tax_state_name ?? null,
+          recipientTaxId: guestTaxRes.rows[0]?.tax_id ?? null,
+        });
+        taxablePaise = tax.taxablePaise;
+        cgstPaise = tax.cgstPaise;
+        sgstPaise = tax.sgstPaise;
+        igstPaise = tax.igstPaise;
+        taxPaise = tax.taxPaise;
+        finalTotalPaise = tax.totalPaise;
+      }
+
       await client.query(
         `INSERT INTO lodge_charges (
           id, organization_id, reservation_id, guest_id, charge_date, charge_type,
-          description, quantity, unit_amount_paise, total_paise, status, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'posted', $11);`,
+          description, quantity, unit_amount_paise, total_paise,
+          sac_code, gst_rate_bps, tax_inclusive,
+          taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+          status, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'posted', $19);`,
         [
           `lchg-${crypto.randomUUID().slice(0, 12)}`,
           orgId,
@@ -1545,7 +1715,15 @@ export class LodgeService {
           dto.description.trim(),
           quantity,
           dto.unitAmountPaise,
-          totalPaise,
+          finalTotalPaise,
+          sacCode,
+          gstRateBps,
+          taxInclusive,
+          taxablePaise,
+          cgstPaise,
+          sgstPaise,
+          igstPaise,
+          taxPaise,
           actorId ?? null,
         ],
       );
