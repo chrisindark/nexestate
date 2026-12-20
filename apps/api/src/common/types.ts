@@ -1951,3 +1951,41 @@ export interface AccountingTaxSummary {
   totals: AccountingTaxTotals;
   slabs: AccountingRateSlabRow[];
 }
+
+// --- Notification const tuples (mirror of @nexestate/types) ---
+// Runtime values must live in the API bundle: @nexestate/types ships raw
+// TS source (exports ./src/index.ts), which Vercel's Node runtime cannot
+// resolve from dist/. Keep in sync with packages/types/src/index.ts.
+export const NOTIFICATION_TRIGGER_TYPES = [
+  'rent_due',
+  'rent_overdue',
+  'rent_receipt',
+  'lease_expiry',
+  'lodge_confirmation',
+  'dorm_fee_due',
+  'credit_reminder',
+] as const;
+
+export type NotificationTriggerType =
+  (typeof NOTIFICATION_TRIGGER_TYPES)[number];
+
+export const NOTIFICATION_CHANNELS = ['email', 'whatsapp_link'] as const;
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
+
+export const NOTIFICATION_RECIPIENT_TYPES = [
+  'tenant',
+  'lodge_guest',
+  'dorm_resident',
+  'pos_customer',
+] as const;
+export type NotificationRecipientType =
+  (typeof NOTIFICATION_RECIPIENT_TYPES)[number];
+
+export const NOTIFICATION_STATUSES = [
+  'pending',
+  'sent',
+  'prepared',
+  'skipped',
+  'failed',
+] as const;
+export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
