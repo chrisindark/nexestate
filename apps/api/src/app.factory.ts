@@ -95,6 +95,7 @@ export async function createConfiguredApp(): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     adapter,
+    { rawBody: true },
   );
   // Cast is safe: AppConfigModule registers a ConfigService with normalized config.
   const config = app.get(ConfigService) as AppConfigService;

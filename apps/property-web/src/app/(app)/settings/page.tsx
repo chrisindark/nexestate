@@ -33,6 +33,8 @@ import { TwoFactorSection } from '@/components/settings/TwoFactorSection';
 import { ActiveSessionsSection } from '@/components/settings/ActiveSessionsSection';
 import { AuditLogSection } from '@/components/settings/AuditLogSection';
 import { NotificationSettingsSection } from '@/components/settings/NotificationSettingsSection';
+import { DigestSettingsSection } from '@/components/settings/DigestSettingsSection';
+import { LocalizationSettingsSection } from '@/components/settings/LocalizationSettingsSection';
 import { TaxProfileSection } from '@/components/settings/TaxProfileSection';
 import { AccountantPackSection } from '@/components/settings/AccountantPackSection';
 import { WebDiagnosticsSection } from '@/components/settings/WebDiagnosticsSection';
@@ -394,6 +396,12 @@ export default function SettingsPage() {
 
           {/* Tenant & Guest Notifications (owner-only) */}
           <NotificationSettingsSection />
+
+          {/* Automated Owner Digests (owner-only) */}
+          <DigestSettingsSection />
+
+          {/* Workspace Currency, Locale & Timezone (owner-only) */}
+          <LocalizationSettingsSection />
 
           {/* User-Facing Activity & Audit Log Viewer (owner-only) */}
           <AuditLogSection />
