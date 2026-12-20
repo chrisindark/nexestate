@@ -121,6 +121,7 @@ export interface Business {
   contactName?: string | null;
   contactPhone?: string | null;
   gstin?: string | null;
+  taxStateName?: string | null;
   address?: string | null;
   stateName?: string | null;
   status: 'active' | 'inactive';
@@ -411,6 +412,11 @@ export interface SalesReturn {
   terminalPrefix: string;
   subtotalPaise: number;
   taxPaise: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  supplierStateName?: string | null;
+  itcEligible?: boolean;
   roundOffPaise: number;
   totalRefundPaise: number;
   refundMethod: SalesReturnRefundMethod;
@@ -464,6 +470,7 @@ export interface PosCustomer {
   phone?: string | null;
   email?: string | null;
   gstin?: string | null;
+  taxStateName?: string | null;
   address?: string | null;
   creditLimitPaise?: number | null;
   outstandingCreditPaise: number;
@@ -546,6 +553,11 @@ export interface VendorBill {
   dueDate?: string | null;
   subtotalPaise: number;
   taxPaise: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  supplierStateName?: string | null;
+  itcEligible?: boolean;
   roundOffPaise: number;
   totalPaise: number;
   paidPaise: number;
@@ -1944,12 +1956,67 @@ export interface AccountingTaxTotals {
   vendorBillsTotalPaise: number;
 }
 
+export interface AccountingCompletenessWarning {
+  code:
+    | 'MISSING_ORG_STATE'
+    | 'MISSING_BUSINESS_STATE'
+    | 'MISSING_COUNTERPARTY_STATE'
+    | 'MISSING_HSN_SAC'
+    | 'INVALID_GSTIN_CHECK_DIGIT'
+    | 'VENDOR_BILL_TAX_SPLIT_ESTIMATED';
+  severity: 'warning' | 'info';
+  message: string;
+  count: number;
+  affectedScope: 'organization' | 'pos' | 'rent' | 'lodge' | 'vendor_bills';
+}
+
+export interface AccountingItcNettingSummary {
+  output: {
+    igstPaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    totalPaise: number;
+  };
+  inputItc: {
+    igstPaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    totalPaise: number;
+    ineligibleTaxPaise: number;
+    explicitSplitCount: number;
+    estimatedFromTotalCount: number;
+  };
+  utilization: {
+    igstToIgstPaise: number;
+    igstToCgstPaise: number;
+    igstToSgstPaise: number;
+    cgstToCgstPaise: number;
+    cgstToIgstPaise: number;
+    sgstToSgstPaise: number;
+    sgstToIgstPaise: number;
+  };
+  netCashPayable: {
+    igstPaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    totalPaise: number;
+  };
+  itcCarryForward: {
+    igstPaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    totalPaise: number;
+  };
+}
+
 export interface AccountingTaxSummary {
   fromDate: string;
   toDate: string;
   taxProfile: OrganizationTaxProfile;
   totals: AccountingTaxTotals;
   slabs: AccountingRateSlabRow[];
+  itcNetting?: AccountingItcNettingSummary;
+  completenessWarnings?: AccountingCompletenessWarning[];
 }
 
 // --- Notification const tuples (mirror of @nexestate/types) ---

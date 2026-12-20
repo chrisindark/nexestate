@@ -52,7 +52,9 @@ describe('Slice 4D TaxProfileSection & AccountantPackSection', () => {
     expect(html).toContain('Tax Summary &amp; Accountant Export Pack');
     expect(html).toContain('Accountant Pack (.xlsx)');
     expect(html).toContain('Tax Register (.csv)');
-    expect(html).toContain('Tax Return (.json)');
+    expect(html).toContain('Stream (.ndjson)');
+    expect(html).toContain('GSTR-1 Portal (.json)');
+    expect(html).toContain('Summary (.json)');
   });
 
   it('hides AccountantPackSection from members without finance or pos:manage access', () => {

@@ -15,6 +15,7 @@ import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import { JobRunnerService } from '../jobs/job-runner.service.js';
 import { PlatformAccessService } from '../platform-access/platform-access.service.js';
+import type { RequestExportDto } from './dto/export.dto.js';
 import { rowsToCsv } from './export-csv.util.js';
 import { createZipArchive, type ZipEntry } from './zip.util.js';
 
@@ -32,6 +33,11 @@ export interface OrganizationExportRecord {
   byteSize: number | null;
   rowCounts: Record<string, number>;
   error: string | null;
+  progressTables?: number;
+  totalTables?: number;
+  attempts?: number;
+  startedAt?: string | null;
+  downloadedAt?: string | null;
   downloadUrl?: string | null;
   expiresInSeconds?: number;
   createdAt: string;
@@ -49,6 +55,11 @@ interface ExportRow {
   byteSize: number | null;
   rowCounts: Record<string, number>;
   error: string | null;
+  progressTables?: number | null;
+  totalTables?: number | null;
+  attempts?: number | null;
+  startedAt?: Date | string | null;
+  downloadedAt?: Date | string | null;
   createdAt: Date | string;
   completedAt: Date | string | null;
 }
@@ -57,6 +68,8 @@ export const EXPORT_BUCKET_NAME = 'org-exports';
 export const EXPORT_JOB_NAME = 'export-jobs';
 const SIGNED_URL_EXPIRES_SECONDS = 3600;
 const STORAGE_TIMEOUT_MS = 20_000;
+const MAX_EXPORT_ATTEMPTS = 3;
+const EXPORT_TOTAL_TABLES = 61;
 
 const EXPORT_COLUMNS = `
   id,
@@ -69,8 +82,31 @@ const EXPORT_COLUMNS = `
   byte_size AS "byteSize",
   row_counts AS "rowCounts",
   error,
+  COALESCE(progress_tables, 0) AS "progressTables",
+  COALESCE(total_tables, 0) AS "totalTables",
+  COALESCE(attempts, 0) AS "attempts",
+  started_at AS "startedAt",
+  downloaded_at AS "downloadedAt",
   created_at AS "createdAt",
   completed_at AS "completedAt"`;
+
+function scheduleBackgroundWork(work: () => Promise<void>): void {
+  const symbol = Symbol.for('@vercel/request-context');
+  const rcContainer = (
+    globalThis as Record<
+      symbol,
+      { get?: () => { waitUntil?: (p: Promise<unknown>) => void } } | undefined
+    >
+  )[symbol];
+  const waitUntil = rcContainer?.get?.()?.waitUntil;
+  if (typeof waitUntil === 'function') {
+    waitUntil(work());
+    return;
+  }
+  setImmediate(() => {
+    void work();
+  });
+}
 
 function toIso(value: Date | string | null): string | null {
   if (value === null) return null;
@@ -96,19 +132,63 @@ export class ExportsService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    // Register maintenance handler for stale export rows when invoked via cron.
+    // Register maintenance + async worker handler invoked via cron.
     this.jobRunner.registerJob(EXPORT_JOB_NAME, async () => {
-      const res = await this.db.userContextQuery<{ id: string }>(
+      const staleRes = await this.db.userContextQuery<{ id: string }>(
         { platformAdmin: true },
         `UPDATE public.organization_exports
          SET status = 'failed',
              error = 'Export job timed out before completion.',
              completed_at = CURRENT_TIMESTAMP
          WHERE status IN ('pending', 'running')
-           AND created_at < CURRENT_TIMESTAMP - interval '30 minutes'
+           AND (
+             (
+               status = 'running'
+               AND COALESCE(claimed_at, started_at, created_at)
+                 < CURRENT_TIMESTAMP - interval '30 minutes'
+             )
+             OR COALESCE(attempts, 0) >= $1
+           )
          RETURNING id;`,
+        [MAX_EXPORT_ATTEMPTS],
       );
-      return { staleMarkedFailed: res.rowCount ?? 0 };
+
+      const pendingRes = await this.db.userContextQuery<{
+        id: string;
+        organizationId: string;
+        requestedBy: string;
+      }>(
+        { platformAdmin: true },
+        `SELECT id, organization_id AS "organizationId", requested_by AS "requestedBy"
+         FROM public.organization_exports
+         WHERE (
+           status = 'pending'
+           OR (
+             status = 'running'
+             AND COALESCE(claimed_at, started_at, created_at) < CURRENT_TIMESTAMP - interval '10 minutes'
+           )
+         )
+           AND COALESCE(attempts, 0) < $1
+         ORDER BY created_at ASC
+         LIMIT 5;`,
+        [MAX_EXPORT_ATTEMPTS],
+      );
+
+      let processed = 0;
+      for (const row of pendingRes.rows) {
+        const didClaim = await this.claimAndProcessExport(
+          row.id,
+          row.organizationId,
+          null,
+        );
+        if (didClaim) processed += 1;
+      }
+
+      return {
+        staleMarkedFailed: staleRes.rowCount ?? 0,
+        pendingPickedUp: pendingRes.rows.length,
+        processed,
+      };
     });
   }
 
@@ -132,6 +212,11 @@ export class ExportsService implements OnModuleInit {
       byteSize: row.byteSize,
       rowCounts: row.rowCounts ?? {},
       error: row.error,
+      progressTables: Number(row.progressTables ?? 0),
+      totalTables: Number(row.totalTables ?? 0),
+      attempts: Number(row.attempts ?? 0),
+      startedAt: toIso(row.startedAt ?? null),
+      downloadedAt: toIso(row.downloadedAt ?? null),
       createdAt: toIso(row.createdAt) ?? '',
       completedAt: toIso(row.completedAt),
     };
@@ -292,9 +377,65 @@ export class ExportsService implements OnModuleInit {
       const shop_expenses = await q(
         `SELECT * FROM public.shop_expenses WHERE organization_id = $1 ORDER BY created_at;`,
       );
+      const pos_cashiers = await q(
+        `SELECT id, organization_id, business_id, display_name, role, is_active,
+                last_used_at, created_by, created_at, updated_at
+         FROM public.pos_cashiers WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const pos_customers = await q(
+        `SELECT * FROM public.pos_customers WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const pos_customer_payments = await q(
+        `SELECT * FROM public.pos_customer_payments WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const pos_payment_allocations = await q(
+        `SELECT * FROM public.pos_payment_allocations WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const sales_order_payments = await q(
+        `SELECT * FROM public.sales_order_payments WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const pos_held_orders = await q(
+        `SELECT * FROM public.pos_held_orders WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const sales_returns = await q(
+        `SELECT * FROM public.sales_returns WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const sales_return_items = await q(
+        `SELECT * FROM public.sales_return_items WHERE organization_id = $1 ORDER BY id;`,
+      );
+      const pos_shifts = await q(
+        `SELECT * FROM public.pos_shifts WHERE organization_id = $1 ORDER BY opened_at;`,
+      );
+      const vendor_bills = await q(
+        `SELECT * FROM public.vendor_bills WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const vendor_bill_payments = await q(
+        `SELECT * FROM public.vendor_bill_payments WHERE organization_id = $1 ORDER BY created_at;`,
+      );
 
       const support_tickets = await q(
         `SELECT * FROM public.support_tickets WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const documents = await q(
+        `SELECT id, organization_id, entity_type, entity_id, category, title,
+                file_name, mime_type, byte_size, sha256, bucket_name, status,
+                uploaded_by, notes, created_at, updated_at, deleted_at
+         FROM public.documents WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const notification_settings = await q(
+        `SELECT * FROM public.notification_settings WHERE organization_id = $1;`,
+      );
+      const notification_logs = await q(
+        `SELECT * FROM public.notification_logs WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const audit_logs = await q(
+        `SELECT * FROM public.audit_logs WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const demo_seed_records = await q(
+        `SELECT * FROM public.demo_seed_records WHERE organization_id = $1 ORDER BY created_at;`,
+      );
+      const activation_funnel_events = await q(
+        `SELECT * FROM public.activation_funnel_events WHERE organization_id = $1 ORDER BY occurred_at;`,
       );
 
       return {
@@ -340,7 +481,24 @@ export class ExportsService implements OnModuleInit {
         sales_order_items,
         pos_invoice_sequences,
         shop_expenses,
+        pos_cashiers,
+        pos_customers,
+        pos_customer_payments,
+        pos_payment_allocations,
+        sales_order_payments,
+        pos_held_orders,
+        sales_returns,
+        sales_return_items,
+        pos_shifts,
+        vendor_bills,
+        vendor_bill_payments,
         support_tickets,
+        documents,
+        notification_settings,
+        notification_logs,
+        audit_logs,
+        demo_seed_records,
+        activation_funnel_events,
       };
     });
 
@@ -492,35 +650,219 @@ export class ExportsService implements OnModuleInit {
     return `${auth.supabaseUrl}${prefix}${signed.startsWith('/') ? '' : '/'}${signed}`;
   }
 
+  /**
+   * Atomically claims a pending or stale-running export and executes it inside
+   * a tenant-scoped DB context. Returns true when this caller claimed & ran it.
+   */
+  async claimAndProcessExport(
+    exportId: string,
+    orgId: string,
+    user: AuthenticatedUser | null,
+    options?: { rethrow?: boolean },
+  ): Promise<boolean> {
+    const claimRes = await this.db.tenantQuery<{ id: string }>(
+      orgId,
+      `UPDATE public.organization_exports
+       SET status = 'running',
+           started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+           claimed_at = CURRENT_TIMESTAMP,
+           attempts = COALESCE(attempts, 0) + 1,
+           error = NULL
+       WHERE id = $1
+         AND organization_id = $2
+         AND COALESCE(attempts, 0) < $3
+         AND (
+           status = 'pending'
+           OR (
+             status = 'running'
+             AND COALESCE(claimed_at, started_at, created_at) < CURRENT_TIMESTAMP - interval '10 minutes'
+           )
+         )
+       RETURNING id;`,
+      [exportId, orgId, MAX_EXPORT_ATTEMPTS],
+    );
+    if (claimRes.rows.length === 0) {
+      return false;
+    }
+
+    try {
+      const tables = await this.collectOrganizationData(orgId);
+      const tableCount = Object.keys(tables).length;
+      await this.db.tenantQuery(
+        orgId,
+        `UPDATE public.organization_exports
+         SET progress_tables = $2,
+             total_tables = $3
+         WHERE id = $1;`,
+        [exportId, tableCount, tableCount],
+      );
+
+      const { buffer, rowCounts } = this.buildExportArchive(
+        exportId,
+        orgId,
+        tables,
+      );
+      const objectPath = `${orgId}/${exportId}.zip`;
+      await this.uploadArchive(objectPath, buffer);
+
+      await this.db.tenantQuery(
+        orgId,
+        `UPDATE public.organization_exports
+         SET status = 'succeeded',
+             object_path = $2,
+             byte_size = $3,
+             row_counts = $4::jsonb,
+             progress_tables = $5,
+             total_tables = $5,
+             completed_at = CURRENT_TIMESTAMP
+         WHERE id = $1;`,
+        [
+          exportId,
+          objectPath,
+          buffer.length,
+          JSON.stringify(rowCounts),
+          Object.keys(rowCounts).length,
+        ],
+      );
+
+      this.logger.log(
+        `Completed export ${exportId} for org=${orgId} (${buffer.length} bytes)`,
+      );
+      await this.audit.record({
+        category: 'export',
+        action: 'export.completed',
+        organizationId: orgId,
+        user,
+        resourceType: 'organization_export',
+        resourceId: exportId,
+        metadata: {
+          byteSize: buffer.length,
+          tableCount: Object.keys(rowCounts).length,
+        },
+      });
+    } catch (error) {
+      const message = (
+        error instanceof Error ? error.message : String(error)
+      ).slice(0, 2000);
+      // Async attempts requeue to 'pending' until the attempt budget is
+      // spent so the export-jobs cron can retry transient failures; sync
+      // mode (rethrow) is terminal on first failure for its caller.
+      const attemptLimit = options?.rethrow ? 1 : MAX_EXPORT_ATTEMPTS;
+      await this.db.tenantQuery(
+        orgId,
+        `UPDATE public.organization_exports
+         SET status = CASE
+               WHEN COALESCE(attempts, 0) >= $3 THEN 'failed'
+               ELSE 'pending'
+             END,
+             error = $2,
+             completed_at = CASE
+               WHEN COALESCE(attempts, 0) >= $3 THEN CURRENT_TIMESTAMP
+               ELSE NULL
+             END
+         WHERE id = $1;`,
+        [exportId, message, attemptLimit],
+      );
+      await this.audit.record({
+        category: 'export',
+        action: 'export.failed',
+        organizationId: orgId,
+        user,
+        resourceType: 'organization_export',
+        resourceId: exportId,
+        metadata: { error: message },
+      });
+      this.logger.error(
+        `Export ${exportId} failed for org=${orgId}: ${message}`,
+      );
+      if (options?.rethrow) {
+        throw error;
+      }
+    }
+
+    return true;
+  }
+
   async requestExport(
     user: AuthenticatedUser,
+    dto?: RequestExportDto,
   ): Promise<OrganizationExportRecord> {
     await this.assertCanExport(user);
     const orgId = user.organizationId;
+    const force = dto?.force === true;
+    const mode = dto?.mode ?? 'async';
     const dayKolkata = getTodayKolkata();
-    const idempotencyKey = `org-export:${orgId}:${user.userId}:${dayKolkata}`;
+    const dailyKey = `org-export:${orgId}:${user.userId}:${dayKolkata}`;
 
-    const existingRes = await this.db.tenantQuery<ExportRow>(
-      orgId,
-      `SELECT ${EXPORT_COLUMNS}
-       FROM public.organization_exports
-       WHERE idempotency_key = $1
-       LIMIT 1;`,
-      [idempotencyKey],
+    if (!force) {
+      const existingRes = await this.db.tenantQuery<ExportRow>(
+        orgId,
+        `SELECT ${EXPORT_COLUMNS}
+         FROM public.organization_exports
+         WHERE idempotency_key = $1
+         LIMIT 1;`,
+        [dailyKey],
+      );
+      if (existingRes.rows[0]) {
+        const existing = this.mapRow(existingRes.rows[0]);
+        if (existing.status === 'failed') {
+          await this.db.tenantQuery(
+            orgId,
+            `DELETE FROM public.organization_exports WHERE idempotency_key = $1;`,
+            [dailyKey],
+          );
+        } else {
+          if (existing.status === 'succeeded' && existing.objectPath) {
+            existing.downloadUrl = await this.createSignedDownloadUrl(
+              existing.objectPath,
+            );
+            existing.expiresInSeconds = SIGNED_URL_EXPIRES_SECONDS;
+          }
+          return existing;
+        }
+      }
+    }
+
+    const exportId = randomUUID();
+    const idempotencyKey = force
+      ? `org-export:${orgId}:${user.userId}:${exportId}`
+      : dailyKey;
+
+    this.logger.log(
+      `Queueing organization data export ${exportId} (mode=${mode}, force=${force}) for org=${orgId} requestedBy=${user.userId}`,
     );
-    if (existingRes.rows[0]) {
-      const existing = this.mapRow(existingRes.rows[0]);
-      if (existing.status === 'failed') {
-        // A failed export must be retryable the same day: drop the failed
-        // record so the run below inserts a fresh one. JobRunnerService
-        // likewise reclaims its failed job row under the same key. (tenant
-        // policy is FOR ALL, so the org-scoped DELETE is permitted.)
-        await this.db.tenantQuery(
-          orgId,
-          `DELETE FROM public.organization_exports WHERE idempotency_key = $1;`,
-          [idempotencyKey],
-        );
-      } else {
+
+    const insertRes = await this.db.tenantQuery<ExportRow>(
+      orgId,
+      `INSERT INTO public.organization_exports (
+         id, organization_id, requested_by, idempotency_key,
+         status, bucket_name, total_tables, progress_tables, attempts
+       )
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, 0, 0)
+       ON CONFLICT (idempotency_key) DO NOTHING
+       RETURNING ${EXPORT_COLUMNS};`,
+      [
+        exportId,
+        orgId,
+        user.userId,
+        idempotencyKey,
+        EXPORT_BUCKET_NAME,
+        EXPORT_TOTAL_TABLES,
+      ],
+    );
+
+    const createdRow = insertRes.rows[0];
+    if (!createdRow) {
+      const raceRes = await this.db.tenantQuery<ExportRow>(
+        orgId,
+        `SELECT ${EXPORT_COLUMNS}
+         FROM public.organization_exports
+         WHERE idempotency_key = $1
+         LIMIT 1;`,
+        [idempotencyKey],
+      );
+      if (raceRes.rows[0]) {
+        const existing = this.mapRow(raceRes.rows[0]);
         if (existing.status === 'succeeded' && existing.objectPath) {
           existing.downloadUrl = await this.createSignedDownloadUrl(
             existing.objectPath,
@@ -531,137 +873,90 @@ export class ExportsService implements OnModuleInit {
       }
     }
 
-    const exportId = randomUUID();
-    this.logger.log(
-      `Starting organization data export ${exportId} for org=${orgId} requestedBy=${user.userId}`,
-    );
-
-    await this.jobRunner.runJob(
-      EXPORT_JOB_NAME,
-      idempotencyKey,
-      async ({ jobId }) => {
-        await this.db.tenantQuery(
-          orgId,
-          `INSERT INTO public.organization_exports (
-             id, organization_id, requested_by, job_id, idempotency_key,
-             status, bucket_name
-           )
-           VALUES ($1, $2, $3, $4, $5, 'running', $6)
-           ON CONFLICT (idempotency_key) DO NOTHING;`,
-          [
-            exportId,
-            orgId,
-            user.userId,
-            jobId,
-            idempotencyKey,
-            EXPORT_BUCKET_NAME,
-          ],
-        );
-
-        try {
-          const tables = await this.collectOrganizationData(orgId);
-          const { buffer, rowCounts } = this.buildExportArchive(
-            exportId,
-            orgId,
-            tables,
-          );
-          const objectPath = `${orgId}/${exportId}.zip`;
-          await this.uploadArchive(objectPath, buffer);
-
+    if (mode === 'sync') {
+      await this.jobRunner.runJob(
+        EXPORT_JOB_NAME,
+        idempotencyKey,
+        async ({ jobId }) => {
           await this.db.tenantQuery(
             orgId,
-            `UPDATE public.organization_exports
-             SET status = 'succeeded',
-                 object_path = $2,
-                 byte_size = $3,
-                 row_counts = $4::jsonb,
-                 completed_at = CURRENT_TIMESTAMP
-             WHERE id = $1;`,
-            [exportId, objectPath, buffer.length, JSON.stringify(rowCounts)],
+            `UPDATE public.organization_exports SET job_id = $2 WHERE id = $1;`,
+            [exportId, jobId],
           );
-
-          this.logger.log(
-            `Completed export ${exportId} for org=${orgId} (${buffer.length} bytes)`,
-          );
-          await this.audit.record({
-            category: 'export',
-            action: 'export.completed',
-            organizationId: orgId,
-            user,
-            resourceType: 'organization_export',
-            resourceId: exportId,
-            metadata: {
-              byteSize: buffer.length,
-              tableCount: Object.keys(rowCounts).length,
-            },
+          await this.claimAndProcessExport(exportId, orgId, user, {
+            rethrow: true,
           });
-          return { exportId, organizationId: orgId, byteSize: buffer.length };
-        } catch (error) {
-          const message = (
-            error instanceof Error ? error.message : String(error)
-          ).slice(0, 2000);
-          await this.db.tenantQuery(
-            orgId,
-            `UPDATE public.organization_exports
-             SET status = 'failed',
-                 error = $2,
-                 completed_at = CURRENT_TIMESTAMP
-             WHERE id = $1;`,
-            [exportId, message],
-          );
-          await this.audit.record({
-            category: 'export',
-            action: 'export.failed',
-            organizationId: orgId,
-            user,
-            resourceType: 'organization_export',
-            resourceId: exportId,
-            metadata: { error: message },
-          });
-          throw error;
-        }
-      },
-      { organizationId: orgId, requestedBy: user.userId },
-    );
+          return { exportId, organizationId: orgId, mode: 'sync' };
+        },
+        { organizationId: orgId, requestedBy: user.userId, exportId },
+      );
 
-    const finalRes = await this.db.tenantQuery<ExportRow>(
-      orgId,
-      `SELECT ${EXPORT_COLUMNS}
-       FROM public.organization_exports
-       WHERE idempotency_key = $1
-       LIMIT 1;`,
-      [idempotencyKey],
-    );
-    const record = finalRes.rows[0]
-      ? this.mapRow(finalRes.rows[0])
+      return this.getExport(user, exportId);
+    }
+
+    // Async path: return 202 pending immediately and kick background work.
+    await this.audit.record({
+      category: 'export',
+      action: 'export.queued',
+      organizationId: orgId,
+      user,
+      resourceType: 'organization_export',
+      resourceId: exportId,
+      metadata: { force, mode: 'async' },
+    });
+
+    scheduleBackgroundWork(async () => {
+      await this.claimAndProcessExport(exportId, orgId, user);
+    });
+
+    return createdRow
+      ? this.mapRow(createdRow)
       : {
           id: exportId,
           organizationId: orgId,
           requestedBy: user.userId,
           jobId: null,
-          status: 'failed' as const,
+          status: 'pending',
           bucketName: EXPORT_BUCKET_NAME,
           objectPath: null,
           byteSize: null,
           rowCounts: {},
-          error: 'Export record could not be loaded.',
+          error: null,
+          progressTables: 0,
+          totalTables: EXPORT_TOTAL_TABLES,
+          attempts: 0,
           createdAt: new Date().toISOString(),
-          completedAt: new Date().toISOString(),
+          completedAt: null,
         };
+  }
 
-    if (record.status === 'succeeded' && record.objectPath) {
-      record.downloadUrl = await this.createSignedDownloadUrl(
-        record.objectPath,
-      );
-      record.expiresInSeconds = SIGNED_URL_EXPIRES_SECONDS;
+  async triggerExportProcessing(
+    user: AuthenticatedUser,
+    exportId: string,
+  ): Promise<OrganizationExportRecord> {
+    await this.assertCanExport(user);
+    const check = await this.db.tenantQuery<ExportRow>(
+      user.organizationId,
+      `SELECT ${EXPORT_COLUMNS}
+       FROM public.organization_exports
+       WHERE id = $1 AND organization_id = $2
+       LIMIT 1;`,
+      [exportId, user.organizationId],
+    );
+    if (!check.rows[0]) {
+      throw new NotFoundException('Organization export not found.');
     }
-
-    return record;
+    const current = this.mapRow(check.rows[0]);
+    if (current.status === 'pending' || current.status === 'running') {
+      await this.claimAndProcessExport(exportId, user.organizationId, user);
+    }
+    return this.getExport(user, exportId);
   }
 
   async getExport(
     user: AuthenticatedUser,
     exportId: string,
+    options?: { markDownloaded?: boolean },
   ): Promise<OrganizationExportRecord> {
     await this.assertCanExport(user);
     const res = await this.db.tenantQuery<ExportRow>(
@@ -682,6 +977,21 @@ export class ExportsService implements OnModuleInit {
         record.objectPath,
       );
       record.expiresInSeconds = SIGNED_URL_EXPIRES_SECONDS;
+      if (options?.markDownloaded && record.downloadUrl) {
+        const dlRes = await this.db.tenantQuery<{
+          downloadedAt: Date | string;
+        }>(
+          user.organizationId,
+          `UPDATE public.organization_exports
+           SET downloaded_at = CURRENT_TIMESTAMP
+           WHERE id = $1 AND organization_id = $2
+           RETURNING downloaded_at AS "downloadedAt";`,
+          [exportId, user.organizationId],
+        );
+        if (dlRes.rows[0]?.downloadedAt) {
+          record.downloadedAt = toIso(dlRes.rows[0].downloadedAt);
+        }
+      }
     }
     return record;
   }

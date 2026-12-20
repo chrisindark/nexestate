@@ -6,7 +6,7 @@ Exports are stored in a **private** Supabase Storage bucket named `org-exports` 
 
 If the `org-exports` bucket has not been created yet, export requests degrade honestly: the export record stores `status = 'failed'` with the storage error message, and re-requesting the same day retries the export instead of replaying the failure.
 
-Exports currently run **synchronously inside the request** (collect → zip → upload) rather than on a background worker: fine for beta-sized workspaces, but a very large workspace may exceed the serverless time limit, in which case the export is marked `failed` (the `export-jobs` sweeper also fails rows stuck `pending`/`running` for over 30 minutes) and re-requesting retries it.
+Exports now run **asynchronously** (`POST /api/v1/organizations/current/export` returns HTTP `202` with `status = 'pending'`, kicking background work via Vercel `waitUntil` or `setImmediate`, with an idempotent `POST /api/v1/organizations/current/export/:id/process` safety net and `export-jobs` cron recovery for stalled/pending rows up to 3 attempts). Owners can also permanently delete their workspace via **Settings → Export my data → Delete workspace** (`POST /api/v1/organizations/current/purge`), gated by primary-owner status, backup download acknowledgement, exact workspace-name confirmation, and a fresh TOTP/recovery code (`048_async_exports_and_owner_purge.sql`).
 
 ---
 

@@ -114,6 +114,9 @@ import {
   OrganizationExport,
   ActiveSessionsResponse,
   RevokeOtherSessionsResponse,
+  RevokeSessionResponse,
+  SelfPurgeOrganizationPayload,
+  SelfPurgeOrganizationResult,
   DemoMode,
   DemoStatus,
   DemoSeedResult,
@@ -1527,6 +1530,7 @@ export async function createPosCustomer(
     phone?: string;
     email?: string;
     gstin?: string;
+    taxStateName?: string;
     address?: string;
     creditLimitPaise?: number;
     notes?: string;
@@ -1745,11 +1749,16 @@ export async function createVendorBill(
     billNumber: string;
     vendorName: string;
     vendorGstin?: string;
+    supplierStateName?: string;
     category?: string;
     billDate: string;
     dueDate?: string;
     subtotalPaise: number;
     taxPaise?: number;
+    cgstPaise?: number;
+    sgstPaise?: number;
+    igstPaise?: number;
+    itcEligible?: boolean;
     roundOffPaise?: number;
     autoRoundOff?: boolean;
     notes?: string;
@@ -3415,10 +3424,35 @@ export async function revokeOtherSessions(): Promise<RevokeOtherSessionsResponse
   return handleResponse<RevokeOtherSessionsResponse>(res);
 }
 
-export async function requestOrganizationExport(): Promise<OrganizationExport> {
+export async function revokeSessionById(
+  id: string,
+): Promise<RevokeSessionResponse> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/auth/sessions/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+  return handleResponse<RevokeSessionResponse>(res);
+}
+
+export async function requestOrganizationExport(options?: {
+  force?: boolean;
+  mode?: 'async' | 'sync';
+}): Promise<OrganizationExport> {
   const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/export`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options ?? {}),
   });
+  return handleResponse<OrganizationExport>(res);
+}
+
+export async function processOrganizationExport(
+  id: string,
+): Promise<OrganizationExport> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/organizations/current/export/${encodeURIComponent(id)}/process`,
+    { method: 'POST' },
+  );
   return handleResponse<OrganizationExport>(res);
 }
 
@@ -3431,12 +3465,27 @@ export async function fetchOrganizationExports(): Promise<OrganizationExport[]> 
 
 export async function fetchOrganizationExport(
   id: string,
+  options?: { download?: boolean },
 ): Promise<OrganizationExport> {
+  const qs = options?.download ? '?download=true' : '';
   const res = await apiFetch(
-    `${API_BASE}/api/v1/organizations/current/export/${encodeURIComponent(id)}`,
+    `${API_BASE}/api/v1/organizations/current/export/${encodeURIComponent(id)}${qs}`,
     { cache: 'no-store' },
   );
   return handleResponse<OrganizationExport>(res);
+}
+
+export async function selfPurgeCurrentOrganization(
+  payload: SelfPurgeOrganizationPayload,
+): Promise<SelfPurgeOrganizationResult> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/purge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await handleResponse<SelfPurgeOrganizationResult>(res);
+  clearApiCache();
+  return result;
 }
 
 export async function fetchDemoStatus(): Promise<DemoStatus> {
@@ -3807,7 +3856,9 @@ export interface AccountingQueryFilters {
 }
 
 function buildAccountingQueryString(
-  filters?: AccountingQueryFilters & { format?: 'xlsx' | 'csv' },
+  filters?: AccountingQueryFilters & {
+    format?: 'xlsx' | 'csv' | 'ndjson' | 'summary' | 'portal';
+  },
 ): string {
   const params = new URLSearchParams();
   if (filters?.fromDate) params.set('fromDate', filters.fromDate);
@@ -3829,13 +3880,44 @@ export async function fetchAccountingTaxSummary(
 }
 
 export async function fetchAccountingGstr1Json(
-  filters?: AccountingQueryFilters,
+  filters?: AccountingQueryFilters & { format?: 'summary' | 'portal' },
 ): Promise<Record<string, unknown>> {
   const res = await apiFetch(
     `${API_BASE}/api/v1/accounting/export/gstr1.json${buildAccountingQueryString(filters)}`,
     { cache: 'no-store' },
   );
   return handleResponse<Record<string, unknown>>(res);
+}
+
+export async function downloadAccountingStreamExport(
+  filters?: AccountingQueryFilters & { format?: 'csv' | 'ndjson' },
+): Promise<void> {
+  const format = filters?.format ?? 'csv';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/accounting/export/stream${buildAccountingQueryString({
+      ...filters,
+      format,
+    })}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) {
+    throw new ApiError(
+      `Streaming accounting export failed (${res.status})`,
+      res.status,
+    );
+  }
+  const blob = await res.blob();
+  if (typeof window === 'undefined') return;
+  const from = filters?.fromDate ?? 'start';
+  const to = filters?.toDate ?? new Date().toISOString().slice(0, 10);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `nexestate-tax-register-${from}-to-${to}.${format}`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function downloadAccountingPack(

@@ -277,7 +277,7 @@ describe('BusinessesService space assignment & lease coexistence', () => {
           organizationId: 'org-1',
           name: 'Corner Mart',
           businessType: 'retail_fmcg',
-          gstin: '29AABCU9603R1ZM',
+          gstin: '29AABCU9603R1ZJ',
           address: '100 Feet Road, Indiranagar, Bengaluru 560038',
           stateName: 'Karnataka',
           status: 'active',
@@ -291,17 +291,17 @@ describe('BusinessesService space assignment & lease coexistence', () => {
     const created = await service.createBusiness('org-1', {
       name: 'Corner Mart',
       businessType: 'retail_fmcg',
-      gstin: '29aabcu9603r1zm',
+      gstin: '29aabcu9603r1zj',
       address: ' 100 Feet Road, Indiranagar, Bengaluru 560038 ',
       stateName: ' Karnataka ',
     });
 
-    expect(created.gstin).toBe('29AABCU9603R1ZM');
+    expect(created.gstin).toBe('29AABCU9603R1ZJ');
     expect(created.assignedSpaces).toEqual([]);
     const insertCall = db.tenantQuery.mock.calls.find(([, sql]) =>
       sql.startsWith('INSERT INTO businesses'),
     );
-    expect(insertCall?.[2]?.[6]).toBe('29AABCU9603R1ZM');
+    expect(insertCall?.[2]?.[6]).toBe('29AABCU9603R1ZJ');
     expect(insertCall?.[2]?.[7]).toBe(
       '100 Feet Road, Indiranagar, Bengaluru 560038',
     );

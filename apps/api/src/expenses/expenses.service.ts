@@ -299,6 +299,11 @@ export class ExpensesService {
       due_date: string | Date | null;
       subtotal_paise: string | number;
       tax_paise: string | number;
+      cgst_paise?: string | number | null;
+      sgst_paise?: string | number | null;
+      igst_paise?: string | number | null;
+      supplier_state_name?: string | null;
+      itc_eligible?: boolean | null;
       round_off_paise: string | number;
       total_paise: string | number;
       paid_paise: string | number;
@@ -366,6 +371,11 @@ export class ExpensesService {
       dueDate: toYmdString(b.due_date),
       subtotalPaise: Number(b.subtotal_paise),
       taxPaise: Number(b.tax_paise),
+      cgstPaise: Number(b.cgst_paise ?? 0),
+      sgstPaise: Number(b.sgst_paise ?? 0),
+      igstPaise: Number(b.igst_paise ?? 0),
+      supplierStateName: b.supplier_state_name ?? null,
+      itcEligible: b.itc_eligible !== false,
       roundOffPaise: Number(b.round_off_paise),
       totalPaise: Number(b.total_paise),
       paidPaise: Number(b.paid_paise),
@@ -412,6 +422,15 @@ export class ExpensesService {
     }
 
     const taxPaise = dto.taxPaise ?? 0;
+    const cgstPaise = dto.cgstPaise ?? 0;
+    const sgstPaise = dto.sgstPaise ?? 0;
+    const igstPaise = dto.igstPaise ?? 0;
+    if (cgstPaise + sgstPaise + igstPaise > taxPaise) {
+      throw new BadRequestException(
+        'Sum of CGST, SGST, and IGST cannot exceed total vendor bill tax.',
+      );
+    }
+    const itcEligible = dto.itcEligible !== false;
     const rawTotal = dto.subtotalPaise + taxPaise;
     const roundOffPaise = dto.autoRoundOff
       ? computeRoundOffPaise(rawTotal)
@@ -426,14 +445,16 @@ export class ExpensesService {
         orgId,
         `INSERT INTO vendor_bills (
            id, organization_id, business_id, property_id, bill_number,
-           vendor_name, vendor_gstin, category, bill_date, due_date,
-           subtotal_paise, tax_paise, round_off_paise, total_paise,
+           vendor_name, vendor_gstin, supplier_state_name, category, bill_date, due_date,
+           subtotal_paise, tax_paise, cgst_paise, sgst_paise, igst_paise,
+           itc_eligible, round_off_paise, total_paise,
            paid_paise, amount_due_paise, payment_status, notes, created_by
          ) VALUES (
            $1, $2, $3, $4, $5,
-           $6, $7, $8, $9, $10,
-           $11, $12, $13, $14,
-           0, $14, 'UNPAID', $15, $16
+           $6, $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16,
+           $17, $18, $19,
+           0, $19, 'UNPAID', $20, $21
          ) RETURNING id`,
         [
           shortId('vbill-', 30),
@@ -443,11 +464,16 @@ export class ExpensesService {
           dto.billNumber.trim(),
           dto.vendorName.trim(),
           dto.vendorGstin?.trim().toUpperCase() || null,
+          dto.supplierStateName?.trim() || null,
           dto.category?.trim() || 'SUPPLIES',
           dto.billDate,
           dto.dueDate ?? null,
           dto.subtotalPaise,
           taxPaise,
+          cgstPaise,
+          sgstPaise,
+          igstPaise,
+          itcEligible,
           roundOffPaise,
           totalPaise,
           dto.notes?.trim() || null,

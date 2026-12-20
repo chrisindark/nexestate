@@ -23,3 +23,15 @@ export class AccountingPackExportQueryDto extends AccountingQueryDto {
   @IsIn(['xlsx', 'csv'])
   format?: 'xlsx' | 'csv';
 }
+
+export class Gstr1ExportQueryDto extends AccountingQueryDto {
+  @IsOptional()
+  @IsIn(['summary', 'portal'])
+  format?: 'summary' | 'portal';
+}
+
+export class AccountingStreamExportQueryDto extends AccountingQueryDto {
+  @IsOptional()
+  @IsIn(['csv', 'ndjson'])
+  format?: 'csv' | 'ndjson';
+}

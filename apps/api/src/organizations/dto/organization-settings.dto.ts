@@ -82,3 +82,40 @@ export class UpdateOrganizationTaxProfileDto {
   @MaxLength(64)
   taxStateName?: string | null;
 }
+
+export class SelfPurgeOrganizationDto {
+  /** Must match the exact workspace name to prevent accidental deletion. */
+  @IsString()
+  @MaxLength(255)
+  confirmOrganizationName!: string;
+
+  /** Owner must explicitly confirm they downloaded/saved their data backup. */
+  @IsBoolean()
+  acknowledgeBackupDownloaded!: boolean;
+
+  /** Optional succeeded export snapshot ID tied to this workspace. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  backupExportId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  totpCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  recoveryCode?: string;
+
+  /** When true, also delete the requesting owner's Auth user if orphaned. */
+  @IsOptional()
+  @IsBoolean()
+  deleteAuthUserIfOrphan?: boolean;
+}

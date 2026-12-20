@@ -63,6 +63,7 @@ interface CustomerRow {
   phone: string | null;
   email: string | null;
   gstin: string | null;
+  tax_state_name?: string | null;
   address: string | null;
   credit_limit_paise: string | number | null;
   outstanding_credit_paise: string | number;
@@ -127,6 +128,7 @@ function mapCustomer(row: CustomerRow): PosCustomer {
     phone: row.phone ?? null,
     email: row.email ?? null,
     gstin: row.gstin ?? null,
+    taxStateName: row.tax_state_name ?? null,
     address: row.address ?? null,
     creditLimitPaise:
       row.credit_limit_paise !== null && row.credit_limit_paise !== undefined
@@ -412,9 +414,9 @@ export class PosLedgerService {
         const id = shortId('cust-', 31);
         const res = await client.query<CustomerRow>(
           `INSERT INTO pos_customers (
-             id, organization_id, business_id, name, phone, email, gstin, address,
+             id, organization_id, business_id, name, phone, email, gstin, tax_state_name, address,
              credit_limit_paise, notes
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING *`,
           [
             id,
@@ -424,6 +426,7 @@ export class PosLedgerService {
             dto.phone?.trim() || null,
             dto.email?.trim() || null,
             dto.gstin?.trim().toUpperCase() || null,
+            dto.taxStateName?.trim() || null,
             dto.address?.trim() || null,
             dto.creditLimitPaise ?? null,
             dto.notes?.trim() || null,
@@ -477,12 +480,13 @@ export class PosLedgerService {
                phone = $2,
                email = $3,
                gstin = $4,
-               address = $5,
-               credit_limit_paise = $6,
-               notes = $7,
-               is_active = $8,
+               tax_state_name = $5,
+               address = $6,
+               credit_limit_paise = $7,
+               notes = $8,
+               is_active = $9,
                updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $9 AND id = $10
+           WHERE organization_id = $10 AND id = $11
            RETURNING *`,
           [
             dto.name?.trim() ?? cur.name,
@@ -491,6 +495,9 @@ export class PosLedgerService {
             dto.gstin !== undefined
               ? dto.gstin.trim().toUpperCase() || null
               : cur.gstin,
+            dto.taxStateName !== undefined
+              ? dto.taxStateName.trim() || null
+              : (cur.tax_state_name ?? null),
             dto.address !== undefined
               ? dto.address.trim() || null
               : cur.address,

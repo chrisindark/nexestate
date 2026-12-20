@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { createClient } from '@supabase/supabase-js';
 import type { PaginatedResult } from '../common/types.js';
+import { deleteSupabaseStorageObjects } from '../common/supabase-storage.util.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
 import {
@@ -45,13 +46,6 @@ interface PurgeStorageRef {
 }
 
 const SUPABASE_ADMIN_TIMEOUT_MS = 15_000;
-
-function encodeStoragePath(objectPath: string): string {
-  return objectPath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
 
 export interface AdminOrganization {
   id: string;
@@ -488,46 +482,13 @@ export class AdminOrganizationsService {
     const supabaseUrl = authCfg?.supabaseUrl?.replace(/\/+$/, '') ?? '';
     const secretKey = authCfg?.secretKey ?? '';
 
-    let storageObjectsDeleted = 0;
-    const storageWarnings: string[] = [];
-    if (purged.storageObjects.length > 0) {
-      if (!supabaseUrl || !secretKey) {
-        storageWarnings.push(
-          'SUPABASE_URL / SUPABASE_SECRET_KEY not configured; Storage files were not removed automatically.',
-        );
-      } else {
-        const storage = createClient(supabaseUrl, secretKey, {
-          auth: { persistSession: false },
-          global: { headers: { apikey: secretKey } },
-        }).storage;
-        for (const obj of purged.storageObjects) {
-          try {
-            const controller = new AbortController();
-            const timeout = setTimeout(
-              () => controller.abort(),
-              SUPABASE_ADMIN_TIMEOUT_MS,
-            );
-            const res = await storage
-              .from(obj.bucketName)
-              .remove([encodeStoragePath(obj.objectPath)])
-              .then(() => ({ error: null }))
-              .catch((error) => ({ error }))
-              .finally(() => clearTimeout(timeout));
-            if (!res.error) {
-              storageObjectsDeleted += 1;
-            } else {
-              storageWarnings.push(
-                `${obj.bucketName}/${obj.objectPath}: ${res.error?.message ?? String(res.error)}`,
-              );
-            }
-          } catch (error) {
-            storageWarnings.push(
-              `${obj.bucketName}/${obj.objectPath}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-      }
-    }
+    const storageResult = await deleteSupabaseStorageObjects(
+      supabaseUrl,
+      secretKey,
+      purged.storageObjects,
+    );
+    const storageObjectsDeleted = storageResult.deletedCount;
+    const storageWarnings = storageResult.warnings;
 
     let authUsersDeleted = 0;
     const authUserWarnings: string[] = [];

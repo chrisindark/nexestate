@@ -3,6 +3,8 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
+  HttpStatus,
   Post,
   Put,
 } from '@nestjs/common';
@@ -23,6 +25,7 @@ import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import {
   CompleteOnboardingDto,
+  SelfPurgeOrganizationDto,
   UpdateOrganizationModulesDto,
   UpdateOrganizationTaxProfileDto,
 } from './dto/organization-settings.dto.js';
@@ -262,5 +265,15 @@ export class OrganizationsController {
       },
     });
     return updated;
+  }
+
+  @Post('current/purge')
+  @HttpCode(HttpStatus.OK)
+  async selfPurgeWorkspace(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: SelfPurgeOrganizationDto,
+  ) {
+    return this.organizationsService.selfPurgeWorkspace(orgId, user, dto);
   }
 }
