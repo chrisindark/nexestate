@@ -21,9 +21,9 @@ import type {
   SalesReturnRefundMethod,
   SplitTenderMethod,
 } from '../../common/types.js';
+import { IsValidGstin } from '../../common/dto/tax-id.validator.js';
 import { CASHIER_ID_RE, CASHIER_PIN_RE } from './cashier.dto.js';
 
-const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TERMINAL_PREFIX_RE = /^[A-Za-z0-9_-]{1,16}$/;
 
@@ -314,8 +314,16 @@ export class CreatePosCustomerDto {
   @IsOptional()
   @Transform(trimString)
   @IsString()
-  @Matches(GSTIN_RE, { message: 'Invalid 15-character GSTIN format' })
+  @IsValidGstin({
+    message: 'Invalid 15-character GSTIN format or check digit',
+  })
   gstin?: string;
+
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(64)
+  taxStateName?: string;
 
   @IsOptional()
   @Transform(trimString)

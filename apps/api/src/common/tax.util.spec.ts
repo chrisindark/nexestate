@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeGstinCheckDigit,
   computeTaxBreakdown,
   extractGstinStateCode,
+  hasValidGstinCheckDigit,
   isAcceptableTaxId,
   isInterStateSupply,
   isValidGstin,
+  matchesGstinShape,
   stateCodeFromName,
 } from './tax.util.js';
 
@@ -35,8 +38,8 @@ describe('tax.util', () => {
     const inter = computeTaxBreakdown({
       amountPaise: 1_000_000,
       gstRateBps: 1200,
-      supplierTaxId: '29AABCU9603R1ZM',
-      recipientTaxId: '27AAACB1234C1Z5',
+      supplierTaxId: '29AABCU9603R1ZJ',
+      recipientTaxId: '27AAACB1234C1ZF',
     });
     expect(inter.interState).toBe(true);
     expect(inter.igstPaise).toBe(120_000);
@@ -51,7 +54,7 @@ describe('tax.util', () => {
     });
     expect(odd.taxablePaise + odd.taxPaise).toBe(105);
     expect(odd.cgstPaise + odd.sgstPaise).toBe(odd.taxPaise);
-    expect(extractGstinStateCode('29AABCU9603R1ZM')).toBe('29');
+    expect(extractGstinStateCode('29AABCU9603R1ZJ')).toBe('29');
     expect(
       isInterStateSupply({
         supplierState: 'Karnataka',
@@ -60,16 +63,26 @@ describe('tax.util', () => {
     ).toBe(true);
   });
 
-  it('validates GSTIN-shaped tax IDs and resolves state names to GST codes', () => {
-    expect(isValidGstin('29AABCU9603R1ZM')).toBe(true);
+  it('validates GSTIN shape and mod-36 check digit and resolves state codes', () => {
+    expect(computeGstinCheckDigit('29AABCU9603R1Z')).toBe('J');
+    expect(computeGstinCheckDigit('27AAACB1234C1Z')).toBe('F');
+    expect(computeGstinCheckDigit('short')).toBeNull();
+
+    expect(matchesGstinShape('29AABCU9603R1ZM')).toBe(true);
+    expect(hasValidGstinCheckDigit('29AABCU9603R1ZM')).toBe(false);
+    expect(hasValidGstinCheckDigit('29AABCU9603R1ZJ')).toBe(true);
+
+    expect(isValidGstin('29AABCU9603R1ZJ')).toBe(true);
+    expect(isValidGstin('29AABCU9603R1ZM')).toBe(false); // bad mod-36 check digit
     expect(isValidGstin('29AABCU9603R1Z')).toBe(false);
     expect(isValidGstin(null)).toBe(false);
 
-    // Only 15-char values starting with a state code are format-checked;
+    // Only 15-char values starting with a state code are validated for GSTIN shape + check digit;
     // PANs and other free-form IDs pass through untouched.
-    expect(isAcceptableTaxId('29AABCU9603R1ZM')).toBe(true);
+    expect(isAcceptableTaxId('29AABCU9603R1ZJ')).toBe(true);
+    expect(isAcceptableTaxId('29AABCU9603R1ZM')).toBe(false);
     expect(isAcceptableTaxId('29AABCU9603R1Z!')).toBe(false);
-    expect(isAcceptableTaxId('ABCDE1234F')).toBe(true); // PAN-shaped
+    expect(isAcceptableTaxId('ABCDE1234F')).toBe(true);
     expect(isAcceptableTaxId('VAT-998877')).toBe(true);
     expect(isAcceptableTaxId('')).toBe(true);
     expect(isAcceptableTaxId(null)).toBe(true);

@@ -24,6 +24,11 @@ import { SupabaseAuthService } from './supabase-auth.service.js';
     ModuleAccessGuard,
     SessionsService,
   ],
-  exports: [SupabaseAuthService, SupabaseAuthGuard, ModuleAccessGuard],
+  exports: [
+    SupabaseAuthService,
+    SupabaseAuthGuard,
+    ModuleAccessGuard,
+    SessionsService,
+  ],
 })
 export class AuthModule {}

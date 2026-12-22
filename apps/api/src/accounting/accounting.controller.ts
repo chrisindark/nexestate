@@ -16,6 +16,8 @@ import { AccountingService } from './accounting.service.js';
 import {
   AccountingPackExportQueryDto,
   AccountingQueryDto,
+  AccountingStreamExportQueryDto,
+  Gstr1ExportQueryDto,
 } from './dto/accounting-query.dto.js';
 
 @Controller('accounting')
@@ -56,7 +58,7 @@ export class AccountingController {
   exportGstr1Json(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Query() query: AccountingQueryDto,
+    @Query() query: Gstr1ExportQueryDto,
   ) {
     this.assertCanAccessAccounting(user, query.businessId);
     return this.accountingService.buildGstr1Summary(orgId, query);
@@ -73,6 +75,22 @@ export class AccountingController {
       await this.accountingService.exportAccountantPack(orgId, query, user);
 
     return new StreamableFile(buffer, {
+      type: contentType,
+      disposition: `attachment; filename="${filename}"`,
+    });
+  }
+
+  @Get('export/stream')
+  streamAccountingExport(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query() query: AccountingStreamExportQueryDto,
+  ): StreamableFile {
+    this.assertCanAccessAccounting(user, query.businessId);
+    const { filename, contentType, stream } =
+      this.accountingService.streamAccountingExport(orgId, query, user);
+
+    return new StreamableFile(stream, {
       type: contentType,
       disposition: `attachment; filename="${filename}"`,
     });

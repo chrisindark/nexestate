@@ -26,6 +26,40 @@ export interface TaxBreakdown {
 }
 
 const GSTIN_PREFIX_RE = /^([0-9]{2})[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * Compute the official Indian GSTIN mod-36 check digit for a 14-character
+ * GSTIN prefix. Returns null when the input is not 14 base-36 characters.
+ */
+export function computeGstinCheckDigit(gstin14: string): string | null {
+  const normalized = gstin14.trim().toUpperCase();
+  if (!/^[0-9A-Z]{14}$/.test(normalized)) return null;
+  let sum = 0;
+  for (let i = 0; i < 14; i += 1) {
+    const value = GSTIN_CHARS.indexOf(normalized[i]!);
+    if (value < 0) return null;
+    const product = value * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+  const checkIndex = (36 - (sum % 36)) % 36;
+  return GSTIN_CHARS[checkIndex] ?? null;
+}
+
+/** True when the value matches the 15-character GSTIN shape (ignoring check digit). */
+export function matchesGstinShape(value?: string | null): boolean {
+  if (!value) return false;
+  return GSTIN_PREFIX_RE.test(value.trim().toUpperCase());
+}
+
+/** True when the value matches GSTIN shape AND passes the mod-36 check digit. */
+export function hasValidGstinCheckDigit(value?: string | null): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toUpperCase();
+  if (!GSTIN_PREFIX_RE.test(normalized)) return false;
+  const expected = computeGstinCheckDigit(normalized.slice(0, 14));
+  return expected !== null && normalized[14] === expected;
+}
 
 /**
  * Determine whether supply is inter-state (IGST) vs intra-state (CGST + SGST).
@@ -140,23 +174,22 @@ export function extractGstinStateCode(taxId?: string | null): string | null {
   return m ? m[1] : null;
 }
 
-/** True when the value is a structurally valid 15-character GSTIN (shape only, no check-digit verification). */
+/** True when the value is a valid 15-character GSTIN (shape + mod-36 check digit). */
 export function isValidGstin(value?: string | null): boolean {
-  if (!value) return false;
-  return GSTIN_PREFIX_RE.test(value.trim().toUpperCase());
+  return hasValidGstinCheckDigit(value);
 }
 
 /**
  * Counterparty tax IDs are free-form (GSTIN, PAN, or non-IN identifiers), so
  * only GSTIN-shaped values (15 characters starting with a 2-digit state code)
- * are format-checked; anything else is accepted as-is.
+ * are validated for shape and mod-36 check digit; anything else is accepted as-is.
  */
 export function isAcceptableTaxId(value?: string | null): boolean {
   if (!value) return true;
   const normalized = value.trim().toUpperCase();
   if (normalized === '') return true;
   if (normalized.length === 15 && /^\d{2}/.test(normalized)) {
-    return GSTIN_PREFIX_RE.test(normalized);
+    return hasValidGstinCheckDigit(normalized);
   }
   return true;
 }

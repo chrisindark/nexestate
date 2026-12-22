@@ -95,7 +95,13 @@ export function ExpensesView({
   const [isNewBillOpen, setIsNewBillOpen] = useState(false);
   const [vbNumber, setVbNumber] = useState('');
   const [vbVendor, setVbVendor] = useState('');
+  const [vbVendorGstin, setVbVendorGstin] = useState('');
+  const [vbSupplierState, setVbSupplierState] = useState('');
   const [vbSubtotalRupees, setVbSubtotalRupees] = useState('');
+  const [vbCgstRupees, setVbCgstRupees] = useState('');
+  const [vbSgstRupees, setVbSgstRupees] = useState('');
+  const [vbIgstRupees, setVbIgstRupees] = useState('');
+  const [vbItcEligible, setVbItcEligible] = useState(true);
   const [vbAutoRoundOff, setVbAutoRoundOff] = useState(true);
   const [vbCreating, setVbCreating] = useState(false);
   const [payBillTarget, setPayBillTarget] = useState<VendorBill | null>(null);
@@ -779,7 +785,7 @@ export function ExpensesView({
         open={isNewBillOpen}
         onClose={() => setIsNewBillOpen(false)}
         title="Add Vendor Bill"
-        size="sm"
+        size="md"
         footer={
           <>
             <Button variant="secondary" onClick={() => setIsNewBillOpen(false)}>
@@ -802,22 +808,56 @@ export function ExpensesView({
           onSubmit={async (e) => {
             e.preventDefault();
             const paise = rupeesToPaiseExact(vbSubtotalRupees || '0');
+            const cgstPaise = vbCgstRupees.trim()
+              ? rupeesToPaiseExact(vbCgstRupees.trim())
+              : 0;
+            const sgstPaise = vbSgstRupees.trim()
+              ? rupeesToPaiseExact(vbSgstRupees.trim())
+              : 0;
+            const igstPaise = vbIgstRupees.trim()
+              ? rupeesToPaiseExact(vbIgstRupees.trim())
+              : 0;
             if (!vbNumber.trim() || !vbVendor.trim() || Number.isNaN(paise) || paise <= 0) {
               toast.error('Enter bill number, vendor name, and valid amount.');
               return;
             }
+            if (
+              Number.isNaN(cgstPaise) ||
+              Number.isNaN(sgstPaise) ||
+              Number.isNaN(igstPaise) ||
+              cgstPaise < 0 ||
+              sgstPaise < 0 ||
+              igstPaise < 0
+            ) {
+              toast.error('GST tax amounts must be zero or positive.');
+              return;
+            }
+            const totalTaxPaise = cgstPaise + sgstPaise + igstPaise;
             setVbCreating(true);
             try {
               await createVendorBill(business.id, {
                 billNumber: vbNumber.trim(),
                 vendorName: vbVendor.trim(),
+                vendorGstin: vbVendorGstin.trim().toUpperCase() || undefined,
+                supplierStateName: vbSupplierState.trim() || undefined,
                 billDate: selectedDate,
                 subtotalPaise: paise,
+                taxPaise: totalTaxPaise > 0 ? totalTaxPaise : undefined,
+                cgstPaise: cgstPaise > 0 ? cgstPaise : undefined,
+                sgstPaise: sgstPaise > 0 ? sgstPaise : undefined,
+                igstPaise: igstPaise > 0 ? igstPaise : undefined,
+                itcEligible: vbItcEligible,
                 autoRoundOff: vbAutoRoundOff,
               });
               setVbNumber('');
               setVbVendor('');
+              setVbVendorGstin('');
+              setVbSupplierState('');
               setVbSubtotalRupees('');
+              setVbCgstRupees('');
+              setVbSgstRupees('');
+              setVbIgstRupees('');
+              setVbItcEligible(true);
               setIsNewBillOpen(false);
               toast.success('Vendor bill recorded');
               await loadData();
@@ -847,7 +887,7 @@ export function ExpensesView({
               required
             />
           </Field>
-          <Field label="Amount (₹)" required>
+          <Field label="Taxable Amount / Subtotal (₹)" required>
             <Input
               type="number"
               step="0.01"
@@ -858,6 +898,66 @@ export function ExpensesView({
               required
             />
           </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Vendor GSTIN (optional)">
+              <Input
+                value={vbVendorGstin}
+                onChange={(e) => setVbVendorGstin(e.target.value.toUpperCase())}
+                placeholder="15-char GSTIN"
+                maxLength={15}
+                className="font-mono uppercase"
+              />
+            </Field>
+            <Field label="Supplier State (optional)">
+              <Input
+                value={vbSupplierState}
+                onChange={(e) => setVbSupplierState(e.target.value)}
+                placeholder="e.g. Karnataka"
+                maxLength={64}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <Field label="CGST (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={vbCgstRupees}
+                onChange={(e) => setVbCgstRupees(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="SGST (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={vbSgstRupees}
+                onChange={(e) => setVbSgstRupees(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="IGST (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={vbIgstRupees}
+                onChange={(e) => setVbIgstRupees(e.target.value)}
+                placeholder="0.00"
+              />
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={vbItcEligible}
+              onChange={(e) => setVbItcEligible(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+            />
+            <span>Eligible for Input Tax Credit (ITC)</span>
+          </label>
           <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
             <input
               type="checkbox"

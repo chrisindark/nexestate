@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   FileJson,
   FileSpreadsheet,
+  Info,
   RefreshCw,
 } from 'lucide-react';
 import type { AccountingTaxSummary } from '@nexestate/types';
 import {
   downloadAccountingPack,
+  downloadAccountingStreamExport,
   fetchAccountingGstr1Json,
   fetchAccountingTaxSummary,
   formatPaise,
@@ -31,6 +34,14 @@ export interface AccountantPackSectionProps {
   compact?: boolean;
 }
 
+function daySpanInclusive(fromDate: string, toDate: string): number {
+  if (!fromDate || !toDate) return 0;
+  const fromMs = Date.parse(`${fromDate}T00:00:00Z`);
+  const toMs = Date.parse(`${toDate}T00:00:00Z`);
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || fromMs > toMs) return 0;
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
 export function AccountantPackSection({
   businessId,
   compact = false,
@@ -42,10 +53,16 @@ export function AccountantPackSection({
   const [toDate, setToDate] = useState('');
   const [summary, setSummary] = useState<AccountingTaxSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [downloading, setDownloading] = useState<'xlsx' | 'csv' | 'json' | null>(
-    null,
-  );
+  const [downloading, setDownloading] = useState<
+    'xlsx' | 'csv' | 'json' | 'portal' | 'ndjson' | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
+
+  const rangeDays = useMemo(
+    () => daySpanInclusive(fromDate, toDate),
+    [fromDate, toDate],
+  );
+  const isMultiYearRange = rangeDays > 366;
 
   const canAccess =
     !profile?.role ||
@@ -66,11 +83,14 @@ export function AccountantPackSection({
   }, []);
 
   const load = useCallback(async () => {
-    if (!canAccess) {
-      setLoading(false);
+    if (!canAccess || !fromDate || !toDate) {
+      if (!canAccess) setLoading(false);
       return;
     }
-    if (!fromDate || !toDate) {
+    if (isMultiYearRange) {
+      setSummary(null);
+      setError(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -91,7 +111,7 @@ export function AccountantPackSection({
     } finally {
       setLoading(false);
     }
-  }, [canAccess, fromDate, toDate, businessId]);
+  }, [canAccess, fromDate, toDate, businessId, isMultiYearRange]);
 
   useEffect(() => {
     void load();
@@ -99,7 +119,26 @@ export function AccountantPackSection({
 
   if (!canAccess) return null;
 
-  const handleDownload = async (format: 'xlsx' | 'csv' | 'json') => {
+  const triggerJsonDownload = (
+    payload: Record<string, unknown>,
+    filename: string,
+  ) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownload = async (
+    format: 'xlsx' | 'csv' | 'json' | 'portal' | 'ndjson',
+  ) => {
     setDownloading(format);
     try {
       if (format === 'json') {
@@ -107,19 +146,37 @@ export function AccountantPackSection({
           fromDate,
           toDate,
           businessId,
+          format: 'summary',
         });
-        const blob = new Blob([JSON.stringify(json, null, 2)], {
-          type: 'application/json;charset=utf-8',
+        triggerJsonDownload(
+          json,
+          `nexestate-tax-summary-${fromDate}-to-${toDate}.json`,
+        );
+        toast.success('Tax summary JSON downloaded');
+      } else if (format === 'portal') {
+        const json = await fetchAccountingGstr1Json({
+          fromDate,
+          toDate,
+          businessId,
+          format: 'portal',
         });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = `nexestate-tax-return-${fromDate}-to-${toDate}.json`;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        URL.revokeObjectURL(url);
-        toast.success('Tax return JSON downloaded');
+        triggerJsonDownload(
+          json,
+          `nexestate-gstr1-portal-draft-${fromDate}-to-${toDate}.json`,
+        );
+        toast.success('GSTR-1 portal draft JSON downloaded');
+      } else if (format === 'ndjson' || (format === 'csv' && isMultiYearRange)) {
+        await downloadAccountingStreamExport({
+          fromDate,
+          toDate,
+          businessId,
+          format: format === 'ndjson' ? 'ndjson' : 'csv',
+        });
+        toast.success(
+          format === 'ndjson'
+            ? 'Streaming NDJSON register downloaded'
+            : 'Streaming CSV register downloaded',
+        );
       } else {
         await downloadAccountingPack({
           fromDate,
@@ -143,6 +200,9 @@ export function AccountantPackSection({
     }
   };
 
+  const warnings = summary?.completenessWarnings ?? [];
+  const itc = summary?.itcNetting;
+
   return (
     <Card padding={compact ? 'md' : 'lg'} className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -156,9 +216,10 @@ export function AccountantPackSection({
               Tax Summary &amp; Accountant Export Pack
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Unified output tax (CGST / SGST / IGST), HSN/SAC slabs, commercial
-              rent TDS withholding, finance daybook, and vendor bills in Excel
-              (.xlsx), CSV, or JSON return format.
+              Unified output tax (CGST / SGST / IGST), statutory ITC netting,
+              HSN/SAC slabs, commercial rent TDS, finance daybook, and vendor
+              bills in Excel (.xlsx), streaming CSV/NDJSON, or GSTR-1 portal
+              JSON draft.
             </p>
           </div>
         </div>
@@ -201,7 +262,7 @@ export function AccountantPackSection({
             variant="primary"
             size="sm"
             loading={downloading === 'xlsx'}
-            disabled={loading || downloading !== null}
+            disabled={loading || isMultiYearRange || downloading !== null}
             onClick={() => void handleDownload('xlsx')}
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -216,21 +277,58 @@ export function AccountantPackSection({
             onClick={() => void handleDownload('csv')}
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Tax Register (.csv)</span>
+            <span>
+              {isMultiYearRange ? 'Stream Register (.csv)' : 'Tax Register (.csv)'}
+            </span>
           </Button>
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            loading={downloading === 'json'}
+            loading={downloading === 'ndjson'}
             disabled={loading || downloading !== null}
+            onClick={() => void handleDownload('ndjson')}
+          >
+            <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Stream (.ndjson)</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={downloading === 'portal'}
+            disabled={loading || isMultiYearRange || downloading !== null}
+            onClick={() => void handleDownload('portal')}
+          >
+            <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>GSTR-1 Portal (.json)</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            loading={downloading === 'json'}
+            disabled={loading || isMultiYearRange || downloading !== null}
             onClick={() => void handleDownload('json')}
           >
             <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Tax Return (.json)</span>
+            <span>Summary (.json)</span>
           </Button>
         </div>
       </div>
+
+      {isMultiYearRange && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-start gap-2">
+          <Info className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            Range spans {rangeDays} days (over 1 year). Use{' '}
+            <strong>Stream Register (.csv)</strong> or{' '}
+            <strong>Stream (.ndjson)</strong> to download multi-year data in
+            monthly chunks (up to 10 years), or narrow the range to 366 days or
+            less for summary previews, Excel packs, and GSTR-1 JSON.
+          </span>
+        </div>
+      )}
 
       {error && (
         <div
@@ -238,6 +336,34 @@ export function AccountantPackSection({
           className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
         >
           {error}
+        </div>
+      )}
+
+      {warnings.length > 0 && (
+        <div className="space-y-2" aria-label="Tax completeness checks">
+          {warnings.map((w, idx) => (
+            <div
+              key={`${w.code}-${w.affectedScope}-${idx}`}
+              className={`rounded-xl border px-3 py-2 text-xs flex items-start gap-2 ${
+                w.severity === 'warning'
+                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  : 'border-sky-500/25 bg-sky-500/10 text-sky-200'
+              }`}
+            >
+              {w.severity === 'warning' ? (
+                <AlertTriangle
+                  className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Info
+                  className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+              )}
+              <span>{w.message}</span>
+            </div>
+          ))}
         </div>
       )}
 
@@ -297,6 +423,64 @@ export function AccountantPackSection({
               </div>
             </div>
           </div>
+
+          {itc && (
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-200">
+                  Statutory ITC Netting (Rule 88A: IGST → CGST → SGST)
+                </span>
+                <span className="text-[11px] text-zinc-500">
+                  CGST never offsets SGST and vice versa
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                <div>
+                  <div className="text-[11px] text-zinc-400">Eligible ITC</div>
+                  <div className="font-semibold tabular-nums text-sky-300">
+                    {formatPaise(itc.inputItc.totalPaise)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 tabular-nums">
+                    C {formatPaise(itc.inputItc.cgstPaise)} · S{' '}
+                    {formatPaise(itc.inputItc.sgstPaise)} · I{' '}
+                    {formatPaise(itc.inputItc.igstPaise)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-400">Net Cash Payable</div>
+                  <div className="font-semibold tabular-nums text-emerald-300">
+                    {formatPaise(itc.netCashPayable.totalPaise)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 tabular-nums">
+                    C {formatPaise(itc.netCashPayable.cgstPaise)} · S{' '}
+                    {formatPaise(itc.netCashPayable.sgstPaise)} · I{' '}
+                    {formatPaise(itc.netCashPayable.igstPaise)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-400">ITC Carry-Forward</div>
+                  <div className="font-semibold tabular-nums text-zinc-200">
+                    {formatPaise(itc.itcCarryForward.totalPaise)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 tabular-nums">
+                    C {formatPaise(itc.itcCarryForward.cgstPaise)} · S{' '}
+                    {formatPaise(itc.itcCarryForward.sgstPaise)} · I{' '}
+                    {formatPaise(itc.itcCarryForward.igstPaise)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-400">Ineligible Tax</div>
+                  <div className="font-semibold tabular-nums text-zinc-400">
+                    {formatPaise(itc.inputItc.ineligibleTaxPaise)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {itc.inputItc.explicitSplitCount} explicit ·{' '}
+                    {itc.inputItc.estimatedFromTotalCount} estimated
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {summary.slabs.length > 0 ? (
             <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950/40">

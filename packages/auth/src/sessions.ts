@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   fetchActiveSessions,
   revokeOtherSessions,
+  revokeSessionById,
 } from '@nexestate/api-client';
 import type {
   ActiveSessionsResponse,
   RevokeOtherSessionsResponse,
+  RevokeSessionResponse,
 } from '@nexestate/types';
 
 export function useActiveSessions() {
@@ -15,6 +17,7 @@ export function useActiveSessions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -39,9 +42,32 @@ export function useActiveSessions() {
     async (): Promise<RevokeOtherSessionsResponse> => {
       setRevoking(true);
       try {
-        return await revokeOtherSessions();
+        const res = await revokeOtherSessions();
+        await reload();
+        return res;
       } finally {
         setRevoking(false);
+      }
+    },
+    [reload],
+  );
+
+  const signOutSession = useCallback(
+    async (sessionRecordId: string): Promise<RevokeSessionResponse> => {
+      setRevokingId(sessionRecordId);
+      try {
+        const res = await revokeSessionById(sessionRecordId);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                sessions: prev.sessions.filter((s) => s.id !== sessionRecordId),
+              }
+            : prev,
+        );
+        return res;
+      } finally {
+        setRevokingId(null);
       }
     },
     [],
@@ -52,7 +78,9 @@ export function useActiveSessions() {
     loading,
     error,
     revoking,
+    revokingId,
     reload,
     signOutOthers,
+    signOutSession,
   };
 }

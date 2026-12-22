@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import {
 } from './auth.decorators.js';
 import type { AuthenticatedUser } from './auth.types.js';
 import { SupabaseAuthService } from './supabase-auth.service.js';
+import { SessionsService } from './sessions.service.js';
 import {
   updateRequestContext,
   type RequestWithContext,
@@ -41,7 +43,16 @@ export class SupabaseAuthGuard implements CanActivate {
     private readonly config: AppConfigService,
     private readonly platformAccess: PlatformAccessService,
     private readonly impersonation: ImpersonationService,
-  ) {}
+    @Optional() private readonly sessions?: SessionsService,
+  ) {
+    if (!this.sessions) {
+      // Fail loud: without SessionsService, per-device tracking and
+      // revocation enforcement silently no-op (see P1.7 wiring).
+      this.logger.warn(
+        'SessionsService not injected into SupabaseAuthGuard; per-device session tracking/revocation is DISABLED.',
+      );
+    }
+  }
 
   private extractBearerToken(request: RequestWithAuth): string | null {
     const rawHeader = request.headers.authorization;
@@ -272,6 +283,9 @@ export class SupabaseAuthGuard implements CanActivate {
     }
 
     const admin = await this.authService.verifyToken(token);
+    if (this.sessions && admin.sessionId) {
+      await this.sessions.trackAndAssertActive(admin);
+    }
     await this.platformAccess.enforce(admin, skipProvision);
     const user = await this.applyImpersonation(request, admin);
     if (user === admin) {

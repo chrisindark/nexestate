@@ -174,7 +174,7 @@ const TEMPLATE_DEFINITIONS: Record<ImportEntityType, TemplateDefinition> = {
         'accounts@kaverifoods.in',
         'Meera Nair',
         'Business Tax ID',
-        '29AAACK1234F1Z5',
+        '29AAACK1234F1ZW',
         'MG Road, Bengaluru',
         'active',
         'Ground-floor retail tenant',

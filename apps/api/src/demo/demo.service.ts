@@ -675,7 +675,7 @@ export class DemoService {
              ) VALUES (
                $1, $2, 'Sunrise Mart & Cafe (Demo)', 'retail_fmcg',
                'Kavya Nair', '+91 98450 00002',
-               '29ABCDE1234F1Z5', 'Shop G-01, 42 MG Road, Indiranagar, Bengaluru 560038',
+               '29ABCDE1234F1ZW', 'Shop G-01, 42 MG Road, Indiranagar, Bengaluru 560038',
                'Karnataka', 'active'
              );`,
             [businessId, orgId],

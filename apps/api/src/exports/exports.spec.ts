@@ -89,12 +89,13 @@ describe('zip & CSV export utilities', () => {
 
 describe('ExportsService', () => {
   function setup(options: { isPlatformAdmin?: boolean } = {}) {
-    const exportsByKey = new Map<string, Record<string, unknown>>();
+    const exportsById = new Map<string, Record<string, unknown>>();
     const jobKeys = new Set<string>();
     const jobsByKey = new Map<
       string,
       { id: string; status: string; startedAt: Date }
     >();
+    const executedSql: string[] = [];
 
     const db = {
       tenantQuery: vi
@@ -102,68 +103,150 @@ describe('ExportsService', () => {
         .mockImplementation(
           async (_orgId: string, sql: string, params: unknown[] = []) => {
             if (sql.includes('DELETE FROM public.organization_exports')) {
-              exportsByKey.delete(params[0] as string);
-              return { rows: [] };
+              const key = params[0] as string;
+              for (const [id, row] of exportsById.entries()) {
+                if (row.idempotencyKey === key) exportsById.delete(id);
+              }
+              return { rows: [], rowCount: 1 };
             }
             if (
               sql.includes('FROM public.organization_exports') &&
               sql.includes('idempotency_key = $1')
             ) {
-              const found = exportsByKey.get(params[0] as string);
-              return { rows: found ? [found] : [] };
+              const key = params[0] as string;
+              const found = [...exportsById.values()].find(
+                (r) => r.idempotencyKey === key,
+              );
+              return {
+                rows: found ? [{ ...found }] : [],
+                rowCount: found ? 1 : 0,
+              };
+            }
+            if (
+              sql.includes('FROM public.organization_exports') &&
+              sql.includes('WHERE id = $1 AND organization_id = $2')
+            ) {
+              const [id, orgId] = params as [string, string];
+              const found = exportsById.get(id);
+              if (found && found.organizationId === orgId) {
+                return { rows: [{ ...found }], rowCount: 1 };
+              }
+              return { rows: [], rowCount: 0 };
             }
             if (sql.includes('INSERT INTO public.organization_exports')) {
-              const [id, orgId, requestedBy, jobId, key, bucketName] =
-                params as [string, string, string, string, string, string];
-              if (!exportsByKey.has(key)) {
-                exportsByKey.set(key, {
-                  id,
-                  organizationId: orgId,
-                  requestedBy,
-                  jobId,
-                  idempotencyKey: key,
-                  status: 'running',
-                  bucketName,
-                  objectPath: null,
-                  byteSize: null,
-                  rowCounts: {},
-                  error: null,
-                  createdAt: new Date('2026-12-13T12:00:00.000Z'),
-                  completedAt: null,
-                });
+              const [id, orgId, requestedBy, key, bucketName, totalTables] =
+                params as [string, string, string, string, string, number];
+              const existing = [...exportsById.values()].find(
+                (r) => r.idempotencyKey === key,
+              );
+              if (existing) {
+                return { rows: [], rowCount: 0 };
               }
-              return { rows: [] };
+              const row: Record<string, unknown> = {
+                id,
+                organizationId: orgId,
+                requestedBy,
+                jobId: null,
+                idempotencyKey: key,
+                status: 'pending',
+                bucketName,
+                objectPath: null,
+                byteSize: null,
+                rowCounts: {},
+                error: null,
+                progressTables: 0,
+                totalTables,
+                attempts: 0,
+                startedAt: null,
+                downloadedAt: null,
+                createdAt: new Date('2026-12-13T12:00:00.000Z'),
+                completedAt: null,
+              };
+              exportsById.set(id, row);
+              return { rows: [{ ...row }], rowCount: 1 };
             }
-            if (sql.includes("SET status = 'succeeded'")) {
-              const [id, objectPath, byteSize, rowCountsJson] = params as [
+            if (sql.includes('SET job_id = $2')) {
+              const [id, jobId] = params as [string, string];
+              const row = exportsById.get(id);
+              if (row) row.jobId = jobId;
+              return { rows: [], rowCount: row ? 1 : 0 };
+            }
+            if (sql.includes("SET status = 'running'")) {
+              const [id, orgId, maxAttempts] = params as [
                 string,
                 string,
                 number,
-                string,
               ];
-              for (const row of exportsByKey.values()) {
-                if (row.id === id) {
-                  row.status = 'succeeded';
-                  row.objectPath = objectPath;
-                  row.byteSize = byteSize;
-                  row.rowCounts = JSON.parse(rowCountsJson);
-                  row.completedAt = new Date('2026-12-13T12:00:02.000Z');
-                }
+              const row = exportsById.get(id);
+              if (
+                row &&
+                row.organizationId === orgId &&
+                Number(row.attempts ?? 0) < maxAttempts &&
+                row.status === 'pending'
+              ) {
+                row.status = 'running';
+                row.startedAt = new Date('2026-12-13T12:00:01.000Z');
+                row.attempts = Number(row.attempts ?? 0) + 1;
+                row.error = null;
+                return { rows: [{ id }], rowCount: 1 };
               }
-              return { rows: [] };
+              return { rows: [], rowCount: 0 };
+            }
+            if (sql.includes('SET progress_tables = $2')) {
+              const [id, progress, total] = params as [string, number, number];
+              const row = exportsById.get(id);
+              if (row) {
+                row.progressTables = progress;
+                row.totalTables = total;
+              }
+              return { rows: [], rowCount: 1 };
+            }
+            if (sql.includes("SET status = 'succeeded'")) {
+              const [id, objectPath, byteSize, rowCountsJson, totalTables] =
+                params as [string, string, number, string, number];
+              const row = exportsById.get(id);
+              if (row) {
+                row.status = 'succeeded';
+                row.objectPath = objectPath;
+                row.byteSize = byteSize;
+                row.rowCounts = JSON.parse(rowCountsJson);
+                row.progressTables = totalTables;
+                row.totalTables = totalTables;
+                row.completedAt = new Date('2026-12-13T12:00:02.000Z');
+              }
+              return { rows: [], rowCount: 1 };
+            }
+            if (sql.includes('SET status = CASE')) {
+              const [id, error, limit] = params as [string, string, number];
+              const row = exportsById.get(id);
+              if (row) {
+                const exhausted = Number(row.attempts ?? 0) >= Number(limit);
+                row.status = exhausted ? 'failed' : 'pending';
+                row.error = error;
+                row.completedAt = exhausted
+                  ? new Date('2026-12-13T12:00:02.000Z')
+                  : null;
+              }
+              return { rows: [], rowCount: 1 };
             }
             if (sql.includes("SET status = 'failed'")) {
               const [id, error] = params as [string, string];
-              for (const row of exportsByKey.values()) {
-                if (row.id === id) {
-                  row.status = 'failed';
-                  row.error = error;
-                  row.completedAt = new Date('2026-12-13T12:00:02.000Z');
-                }
+              const row = exportsById.get(id);
+              if (row) {
+                row.status = 'failed';
+                row.error = error;
+                row.completedAt = new Date('2026-12-13T12:00:02.000Z');
               }
-              return { rows: [] };
+              return { rows: [], rowCount: 1 };
             }
-            return { rows: [] };
+            if (sql.includes('SET downloaded_at = CURRENT_TIMESTAMP')) {
+              const [id] = params as [string];
+              const row = exportsById.get(id);
+              const ts = new Date('2026-12-13T12:05:00.000Z');
+              if (row) row.downloadedAt = ts;
+              return { rows: [{ downloadedAt: ts }], rowCount: 1 };
+            }
+            return { rows: [], rowCount: 0 };
           },
         ),
       tenantTransaction: vi
@@ -172,6 +255,7 @@ describe('ExportsService', () => {
           async (orgId: string, fn: (c: unknown) => Promise<unknown>) => {
             const fakeClient = {
               query: vi.fn().mockImplementation(async (sql: string) => {
+                executedSql.push(sql);
                 if (sql.includes('FROM public.organizations')) {
                   return { rows: [{ id: orgId, name: 'Org A' }] };
                 }
@@ -284,7 +368,7 @@ describe('ExportsService', () => {
       audit as unknown as AuditService,
     );
 
-    return { service, db, exportsByKey, audit };
+    return { service, db, exportsById, audit, executedSql };
   }
 
   it('forbids non-owner workspace members from requesting or viewing exports', async () => {
@@ -298,9 +382,12 @@ describe('ExportsService', () => {
     await expect(service.getExport(staffUser, 'exp-1')).rejects.toThrow(
       ForbiddenException,
     );
+    await expect(
+      service.triggerExportProcessing(staffUser, 'exp-1'),
+    ).rejects.toThrow(ForbiddenException);
   });
 
-  it('enforces daily idempotency per org+user+day and returns signed download URL', async () => {
+  it('queues async export immediately as pending and finishes when processed', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       if (url.includes('/storage/v1/object/sign/')) {
         return {
@@ -311,64 +398,47 @@ describe('ExportsService', () => {
           }),
         };
       }
-      return {
-        ok: true,
-        status: 200,
-        text: async () => '',
-      };
+      return { ok: true, status: 200, text: async () => '' };
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { service, db, audit } = setup();
-    const first = await service.requestExport(ownerUser);
-    expect(first.status).toBe('succeeded');
+    const { service, audit, executedSql } = setup();
+    const queued = await service.requestExport(ownerUser, { mode: 'async' });
+    expect(queued.status).toBe('pending');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         category: 'export',
-        action: 'export.completed',
-        organizationId: 'org-a',
-        resourceId: first.id,
+        action: 'export.queued',
+        resourceId: queued.id,
       }),
     );
-    expect(first.organizationId).toBe('org-a');
-    expect(first.rowCounts.properties).toBe(1);
-    expect(first.downloadUrl).toBe(
-      'https://proj.supabase.co/storage/v1/object/sign/org-exports/org-a/exp.zip?token=abc',
-    );
-    expect(first.expiresInSeconds).toBe(3600);
 
-    // Second request same day hits idempotency cache and does NOT re-extract DB
-    const second = await service.requestExport(ownerUser);
-    expect(second.id).toBe(first.id);
-    expect(db.tenantTransaction).toHaveBeenCalledTimes(1);
+    const finished = await service.triggerExportProcessing(
+      ownerUser,
+      queued.id,
+    );
+    expect(finished.status).toBe('succeeded');
+    expect(finished.rowCounts.properties).toBe(1);
+    expect(finished.rowCounts.pos_cashiers).toBe(0);
+    expect(finished.rowCounts.audit_logs).toBe(0);
+    expect(finished.downloadUrl).toContain('org-exports/org-a/exp.zip');
+
+    // Never export cashier PIN hashes
+    const cashierSql = executedSql.find((s) =>
+      s.includes('FROM public.pos_cashiers'),
+    );
+    expect(cashierSql).toBeDefined();
+    expect(cashierSql).not.toContain('pin_hash');
+    expect(cashierSql).not.toContain('pin_fingerprint');
+
+    // Download flag stamps downloadedAt
+    const downloaded = await service.getExport(ownerUser, queued.id, {
+      markDownloaded: true,
+    });
+    expect(downloaded.downloadedAt).toBeTruthy();
   });
 
-  it('degrades honestly when Supabase Storage bucket org-exports is absent', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 404,
-        text: async () => '{"error":"Bucket not found"}',
-      }),
-    );
-
-    const { service, audit } = setup();
-    const failed = await service.requestExport(ownerUser);
-    expect(failed.status).toBe('failed');
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        category: 'export',
-        action: 'export.failed',
-        organizationId: 'org-a',
-        resourceId: failed.id,
-      }),
-    );
-    expect(failed.error).toContain('Bucket not found');
-    expect(failed.downloadUrl).toBeUndefined();
-  });
-
-  it('retries a failed same-day export instead of returning the failed record', async () => {
+  it('enforces daily idempotency in sync mode, supports force refresh, and retries failed exports', async () => {
     let uploadAttempts = 0;
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       if (url.includes('/storage/v1/object/sign/')) {
@@ -392,13 +462,62 @@ describe('ExportsService', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { service } = setup();
-    const first = await service.requestExport(ownerUser);
-    expect(first.status).toBe('failed');
+    const { service, db } = setup();
+    const failed = await service.requestExport(ownerUser, { mode: 'sync' });
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('Bucket not found');
 
-    const second = await service.requestExport(ownerUser);
+    const retried = await service.requestExport(ownerUser, { mode: 'sync' });
+    expect(retried.status).toBe('succeeded');
+    expect(retried.id).not.toBe(failed.id);
+
+    const cached = await service.requestExport(ownerUser, { mode: 'sync' });
+    expect(cached.id).toBe(retried.id);
+    expect(db.tenantTransaction).toHaveBeenCalledTimes(2);
+
+    const forced = await service.requestExport(ownerUser, {
+      mode: 'sync',
+      force: true,
+    });
+    expect(forced.status).toBe('succeeded');
+    expect(forced.id).not.toBe(retried.id);
+  });
+
+  it('requeues an async export after a transient failure and succeeds on retry', async () => {
+    let uploadAttempts = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/storage/v1/object/sign/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            signedURL: '/object/sign/org-exports/org-a/exp.zip?token=abc',
+          }),
+        };
+      }
+      uploadAttempts += 1;
+      if (uploadAttempts === 1) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => '{"error":"boom"}',
+        };
+      }
+      return { ok: true, status: 200, text: async () => '' };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { service } = setup();
+    const queued = await service.requestExport(ownerUser, { mode: 'async' });
+    expect(queued.status).toBe('pending');
+
+    const first = await service.triggerExportProcessing(ownerUser, queued.id);
+    expect(first.status).toBe('pending');
+    expect(first.error).toContain('HTTP 500');
+    expect(first.attempts).toBe(1);
+
+    const second = await service.triggerExportProcessing(ownerUser, queued.id);
     expect(second.status).toBe('succeeded');
-    expect(second.id).not.toBe(first.id);
-    expect(uploadAttempts).toBe(2);
+    expect(second.attempts).toBe(2);
   });
 });

@@ -3,10 +3,22 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleInit,
+  Optional,
+  ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import { AuditService } from '../audit/audit.service.js';
 import { normalizeEnabledModules } from '../auth/access-control.util.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import {
+  deleteSupabaseStorageObjects,
+  type StorageObjectRef,
+} from '../common/supabase-storage.util.js';
+import { isAcceptableTaxId } from '../common/tax.util.js';
 import {
   ALL_APP_MODULES,
   type AccessLevel,
@@ -20,6 +32,21 @@ import {
 } from '../common/types.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { TwoFactorService } from '../two-factor/two-factor.service.js';
+import type { SelfPurgeOrganizationDto } from './dto/organization-settings.dto.js';
+
+export interface SelfPurgeOrganizationResult {
+  purgedOrganizationId: string;
+  purgedOrganizationName: string;
+  storageObjectsAttempted: number;
+  storageObjectsDeleted: number;
+  storageWarnings: string[];
+  authAccountDeleted: boolean;
+  authAccountWarning: string | null;
+  subscriptionCancellation: 'not_applicable';
+}
+
+const AUTH_DELETE_TIMEOUT_MS = 15_000;
 
 export interface EnsureOwnerMemberParams {
   organizationId: string;
@@ -73,6 +100,8 @@ export class OrganizationsService implements OnModuleInit {
   constructor(
     private readonly db: DatabaseService,
     private readonly config: AppConfigService,
+    @Optional() private readonly twoFactor?: TwoFactorService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -383,6 +412,11 @@ export class OrganizationsService implements OnModuleInit {
           'Tax registration number must be 6-32 uppercase alphanumeric characters.',
         );
       }
+      if (normalized && !isAcceptableTaxId(normalized)) {
+        throw new BadRequestException(
+          'Tax registration number failed GSTIN format or check-digit validation.',
+        );
+      }
       fields.push(`tax_registration_number = $${idx++}`);
       values.push(normalized);
     }
@@ -410,6 +444,208 @@ export class OrganizationsService implements OnModuleInit {
     }
 
     return this.getTaxProfile(organizationId);
+  }
+
+  async selfPurgeWorkspace(
+    orgId: string,
+    user: AuthenticatedUser | undefined,
+    dto: SelfPurgeOrganizationDto,
+  ): Promise<SelfPurgeOrganizationResult> {
+    if (!user) {
+      throw new UnauthorizedException('Authentication required.');
+    }
+    if (user.impersonation) {
+      throw new ForbiddenException(
+        'Cannot delete a workspace while impersonating another user.',
+      );
+    }
+    if (user.memberRole !== 'owner' || !user.isPrimaryOwner) {
+      throw new ForbiddenException(
+        'Only the primary workspace owner can permanently delete this workspace.',
+      );
+    }
+    if (dto.acknowledgeBackupDownloaded !== true) {
+      throw new BadRequestException(
+        'Please confirm that you have downloaded and saved your workspace backup before deleting.',
+      );
+    }
+
+    const orgRes = await this.db.tenantQuery<{ id: string; name: string }>(
+      orgId,
+      `SELECT id, name FROM public.organizations WHERE id = $1 LIMIT 1;`,
+      [orgId],
+    );
+    const orgRow = orgRes.rows[0];
+    if (!orgRow) {
+      throw new NotFoundException('Workspace not found.');
+    }
+    if (dto.confirmOrganizationName.trim() !== orgRow.name.trim()) {
+      throw new BadRequestException(
+        'Confirmation text does not match the exact workspace name.',
+      );
+    }
+
+    if (dto.backupExportId?.trim()) {
+      const exportRes = await this.db.tenantQuery<{
+        id: string;
+        status: string;
+      }>(
+        orgId,
+        `SELECT id, status FROM public.organization_exports
+         WHERE id = $1 AND organization_id = $2
+         LIMIT 1;`,
+        [dto.backupExportId.trim(), orgId],
+      );
+      if (!exportRes.rows[0] || exportRes.rows[0].status !== 'succeeded') {
+        throw new BadRequestException(
+          'Referenced backup export was not found or has not completed successfully.',
+        );
+      }
+    }
+
+    if (!this.twoFactor) {
+      throw new ServiceUnavailableException(
+        'Two-factor step-up verification service is unavailable.',
+      );
+    }
+    const stepUp = await this.twoFactor.verifyStepUpCode(
+      user,
+      dto.totpCode,
+      dto.recoveryCode,
+    );
+
+    const platformCfg = this.config.get('platform', { infer: true });
+    const protectedUserIds = Array.from(
+      new Set(platformCfg?.adminUserIds ?? []),
+    );
+    const reason = dto.reason?.trim() || 'Owner self-serve deletion';
+
+    const purged = await this.db.tenantTransaction<{
+      deletedName: string;
+      orphanUserIds: string[];
+      storageObjects: StorageObjectRef[];
+    }>(orgId, async (client) => {
+      const purgeRes = await client.query<{
+        deleted_organization_id: string;
+        deleted_organization_name: string;
+        orphan_user_ids: string[] | null;
+        storage_objects: StorageObjectRef[] | null;
+      }>(
+        `SELECT
+           deleted_organization_id,
+           deleted_organization_name,
+           orphan_user_ids,
+           storage_objects
+         FROM public.owner_purge_organization_workspace($1, $2, $3);`,
+        [user.userId, orgId, protectedUserIds],
+      );
+      const row = purgeRes.rows[0];
+      if (!row) {
+        throw new NotFoundException('Workspace not found.');
+      }
+
+      const storageObjects = Array.isArray(row.storage_objects)
+        ? row.storage_objects.filter((item): item is StorageObjectRef =>
+            Boolean(item?.bucketName && item?.objectPath),
+          )
+        : [];
+      const orphanUserIds = Array.isArray(row.orphan_user_ids)
+        ? row.orphan_user_ids.filter(Boolean)
+        : [];
+
+      if (this.audit) {
+        await this.audit.record({
+          client,
+          category: 'organization',
+          action: 'organization.self_purged',
+          organizationId: null,
+          user,
+          resourceType: 'organization',
+          resourceId: orgId,
+          metadata: {
+            organizationName: row.deleted_organization_name,
+            reason,
+            twoFactorMethod: stepUp.method,
+            backupExportId: dto.backupExportId?.trim() || null,
+            storageObjectsCount: storageObjects.length,
+            orphanUserIdsCount: orphanUserIds.length,
+            deleteAuthUserIfOrphan: dto.deleteAuthUserIfOrphan === true,
+            subscriptionCancellation: 'not_applicable',
+          },
+        });
+      }
+
+      return {
+        deletedName: row.deleted_organization_name,
+        orphanUserIds,
+        storageObjects,
+      };
+    });
+
+    const authCfg = this.config.get('auth', { infer: true });
+    const supabaseUrl = authCfg?.supabaseUrl?.replace(/\/+$/, '') ?? '';
+    const secretKey = authCfg?.secretKey ?? '';
+
+    const storageResult = await deleteSupabaseStorageObjects(
+      supabaseUrl,
+      secretKey,
+      purged.storageObjects,
+    );
+
+    let authAccountDeleted = false;
+    let authAccountWarning: string | null = null;
+    if (
+      dto.deleteAuthUserIfOrphan === true &&
+      purged.orphanUserIds.includes(user.userId) &&
+      !protectedUserIds.includes(user.userId)
+    ) {
+      if (!supabaseUrl || !secretKey) {
+        authAccountWarning =
+          'SUPABASE_URL / SUPABASE_SECRET_KEY not configured; auth account was not deleted automatically.';
+      } else {
+        try {
+          const auth = createClient(supabaseUrl, secretKey, {
+            auth: { persistSession: false },
+            global: { headers: { apikey: secretKey } },
+          }).auth;
+          const controller = new AbortController();
+          const timeout = setTimeout(
+            () => controller.abort(),
+            AUTH_DELETE_TIMEOUT_MS,
+          );
+          const delRes = await auth.admin
+            .deleteUser(user.userId)
+            .then(() => ({ error: null }))
+            .catch((error) => ({ error }))
+            .finally(() => clearTimeout(timeout));
+          if (!delRes.error) {
+            authAccountDeleted = true;
+          } else {
+            authAccountWarning = delRes.error?.message ?? String(delRes.error);
+          }
+        } catch (error) {
+          authAccountWarning =
+            error instanceof Error ? error.message : String(error);
+        }
+      }
+    }
+
+    if (storageResult.warnings.length > 0 || authAccountWarning) {
+      this.logger.warn(
+        `Self-purge ${orgId} completed with warnings: storage=${storageResult.warnings.length}, auth=${authAccountWarning ? 1 : 0}`,
+      );
+    }
+
+    return {
+      purgedOrganizationId: orgId,
+      purgedOrganizationName: purged.deletedName,
+      storageObjectsAttempted: purged.storageObjects.length,
+      storageObjectsDeleted: storageResult.deletedCount,
+      storageWarnings: storageResult.warnings,
+      authAccountDeleted,
+      authAccountWarning,
+      subscriptionCancellation: 'not_applicable',
+    };
   }
 
   async getMembershipProfile(

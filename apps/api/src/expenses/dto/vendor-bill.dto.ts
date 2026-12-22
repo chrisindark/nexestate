@@ -12,7 +12,8 @@ import {
   Min,
 } from 'class-validator';
 
-const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+import { IsValidGstin } from '../../common/dto/tax-id.validator.js';
+
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function trimString({ value }: { value: unknown }): unknown {
@@ -35,8 +36,16 @@ export class CreateVendorBillDto {
   @IsOptional()
   @Transform(trimString)
   @IsString()
-  @Matches(GSTIN_RE, { message: 'Invalid 15-character GSTIN format' })
+  @IsValidGstin({
+    message: 'Invalid 15-character GSTIN format or check digit',
+  })
   vendorGstin?: string;
+
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(64)
+  supplierStateName?: string;
 
   @IsOptional()
   @Transform(trimString)
@@ -63,6 +72,25 @@ export class CreateVendorBillDto {
   @IsInt()
   @Min(0)
   taxPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  cgstPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sgstPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  igstPaise?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  itcEligible?: boolean;
 
   @IsOptional()
   @IsInt()

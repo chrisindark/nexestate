@@ -58,7 +58,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .send({
         name: 'Corner Cafe & Mart',
         businessType: 'food_beverage',
-        gstin: '19AABCU9603R1ZM',
+        gstin: '19AABCU9603R1ZK',
         address: '12 Park Street, Kolkata 700016',
         stateName: 'West Bengal',
       })
@@ -181,7 +181,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     // GST tax invoice fields are derived from the immutable order and supplier
     expect(receipt.body.isTaxInvoice).toBe(true);
     expect(receipt.body.invoiceNumber).toBe(checkout.body.invoiceNumber);
-    expect(receipt.body.sellerGstin).toBe('19AABCU9603R1ZM');
+    expect(receipt.body.sellerGstin).toBe('19AABCU9603R1ZK');
     expect(receipt.body.sellerAddress).toBe('12 Park Street, Kolkata 700016');
     expect(receipt.body.placeOfSupply).toBe('West Bengal');
     expect(receipt.body.taxSummary).toBeInstanceOf(Array);

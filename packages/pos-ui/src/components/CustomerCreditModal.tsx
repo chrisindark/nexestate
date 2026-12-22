@@ -58,6 +58,8 @@ export function CustomerCreditModal({
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [newGstin, setNewGstin] = useState('');
+  const [newTaxStateName, setNewTaxStateName] = useState('');
   const [newCreditLimitRupees, setNewCreditLimitRupees] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -156,10 +158,14 @@ export function CustomerCreditModal({
       const created = await createPosCustomer(businessId, {
         name: newName.trim(),
         phone: newPhone.trim() || undefined,
+        gstin: newGstin.trim().toUpperCase() || undefined,
+        taxStateName: newTaxStateName.trim() || undefined,
         creditLimitPaise,
       });
       setNewName('');
       setNewPhone('');
+      setNewGstin('');
+      setNewTaxStateName('');
       setNewCreditLimitRupees('');
       setShowAdd(false);
       toast.success(`Added customer ${created.name}`);
@@ -579,6 +585,23 @@ export function CustomerCreditModal({
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
                     placeholder="9845011223"
+                  />
+                </Field>
+                <Field label="State / Region">
+                  <Input
+                    value={newTaxStateName}
+                    onChange={(e) => setNewTaxStateName(e.target.value)}
+                    placeholder="e.g. Karnataka"
+                    maxLength={64}
+                  />
+                </Field>
+                <Field label="GSTIN (optional)">
+                  <Input
+                    value={newGstin}
+                    onChange={(e) => setNewGstin(e.target.value.toUpperCase())}
+                    placeholder="15-char GSTIN"
+                    maxLength={15}
+                    className="font-mono uppercase"
                   />
                 </Field>
                 <Field label="Credit Limit (₹)">

@@ -1,15 +1,21 @@
+import { Readable } from 'node:stream';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { runSequentially } from '../common/async.util.js';
 import { getTodayKolkata, toYmdString } from '../common/date.util.js';
+import { computeItcNetting } from '../common/gst-netting.util.js';
 import { paiseToRupees } from '../common/money.util.js';
 import {
   extractGstinStateCode,
+  hasValidGstinCheckDigit,
   isInterStateSupply,
+  matchesGstinShape,
   stateCodeFromName,
 } from '../common/tax.util.js';
 import type {
+  AccountingCompletenessWarning,
+  AccountingItcNettingSummary,
   AccountingRateSlabRow,
   AccountingTaxSummary,
   AccountingTaxTotals,
@@ -18,7 +24,91 @@ import type {
 import { buildXlsxBuffer } from '../common/xlsx.util.js';
 import { DatabaseService } from '../database/database.service.js';
 import { rowsToCsv } from '../exports/export-csv.util.js';
-import { AccountingQueryDto } from './dto/accounting-query.dto.js';
+import {
+  AccountingQueryDto,
+  AccountingStreamExportQueryDto,
+  Gstr1ExportQueryDto,
+} from './dto/accounting-query.dto.js';
+
+/** CBIC Notification 12/2024-Central Tax (effective 2024-08-01): Rs 1,00,000. */
+const B2CL_THRESHOLD_PAISE = 10_000_000;
+const MAX_STREAM_DAYS = 3660;
+const CSV_INVOICE_HEADERS = [
+  'Module',
+  'Category',
+  'Date',
+  'Doc Type',
+  'Doc Number',
+  'Party Name',
+  'Party Tax ID',
+  'Place of Supply',
+  'HSN/SAC',
+  'Tax Rate (%)',
+  'Taxable Value (INR)',
+  'CGST (INR)',
+  'SGST (INR)',
+  'IGST (INR)',
+  'Total Tax (INR)',
+  'Gross Total (INR)',
+  'Expected TDS (INR)',
+  'Status',
+] as const;
+
+function toPortalDate(ymd: string): string {
+  const parts = ymd.split('-');
+  if (parts.length !== 3) return ymd;
+  return `${parts[2]}-${parts[1]}-${parts[0]}`;
+}
+
+function toFilingPeriod(ymd: string): string {
+  const parts = ymd.split('-');
+  if (parts.length !== 3) return '';
+  return `${parts[1]}${parts[0]}`;
+}
+
+function enumerateMonthRanges(
+  fromDate: string,
+  toDate: string,
+): Array<{ fromDate: string; toDate: string }> {
+  const ranges: Array<{ fromDate: string; toDate: string }> = [];
+  let cursor = new Date(`${fromDate}T00:00:00Z`);
+  const end = new Date(`${toDate}T00:00:00Z`);
+  while (cursor <= end) {
+    const year = cursor.getUTCFullYear();
+    const month = cursor.getUTCMonth();
+    const chunkStart = cursor.toISOString().slice(0, 10);
+    const monthEnd = new Date(Date.UTC(year, month + 1, 0));
+    const chunkEnd = (monthEnd < end ? monthEnd : end)
+      .toISOString()
+      .slice(0, 10);
+    ranges.push({ fromDate: chunkStart, toDate: chunkEnd });
+    cursor = new Date(Date.UTC(year, month + 1, 1));
+  }
+  return ranges;
+}
+
+function invoiceToCsvRow(inv: UnifiedInvoiceRow): Record<string, string> {
+  return {
+    Module: inv.sourceModule.toUpperCase(),
+    Category: inv.supplyCategory.toUpperCase(),
+    Date: inv.date,
+    'Doc Type': inv.documentType,
+    'Doc Number': inv.documentNumber,
+    'Party Name': inv.partyName,
+    'Party Tax ID': inv.partyTaxId,
+    'Place of Supply': inv.placeOfSupply,
+    'HSN/SAC': inv.hsnSacCode ?? '',
+    'Tax Rate (%)': (inv.gstRateBps / 100).toFixed(2),
+    'Taxable Value (INR)': paiseToRupees(inv.taxablePaise),
+    'CGST (INR)': paiseToRupees(inv.cgstPaise),
+    'SGST (INR)': paiseToRupees(inv.sgstPaise),
+    'IGST (INR)': paiseToRupees(inv.igstPaise),
+    'Total Tax (INR)': paiseToRupees(inv.totalTaxPaise),
+    'Gross Total (INR)': paiseToRupees(inv.grossPaise),
+    'Expected TDS (INR)': paiseToRupees(inv.tdsPaise),
+    Status: inv.status,
+  };
+}
 
 interface PosItemAggRow {
   orderId: string;
@@ -31,6 +121,7 @@ interface PosItemAggRow {
   sellerState: string | null;
   customerName: string | null;
   customerGstin: string | null;
+  customerState: string | null;
   hsnSacCode: string | null;
   gstRateBps: number;
   taxInclusive: boolean;
@@ -52,6 +143,7 @@ interface PosReturnAggRow {
   sellerState: string | null;
   customerName: string | null;
   customerGstin: string | null;
+  customerState: string | null;
   hsnSacCode: string | null;
   gstRateBps: number;
   refundTotalPaise: number;
@@ -157,9 +249,14 @@ interface VendorBillExportRow {
   billDate: string;
   vendorName: string;
   vendorGstin: string | null;
+  supplierStateName: string | null;
   category: string;
   subtotalPaise: number;
   taxPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  itcEligible: boolean;
   totalPaise: number;
   paidPaise: number;
   paymentStatus: string;
@@ -236,7 +333,10 @@ export class AccountingService {
     private readonly audit: AuditService,
   ) {}
 
-  private resolveDateRange(query?: AccountingQueryDto): {
+  private resolveDateRange(
+    query?: AccountingQueryDto,
+    maxDays = 366,
+  ): {
     fromDate: string;
     toDate: string;
     businessId?: string;
@@ -254,10 +354,11 @@ export class AccountingService {
         'fromDate and toDate must be valid YYYY-MM-DD dates.',
       );
     }
-    // One fiscal year per request: packs load the full period into memory.
-    if (Math.round((toMs - fromMs) / 86_400_000) > 366) {
+    if (Math.round((toMs - fromMs) / 86_400_000) > maxDays) {
       throw new BadRequestException(
-        'Accounting exports are limited to 366 days per request. Split larger periods into separate exports.',
+        maxDays <= 366
+          ? 'In-memory accounting exports are limited to 366 days per request. Use the streaming CSV/NDJSON export for multi-year ranges.'
+          : `Streaming exports are limited to ${maxDays} days per request.`,
       );
     }
     return {
@@ -268,7 +369,7 @@ export class AccountingService {
   }
 
   private async collectDataset(orgId: string, query?: AccountingQueryDto) {
-    const { fromDate, toDate, businessId } = this.resolveDateRange(query);
+    const { fromDate, toDate, businessId } = this.resolveDateRange(query, 366);
 
     const data = await this.db.tenantTransaction(orgId, async (client) => {
       const orgRes = await client.query<{
@@ -314,6 +415,7 @@ export class AccountingService {
               b.state_name AS "sellerState",
               c.name AS "customerName",
               c.gstin AS "customerGstin",
+              c.tax_state_name AS "customerState",
               COALESCE(soi.hsn_sac_code, '') AS "hsnSacCode",
               COALESCE(soi.gst_rate_bps, 0)::int AS "gstRateBps",
               COALESCE(soi.tax_inclusive, TRUE) AS "taxInclusive",
@@ -350,6 +452,7 @@ export class AccountingService {
               b.state_name AS "sellerState",
               c.name AS "customerName",
               c.gstin AS "customerGstin",
+              c.tax_state_name AS "customerState",
               COALESCE(soi.hsn_sac_code, '') AS "hsnSacCode",
               COALESCE(soi.gst_rate_bps, 0)::int AS "gstRateBps",
               COALESCE(SUM(sri.refund_total_paise), 0)::bigint AS "refundTotalPaise",
@@ -529,9 +632,14 @@ export class AccountingService {
               bill_date AS "billDate",
               vendor_name AS "vendorName",
               vendor_gstin AS "vendorGstin",
+              supplier_state_name AS "supplierStateName",
               category,
               subtotal_paise AS "subtotalPaise",
               tax_paise AS "taxPaise",
+              COALESCE(cgst_paise, 0) AS "cgstPaise",
+              COALESCE(sgst_paise, 0) AS "sgstPaise",
+              COALESCE(igst_paise, 0) AS "igstPaise",
+              COALESCE(itc_eligible, TRUE) AS "itcEligible",
               total_paise AS "totalPaise",
               paid_paise AS "paidPaise",
               payment_status AS "paymentStatus"
@@ -568,6 +676,7 @@ export class AccountingService {
         sellerState: (r.sellerState as string | null) ?? null,
         customerName: (r.customerName as string | null) ?? null,
         customerGstin: (r.customerGstin as string | null) ?? null,
+        customerState: (r.customerState as string | null) ?? null,
         hsnSacCode: (r.hsnSacCode as string) || null,
         gstRateBps: Number(r.gstRateBps ?? 0),
         taxInclusive: Boolean(r.taxInclusive ?? true),
@@ -590,6 +699,7 @@ export class AccountingService {
         sellerState: (r.sellerState as string | null) ?? null,
         customerName: (r.customerName as string | null) ?? null,
         customerGstin: (r.customerGstin as string | null) ?? null,
+        customerState: (r.customerState as string | null) ?? null,
         hsnSacCode: (r.hsnSacCode as string) || null,
         gstRateBps: Number(r.gstRateBps ?? 0),
         refundTotalPaise: Number(r.refundTotalPaise ?? 0),
@@ -703,9 +813,14 @@ export class AccountingService {
           billDate: toYmdString(r.billDate as string | Date) ?? '',
           vendorName: String(r.vendorName),
           vendorGstin: (r.vendorGstin as string | null) ?? null,
+          supplierStateName: (r.supplierStateName as string | null) ?? null,
           category: String(r.category),
           subtotalPaise: Number(r.subtotalPaise ?? 0),
           taxPaise: Number(r.taxPaise ?? 0),
+          cgstPaise: Number(r.cgstPaise ?? 0),
+          sgstPaise: Number(r.sgstPaise ?? 0),
+          igstPaise: Number(r.igstPaise ?? 0),
+          itcEligible: r.itcEligible !== false,
           totalPaise: Number(r.totalPaise ?? 0),
           paidPaise: Number(r.paidPaise ?? 0),
           paymentStatus: String(r.paymentStatus),
@@ -734,6 +849,7 @@ export class AccountingService {
       const interState = isInterStateSupply({
         supplierState: r.sellerState ?? data.taxProfile.taxStateName,
         supplierTaxId: r.sellerGstin ?? data.taxProfile.taxRegistrationNumber,
+        recipientState: r.customerState,
         recipientTaxId: r.customerGstin,
       });
       // For POS line items stored with tax_paise already computed, reconstruct taxable cleanly
@@ -791,7 +907,7 @@ export class AccountingService {
         partyTaxId: r.customerGstin ?? '',
         placeOfSupply: placeOfSupplyCode(
           r.customerGstin,
-          null,
+          r.customerState,
           r.sellerState ?? data.taxProfile.taxStateName,
         ),
         hsnSacCode: r.hsnSacCode,
@@ -814,6 +930,7 @@ export class AccountingService {
       const interState = isInterStateSupply({
         supplierState: r.sellerState ?? data.taxProfile.taxStateName,
         supplierTaxId: r.sellerGstin ?? data.taxProfile.taxRegistrationNumber,
+        recipientState: r.customerState,
         recipientTaxId: r.customerGstin,
       });
       const refundGross = Math.max(0, r.refundTotalPaise);
@@ -884,7 +1001,7 @@ export class AccountingService {
         partyTaxId: r.customerGstin ?? '',
         placeOfSupply: placeOfSupplyCode(
           r.customerGstin,
-          null,
+          r.customerState,
           r.sellerState ?? data.taxProfile.taxStateName,
         ),
         hsnSacCode: r.hsnSacCode,
@@ -1092,11 +1209,178 @@ export class AccountingService {
       return b.gstRateBps - a.gstRateBps;
     });
 
+    const itcNetting: AccountingItcNettingSummary = computeItcNetting({
+      output: { igstPaise, cgstPaise, sgstPaise },
+      inputBills: data.vendorBills.map((vb) => ({
+        taxPaise: vb.taxPaise,
+        cgstPaise: vb.cgstPaise,
+        sgstPaise: vb.sgstPaise,
+        igstPaise: vb.igstPaise,
+        itcEligible: vb.itcEligible,
+        interState: isInterStateSupply({
+          supplierTaxId: vb.vendorGstin,
+          supplierState: vb.supplierStateName,
+          recipientTaxId: data.taxProfile.taxRegistrationNumber,
+          recipientState: data.taxProfile.taxStateName,
+        }),
+      })),
+    });
+
+    const completenessWarnings: AccountingCompletenessWarning[] = [];
+    const taxedInvoices = invoices.filter((inv) => inv.gstRateBps > 0);
+    const hasNonPosTaxed = taxedInvoices.some(
+      (inv) => inv.sourceModule !== 'pos',
+    );
+    if (
+      hasNonPosTaxed &&
+      !data.taxProfile.taxStateName?.trim() &&
+      !extractGstinStateCode(data.taxProfile.taxRegistrationNumber)
+    ) {
+      completenessWarnings.push({
+        code: 'MISSING_ORG_STATE',
+        severity: 'warning',
+        message:
+          'Workspace registered state/GSTIN is missing; taxed rent, lodge, and dormitory supplies default to intra-state (CGST + SGST).',
+        count: 1,
+        affectedScope: 'organization',
+      });
+    }
+
+    const businessesMissingState = new Set<string>();
+    for (const r of data.posRows) {
+      if (
+        r.gstRateBps > 0 &&
+        !r.sellerState?.trim() &&
+        !extractGstinStateCode(r.sellerGstin) &&
+        !data.taxProfile.taxStateName?.trim() &&
+        !extractGstinStateCode(data.taxProfile.taxRegistrationNumber)
+      ) {
+        businessesMissingState.add(r.businessId);
+      }
+    }
+    if (businessesMissingState.size > 0) {
+      completenessWarnings.push({
+        code: 'MISSING_BUSINESS_STATE',
+        severity: 'warning',
+        message: `${businessesMissingState.size} shop(s) have GST-taxed sales without a registered state or GSTIN; place-of-supply defaults to intra-state.`,
+        count: businessesMissingState.size,
+        affectedScope: 'pos',
+      });
+    }
+
+    const posMissingBuyerState = new Set<string>();
+    for (const r of data.posRows) {
+      if (
+        r.gstRateBps > 0 &&
+        !r.customerGstin?.trim() &&
+        !r.customerState?.trim()
+      ) {
+        posMissingBuyerState.add(r.orderId);
+      }
+    }
+    if (posMissingBuyerState.size > 0) {
+      completenessWarnings.push({
+        code: 'MISSING_COUNTERPARTY_STATE',
+        severity: 'info',
+        message: `${posMissingBuyerState.size} taxed POS invoice(s) have no buyer GSTIN or state recorded; supply defaults to the shop state (intra-state).`,
+        count: posMissingBuyerState.size,
+        affectedScope: 'pos',
+      });
+    }
+
+    const rentMissingCounterpartyState = data.rentCharges.filter(
+      (rc) =>
+        rc.gstRateBps > 0 &&
+        !rc.tenantTaxId?.trim() &&
+        !rc.tenantTaxState?.trim(),
+    ).length;
+    if (rentMissingCounterpartyState > 0) {
+      completenessWarnings.push({
+        code: 'MISSING_COUNTERPARTY_STATE',
+        severity: 'info',
+        message: `${rentMissingCounterpartyState} taxed rent charge(s) have no tenant GSTIN or state; supply defaults to intra-state.`,
+        count: rentMissingCounterpartyState,
+        affectedScope: 'rent',
+      });
+    }
+
+    const lodgeMissingCounterpartyState = data.lodgeCharges.filter(
+      (lc) =>
+        lc.gstRateBps > 0 &&
+        !lc.guestTaxId?.trim() &&
+        !lc.guestTaxState?.trim(),
+    ).length;
+    if (lodgeMissingCounterpartyState > 0) {
+      completenessWarnings.push({
+        code: 'MISSING_COUNTERPARTY_STATE',
+        severity: 'info',
+        message: `${lodgeMissingCounterpartyState} taxed lodge charge(s) have no guest GSTIN or state; supply defaults to intra-state.`,
+        count: lodgeMissingCounterpartyState,
+        affectedScope: 'lodge',
+      });
+    }
+
+    const missingHsnDocs = new Set<string>();
+    for (const inv of taxedInvoices) {
+      if (!inv.hsnSacCode?.trim()) {
+        missingHsnDocs.add(
+          `${inv.sourceModule}:${inv.documentType}:${inv.documentNumber}`,
+        );
+      }
+    }
+    if (missingHsnDocs.size > 0) {
+      completenessWarnings.push({
+        code: 'MISSING_HSN_SAC',
+        severity: 'warning',
+        message: `${missingHsnDocs.size} taxed document(s) are missing an HSN/SAC code required for GST portal summaries.`,
+        count: missingHsnDocs.size,
+        affectedScope: 'organization',
+      });
+    }
+
+    const invalidGstins = new Set<string>();
+    const checkGstinCandidate = (val?: string | null) => {
+      if (!val) return;
+      const trimmed = val.trim().toUpperCase();
+      if (matchesGstinShape(trimmed) && !hasValidGstinCheckDigit(trimmed)) {
+        invalidGstins.add(trimmed);
+      }
+    };
+    checkGstinCandidate(data.taxProfile.taxRegistrationNumber);
+    for (const r of data.posRows) {
+      checkGstinCandidate(r.sellerGstin);
+      checkGstinCandidate(r.customerGstin);
+    }
+    for (const rc of data.rentCharges) checkGstinCandidate(rc.tenantTaxId);
+    for (const lc of data.lodgeCharges) checkGstinCandidate(lc.guestTaxId);
+    for (const vb of data.vendorBills) checkGstinCandidate(vb.vendorGstin);
+    if (invalidGstins.size > 0) {
+      completenessWarnings.push({
+        code: 'INVALID_GSTIN_CHECK_DIGIT',
+        severity: 'warning',
+        message: `${invalidGstins.size} saved GSTIN(s) fail the official mod-36 check-digit verification. Review before filing.`,
+        count: invalidGstins.size,
+        affectedScope: 'organization',
+      });
+    }
+
+    if (itcNetting.inputItc.estimatedFromTotalCount > 0) {
+      completenessWarnings.push({
+        code: 'VENDOR_BILL_TAX_SPLIT_ESTIMATED',
+        severity: 'info',
+        message: `${itcNetting.inputItc.estimatedFromTotalCount} vendor bill(s) lack an explicit CGST/SGST/IGST split; ITC heads were estimated from total tax and state determination.`,
+        count: itcNetting.inputItc.estimatedFromTotalCount,
+        affectedScope: 'vendor_bills',
+      });
+    }
+
     return {
       ...data,
       invoices,
       slabs,
       totals,
+      itcNetting,
+      completenessWarnings,
     };
   }
 
@@ -1111,11 +1395,16 @@ export class AccountingService {
       taxProfile: dataset.taxProfile,
       totals: dataset.totals,
       slabs: dataset.slabs,
+      itcNetting: dataset.itcNetting,
+      completenessWarnings: dataset.completenessWarnings,
     };
   }
 
-  async buildGstr1Summary(orgId: string, query?: AccountingQueryDto) {
+  async buildGstr1Summary(orgId: string, query?: Gstr1ExportQueryDto) {
     const dataset = await this.collectDataset(orgId, query);
+    if (query?.format === 'portal') {
+      return this.buildGstr1PortalJson(dataset);
+    }
 
     const b2b = dataset.invoices
       .filter((inv) => inv.supplyCategory === 'b2b')
@@ -1265,6 +1554,425 @@ export class AccountingService {
         tot_tax: paiseToRupees(h.totalTaxPaise),
         val: paiseToRupees(h.grossPaise),
       })),
+      itcNetting: dataset.itcNetting,
+    };
+  }
+
+  private buildGstr1PortalJson(
+    dataset: Awaited<ReturnType<AccountingService['collectDataset']>>,
+  ) {
+    // 1. B2B grouped by ctin -> invoice number -> rate items
+    type RateAgg = {
+      gstRateBps: number;
+      taxablePaise: number;
+      cgstPaise: number;
+      sgstPaise: number;
+      igstPaise: number;
+      grossPaise: number;
+    };
+    type PortalDoc = {
+      documentNumber: string;
+      date: string;
+      pos: string;
+      grossPaise: number;
+      rates: Map<number, RateAgg>;
+    };
+    const b2bByCtin = new Map<string, Map<string, PortalDoc>>();
+    const cdnrByCtin = new Map<string, Map<string, PortalDoc>>();
+    const b2clByPos = new Map<string, Map<string, PortalDoc>>();
+    const b2csMap = new Map<
+      string,
+      {
+        pos: string;
+        rt: number;
+        taxablePaise: number;
+        cgstPaise: number;
+        sgstPaise: number;
+        igstPaise: number;
+        grossPaise: number;
+      }
+    >();
+    const cdnurList: Array<Record<string, unknown>> = [];
+
+    const addDocLine = (
+      docMap: Map<string, PortalDoc>,
+      inv: UnifiedInvoiceRow,
+      absValues = false,
+    ) => {
+      const sign = absValues ? -1 : 1;
+      const taxable = inv.taxablePaise * sign;
+      const cgst = inv.cgstPaise * sign;
+      const sgst = inv.sgstPaise * sign;
+      const igst = inv.igstPaise * sign;
+      const gross = inv.grossPaise * sign;
+
+      let doc = docMap.get(inv.documentNumber);
+      if (!doc) {
+        doc = {
+          documentNumber: inv.documentNumber,
+          date: inv.date,
+          pos: inv.placeOfSupply,
+          grossPaise: 0,
+          rates: new Map(),
+        };
+        docMap.set(inv.documentNumber, doc);
+      }
+      doc.grossPaise += gross;
+      const rate = doc.rates.get(inv.gstRateBps) ?? {
+        gstRateBps: inv.gstRateBps,
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        grossPaise: 0,
+      };
+      rate.taxablePaise += taxable;
+      rate.cgstPaise += cgst;
+      rate.sgstPaise += sgst;
+      rate.igstPaise += igst;
+      rate.grossPaise += gross;
+      doc.rates.set(inv.gstRateBps, rate);
+    };
+
+    const addB2cs = (inv: UnifiedInvoiceRow) => {
+      const rt = Number((inv.gstRateBps / 100).toFixed(2));
+      const key = `${inv.igstPaise !== 0 ? 'INTER' : 'INTRA'}|${inv.placeOfSupply}|${rt}`;
+      const entry = b2csMap.get(key) ?? {
+        pos: inv.placeOfSupply,
+        rt,
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        grossPaise: 0,
+      };
+      entry.taxablePaise += inv.taxablePaise;
+      entry.cgstPaise += inv.cgstPaise;
+      entry.sgstPaise += inv.sgstPaise;
+      entry.igstPaise += inv.igstPaise;
+      entry.grossPaise += inv.grossPaise;
+      b2csMap.set(key, entry);
+    };
+
+    // Pre-sum B2C invoice totals so multi-HSN inter-state invoices > Rs 1,00,000 classify as B2CL accurately.
+    const b2cDocGross = new Map<
+      string,
+      { gross: number; interState: boolean }
+    >();
+    for (const inv of dataset.invoices) {
+      if (
+        inv.supplyCategory !== 'b2c' &&
+        inv.supplyCategory !== 'credit_note'
+      ) {
+        continue;
+      }
+      if (inv.partyTaxId) continue;
+      const docKey = `${inv.sourceModule}:${inv.documentType}:${inv.documentNumber}`;
+      const cur = b2cDocGross.get(docKey) ?? { gross: 0, interState: false };
+      cur.gross += Math.abs(inv.grossPaise);
+      if (inv.igstPaise !== 0) cur.interState = true;
+      b2cDocGross.set(docKey, cur);
+    }
+
+    const cdnurDocs = new Map<string, PortalDoc>();
+
+    for (const inv of dataset.invoices) {
+      if (inv.supplyCategory === 'b2b' && inv.partyTaxId) {
+        const docs =
+          b2bByCtin.get(inv.partyTaxId) ?? new Map<string, PortalDoc>();
+        addDocLine(docs, inv, false);
+        b2bByCtin.set(inv.partyTaxId, docs);
+      } else if (inv.supplyCategory === 'credit_note' && inv.partyTaxId) {
+        const docs =
+          cdnrByCtin.get(inv.partyTaxId) ?? new Map<string, PortalDoc>();
+        addDocLine(docs, inv, true);
+        cdnrByCtin.set(inv.partyTaxId, docs);
+      } else if (inv.supplyCategory === 'credit_note') {
+        const docKey = `${inv.sourceModule}:${inv.documentType}:${inv.documentNumber}`;
+        const meta = b2cDocGross.get(docKey);
+        if (meta?.interState && meta.gross > B2CL_THRESHOLD_PAISE) {
+          addDocLine(cdnurDocs, inv, true);
+        } else {
+          // Per GSTN rules, B2CS credit notes net into B2CS.
+          addB2cs(inv);
+        }
+      } else {
+        const docKey = `${inv.sourceModule}:${inv.documentType}:${inv.documentNumber}`;
+        const meta = b2cDocGross.get(docKey);
+        if (meta?.interState && meta.gross > B2CL_THRESHOLD_PAISE) {
+          const docs =
+            b2clByPos.get(inv.placeOfSupply) ?? new Map<string, PortalDoc>();
+          addDocLine(docs, inv, false);
+          b2clByPos.set(inv.placeOfSupply, docs);
+        } else {
+          addB2cs(inv);
+        }
+      }
+    }
+
+    const mapPortalItems = (doc: PortalDoc) =>
+      [...doc.rates.values()]
+        .sort((a, b) => a.gstRateBps - b.gstRateBps)
+        .map((r, idx) => ({
+          num: idx + 1,
+          itm_det: {
+            rt: Number((r.gstRateBps / 100).toFixed(2)),
+            txval: Number(paiseToRupees(r.taxablePaise)),
+            camt: Number(paiseToRupees(r.cgstPaise)),
+            samt: Number(paiseToRupees(r.sgstPaise)),
+            iamt: Number(paiseToRupees(r.igstPaise)),
+            csamt: 0,
+          },
+        }));
+
+    const b2b = [...b2bByCtin.entries()].map(([ctin, docs]) => ({
+      ctin,
+      inv: [...docs.values()].map((doc) => ({
+        inum: doc.documentNumber,
+        idt: toPortalDate(doc.date),
+        val: Number(paiseToRupees(doc.grossPaise)),
+        pos: doc.pos,
+        rchrg: 'N',
+        inv_typ: 'R',
+        itms: mapPortalItems(doc),
+      })),
+    }));
+
+    const b2cl = [...b2clByPos.entries()].map(([pos, docs]) => ({
+      pos,
+      inv: [...docs.values()].map((doc) => ({
+        inum: doc.documentNumber,
+        idt: toPortalDate(doc.date),
+        val: Number(paiseToRupees(doc.grossPaise)),
+        itms: mapPortalItems(doc).map((item) => ({
+          num: item.num,
+          rt: item.itm_det.rt,
+          itm_det: {
+            txval: item.itm_det.txval,
+            iamt: item.itm_det.iamt,
+            csamt: 0,
+          },
+        })),
+      })),
+    }));
+
+    const b2cs = [...b2csMap.values()].map((e) => ({
+      sply_ty: e.igstPaise !== 0 ? 'INTER' : 'INTRA',
+      typ: 'OE',
+      pos: e.pos,
+      rt: e.rt,
+      txval: Number(paiseToRupees(e.taxablePaise)),
+      camt: Number(paiseToRupees(e.cgstPaise)),
+      samt: Number(paiseToRupees(e.sgstPaise)),
+      iamt: Number(paiseToRupees(e.igstPaise)),
+      csamt: 0,
+    }));
+
+    const cdnr = [...cdnrByCtin.entries()].map(([ctin, docs]) => ({
+      ctin,
+      nt: [...docs.values()].map((doc) => ({
+        ntty: 'C',
+        nt_num: doc.documentNumber,
+        nt_dt: toPortalDate(doc.date),
+        val: Number(paiseToRupees(doc.grossPaise)),
+        pos: doc.pos,
+        rchrg: 'N',
+        inv_typ: 'R',
+        itms: mapPortalItems(doc),
+      })),
+    }));
+
+    for (const doc of cdnurDocs.values()) {
+      cdnurList.push({
+        typ: 'B2CL',
+        ntty: 'C',
+        nt_num: doc.documentNumber,
+        nt_dt: toPortalDate(doc.date),
+        val: Number(paiseToRupees(doc.grossPaise)),
+        pos: doc.pos,
+        itms: mapPortalItems(doc),
+      });
+    }
+
+    const hsnMap = new Map<
+      string,
+      {
+        hsnSacCode: string;
+        gstRateBps: number;
+        taxablePaise: number;
+        cgstPaise: number;
+        sgstPaise: number;
+        igstPaise: number;
+        grossPaise: number;
+      }
+    >();
+    for (const slab of dataset.slabs) {
+      const code = slab.hsnSacCode ?? 'UNSPECIFIED';
+      const key = `${code}|${slab.gstRateBps}`;
+      const cur = hsnMap.get(key) ?? {
+        hsnSacCode: code,
+        gstRateBps: slab.gstRateBps,
+        taxablePaise: 0,
+        cgstPaise: 0,
+        sgstPaise: 0,
+        igstPaise: 0,
+        grossPaise: 0,
+      };
+      cur.taxablePaise += slab.taxablePaise;
+      cur.cgstPaise += slab.cgstPaise;
+      cur.sgstPaise += slab.sgstPaise;
+      cur.igstPaise += slab.igstPaise;
+      cur.grossPaise += slab.grossPaise;
+      hsnMap.set(key, cur);
+    }
+
+    const hsnData = [...hsnMap.values()].map((h, idx) => ({
+      num: idx + 1,
+      hsn_sc: h.hsnSacCode,
+      uqc: 'OTH',
+      qty: 0,
+      rt: Number((h.gstRateBps / 100).toFixed(2)),
+      txval: Number(paiseToRupees(h.taxablePaise)),
+      iamt: Number(paiseToRupees(h.igstPaise)),
+      camt: Number(paiseToRupees(h.cgstPaise)),
+      samt: Number(paiseToRupees(h.sgstPaise)),
+      csamt: 0,
+      val: Number(paiseToRupees(h.grossPaise)),
+    }));
+
+    return {
+      gstin: dataset.taxProfile.taxRegistrationNumber ?? '',
+      fp: toFilingPeriod(dataset.toDate),
+      version: 'GST3.2.4',
+      nexestateFormat: 'gstr1-portal-draft',
+      disclaimer:
+        'Draft GSTR-1 portal JSON generated by Nexestate. Review completeness warnings and validate in the GST Offline Utility with your CA before filing.',
+      notes: {
+        b2clThresholdInr: 100000,
+        b2csCreditNoteHandling: 'netted_in_b2cs',
+        fromDate: dataset.fromDate,
+        toDate: dataset.toDate,
+      },
+      gt: Number(paiseToRupees(dataset.totals.grossPaise)),
+      cur_gt: Number(paiseToRupees(dataset.totals.grossPaise)),
+      b2b,
+      b2cl,
+      b2cs,
+      cdnr,
+      cdnur: cdnurList,
+      hsn: { data: hsnData },
+    };
+  }
+
+  streamAccountingExport(
+    orgId: string,
+    query: AccountingStreamExportQueryDto,
+    actor?: AuthenticatedUser | null,
+  ): { filename: string; contentType: string; stream: Readable } {
+    const format = query.format ?? 'csv';
+    const { fromDate, toDate, businessId } = this.resolveDateRange(
+      query,
+      MAX_STREAM_DAYS,
+    );
+    const ranges = enumerateMonthRanges(fromDate, toDate);
+    const baseName = `nexestate-tax-register-${fromDate}-to-${toDate}`;
+    const collectMonth = (q: AccountingQueryDto) =>
+      this.collectDataset(orgId, q);
+    const recordAudit = (metadata: Record<string, unknown>) =>
+      this.audit.record({
+        category: 'export',
+        action: 'accounting.pack_downloaded',
+        organizationId: orgId,
+        user: actor ?? null,
+        resourceType: 'organization',
+        resourceId: orgId,
+        metadata,
+      });
+
+    const stream = Readable.from(
+      (async function* () {
+        let rowCount = 0;
+        let taxablePaise = 0;
+        let cgstPaise = 0;
+        let sgstPaise = 0;
+        let igstPaise = 0;
+        let totalTaxPaise = 0;
+        let grossPaise = 0;
+
+        if (format === 'csv') {
+          yield `${CSV_INVOICE_HEADERS.join(',')}\r\n`;
+        }
+
+        for (const range of ranges) {
+          const chunk = await collectMonth({
+            fromDate: range.fromDate,
+            toDate: range.toDate,
+            businessId,
+          });
+
+          if (chunk.invoices.length > 0) {
+            rowCount += chunk.invoices.length;
+            taxablePaise += chunk.totals.taxablePaise;
+            cgstPaise += chunk.totals.cgstPaise;
+            sgstPaise += chunk.totals.sgstPaise;
+            igstPaise += chunk.totals.igstPaise;
+            totalTaxPaise += chunk.totals.totalTaxPaise;
+            grossPaise += chunk.totals.grossPaise;
+
+            if (format === 'csv') {
+              const csvWithHeader = rowsToCsv(
+                chunk.invoices.map(invoiceToCsvRow),
+              );
+              const firstBreak = csvWithHeader.indexOf('\n');
+              const bodyOnly =
+                firstBreak >= 0 ? csvWithHeader.slice(firstBreak + 1) : '';
+              if (bodyOnly) yield bodyOnly;
+            } else {
+              for (const inv of chunk.invoices) {
+                yield `${JSON.stringify({
+                  type: 'invoice',
+                  ...inv,
+                })}\n`;
+              }
+            }
+          }
+        }
+
+        if (format === 'ndjson') {
+          yield `${JSON.stringify({
+            type: 'summary',
+            fromDate,
+            toDate,
+            businessId: businessId ?? null,
+            chunkCount: ranges.length,
+            rowCount,
+            taxablePaise,
+            cgstPaise,
+            sgstPaise,
+            igstPaise,
+            totalTaxPaise,
+            grossPaise,
+          })}\n`;
+        }
+
+        await recordAudit({
+          format: format === 'csv' ? 'csv_stream' : 'ndjson_stream',
+          fromDate,
+          toDate,
+          businessId: businessId ?? null,
+          chunkCount: ranges.length,
+          invoiceCount: rowCount,
+        });
+      })(),
+    );
+
+    return {
+      filename: `${baseName}.${format}`,
+      contentType:
+        format === 'csv'
+          ? 'text/csv; charset=utf-8'
+          : 'application/x-ndjson; charset=utf-8',
+      stream,
     };
   }
 
@@ -1378,6 +2086,96 @@ export class AccountingService {
           [
             'Vendor Bills Total (INR)',
             paiseToRupees(dataset.totals.vendorBillsTotalPaise),
+          ],
+          [
+            'Eligible Input Tax Credit (INR)',
+            paiseToRupees(dataset.itcNetting.inputItc.totalPaise),
+          ],
+          [
+            'Net Cash GST Payable (INR)',
+            paiseToRupees(dataset.itcNetting.netCashPayable.totalPaise),
+          ],
+          [
+            'ITC Carry-Forward (INR)',
+            paiseToRupees(dataset.itcNetting.itcCarryForward.totalPaise),
+          ],
+        ],
+      },
+      {
+        name: 'ITC_Netting',
+        headers: [
+          'Item',
+          'IGST (INR)',
+          'CGST (INR)',
+          'SGST (INR)',
+          'Total (INR)',
+        ],
+        rows: [
+          [
+            'Output Tax Liability',
+            paiseToRupees(dataset.itcNetting.output.igstPaise),
+            paiseToRupees(dataset.itcNetting.output.cgstPaise),
+            paiseToRupees(dataset.itcNetting.output.sgstPaise),
+            paiseToRupees(dataset.itcNetting.output.totalPaise),
+          ],
+          [
+            'Eligible Input Tax Credit (ITC)',
+            paiseToRupees(dataset.itcNetting.inputItc.igstPaise),
+            paiseToRupees(dataset.itcNetting.inputItc.cgstPaise),
+            paiseToRupees(dataset.itcNetting.inputItc.sgstPaise),
+            paiseToRupees(dataset.itcNetting.inputItc.totalPaise),
+          ],
+          [
+            'Utilized: IGST -> IGST / CGST / SGST',
+            paiseToRupees(dataset.itcNetting.utilization.igstToIgstPaise),
+            paiseToRupees(dataset.itcNetting.utilization.igstToCgstPaise),
+            paiseToRupees(dataset.itcNetting.utilization.igstToSgstPaise),
+            paiseToRupees(
+              dataset.itcNetting.utilization.igstToIgstPaise +
+                dataset.itcNetting.utilization.igstToCgstPaise +
+                dataset.itcNetting.utilization.igstToSgstPaise,
+            ),
+          ],
+          [
+            'Utilized: CGST -> IGST / CGST (never SGST)',
+            paiseToRupees(dataset.itcNetting.utilization.cgstToIgstPaise),
+            paiseToRupees(dataset.itcNetting.utilization.cgstToCgstPaise),
+            '0.00',
+            paiseToRupees(
+              dataset.itcNetting.utilization.cgstToIgstPaise +
+                dataset.itcNetting.utilization.cgstToCgstPaise,
+            ),
+          ],
+          [
+            'Utilized: SGST -> IGST / SGST (never CGST)',
+            paiseToRupees(dataset.itcNetting.utilization.sgstToIgstPaise),
+            '0.00',
+            paiseToRupees(dataset.itcNetting.utilization.sgstToSgstPaise),
+            paiseToRupees(
+              dataset.itcNetting.utilization.sgstToIgstPaise +
+                dataset.itcNetting.utilization.sgstToSgstPaise,
+            ),
+          ],
+          [
+            'Net Cash Payable',
+            paiseToRupees(dataset.itcNetting.netCashPayable.igstPaise),
+            paiseToRupees(dataset.itcNetting.netCashPayable.cgstPaise),
+            paiseToRupees(dataset.itcNetting.netCashPayable.sgstPaise),
+            paiseToRupees(dataset.itcNetting.netCashPayable.totalPaise),
+          ],
+          [
+            'ITC Carry-Forward',
+            paiseToRupees(dataset.itcNetting.itcCarryForward.igstPaise),
+            paiseToRupees(dataset.itcNetting.itcCarryForward.cgstPaise),
+            paiseToRupees(dataset.itcNetting.itcCarryForward.sgstPaise),
+            paiseToRupees(dataset.itcNetting.itcCarryForward.totalPaise),
+          ],
+          [
+            'Ineligible Vendor Tax Excluded',
+            '0.00',
+            '0.00',
+            '0.00',
+            paiseToRupees(dataset.itcNetting.inputItc.ineligibleTaxPaise),
           ],
         ],
       },
@@ -1545,9 +2343,14 @@ export class AccountingService {
           'Bill Number',
           'Vendor',
           'Vendor Tax ID',
+          'Supplier State',
           'Category',
           'Subtotal (INR)',
+          'CGST (INR)',
+          'SGST (INR)',
+          'IGST (INR)',
           'Tax (INR)',
+          'ITC Eligible',
           'Total (INR)',
           'Paid (INR)',
           'Status',
@@ -1557,9 +2360,14 @@ export class AccountingService {
           vb.billNumber,
           vb.vendorName,
           vb.vendorGstin ?? '',
+          vb.supplierStateName ?? '',
           vb.category,
           paiseToRupees(vb.subtotalPaise),
+          paiseToRupees(vb.cgstPaise),
+          paiseToRupees(vb.sgstPaise),
+          paiseToRupees(vb.igstPaise),
           paiseToRupees(vb.taxPaise),
+          vb.itcEligible ? 'YES' : 'NO',
           paiseToRupees(vb.totalPaise),
           paiseToRupees(vb.paidPaise),
           vb.paymentStatus,
