@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -21,6 +22,7 @@ import type {
 } from '../common/types.js';
 import { AppConfigService } from '../config/configuration.js';
 import { DatabaseService } from '../database/database.service.js';
+import { FeatureFlagsService } from '../feature-flags/feature-flags.service.js';
 import { DormitoryService } from '../dormitory/dormitory.service.js';
 import { LodgeService } from '../lodge/lodge.service.js';
 import { RentService } from '../rent/rent.service.js';
@@ -99,6 +101,7 @@ export class PaymentLinksService {
     private readonly rentService: RentService,
     private readonly lodgeService: LodgeService,
     private readonly dormitoryService: DormitoryService,
+    private readonly featureFlags: FeatureFlagsService,
   ) {}
 
   private mapRow(row: PaymentLinkRow): PaymentLink {
@@ -466,9 +469,13 @@ export class PaymentLinksService {
     const settings = await this.getSettings(orgId);
     const provider = dto.provider ?? settings.defaultProvider;
 
-    if (provider !== 'upi_manual' && !isProviderConfigured(provider)) {
+    if (provider !== 'upi_manual') {
+      // Gateway create-link API calls are not wired yet (adapter seam only):
+      // accepting these providers would mint dead links whose webhooks can
+      // never match a provider_link_id. Manual UPI intent + reconcile is
+      // the supported path until gateway creation is implemented.
       throw new ServiceUnavailableException(
-        `Payment gateway '${provider}' is not configured on this server. Configure gateway credentials or select 'upi_manual'.`,
+        `Payment gateway '${provider}' link creation is not yet available. Use 'upi_manual' or configure it in a later release.`,
       );
     }
 
@@ -587,6 +594,7 @@ export class PaymentLinksService {
   async getPublicLink(rawToken: string): Promise<PublicPaymentLinkView> {
     const tokenHash = hashPublicToken(rawToken);
     const res = await this.db.userContextQuery<{
+      organizationId: string;
       linkCode: string;
       organizationName: string;
       provider: PaymentLinkProvider;
@@ -607,6 +615,7 @@ export class PaymentLinksService {
     }>(
       {},
       `SELECT
+         organization_id AS "organizationId",
          link_code AS "linkCode",
          organization_name AS "organizationName",
          provider,
@@ -630,6 +639,15 @@ export class PaymentLinksService {
     const row = res.rows[0];
     if (!row) {
       throw new NotFoundException('Payment link not found.');
+    }
+    const flagEnabled = await this.featureFlags.isEnabled(
+      row.organizationId,
+      'payment_links',
+    );
+    if (!flagEnabled) {
+      throw new ForbiddenException(
+        'Online payments are currently disabled for this workspace.',
+      );
     }
     const expiresIso = toIso(row.expiresAt) ?? '';
     const isExpired =
@@ -680,110 +698,146 @@ export class PaymentLinksService {
           dto.notes?.trim() || `Settled via payment link ${current.linkCode}`;
         let recordedPaymentId: string | null = null;
 
-        if (current.targetType === 'rent_charge') {
-          const chRes = await this.db.tenantQuery<{
-            lease_id: string;
-            tenant_id: string;
-          }>(
-            orgId,
-            `SELECT lease_id, tenant_id FROM public.rent_charges
+        // Claim-first: flip to paid under the advisory lock BEFORE recording
+        // the payment, so a crash/retry can never double-record. Reverted
+        // below if recording fails.
+        const claimRes = await this.db.tenantQuery<{ id: string }>(
+          orgId,
+          `UPDATE public.payment_links
+           SET status = 'paid',
+               reference_number = $1,
+               paid_at = CURRENT_TIMESTAMP,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $2 AND id = $3 AND status = 'active'
+           RETURNING id;`,
+          [ref, orgId, id],
+        );
+        if (!claimRes.rows[0]) {
+          throw new ConflictException('Payment link has already been paid.');
+        }
+
+        try {
+          if (current.targetType === 'rent_charge') {
+            const chRes = await this.db.tenantQuery<{
+              lease_id: string;
+              tenant_id: string;
+            }>(
+              orgId,
+              `SELECT lease_id, tenant_id FROM public.rent_charges
              WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
-            [orgId, current.targetId],
-          );
-          const ch = chRes.rows[0];
-          if (!ch) {
-            throw new NotFoundException('Linked rent charge no longer exists.');
-          }
-          const payment = await this.rentService.recordPayment(
-            orgId,
-            {
-              tenantId: ch.tenant_id,
-              leaseId: ch.lease_id,
-              amountPaise: current.amountPaise,
-              paymentMethod: method,
-              paymentDate,
-              referenceNumber: ref,
-              notes,
-              allocations: [
-                {
-                  chargeId: current.targetId,
-                  amountPaise: current.amountPaise,
-                },
-              ],
-            },
-            actorId,
-          );
-          recordedPaymentId = payment.id;
-        } else if (current.targetType === 'lodge_reservation') {
-          await this.lodgeService.recordPayment(
-            orgId,
-            current.targetId,
-            {
-              amountPaise: current.amountPaise,
-              paymentMethod: method,
-              paymentDate,
-              referenceNumber: ref,
-              financeAccountId: dto.financeAccountId,
-              notes,
-            },
-            actorId,
-          );
-          const latestPay = await this.db.tenantQuery<{ id: string }>(
-            orgId,
-            `SELECT id FROM public.lodge_payments
+              [orgId, current.targetId],
+            );
+            const ch = chRes.rows[0];
+            if (!ch) {
+              throw new NotFoundException(
+                'Linked rent charge no longer exists.',
+              );
+            }
+            const payment = await this.rentService.recordPayment(
+              orgId,
+              {
+                tenantId: ch.tenant_id,
+                leaseId: ch.lease_id,
+                amountPaise: current.amountPaise,
+                paymentMethod: method,
+                paymentDate,
+                referenceNumber: ref,
+                notes,
+                allocations: [
+                  {
+                    chargeId: current.targetId,
+                    amountPaise: current.amountPaise,
+                  },
+                ],
+              },
+              actorId,
+            );
+            recordedPaymentId = payment.id;
+          } else if (current.targetType === 'lodge_reservation') {
+            await this.lodgeService.recordPayment(
+              orgId,
+              current.targetId,
+              {
+                amountPaise: current.amountPaise,
+                paymentMethod: method,
+                paymentDate,
+                referenceNumber: ref,
+                financeAccountId: dto.financeAccountId,
+                notes,
+              },
+              actorId,
+            );
+            const latestPay = await this.db.tenantQuery<{ id: string }>(
+              orgId,
+              `SELECT id FROM public.lodge_payments
              WHERE organization_id = $1 AND reservation_id = $2
                AND reference_number = $3
              ORDER BY created_at DESC LIMIT 1;`,
-            [orgId, current.targetId, ref],
-          );
-          recordedPaymentId = latestPay.rows[0]?.id ?? null;
-        } else {
-          const dRes = await this.db.tenantQuery<{ allocation_id: string }>(
-            orgId,
-            `SELECT allocation_id FROM public.dorm_fee_charges
-             WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
-            [orgId, current.targetId],
-          );
-          const allocId = dRes.rows[0]?.allocation_id;
-          if (!allocId) {
-            throw new NotFoundException(
-              'Linked dormitory charge no longer exists.',
+              [orgId, current.targetId, ref],
             );
-          }
-          await this.dormitoryService.recordPayment(
-            orgId,
-            allocId,
-            {
-              amountPaise: current.amountPaise,
-              paymentMethod: method,
-              paymentDate,
-              referenceNumber: ref,
-              financeAccountId: dto.financeAccountId,
-              notes,
-            },
-            actorId,
-          );
-          const latestPay = await this.db.tenantQuery<{ id: string }>(
-            orgId,
-            `SELECT id FROM public.dorm_payments
+            recordedPaymentId = latestPay.rows[0]?.id ?? null;
+          } else {
+            const dRes = await this.db.tenantQuery<{ allocation_id: string }>(
+              orgId,
+              `SELECT allocation_id FROM public.dorm_fee_charges
+             WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+              [orgId, current.targetId],
+            );
+            const allocId = dRes.rows[0]?.allocation_id;
+            if (!allocId) {
+              throw new NotFoundException(
+                'Linked dormitory charge no longer exists.',
+              );
+            }
+            await this.dormitoryService.recordPayment(
+              orgId,
+              allocId,
+              {
+                amountPaise: current.amountPaise,
+                paymentMethod: method,
+                paymentDate,
+                referenceNumber: ref,
+                financeAccountId: dto.financeAccountId,
+                notes,
+              },
+              actorId,
+            );
+            const latestPay = await this.db.tenantQuery<{ id: string }>(
+              orgId,
+              `SELECT id FROM public.dorm_payments
              WHERE organization_id = $1 AND allocation_id = $2
                AND reference_number = $3
              ORDER BY created_at DESC LIMIT 1;`,
-            [orgId, allocId, ref],
-          );
-          recordedPaymentId = latestPay.rows[0]?.id ?? null;
+              [orgId, allocId, ref],
+            );
+            recordedPaymentId = latestPay.rows[0]?.id ?? null;
+          }
+        } catch (error) {
+          // Recording failed after the claim: release the link so it can be
+          // reconciled again instead of double-recording on retry.
+          await this.db
+            .tenantQuery(
+              orgId,
+              `UPDATE public.payment_links
+               SET status = 'active',
+                   reference_number = NULL,
+                   paid_at = NULL,
+                   updated_at = CURRENT_TIMESTAMP
+               WHERE organization_id = $1 AND id = $2
+                 AND recorded_payment_id IS NULL;`,
+              [orgId, id],
+            )
+            .catch(() => undefined);
+          throw error;
         }
 
         await this.db.tenantQuery(
           orgId,
           `UPDATE public.payment_links
-           SET status = 'paid',
-               reference_number = $1,
-               recorded_payment_id = $2,
-               paid_at = CURRENT_TIMESTAMP,
+           SET recorded_payment_id = $1,
                updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $3 AND id = $4;`,
-          [ref, recordedPaymentId, orgId, id],
+           WHERE organization_id = $2 AND id = $3;`,
+          [recordedPaymentId, orgId, id],
         );
 
         await this.audit.record({
@@ -915,7 +969,7 @@ export class PaymentLinksService {
       .createHash('sha256')
       .update(rawBody)
       .digest('hex');
-    const eventRowId = `pwe-${crypto.randomUUID().slice(0, 12)}`;
+    let eventRowId = `pwe-${crypto.randomUUID().slice(0, 12)}`;
 
     try {
       await this.db.tenantQuery(
@@ -935,17 +989,71 @@ export class PaymentLinksService {
         ],
       );
     } catch (err: unknown) {
-      if ((err as { code?: string })?.code === '23505') {
+      if ((err as { code?: string })?.code !== '23505') {
+        throw err;
+      }
+      // Duplicate delivery: only a previously FAILED processing attempt may
+      // be retried (provider redelivery); anything else is a true duplicate.
+      const existingRes = await this.db.tenantQuery<{
+        id: string;
+        status: string;
+      }>(
+        linkRow.organization_id,
+        `SELECT id, status FROM public.payment_webhook_events
+         WHERE provider = $1 AND event_id = $2 LIMIT 1;`,
+        [provider, normalized.eventId],
+      );
+      const existing = existingRes.rows[0];
+      if (!existing || existing.status !== 'failed') {
         return {
           status: 'duplicate',
           eventId: normalized.eventId,
           linkId: linkRow.id,
         };
       }
-      throw err;
+      eventRowId = existing.id;
+      await this.db.tenantQuery(
+        linkRow.organization_id,
+        `UPDATE public.payment_webhook_events
+         SET status = 'received', error_message = NULL, processed_at = NULL
+         WHERE id = $1;`,
+        [eventRowId],
+      );
     }
 
     if (normalized.isPaidEvent && linkRow.status === 'active') {
+      // Verify the gateway-reported paid amount against the link amount
+      // before recording settlement; mismatches fail the event for review
+      // instead of silently recording the full link amount.
+      if (normalized.amountPaise !== null) {
+        const amtRes = await this.db.tenantQuery<{
+          amountPaise: string | number;
+        }>(
+          linkRow.organization_id,
+          `SELECT amount_paise AS "amountPaise" FROM public.payment_links
+           WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+          [linkRow.organization_id, linkRow.id],
+        );
+        const expectedPaise = Number(amtRes.rows[0]?.amountPaise ?? 0);
+        if (expectedPaise > 0 && normalized.amountPaise !== expectedPaise) {
+          const msg = `Paid amount ${normalized.amountPaise} paise does not match payment link amount ${expectedPaise} paise.`;
+          await this.db.tenantQuery(
+            linkRow.organization_id,
+            `UPDATE public.payment_webhook_events
+             SET status = 'failed', error_message = $1, processed_at = CURRENT_TIMESTAMP
+             WHERE id = $2;`,
+            [msg.slice(0, 500), eventRowId],
+          );
+          this.logger.warn(
+            `Amount mismatch on ${provider} webhook ${normalized.eventId}: ${msg}`,
+          );
+          return {
+            status: 'failed',
+            eventId: normalized.eventId,
+            linkId: linkRow.id,
+          };
+        }
+      }
       try {
         await this.reconcileLink(
           linkRow.organization_id,

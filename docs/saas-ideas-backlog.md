@@ -274,6 +274,8 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 **Goal:** Let Nexestate customers collect rent and booking advances directly from their tenants/guests with automatic ledger reconciliation.
 - **Scope:**
   - Generate UPI QR / Razorpay / Cashfree payment links per rent bill or stay folio; webhook updates payment status and posts into `rent` and `finance` automatically.
+- **Status:** UPI-manual links + reconcile shipped (`053_payment_links.sql`, `apps/api/src/payment-links/`); Razorpay/Cashfree webhook verification + auto-reconcile shipped, but gateway link *creation* API calls are not wired yet — creating a gateway-provider link returns `503` instead of minting a dead link.
+- **Before paid launch:** wire gateway creation; merchant activation (Razorpay/Cashfree test keys are free for sandbox; production keys require business/KYC/bank verification and a public website URL — a custom domain is advisable for activation/branding, `*.vercel.app` works for test webhooks). Gating is env-based (`RAZORPAY_*` / `CASHFREE_*` keys; unset = `upi_manual` only, which needs no gateway account — each org uses its own UPI ID). Beta/free workspaces run fully on `upi_manual`.
 
 ### [ ] P2.7. Tenant & Guest Self-Service Portal (Magic-Link)
 **Goal:** Reduce owner/staff support overhead without requiring paid workspace seats for tenants.
@@ -348,6 +350,7 @@ Promoted to **P1.7** (cheap via Supabase, complements shipped 2FA). See P1.7 abo
 
 ### [ ] P3.3. Scheduled Automated Owner Digest Reports
 - Weekly/monthly email summary with total collections, pending dues, occupancy %, POS/cafe revenue, and top expenses.
+- **Follow-up (recorded):** dispatch claims its idempotency row before sending; a process dying mid-dispatch leaves a `failed / Dispatch in progress.` row with no automatic retry for that period (manual resend uses a fresh manual key). Sweep-based placeholder retry deferred.
 
 ### [ ] P3.4. Organization-Level Currency & Timezone Settings
 - Move `INR` and `Asia/Kolkata` from hardcoded defaults into per-organization configuration to support international property owners later.

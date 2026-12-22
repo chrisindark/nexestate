@@ -427,7 +427,7 @@ export class PortalService {
         amountPaise: Number(r.amountPaise),
       }));
     } else if (ctx.subjectType === 'lodge_guest') {
-      const [rsvRes, chRes, payRes] = await Promise.all([
+      const [rsvRes, chRes, payRes, totalPaidRes] = await Promise.all([
         this.db.tenantQuery(
           orgId,
           `SELECT id, reservation_number AS "reference", check_in_date AS "startDate",
@@ -445,7 +445,7 @@ export class PortalService {
                   0 AS "paidPaise", status
            FROM public.lodge_charges
            WHERE organization_id = $1 AND guest_id = $2 AND status = 'posted'
-           ORDER BY charge_date DESC LIMIT 25;`,
+           ORDER BY charge_date ASC, created_at ASC LIMIT 200;`,
           [orgId, ctx.subjectId],
         ),
         this.db.tenantQuery(
@@ -458,13 +458,25 @@ export class PortalService {
            ORDER BY payment_date DESC LIMIT 25;`,
           [orgId, ctx.subjectId],
         ),
+        this.db.tenantQuery(
+          orgId,
+          `SELECT COALESCE(SUM(amount_paise), 0)::bigint AS "total"
+           FROM public.lodge_payments
+           WHERE organization_id = $1 AND guest_id = $2 AND status = 'posted';`,
+          [orgId, ctx.subjectId],
+        ),
       ]);
       agreements = rsvRes.rows;
-      charges = chRes.rows.map((r) => ({
-        ...r,
-        amountPaise: Number(r.amountPaise),
-        paidPaise: 0,
-      }));
+      // Lodge payments are folio-level (not allocated per charge); apply
+      // them FIFO across charges so each line shows its settled portion.
+      let remainingPaise = Number(totalPaidRes.rows[0]?.total ?? 0);
+      const allocatedAsc = chRes.rows.map((r) => {
+        const amountPaise = Number(r.amountPaise);
+        const paidPaise = Math.max(0, Math.min(remainingPaise, amountPaise));
+        remainingPaise -= paidPaise;
+        return { ...r, amountPaise, paidPaise };
+      });
+      charges = allocatedAsc.slice(-25).reverse();
       payments = payRes.rows.map((r) => ({
         ...r,
         amountPaise: Number(r.amountPaise),

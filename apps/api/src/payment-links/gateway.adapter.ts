@@ -99,7 +99,30 @@ export interface NormalizedWebhookEvent {
   eventType: string;
   providerLinkId: string | null;
   referenceNumber: string | null;
+  amountPaise: number | null;
   isPaidEvent: boolean;
+}
+
+/** Exact decimal-rupee to paise conversion (no float drift); null when unparseable. */
+export function decimalToPaise(value: unknown): number | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) return null;
+    return Math.round(value * 100);
+  }
+  if (typeof value !== 'string') return null;
+  const m = value.trim().match(/^(\d+)(?:\.(\d{1,2}))?$/);
+  if (!m) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0') || '0');
+}
+
+function paiseFromUnknown(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return null;
 }
 
 function asText(value: unknown): string {
@@ -139,6 +162,8 @@ export function parseProviderWebhookPayload(
       eventType,
       providerLinkId,
       referenceNumber,
+      amountPaise:
+        paiseFromUnknown(payEntity.amount) ?? paiseFromUnknown(plEntity.amount),
       isPaidEvent: eventType === 'payment_link.paid',
     };
   }
@@ -171,6 +196,9 @@ export function parseProviderWebhookPayload(
     eventType,
     providerLinkId,
     referenceNumber,
+    amountPaise:
+      decimalToPaise(payment.payment_amount) ??
+      decimalToPaise(order.order_amount),
     isPaidEvent:
       eventType === 'PAYMENT_LINK_EVENT' &&
       paymentStatus.toUpperCase() === 'SUCCESS',

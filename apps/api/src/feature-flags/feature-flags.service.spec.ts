@@ -136,4 +136,15 @@ describe('FeatureFlagsService', () => {
     expect(resolved.details[0].source).toBe('org_override');
     expect(resolved.details[1].source).toBe('kill_switch');
   });
+
+  it('fails closed for unknown flag keys', async () => {
+    const tenantQuery = vi.fn().mockResolvedValue({ rows: [], rowCount: 0 });
+    const service = new FeatureFlagsService({
+      tenantQuery,
+    } as unknown as DatabaseService);
+
+    await expect(service.isEnabled('org-1', 'nonexistent_flag')).resolves.toBe(
+      false,
+    );
+  });
 });

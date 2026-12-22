@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import crypto from 'node:crypto';
 import type {
   FeatureFlagAdminView,
@@ -76,6 +76,8 @@ function toIso(value: Date | string): string {
 
 @Injectable()
 export class FeatureFlagsService {
+  private readonly logger = new Logger(FeatureFlagsService.name);
+
   constructor(private readonly db: DatabaseService) {}
 
   private mapFlag(row: FlagRow): FeatureFlagDefinition {
@@ -180,9 +182,14 @@ export class FeatureFlagsService {
       [orgId, flagKey],
     );
     const row = res.rows[0];
-    // Fail-open when a flag row hasn't been seeded yet (rolling deploys).
+    // Fail closed when a flag row hasn't been seeded yet. Migrations seed
+    // flags (050) and releases run migrations first; an unknown key usually
+    // means a typo'd decorator, which must not silently pass the guard.
     if (!row) {
-      return true;
+      this.logger.warn(
+        `Unknown feature flag '${flagKey}' for org ${orgId}; treating as disabled.`,
+      );
+      return false;
     }
     return evaluateFeatureFlag(
       row,

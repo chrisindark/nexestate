@@ -494,6 +494,77 @@ export class DigestsService implements OnModuleInit {
       explicitIdempotencyKey ??
       `${periodType}:${start}:${end}:${periodType === 'manual' ? crypto.randomUUID().slice(0, 8) : 'auto'}`;
 
+    const logId = `dig-${crypto.randomUUID().slice(0, 12)}`;
+    // Claim the idempotency slot BEFORE dispatch so concurrent runs cannot
+    // duplicate-send; the outcome is updated onto this row after sending.
+    const claimRes = await this.db.tenantQuery<{ id: string }>(
+      orgId,
+      `INSERT INTO public.owner_digest_logs (
+         id, organization_id, period_type, period_start, period_end,
+         recipient_emails, subject, summary_json, status, idempotency_key,
+         error_message, triggered_by, sent_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'failed',$9,'Dispatch in progress.',$10,NULL)
+       ON CONFLICT (organization_id, idempotency_key) DO NOTHING
+       RETURNING id;`,
+      [
+        logId,
+        orgId,
+        periodType,
+        start,
+        end,
+        recipients,
+        rendered.subject,
+        JSON.stringify(summary),
+        idempotencyKey,
+        actorId ?? null,
+      ],
+    );
+    if (!claimRes.rows[0]) {
+      const existingRes = await this.db.tenantQuery<{
+        id: string;
+        periodType: 'weekly' | 'monthly' | 'manual';
+        periodStart: Date | string;
+        periodEnd: Date | string;
+        recipientEmails: string[];
+        subject: string;
+        summaryJson: OwnerDigestSummary;
+        status: 'sent' | 'skipped' | 'failed';
+        errorMessage: string | null;
+        triggeredBy: string | null;
+        sentAt: Date | string | null;
+        createdAt: Date | string;
+      }>(
+        orgId,
+        `SELECT id, period_type AS "periodType",
+                period_start AS "periodStart", period_end AS "periodEnd",
+                recipient_emails AS "recipientEmails", subject,
+                summary_json AS "summaryJson", status,
+                error_message AS "errorMessage", triggered_by AS "triggeredBy",
+                sent_at AS "sentAt", created_at AS "createdAt"
+         FROM public.owner_digest_logs
+         WHERE organization_id = $1 AND idempotency_key = $2 LIMIT 1;`,
+        [orgId, idempotencyKey],
+      );
+      const ex = existingRes.rows[0];
+      if (ex) {
+        return {
+          id: ex.id,
+          organizationId: orgId,
+          periodType: ex.periodType,
+          periodStart: String(ex.periodStart).slice(0, 10),
+          periodEnd: String(ex.periodEnd).slice(0, 10),
+          recipientEmails: ex.recipientEmails ?? [],
+          subject: ex.subject,
+          summaryJson: ex.summaryJson ?? {},
+          status: ex.status,
+          errorMessage: ex.errorMessage,
+          triggeredBy: ex.triggeredBy,
+          sentAt: ex.sentAt ? String(ex.sentAt) : null,
+          createdAt: String(ex.createdAt),
+        };
+      }
+    }
+
     let status: 'sent' | 'skipped' | 'failed' = 'skipped';
     let errorMessage: string | null = null;
     let sentAt: string | null = null;
@@ -532,30 +603,12 @@ export class DigestsService implements OnModuleInit {
       }
     }
 
-    const logId = `dig-${crypto.randomUUID().slice(0, 12)}`;
     await this.db.tenantQuery(
       orgId,
-      `INSERT INTO public.owner_digest_logs (
-         id, organization_id, period_type, period_start, period_end,
-         recipient_emails, subject, summary_json, status, idempotency_key,
-         error_message, triggered_by, sent_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
-       ON CONFLICT (organization_id, idempotency_key) DO NOTHING;`,
-      [
-        logId,
-        orgId,
-        periodType,
-        start,
-        end,
-        recipients,
-        rendered.subject,
-        JSON.stringify(summary),
-        status,
-        idempotencyKey,
-        errorMessage,
-        actorId ?? null,
-        sentAt,
-      ],
+      `UPDATE public.owner_digest_logs
+       SET status = $2, error_message = $3, sent_at = $4
+       WHERE id = $1;`,
+      [logId, status, errorMessage, sentAt],
     );
 
     if (status === 'sent') {
