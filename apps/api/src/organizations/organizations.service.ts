@@ -26,6 +26,7 @@ import {
   type MemberRole,
   type MemberScope,
   type OnboardingPreset,
+  type OrganizationLocaleSettings,
   type OrganizationTaxProfile,
   type ScopeType,
   type WorkspaceMembership,
@@ -444,6 +445,131 @@ export class OrganizationsService implements OnModuleInit {
     }
 
     return this.getTaxProfile(organizationId);
+  }
+
+  private validateTimezone(tz: string): string {
+    const trimmed = tz.trim();
+    if (!trimmed) {
+      throw new BadRequestException('Timezone cannot be empty.');
+    }
+    if (typeof Intl.supportedValuesOf === 'function') {
+      const supported = Intl.supportedValuesOf('timeZone');
+      if (supported.includes(trimmed)) {
+        return trimmed;
+      }
+      // Allow UTC / Etc/UTC explicitly even if omitted in some ICU tables
+      if (trimmed === 'UTC' || trimmed === 'Etc/UTC') {
+        return trimmed;
+      }
+      throw new BadRequestException(
+        `Unsupported IANA timezone identifier: ${trimmed}`,
+      );
+    }
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: trimmed });
+      return trimmed;
+    } catch {
+      throw new BadRequestException(
+        `Unsupported IANA timezone identifier: ${trimmed}`,
+      );
+    }
+  }
+
+  async getLocaleSettings(
+    organizationId: string,
+  ): Promise<OrganizationLocaleSettings> {
+    const res = await this.db.tenantQuery<{
+      organizationId: string;
+      organizationName: string;
+      defaultCurrency: string;
+      timezone: string;
+      locale: string;
+    }>(
+      organizationId,
+      `SELECT
+         id AS "organizationId",
+         name AS "organizationName",
+         default_currency AS "defaultCurrency",
+         timezone,
+         locale
+       FROM public.organizations
+       WHERE id = $1
+       LIMIT 1;`,
+      [organizationId],
+    );
+    const row = res.rows[0];
+    return {
+      organizationId: row?.organizationId ?? organizationId,
+      organizationName: row?.organizationName ?? 'Workspace',
+      defaultCurrency: row?.defaultCurrency ?? 'INR',
+      timezone: row?.timezone ?? 'Asia/Kolkata',
+      locale: row?.locale ?? 'en-IN',
+    };
+  }
+
+  async updateLocaleSettings(
+    organizationId: string,
+    updates: {
+      defaultCurrency?: string;
+      timezone?: string;
+      locale?: string;
+    },
+  ): Promise<OrganizationLocaleSettings> {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let idx = 1;
+
+    if (updates.defaultCurrency !== undefined) {
+      const currency = updates.defaultCurrency.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(currency)) {
+        throw new BadRequestException(
+          'Currency must be a valid 3-letter ISO-4217 code (e.g. INR, USD, EUR).',
+        );
+      }
+      try {
+        new Intl.NumberFormat('en-US', { style: 'currency', currency });
+      } catch {
+        throw new BadRequestException(
+          `Unsupported ISO-4217 currency code: ${currency}`,
+        );
+      }
+      fields.push(`default_currency = $${idx++}`);
+      values.push(currency);
+    }
+
+    if (updates.timezone !== undefined) {
+      const tz = this.validateTimezone(updates.timezone);
+      fields.push(`timezone = $${idx++}`);
+      values.push(tz);
+    }
+
+    if (updates.locale !== undefined) {
+      const loc = updates.locale.trim();
+      if (!/^[a-z]{2}(-[A-Z]{2})?$/.test(loc)) {
+        throw new BadRequestException(
+          'Locale must match BCP-47 format like en-IN, en-US, or hi-IN.',
+        );
+      }
+      try {
+        new Intl.NumberFormat(loc);
+      } catch {
+        throw new BadRequestException(`Unsupported locale tag: ${loc}`);
+      }
+      fields.push(`locale = $${idx++}`);
+      values.push(loc);
+    }
+
+    if (fields.length > 0) {
+      fields.push('updated_at = CURRENT_TIMESTAMP');
+      values.push(organizationId);
+      await this.db.tenantQuery(
+        organizationId,
+        `UPDATE public.organizations SET ${fields.join(', ')} WHERE id = $${idx};`,
+        values,
+      );
+    }
+
+    return this.getLocaleSettings(organizationId);
   }
 
   async selfPurgeWorkspace(

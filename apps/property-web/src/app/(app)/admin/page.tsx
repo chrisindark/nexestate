@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Building2, LifeBuoy, Play, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import { Building2, Flag, LifeBuoy, Play, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import {
   fetchAdminFunnel,
@@ -39,6 +39,13 @@ const ADMIN_SECTIONS = [
     title: 'Support tickets',
     description:
       'Read tickets from every workspace (also delivered by email) and track them from open to resolved.',
+  },
+  {
+    href: '/admin/feature-flags',
+    icon: Flag,
+    title: 'Feature flags',
+    description:
+      'Control global kill switches, staged rollout percentages, and per-organization overrides.',
   },
 ] as const;
 

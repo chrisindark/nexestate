@@ -44,6 +44,12 @@ import { DocumentsModule } from './documents/documents.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { AccountingModule } from './accounting/accounting.module.js';
+import { FeatureFlagsModule } from './feature-flags/feature-flags.module.js';
+import { MaintenanceModule } from './maintenance/maintenance.module.js';
+import { UtilitiesModule } from './utilities/utilities.module.js';
+import { PaymentLinksModule } from './payment-links/payment-links.module.js';
+import { PortalModule } from './portal/portal.module.js';
+import { DigestsModule } from './digests/digests.module.js';
 
 @Module({
   imports: [
@@ -85,6 +91,12 @@ import { AccountingModule } from './accounting/accounting.module.js';
     ImportsModule,
     NotificationsModule,
     AccountingModule,
+    FeatureFlagsModule,
+    MaintenanceModule,
+    UtilitiesModule,
+    PaymentLinksModule,
+    PortalModule,
+    DigestsModule,
   ],
   controllers: [AppController],
   providers: [

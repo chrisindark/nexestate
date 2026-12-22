@@ -169,6 +169,35 @@ import {
   Supplier,
   SupplierType,
   WeightedBarcodeRule,
+  CreatePaymentLinkResponse,
+  FeatureFlagAdminView,
+  FeatureFlagDefinition,
+  IssuePortalTokenResponse,
+  MaintenanceCategory,
+  MaintenancePriority,
+  MaintenanceStatus,
+  MaintenanceTicket,
+  OrganizationFeatureFlagOverride,
+  OrganizationLocaleSettings,
+  OrganizationPaymentSettings,
+  OwnerDigestFrequency,
+  OwnerDigestLog,
+  OwnerDigestSettings,
+  OwnerDigestSummary,
+  PaymentLink,
+  PaymentLinkProvider,
+  PaymentLinkStatus,
+  PaymentLinkTargetType,
+  PortalAccessToken,
+  PortalSubjectType,
+  PublicPaymentLinkView,
+  PublicPortalSummary,
+  ResolvedFeatureFlags,
+  UtilityMeter,
+  UtilityMeterType,
+  UtilityReading,
+  UtilityReadingStatus,
+  UtilityTargetType,
 } from '@nexestate/types';
 
 import {
@@ -4319,4 +4348,534 @@ export async function fetchMoneyInvariants(
     { cache: 'no-store' },
   );
   return handleResponse<MoneyInvariantReport>(res);
+}
+
+// --- P3.4 Generalized Currency / Locale / Timezone Formatting ---
+export function formatTimestamp(
+  value: string | Date | null | undefined,
+  options?: { timeZone?: string; locale?: string; includeTime?: boolean },
+): string {
+  if (!value) return '—';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const timeZone = options?.timeZone || 'Asia/Kolkata';
+  const locale = options?.locale || 'en-IN';
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      ...(options?.includeTime
+        ? { hour: '2-digit', minute: '2-digit' }
+        : {}),
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
+export async function fetchOrganizationLocale(): Promise<OrganizationLocaleSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/locale`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationLocaleSettings>(res);
+}
+
+export async function updateOrganizationLocale(data: {
+  defaultCurrency?: string;
+  timezone?: string;
+  locale?: string;
+}): Promise<OrganizationLocaleSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/organizations/current/locale`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OrganizationLocaleSettings>(res);
+}
+
+// --- P2.8 Feature Flags ---
+export async function fetchCurrentFeatureFlags(): Promise<ResolvedFeatureFlags> {
+  const res = await apiFetch(`${API_BASE}/api/v1/feature-flags/current`, {
+    cache: 'no-store',
+  });
+  return handleResponse<ResolvedFeatureFlags>(res);
+}
+
+export async function fetchAdminFeatureFlags(): Promise<FeatureFlagAdminView[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/admin/feature-flags`, {
+    cache: 'no-store',
+  });
+  return handleResponse<FeatureFlagAdminView[]>(res);
+}
+
+export async function updateAdminFeatureFlag(
+  key: string,
+  data: {
+    name?: string;
+    description?: string | null;
+    defaultEnabled?: boolean;
+    killSwitch?: boolean;
+    rolloutPercent?: number;
+  },
+): Promise<FeatureFlagDefinition> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/feature-flags/${encodeURIComponent(key)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<FeatureFlagDefinition>(res);
+}
+
+export async function setAdminFeatureFlagOverride(
+  key: string,
+  orgId: string,
+  data: { enabled: boolean; reason?: string | null },
+): Promise<OrganizationFeatureFlagOverride> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/feature-flags/${encodeURIComponent(key)}/organizations/${encodeURIComponent(orgId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<OrganizationFeatureFlagOverride>(res);
+}
+
+export async function deleteAdminFeatureFlagOverride(
+  key: string,
+  orgId: string,
+): Promise<{ deleted: boolean }> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/admin/feature-flags/${encodeURIComponent(key)}/organizations/${encodeURIComponent(orgId)}`,
+    { method: 'DELETE' },
+  );
+  return handleResponse<{ deleted: boolean }>(res);
+}
+
+// --- P3.1 Maintenance Tickets ---
+export async function fetchMaintenanceTickets(query?: {
+  status?: MaintenanceStatus;
+  priority?: MaintenancePriority;
+  category?: MaintenanceCategory;
+  search?: string;
+}): Promise<MaintenanceTicket[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.priority) params.set('priority', query.priority);
+  if (query?.category) params.set('category', query.category);
+  if (query?.search) params.set('search', query.search);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/maintenance-tickets${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<MaintenanceTicket[]>(res);
+}
+
+export async function createMaintenanceTicket(data: {
+  title: string;
+  description?: string;
+  category?: MaintenanceCategory;
+  priority?: MaintenancePriority;
+  propertyId?: string;
+  spaceId?: string;
+  lodgeRoomId?: string;
+  dormBedId?: string;
+  businessId?: string;
+  vendorName?: string;
+  vendorPhone?: string;
+  estimatedCostPaise?: number;
+  markCleanOnResolve?: boolean;
+}): Promise<MaintenanceTicket> {
+  const res = await apiFetch(`${API_BASE}/api/v1/maintenance-tickets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<MaintenanceTicket>(res);
+}
+
+export async function updateMaintenanceTicket(
+  id: string,
+  data: {
+    status?: MaintenanceStatus;
+    priority?: MaintenancePriority;
+    vendorName?: string | null;
+    vendorPhone?: string | null;
+    actualCostPaise?: number;
+    markCleanOnResolve?: boolean;
+    resolutionNotes?: string | null;
+  },
+): Promise<MaintenanceTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/maintenance-tickets/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<MaintenanceTicket>(res);
+}
+
+export async function postMaintenanceExpense(
+  id: string,
+  data: {
+    financeAccountId: string;
+    amountPaise?: number;
+    paymentMethod?: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+    transactionDate?: string;
+    referenceNumber?: string;
+    notes?: string;
+  },
+): Promise<MaintenanceTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/maintenance-tickets/${encodeURIComponent(id)}/post-expense`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<MaintenanceTicket>(res);
+}
+
+// --- P3.2 Utility Sub-Metering ---
+export async function fetchUtilityMeters(query?: {
+  meterType?: UtilityMeterType;
+  targetType?: UtilityTargetType;
+}): Promise<UtilityMeter[]> {
+  const params = new URLSearchParams();
+  if (query?.meterType) params.set('meterType', query.meterType);
+  if (query?.targetType) params.set('targetType', query.targetType);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/utilities/meters${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<UtilityMeter[]>(res);
+}
+
+export async function createUtilityMeter(data: {
+  meterCode: string;
+  meterType: UtilityMeterType;
+  unitLabel?: string;
+  targetType: UtilityTargetType;
+  spaceId?: string;
+  lodgeRoomId?: string;
+  dormBedId?: string;
+  ratePerUnitPaise: number;
+  fixedChargePaise?: number;
+  initialReadingMilli?: number;
+  notes?: string;
+}): Promise<UtilityMeter> {
+  const res = await apiFetch(`${API_BASE}/api/v1/utilities/meters`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<UtilityMeter>(res);
+}
+
+export async function updateUtilityMeter(
+  id: string,
+  data: {
+    ratePerUnitPaise?: number;
+    fixedChargePaise?: number;
+    isActive?: boolean;
+    notes?: string | null;
+  },
+): Promise<UtilityMeter> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/utilities/meters/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<UtilityMeter>(res);
+}
+
+export async function fetchUtilityReadings(query?: {
+  meterId?: string;
+  status?: UtilityReadingStatus;
+}): Promise<UtilityReading[]> {
+  const params = new URLSearchParams();
+  if (query?.meterId) params.set('meterId', query.meterId);
+  if (query?.status) params.set('status', query.status);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/utilities/readings${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<UtilityReading[]>(res);
+}
+
+export async function recordUtilityReading(data: {
+  meterId: string;
+  periodStart: string;
+  periodEnd: string;
+  readingDate?: string;
+  currentReadingMilli: number;
+  notes?: string;
+}): Promise<UtilityReading> {
+  const res = await apiFetch(`${API_BASE}/api/v1/utilities/readings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<UtilityReading>(res);
+}
+
+export async function billUtilityReading(
+  id: string,
+  data?: {
+    leaseId?: string;
+    reservationId?: string;
+    allocationId?: string;
+    dueDate?: string;
+  },
+): Promise<UtilityReading> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/utilities/readings/${encodeURIComponent(id)}/bill`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data ?? {}),
+    },
+  );
+  return handleResponse<UtilityReading>(res);
+}
+
+export async function voidUtilityReading(id: string): Promise<UtilityReading> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/utilities/readings/${encodeURIComponent(id)}/void`,
+    { method: 'POST' },
+  );
+  return handleResponse<UtilityReading>(res);
+}
+
+// --- P2.6 Payment Links ---
+export async function fetchPaymentSettings(): Promise<OrganizationPaymentSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/payment-links/settings`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OrganizationPaymentSettings>(res);
+}
+
+export async function updatePaymentSettings(data: {
+  upiId?: string | null;
+  upiPayeeName?: string | null;
+  defaultProvider?: PaymentLinkProvider;
+  defaultExpiryHours?: number;
+}): Promise<OrganizationPaymentSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/payment-links/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OrganizationPaymentSettings>(res);
+}
+
+export async function fetchPaymentLinks(query?: {
+  status?: PaymentLinkStatus;
+  targetType?: PaymentLinkTargetType;
+}): Promise<PaymentLink[]> {
+  const params = new URLSearchParams();
+  if (query?.status) params.set('status', query.status);
+  if (query?.targetType) params.set('targetType', query.targetType);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/payment-links${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PaymentLink[]>(res);
+}
+
+export async function createPaymentLink(data: {
+  targetType: PaymentLinkTargetType;
+  targetId: string;
+  provider?: PaymentLinkProvider;
+  amountPaise?: number;
+  title?: string;
+  description?: string;
+  expiryHours?: number;
+}): Promise<CreatePaymentLinkResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/payment-links`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<CreatePaymentLinkResponse>(res);
+}
+
+export async function reconcilePaymentLink(
+  id: string,
+  data: {
+    paymentMethod?: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'OTHER';
+    referenceNumber?: string;
+    financeAccountId?: string;
+    paymentDate?: string;
+    notes?: string;
+  },
+): Promise<PaymentLink> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/payment-links/${encodeURIComponent(id)}/reconcile`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PaymentLink>(res);
+}
+
+export async function cancelPaymentLink(id: string): Promise<PaymentLink> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/payment-links/${encodeURIComponent(id)}/cancel`,
+    { method: 'POST' },
+  );
+  return handleResponse<PaymentLink>(res);
+}
+
+export async function fetchPublicPaymentLink(
+  token: string,
+): Promise<PublicPaymentLinkView> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/payment-links/public/${encodeURIComponent(token)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PublicPaymentLinkView>(res);
+}
+
+// --- P2.7 Self-Service Portal ---
+export async function fetchPortalTokens(query?: {
+  subjectType?: PortalSubjectType;
+  subjectId?: string;
+}): Promise<PortalAccessToken[]> {
+  const params = new URLSearchParams();
+  if (query?.subjectType) params.set('subjectType', query.subjectType);
+  if (query?.subjectId) params.set('subjectId', query.subjectId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/portal/tokens${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<PortalAccessToken[]>(res);
+}
+
+export async function issuePortalToken(data: {
+  subjectType: PortalSubjectType;
+  subjectId: string;
+  expiryDays?: number;
+  sendEmail?: boolean;
+}): Promise<IssuePortalTokenResponse> {
+  const res = await apiFetch(`${API_BASE}/api/v1/portal/tokens`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<IssuePortalTokenResponse>(res);
+}
+
+export async function revokePortalToken(
+  id: string,
+): Promise<{ revoked: boolean }> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/portal/tokens/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+  return handleResponse<{ revoked: boolean }>(res);
+}
+
+export async function fetchPublicPortal(
+  token: string,
+): Promise<PublicPortalSummary> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/portal/public/${encodeURIComponent(token)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PublicPortalSummary>(res);
+}
+
+export async function submitPublicPortalTicket(
+  token: string,
+  data: {
+    title: string;
+    description?: string;
+    category?: MaintenanceCategory;
+    priority?: MaintenancePriority;
+  },
+): Promise<MaintenanceTicket> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/portal/public/${encodeURIComponent(token)}/tickets`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<MaintenanceTicket>(res);
+}
+
+// --- P3.3 Owner Digests ---
+export async function fetchDigestSettings(): Promise<OwnerDigestSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/digests/settings`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OwnerDigestSettings>(res);
+}
+
+export async function updateDigestSettings(data: {
+  enabled?: boolean;
+  frequency?: OwnerDigestFrequency;
+  dayOfWeek?: number;
+  dayOfMonth?: number;
+  sendHourLocal?: number;
+  recipientEmails?: string[];
+  includePosRevenue?: boolean;
+  includeMaintenance?: boolean;
+  includeExpenses?: boolean;
+}): Promise<OwnerDigestSettings> {
+  const res = await apiFetch(`${API_BASE}/api/v1/digests/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<OwnerDigestSettings>(res);
+}
+
+export async function fetchDigestPreview(query?: {
+  periodStart?: string;
+  periodEnd?: string;
+}): Promise<OwnerDigestSummary> {
+  const params = new URLSearchParams();
+  if (query?.periodStart) params.set('periodStart', query.periodStart);
+  if (query?.periodEnd) params.set('periodEnd', query.periodEnd);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/digests/preview${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OwnerDigestSummary>(res);
+}
+
+export async function fetchDigestLogs(): Promise<OwnerDigestLog[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/digests/logs`, {
+    cache: 'no-store',
+  });
+  return handleResponse<OwnerDigestLog[]>(res);
+}
+
+export async function sendDigestNow(data?: {
+  periodStart?: string;
+  periodEnd?: string;
+}): Promise<OwnerDigestLog> {
+  const res = await apiFetch(`${API_BASE}/api/v1/digests/send-now`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data ?? {}),
+  });
+  return handleResponse<OwnerDigestLog>(res);
 }

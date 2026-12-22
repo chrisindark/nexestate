@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useRef } from 'react';
+import React, { Suspense, useEffect, useId, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { X } from 'lucide-react';
 import { IconButton } from './IconButton';
@@ -38,6 +38,30 @@ function isOutsideRect(e: PointerEvent, el: HTMLElement): boolean {
   );
 }
 
+function ModalRouteCloseWatcher({
+  dialogRef,
+  onCloseRef,
+}: {
+  dialogRef: React.RefObject<HTMLDialogElement | null>;
+  onCloseRef: React.RefObject<() => void>;
+}) {
+  const pathname = usePathname();
+  const prevPathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (dialogRef.current?.open) {
+        dialogRef.current.close();
+      } else {
+        onCloseRef.current();
+      }
+    }
+  }, [pathname, dialogRef, onCloseRef]);
+
+  return null;
+}
+
 export function Modal({
   open,
   onClose,
@@ -56,25 +80,10 @@ export function Modal({
   const descriptionId = useId();
   const onCloseRef = useRef(onClose);
   const suppressCloseRef = useRef(false);
-  const pathname = usePathname();
-  const prevPathnameRef = useRef(pathname);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-
-  useEffect(() => {
-    if (prevPathnameRef.current !== pathname) {
-      prevPathnameRef.current = pathname;
-      if (open) {
-        if (dialogRef.current?.open) {
-          dialogRef.current.close();
-        } else {
-          onCloseRef.current();
-        }
-      }
-    }
-  }, [pathname, open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -188,7 +197,13 @@ export function Modal({
   } as Record<string, unknown>;
 
   return (
-    <dialog
+    <>
+      {open && (
+        <Suspense fallback={null}>
+          <ModalRouteCloseWatcher dialogRef={dialogRef} onCloseRef={onCloseRef} />
+        </Suspense>
+      )}
+      <dialog
       ref={dialogRef}
       data-nx-modal=""
       aria-labelledby={titleId}
@@ -234,5 +249,6 @@ export function Modal({
         </div>
       )}
     </dialog>
+    </>
   );
 }

@@ -198,4 +198,17 @@ describe('OrganizationsService (Slice 4D + P1.2 self-purge)', () => {
     expect(res.authAccountDeleted).toBe(false);
     expect(res.subscriptionCancellation).toBe('not_applicable');
   });
+
+  it('validates timezone and currency in updateLocaleSettings', async () => {
+    const { service } = setup();
+    await expect(
+      service.updateLocaleSettings('org-1', { timezone: 'Mars/Olympus' }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.updateLocaleSettings('org-1', { defaultCurrency: '12A' }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.updateLocaleSettings('org-1', { locale: 'english' }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

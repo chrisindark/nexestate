@@ -119,3 +119,20 @@ export class SelfPurgeOrganizationDto {
   @IsBoolean()
   deleteAuthUserIfOrphan?: boolean;
 }
+
+export class UpdateOrganizationLocaleDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  defaultCurrency?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  locale?: string;
+}

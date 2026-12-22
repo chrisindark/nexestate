@@ -2830,3 +2830,459 @@ export interface MoneyInvariantReport {
   violationCount: number;
   violations: MoneyInvariantViolation[];
 }
+
+// --- P3.4 Org Locale ---
+export interface OrganizationLocaleSettings {
+  organizationId: string;
+  organizationName: string;
+  defaultCurrency: string;
+  timezone: string;
+  locale: string;
+}
+
+// --- P2.8 Feature Flags ---
+export const KNOWN_FEATURE_FLAG_KEYS = [
+  'payment_links',
+  'self_service_portal',
+  'maintenance_tickets',
+  'utility_submetering',
+  'owner_digests',
+  'custom_locale',
+] as const;
+export type FeatureFlagKey =
+  | (typeof KNOWN_FEATURE_FLAG_KEYS)[number]
+  | (string & {});
+
+export interface FeatureFlagDefinition {
+  key: string;
+  name: string;
+  description: string | null;
+  defaultEnabled: boolean;
+  killSwitch: boolean;
+  rolloutPercent: number;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrganizationFeatureFlagOverride {
+  organizationId: string;
+  flagKey: string;
+  enabled: boolean;
+  reason: string | null;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface FeatureFlagAdminView extends FeatureFlagDefinition {
+  overrides: OrganizationFeatureFlagOverride[];
+}
+
+export interface ResolvedFeatureFlags {
+  flags: Record<string, boolean>;
+  details: Array<{
+    key: string;
+    name: string;
+    enabled: boolean;
+    source: 'kill_switch' | 'org_override' | 'rollout' | 'default';
+  }>;
+}
+
+// --- P3.1 Maintenance & Housekeeping Tickets ---
+export const MAINTENANCE_CATEGORIES = [
+  'plumbing',
+  'electrical',
+  'hvac',
+  'carpentry',
+  'cleaning',
+  'appliance',
+  'security',
+  'painting',
+  'pest_control',
+  'general',
+] as const;
+export type MaintenanceCategory = (typeof MAINTENANCE_CATEGORIES)[number];
+
+export const MAINTENANCE_PRIORITIES = [
+  'low',
+  'medium',
+  'high',
+  'urgent',
+] as const;
+export type MaintenancePriority = (typeof MAINTENANCE_PRIORITIES)[number];
+
+export const MAINTENANCE_STATUSES = [
+  'open',
+  'assigned',
+  'in_progress',
+  'resolved',
+  'closed',
+  'cancelled',
+] as const;
+export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number];
+
+export const MAINTENANCE_REPORTER_TYPES = [
+  'staff',
+  'tenant',
+  'lodge_guest',
+  'dorm_resident',
+] as const;
+export type MaintenanceReporterType =
+  (typeof MAINTENANCE_REPORTER_TYPES)[number];
+
+export interface MaintenanceTicket {
+  id: string;
+  organizationId: string;
+  ticketNumber: string;
+  title: string;
+  description: string | null;
+  category: MaintenanceCategory;
+  priority: MaintenancePriority;
+  status: MaintenanceStatus;
+  propertyId: string | null;
+  propertyName?: string | null;
+  spaceId: string | null;
+  spaceLabel?: string | null;
+  lodgeRoomId: string | null;
+  dormBedId: string | null;
+  businessId: string | null;
+  businessName?: string | null;
+  reportedByType: MaintenanceReporterType;
+  reportedById: string | null;
+  reportedByName: string | null;
+  vendorName: string | null;
+  vendorPhone: string | null;
+  estimatedCostPaise: number;
+  actualCostPaise: number;
+  financeTransactionId: string | null;
+  expensePostedAt: string | null;
+  markCleanOnResolve: boolean;
+  resolutionNotes: string | null;
+  assignedAt: string | null;
+  startedAt: string | null;
+  resolvedAt: string | null;
+  closedAt: string | null;
+  cancelledAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- P3.2 Utility Sub-Metering ---
+export const UTILITY_METER_TYPES = [
+  'electricity',
+  'water',
+  'gas',
+  'internet',
+  'other',
+] as const;
+export type UtilityMeterType = (typeof UTILITY_METER_TYPES)[number];
+
+export const UTILITY_TARGET_TYPES = [
+  'space',
+  'lodge_room',
+  'dorm_bed',
+] as const;
+export type UtilityTargetType = (typeof UTILITY_TARGET_TYPES)[number];
+
+export const UTILITY_READING_STATUSES = [
+  'recorded',
+  'billed',
+  'void',
+] as const;
+export type UtilityReadingStatus = (typeof UTILITY_READING_STATUSES)[number];
+
+export interface UtilityMeter {
+  id: string;
+  organizationId: string;
+  meterCode: string;
+  meterType: UtilityMeterType;
+  unitLabel: string;
+  targetType: UtilityTargetType;
+  spaceId: string | null;
+  lodgeRoomId: string | null;
+  dormBedId: string | null;
+  targetLabel?: string | null;
+  ratePerUnitPaise: number;
+  fixedChargePaise: number;
+  initialReadingMilli: number;
+  lastReadingMilli: number;
+  isActive: boolean;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UtilityReading {
+  id: string;
+  organizationId: string;
+  meterId: string;
+  meterCode?: string;
+  meterType?: UtilityMeterType;
+  unitLabel?: string;
+  targetType?: UtilityTargetType;
+  targetLabel?: string | null;
+  periodStart: string;
+  periodEnd: string;
+  readingDate: string;
+  previousReadingMilli: number;
+  currentReadingMilli: number;
+  consumptionMilli: number;
+  ratePerUnitPaise: number;
+  fixedChargePaise: number;
+  amountPaise: number;
+  status: UtilityReadingStatus;
+  billedChargeType: 'rent_charge' | 'lodge_charge' | 'dorm_fee_charge' | null;
+  billedChargeId: string | null;
+  billedAt: string | null;
+  notes: string | null;
+  recordedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- P2.6 Payment Links ---
+export const PAYMENT_LINK_PROVIDERS = [
+  'upi_manual',
+  'razorpay',
+  'cashfree',
+] as const;
+export type PaymentLinkProvider = (typeof PAYMENT_LINK_PROVIDERS)[number];
+
+export const PAYMENT_LINK_TARGET_TYPES = [
+  'rent_charge',
+  'lodge_reservation',
+  'dorm_fee_charge',
+] as const;
+export type PaymentLinkTargetType = (typeof PAYMENT_LINK_TARGET_TYPES)[number];
+
+export const PAYMENT_LINK_PAYER_TYPES = [
+  'tenant',
+  'lodge_guest',
+  'dorm_resident',
+] as const;
+export type PaymentLinkPayerType = (typeof PAYMENT_LINK_PAYER_TYPES)[number];
+
+export const PAYMENT_LINK_STATUSES = [
+  'active',
+  'paid',
+  'expired',
+  'cancelled',
+] as const;
+export type PaymentLinkStatus = (typeof PAYMENT_LINK_STATUSES)[number];
+
+export interface OrganizationPaymentSettings {
+  organizationId: string;
+  upiId: string | null;
+  upiPayeeName: string | null;
+  defaultProvider: PaymentLinkProvider;
+  defaultExpiryHours: number;
+  razorpayConfigured: boolean;
+  cashfreeConfigured: boolean;
+}
+
+export interface PaymentLink {
+  id: string;
+  organizationId: string;
+  tokenPrefix: string;
+  linkCode: string;
+  provider: PaymentLinkProvider;
+  providerLinkId: string | null;
+  providerPaymentUrl: string | null;
+  targetType: PaymentLinkTargetType;
+  targetId: string;
+  payerType: PaymentLinkPayerType;
+  payerId: string;
+  payerName: string;
+  payerPhone: string | null;
+  payerEmail: string | null;
+  title: string;
+  description: string | null;
+  currency: string;
+  amountPaise: number;
+  upiId: string | null;
+  upiPayeeName: string | null;
+  upiIntentUrl: string | null;
+  status: PaymentLinkStatus;
+  referenceNumber: string | null;
+  recordedPaymentId: string | null;
+  expiresAt: string;
+  paidAt: string | null;
+  cancelledAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatePaymentLinkResponse {
+  link: PaymentLink;
+  rawToken: string;
+  publicUrl: string;
+}
+
+export interface PublicPaymentLinkView {
+  linkCode: string;
+  organizationName: string;
+  provider: PaymentLinkProvider;
+  providerPaymentUrl: string | null;
+  targetType: PaymentLinkTargetType;
+  payerName: string;
+  title: string;
+  description: string | null;
+  currency: string;
+  amountPaise: number;
+  upiId: string | null;
+  upiPayeeName: string | null;
+  upiIntentUrl: string | null;
+  qrSvg: string | null;
+  status: PaymentLinkStatus;
+  referenceNumber: string | null;
+  expiresAt: string;
+  paidAt: string | null;
+}
+
+// --- P2.7 Self-Service Portal ---
+export const PORTAL_SUBJECT_TYPES = [
+  'tenant',
+  'lodge_guest',
+  'dorm_resident',
+] as const;
+export type PortalSubjectType = (typeof PORTAL_SUBJECT_TYPES)[number];
+
+export interface PortalAccessToken {
+  id: string;
+  organizationId: string;
+  tokenPrefix: string;
+  subjectType: PortalSubjectType;
+  subjectId: string;
+  subjectName: string;
+  subjectEmail: string | null;
+  subjectPhone: string | null;
+  expiresAt: string;
+  lastAccessedAt: string | null;
+  revokedAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface IssuePortalTokenResponse {
+  token: PortalAccessToken;
+  portalUrl: string;
+  whatsappUrl: string | null;
+  emailDelivered: boolean;
+}
+
+export interface PublicPortalSummary {
+  organizationName: string;
+  defaultCurrency: string;
+  timezone: string;
+  locale: string;
+  subjectType: PortalSubjectType;
+  subjectName: string;
+  expiresAt: string | null;
+  agreements: Array<{
+    id: string;
+    reference: string;
+    startDate: string;
+    endDate: string | null;
+    ratePaise: number;
+    status: string;
+  }>;
+  charges: Array<{
+    id: string;
+    number: string;
+    type: string;
+    periodStart: string;
+    periodEnd: string;
+    dueDate: string;
+    amountPaise: number;
+    paidPaise: number;
+    status: string;
+  }>;
+  payments: Array<{
+    id: string;
+    receiptNumber: string;
+    paymentDate: string;
+    amountPaise: number;
+    paymentMethod: string;
+    referenceNumber: string | null;
+    status: string;
+  }>;
+  activePaymentLinks: Array<{
+    linkCode: string;
+    title: string;
+    amountPaise: number;
+    currency: string;
+    upiId: string | null;
+    upiPayeeName: string | null;
+    upiIntentUrl: string | null;
+    providerPaymentUrl: string | null;
+    status: string;
+    expiresAt: string | null;
+  }>;
+  tickets: Array<{
+    id: string;
+    ticketNumber: string;
+    title: string;
+    category: MaintenanceCategory;
+    priority: MaintenancePriority;
+    status: MaintenanceStatus;
+    resolutionNotes: string | null;
+    createdAt: string | null;
+    resolvedAt: string | null;
+  }>;
+}
+
+// --- P3.3 Owner Digests ---
+export const OWNER_DIGEST_FREQUENCIES = ['weekly', 'monthly'] as const;
+export type OwnerDigestFrequency = (typeof OWNER_DIGEST_FREQUENCIES)[number];
+
+export interface OwnerDigestSettings {
+  organizationId: string;
+  enabled: boolean;
+  frequency: OwnerDigestFrequency;
+  dayOfWeek: number;
+  dayOfMonth: number;
+  sendHourLocal: number;
+  recipientEmails: string[];
+  includePosRevenue: boolean;
+  includeMaintenance: boolean;
+  includeExpenses: boolean;
+  lastSentAt: string | null;
+}
+
+export interface OwnerDigestSummary {
+  periodStart: string;
+  periodEnd: string;
+  currency: string;
+  timezone: string;
+  rentCollectedPaise: number;
+  lodgeCollectedPaise: number;
+  dormCollectedPaise: number;
+  posRevenuePaise: number;
+  totalCollectedPaise: number;
+  pendingDuesPaise: number;
+  occupancyPercent: number;
+  totalSpaces: number;
+  occupiedSpaces: number;
+  openMaintenanceTickets: number;
+  urgentMaintenanceTickets: number;
+  totalExpensesPaise: number;
+  topExpenses: Array<{ category: string; amountPaise: number }>;
+}
+
+export interface OwnerDigestLog {
+  id: string;
+  organizationId: string;
+  periodType: 'weekly' | 'monthly' | 'manual';
+  periodStart: string;
+  periodEnd: string;
+  recipientEmails: string[];
+  subject: string;
+  summaryJson: OwnerDigestSummary;
+  status: 'sent' | 'skipped' | 'failed';
+  errorMessage: string | null;
+  triggeredBy: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
