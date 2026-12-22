@@ -31,6 +31,11 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AdjustStockDto } from './dto/adjust-stock.dto.js';
 import { autoDetectBarcodeKind, isValidGtin } from './barcode.util.js';
+import {
+  type ParsedWeightedBarcode,
+  parseWeightedBarcode,
+  type WeightedBarcodeRuleConfig,
+} from './weighted-barcode.util.js';
 
 interface ProductRow {
   id: string;
@@ -116,7 +121,12 @@ export interface CopyProductsResult {
 }
 
 export type BarcodeScanResult =
-  | { status: 'found_in_inventory'; product: Product }
+  | {
+      status: 'found_in_inventory';
+      product: Product;
+      packMultiplier?: number;
+      weightedScan?: ParsedWeightedBarcode;
+    }
   | { status: 'found_in_reference'; reference: BarcodeReference }
   | { status: 'not_found'; barcode: string };
 
@@ -476,7 +486,76 @@ export class InventoryService {
       return {
         status: 'found_in_inventory',
         product: mapProduct(productResult.rows[0]),
+        packMultiplier: 1,
       };
+    }
+
+    // Check alternate/pack barcode aliases (POSNIC-05)
+    const aliasResult = await this.db.tenantQuery<
+      ProductRow & { pack_multiplier: number }
+    >(
+      orgId,
+      `SELECT p.id, p.business_id, p.organization_id, p.name, p.sku, p.barcode, p.barcode_kind, p.category,
+              p.cost_price_paise, p.mrp_paise, p.selling_price_paise, p.gst_rate_bps,
+              p.tax_inclusive, p.hsn_sac_code, p.brand, p.pack_size,
+              p.current_stock, p.low_stock_threshold, p.unit, p.is_active,
+              p.created_at, p.updated_at, pb.pack_multiplier
+       FROM public.product_barcodes pb
+       JOIN public.products p ON p.id = pb.product_id
+       WHERE pb.organization_id = $1 AND pb.business_id = $2
+         AND pb.barcode = $3 AND p.is_active = TRUE
+       LIMIT 1`,
+      [orgId, businessId, code],
+    );
+    if (aliasResult.rows[0]) {
+      return {
+        status: 'found_in_inventory',
+        product: mapProduct(aliasResult.rows[0]),
+        packMultiplier: Number(aliasResult.rows[0].pack_multiplier ?? 1),
+      };
+    }
+
+    // Check weighted/price-embedded scale barcode rule (OSPOS-10)
+    const ruleRes = await this.db.tenantQuery<{
+      enabled: boolean;
+      prefix: string;
+      mode: WeightedBarcodeRuleConfig['mode'];
+      item_code_digits: number;
+      value_digits: number;
+    }>(
+      orgId,
+      `SELECT enabled, prefix, mode, item_code_digits, value_digits
+       FROM public.business_weighted_barcode_rules
+       WHERE organization_id = $1 AND business_id = $2 LIMIT 1`,
+      [orgId, businessId],
+    );
+    if (ruleRes.rows[0]?.enabled) {
+      const parsed = parseWeightedBarcode(code, {
+        enabled: true,
+        prefix: ruleRes.rows[0].prefix,
+        mode: ruleRes.rows[0].mode,
+        itemCodeDigits: Number(ruleRes.rows[0].item_code_digits),
+        valueDigits: Number(ruleRes.rows[0].value_digits),
+      });
+      if (parsed) {
+        const wRes = await this.db.tenantQuery<ProductRow>(
+          orgId,
+          `SELECT ${PRODUCT_SELECT_COLS}
+           FROM products
+           WHERE organization_id = $1 AND business_id = $2
+             AND (sku = $3 OR barcode = $3) AND is_active = TRUE
+           LIMIT 1`,
+          [orgId, businessId, parsed.itemCode],
+        );
+        if (wRes.rows[0]) {
+          return {
+            status: 'found_in_inventory',
+            product: mapProduct(wRes.rows[0]),
+            packMultiplier: 1,
+            weightedScan: parsed,
+          };
+        }
+      }
     }
 
     const refResult = await this.db.tenantQuery<BarcodeReferenceRow>(
@@ -1783,10 +1862,10 @@ export class InventoryService {
       const transactionResult = await client.query(
         `INSERT INTO inventory_transactions (
            id, business_id, product_id, type, quantity, balance_after,
-           reference_id, supplier_name, unit_cost_paise, notes, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           reference_id, supplier_name, unit_cost_paise, reason_code, notes, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING id, business_id, product_id, type, quantity, balance_after,
-                   reference_id, supplier_name, unit_cost_paise, notes, created_at`,
+                   reference_id, supplier_name, unit_cost_paise, reason_code, notes, created_at`,
         [
           shortId('tx-', 33),
           businessId,
@@ -1797,6 +1876,7 @@ export class InventoryService {
           dto.referenceId?.trim() || null,
           dto.supplierName?.trim() || null,
           dto.unitCostPaise ?? null,
+          dto.reasonCode ?? null,
           dto.notes?.trim() || null,
           now,
         ],

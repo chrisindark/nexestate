@@ -263,7 +263,19 @@ export interface BarcodeReferenceSyncPage {
 }
 
 export type BarcodeScanResult =
-  | { status: 'found_in_inventory'; product: Product }
+  | {
+      status: 'found_in_inventory';
+      product: Product;
+      packMultiplier?: number;
+      weightedScan?: {
+        itemCode: string;
+        mode: WeightedBarcodeMode;
+        rawValue: number;
+        weightGrams?: number;
+        weightKg?: number;
+        overridePricePaise?: number;
+      };
+    }
   | { status: 'found_in_reference'; reference: BarcodeReference }
   | { status: 'not_found'; barcode: string };
 
@@ -2545,4 +2557,276 @@ export interface AccountingTaxSummary {
   slabs: AccountingRateSlabRow[];
   itcNetting?: AccountingItcNettingSummary;
   completenessWarnings?: AccountingCompletenessWarning[];
+}
+
+// --- OSPOS / Posnic Additions ---
+export const INVENTORY_REASON_CODES = [
+  'expired',
+  'damaged',
+  'kitchen_waste',
+  'spillage',
+  'theft',
+  'shrinkage',
+  'count_variance',
+  'supplier_return',
+  'transfer',
+  'receiving',
+  'bom_deduction',
+  'other',
+] as const;
+export type InventoryReasonCode = (typeof INVENTORY_REASON_CODES)[number];
+
+export const SUPPLIER_TYPES = ['goods', 'service'] as const;
+export type SupplierType = (typeof SUPPLIER_TYPES)[number];
+
+export const DIET_TYPES = [
+  'unspecified',
+  'veg',
+  'non_veg',
+  'egg',
+  'vegan',
+] as const;
+export type DietType = (typeof DIET_TYPES)[number];
+
+export const POS_SLOT_TYPES = [
+  'dine_in',
+  'takeaway',
+  'delivery',
+  'room_service',
+] as const;
+export type PosSlotType = (typeof POS_SLOT_TYPES)[number];
+
+export const KOT_STATUSES = [
+  'queued',
+  'preparing',
+  'ready',
+  'served',
+  'cancelled',
+] as const;
+export type KotStatus = (typeof KOT_STATUSES)[number];
+
+export const WEIGHTED_BARCODE_MODES = ['weight_grams', 'price_paise'] as const;
+export type WeightedBarcodeMode = (typeof WEIGHTED_BARCODE_MODES)[number];
+
+export interface Supplier {
+  id: string;
+  organizationId: string;
+  businessId: string | null;
+  name: string;
+  supplierType: SupplierType;
+  phone: string | null;
+  email: string | null;
+  gstin: string | null;
+  taxStateName: string | null;
+  address: string | null;
+  notes: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StockReceivingItem {
+  id: string;
+  receivingId: string;
+  productId: string;
+  productName?: string;
+  quantityPacks: number;
+  packMultiplier: number;
+  baseUnitsAdded: number;
+  unitCostPaise: number;
+  lineTotalPaise: number;
+}
+
+export interface StockReceiving {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  supplierId: string | null;
+  supplierName?: string | null;
+  receivingNumber: string;
+  referenceNumber: string | null;
+  receivedDate: string;
+  paymentMethod: string | null;
+  totalPaise: number;
+  financeTransactionId: string | null;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  items?: StockReceivingItem[];
+}
+
+export interface ProductBarcodeAlias {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  productId: string;
+  barcode: string;
+  packMultiplier: number;
+  label: string | null;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
+export interface InventoryAuditLine {
+  id: string;
+  sessionId: string;
+  productId: string;
+  productName?: string;
+  sku?: string;
+  expectedStock: number;
+  countedStock: number;
+  variance: number;
+  unitCostPaise: number;
+  costImpactPaise: number;
+}
+
+export interface InventoryAuditSession {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  auditNumber: string;
+  status: 'draft' | 'completed' | 'cancelled';
+  notes: string | null;
+  totalVarianceUnits: number;
+  totalCostImpactPaise: number;
+  createdBy: string | null;
+  confirmedBy: string | null;
+  createdAt: string;
+  confirmedAt: string | null;
+  cancelledAt: string | null;
+  lines?: InventoryAuditLine[];
+}
+
+export interface ProductBomItem {
+  id: string;
+  parentProductId: string;
+  componentProductId: string;
+  componentName?: string;
+  componentStock?: number;
+  componentQuantity: number;
+}
+
+export interface WeightedBarcodeRule {
+  organizationId: string;
+  businessId: string;
+  enabled: boolean;
+  prefix: string;
+  mode: WeightedBarcodeMode;
+  itemCodeDigits: number;
+  valueDigits: number;
+}
+
+export interface PosCashMovement {
+  id: string;
+  shiftId: string;
+  direction: 'in' | 'out';
+  amountPaise: number;
+  reason: string;
+  cashierId: string | null;
+  cashierName: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface BusinessDaypart {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  sortOrder: number;
+  isActive: boolean;
+  activeNow?: boolean;
+}
+
+export interface PosServiceSlot {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  name: string;
+  slotType: PosSlotType;
+  capacity: number;
+  status: 'available' | 'occupied';
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface KitchenTicketItem {
+  id: string;
+  ticketId: string;
+  productId: string | null;
+  otcItemId: string | null;
+  itemName: string;
+  quantity: number;
+  prepNote: string | null;
+  prepMinutes: number | null;
+  spiceLevel: string | null;
+  customerNote: string | null;
+  status: KotStatus;
+}
+
+export interface KitchenTicket {
+  id: string;
+  organizationId: string;
+  businessId: string;
+  salesOrderId: string | null;
+  heldOrderId: string | null;
+  slotId: string | null;
+  slotLabel: string | null;
+  tradingDate: string;
+  kotNumber: number;
+  tokenNumber: string;
+  serviceType: PosSlotType;
+  status: KotStatus;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  preparingAt: string | null;
+  readyAt: string | null;
+  servedAt: string | null;
+  cancelledAt: string | null;
+  items: KitchenTicketItem[];
+}
+
+export interface PublicCafeMenuResponse {
+  businessId: string;
+  businessName: string;
+  businessType: string;
+  currency: string;
+  timezone: string;
+  locale: string;
+  currentTimeLocal: string;
+  dayparts: BusinessDaypart[];
+  items: Array<{
+    id: string;
+    name: string;
+    category: string;
+    pricePaise: number;
+    diet: DietType;
+    prepNote: string | null;
+    prepMinutes: number | null;
+    spiceChoiceEnabled: boolean;
+    daypartIds: string[];
+    foodTags: string[];
+    source: 'menu_item' | 'product';
+    availableNow: boolean;
+  }>;
+}
+
+export interface MoneyInvariantViolation {
+  rule: string;
+  entityType: 'sales_order' | 'product' | 'finance_transaction';
+  recordId: string;
+  expected: number;
+  actual: number;
+  message: string;
+}
+
+export interface MoneyInvariantReport {
+  businessId: string;
+  checkedAt: string;
+  ok: boolean;
+  violationCount: number;
+  violations: MoneyInvariantViolation[];
 }

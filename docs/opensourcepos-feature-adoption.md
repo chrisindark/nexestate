@@ -37,16 +37,16 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 
 | ID | Feature | Priority | Target Area | Status |
 | :--- | :--- | :---: | :--- | :---: |
-| **OSPOS-01** | Batch Stock Receivings & Supplier Directory | **P0** | Inventory / Finance | `[ ] Not Started` |
-| **OSPOS-02** | Barcode Sticker / Label Sheet Generation & Printing | **P0** | Inventory / Web UI | `[ ] Not Started` |
-| **OSPOS-03** | Parked / Suspended Orders & Cafe Table Slots | **P1** | POS / Cafe | `[ ] Not Started` |
-| **OSPOS-04** | Split Payments, UTR/Terminal Ref & Cash Rounding | **P1** | POS / Finance | `[ ] Not Started` |
-| **OSPOS-05** | Stateful Shift Cashup (Open/Close Register) | **P1** | POS / Finance | `[ ] Not Started` |
-| **OSPOS-06** | Customer Directory, Store Credit & B2B Tax ID | **P1** | POS / Customers | `[ ] Not Started` |
-| **OSPOS-07** | Item Kits / Combos & Recipe/BOM Stock Deduction | **P2** | Inventory / Cafe | `[ ] Not Started` |
-| **OSPOS-08** | Inter-Business / Inter-Space Stock Transfers | **P2** | Inventory | `[ ] Not Started` |
-| **OSPOS-09** | GST Split (CGST/SGST/IGST) & Formal A4 Tax Invoice / Quotes | **P2** | POS / Invoicing | `[ ] Not Started` |
-| **OSPOS-10** | Weighted / Price-Embedded Barcode Parsing | **P2** | Inventory / POS | `[ ] Not Started` |
+| **OSPOS-01** | Batch Stock Receivings & Supplier Directory | **P0** | Inventory / Finance | `[x] Done` |
+| **OSPOS-02** | Barcode Sticker / Label Sheet Generation & Printing | **P0** | Inventory / Web UI | `[x] Done` |
+| **OSPOS-03** | Parked / Suspended Orders & Cafe Table Slots | **P1** | POS / Cafe | `[x] Done` |
+| **OSPOS-04** | Split Payments, UTR/Terminal Ref & Cash Rounding | **P1** | POS / Finance | `[x] Done` |
+| **OSPOS-05** | Stateful Shift Cashup (Open/Close Register) | **P1** | POS / Finance | `[x] Done` |
+| **OSPOS-06** | Customer Directory, Store Credit & B2B Tax ID | **P1** | POS / Customers | `[x] Done` |
+| **OSPOS-07** | Item Kits / Combos & Recipe/BOM Stock Deduction | **P2** | Inventory / Cafe | `[x] Done` |
+| **OSPOS-08** | Inter-Business / Inter-Space Stock Transfers | **P2** | Inventory | `[x] Done` |
+| **OSPOS-09** | GST Split (CGST/SGST/IGST) & Formal A4 Tax Invoice / Quotes | **P2** | POS / Invoicing | `[x] Done` |
+| **OSPOS-10** | Weighted / Price-Embedded Barcode Parsing | **P2** | Inventory / POS | `[x] Done` |
 | **OSPOS-11** | Configurable POS Hotkeys & Bill Sequence Tokens | **P3** | POS UX / Settings | `[ ] Not Started` |
 | **OSPOS-12** | Staff Scoped Permissions & Cost/Margin Visibility Toggle | **P3** | Auth / RBAC | `[ ] Not Started` |
 

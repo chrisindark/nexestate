@@ -23,6 +23,8 @@ export * from './components/PosToolbar';
 export * from './components/PosView';
 export * from './components/PosOrdersView';
 export * from './components/InventoryView';
+export * from './components/KitchenDisplayBoard';
+export * from './components/PosOperationsHub';
 export * from './components/ExpensesView';
 export * from './components/PosWorkspaceClient';
 export * from './components/StandaloneCheckoutClient';
