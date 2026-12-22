@@ -251,6 +251,7 @@ export class InventoryOpsService {
         newStock: number;
       }> = [];
 
+      const runningStock = new Map<string, number>();
       for (const item of dto.items) {
         const pRes = await client.query<{ id: string; current_stock: number }>(
           `SELECT id, current_stock FROM public.products
@@ -268,6 +269,12 @@ export class InventoryOpsService {
         const baseUnits = item.quantityPacks * mult;
         const lineTotal = item.quantityPacks * item.unitCostPaise;
         totalPaise += lineTotal;
+        // Cumulative per product: duplicate lines for one product must not
+        // each compute newStock from the same pre-receiving snapshot.
+        const baseStock =
+          runningStock.get(item.productId) ?? Number(prod.current_stock);
+        const newStock = baseStock + baseUnits;
+        runningStock.set(item.productId, newStock);
         prepared.push({
           productId: item.productId,
           quantityPacks: item.quantityPacks,
@@ -275,7 +282,7 @@ export class InventoryOpsService {
           baseUnitsAdded: baseUnits,
           unitCostPaise: item.unitCostPaise,
           lineTotalPaise: lineTotal,
-          newStock: Number(prod.current_stock) + baseUnits,
+          newStock,
         });
       }
 
@@ -483,6 +490,17 @@ export class InventoryOpsService {
     productId: string,
     dto: AddProductBarcodeDto,
   ): Promise<ProductBarcodeAlias> {
+    const prodRes = await this.db.tenantQuery<{ id: string }>(
+      orgId,
+      `SELECT id FROM public.products
+       WHERE organization_id = $1 AND business_id = $2 AND id = $3 LIMIT 1;`,
+      [orgId, businessId, productId],
+    );
+    if (!prodRes.rows[0]) {
+      throw new NotFoundException(
+        `Product '${productId}' not found in this business.`,
+      );
+    }
     const id = `pbc-${crypto.randomUUID().slice(0, 12)}`;
     try {
       const res = await this.db.tenantQuery<ProductBarcodeAlias>(
@@ -692,6 +710,7 @@ export class InventoryOpsService {
         );
       }
 
+      const unknownProductIds: string[] = [];
       for (const line of dto.lines) {
         const lRes = await client.query<{
           id: string;
@@ -704,7 +723,10 @@ export class InventoryOpsService {
           [sessionId, line.productId],
         );
         const existing = lRes.rows[0];
-        if (!existing) continue;
+        if (!existing) {
+          unknownProductIds.push(line.productId);
+          continue;
+        }
         const variance = line.countedStock - Number(existing.expected_stock);
         const costImpact = variance * Number(existing.unit_cost_paise);
         await client.query(
@@ -712,6 +734,11 @@ export class InventoryOpsService {
            SET counted_stock = $1, variance = $2, cost_impact_paise = $3
            WHERE id = $4;`,
           [line.countedStock, variance, costImpact, existing.id],
+        );
+      }
+      if (unknownProductIds.length > 0) {
+        throw new BadRequestException(
+          `Product(s) not in this audit session: ${unknownProductIds.join(', ')}`,
         );
       }
 
@@ -842,7 +869,35 @@ export class InventoryOpsService {
         );
       }
     }
+    const componentIds = dto.items.map((i) => i.componentProductId);
+    if (new Set(componentIds).size !== componentIds.length) {
+      throw new BadRequestException('Duplicate BOM component in items.');
+    }
     await this.db.tenantTransaction(orgId, async (client) => {
+      const parentRes = await client.query<{ id: string }>(
+        `SELECT id FROM public.products
+         WHERE organization_id = $1 AND business_id = $2 AND id = $3 LIMIT 1;`,
+        [orgId, businessId, parentProductId],
+      );
+      if (!parentRes.rows[0]) {
+        throw new NotFoundException(
+          `Parent product '${parentProductId}' not found in this business.`,
+        );
+      }
+      if (componentIds.length > 0) {
+        const compRes = await client.query<{ id: string }>(
+          `SELECT id FROM public.products
+           WHERE organization_id = $1 AND business_id = $2 AND id = ANY($3::varchar[]);`,
+          [orgId, businessId, componentIds],
+        );
+        const found = new Set(compRes.rows.map((r) => r.id));
+        const missing = componentIds.filter((id) => !found.has(id));
+        if (missing.length > 0) {
+          throw new BadRequestException(
+            `BOM component product(s) not found in this business: ${missing.join(', ')}`,
+          );
+        }
+      }
       await client.query(
         `DELETE FROM public.product_bom_items
          WHERE organization_id = $1 AND business_id = $2 AND parent_product_id = $3;`,
@@ -898,11 +953,12 @@ export class InventoryOpsService {
         mrp_paise: number | null;
         gst_rate_bps: number;
         tax_inclusive: boolean;
+        hsn_sac_code: string | null;
         unit: string;
         current_stock: number;
       }>(
         `SELECT id, sku, barcode, name, category, cost_price_paise, selling_price_paise,
-                mrp_paise, gst_rate_bps, tax_inclusive, unit, current_stock
+                mrp_paise, gst_rate_bps, tax_inclusive, hsn_sac_code, unit, current_stock
          FROM public.products
          WHERE organization_id = $1 AND business_id = $2 AND id = $3 AND is_active = TRUE
          FOR UPDATE;`,
@@ -943,8 +999,8 @@ export class InventoryOpsService {
             `INSERT INTO public.products (
                id, organization_id, business_id, name, sku, barcode, category,
                cost_price_paise, selling_price_paise, mrp_paise,
-               gst_rate_bps, tax_inclusive, unit, current_stock, low_stock_threshold, is_active
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,5,TRUE);`,
+               gst_rate_bps, tax_inclusive, hsn_sac_code, unit, current_stock, low_stock_threshold, is_active
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,0,5,TRUE);`,
             [
               newProdId,
               orgId,
@@ -958,6 +1014,7 @@ export class InventoryOpsService {
               src.mrp_paise,
               src.gst_rate_bps,
               src.tax_inclusive,
+              src.hsn_sac_code,
               src.unit,
             ],
           );

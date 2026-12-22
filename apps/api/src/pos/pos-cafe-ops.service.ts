@@ -24,6 +24,7 @@ import type {
   PosServiceSlot,
   PosSlotType,
 } from '../common/types.js';
+import { isInterStateSupply } from '../common/tax.util.js';
 import { DatabaseService } from '../database/database.service.js';
 import { splitBillByWeights, splitBillEvenly } from './bill-split.util.js';
 import { computeDenominationTotalPaise } from './denomination.util.js';
@@ -116,8 +117,11 @@ export class PosCafeOpsService {
   ): Promise<PosCashMovement> {
     const id = `pcm-${crypto.randomUUID().slice(0, 12)}`;
     return this.db.tenantTransaction(orgId, async (client) => {
-      const sRes = await client.query<{ status: string }>(
-        `SELECT status FROM public.pos_shifts
+      const sRes = await client.query<{
+        status: string;
+        expected_cash_paise: string | number;
+      }>(
+        `SELECT status, expected_cash_paise FROM public.pos_shifts
          WHERE organization_id = $1 AND business_id = $2 AND id = $3 FOR UPDATE;`,
         [orgId, businessId, shiftId],
       );
@@ -127,6 +131,14 @@ export class PosCafeOpsService {
       if (sRes.rows[0].status !== 'OPEN') {
         throw new ConflictException(
           'Cash movements can only be recorded against an OPEN shift.',
+        );
+      }
+      if (
+        dto.direction === 'out' &&
+        dto.amountPaise > Number(sRes.rows[0].expected_cash_paise)
+      ) {
+        throw new ConflictException(
+          'Cash out amount exceeds expected drawer cash.',
         );
       }
 
@@ -578,6 +590,10 @@ export class PosCafeOpsService {
     const ticketId = `kot-${crypto.randomUUID().slice(0, 12)}`;
 
     await this.db.tenantTransaction(orgId, async (client) => {
+      // Serialize daily KOT numbering per business (MAX+1 races otherwise).
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1));`, [
+        `${orgId}|${businessId}|${tradingDate}`,
+      ]);
       const seqRes = await client.query<{ next_num: number }>(
         `SELECT COALESCE(MAX(kot_number), 0)::int + 1 AS next_num
          FROM public.kitchen_tickets
@@ -643,14 +659,51 @@ export class PosCafeOpsService {
       }
     });
 
-    const tickets = await this.listKitchenTickets(orgId, businessId, [
-      'queued',
-      'preparing',
-      'ready',
-      'served',
-      'cancelled',
-    ]);
-    return tickets.find((t) => t.id === ticketId)!;
+    return this.getKitchenTicketById(orgId, businessId, ticketId);
+  }
+
+  private async getKitchenTicketById(
+    orgId: string,
+    businessId: string,
+    ticketId: string,
+  ): Promise<KitchenTicket> {
+    const tRes = await this.db.tenantQuery<Omit<KitchenTicket, 'items'>>(
+      orgId,
+      `SELECT id, organization_id AS "organizationId", business_id AS "businessId",
+              sales_order_id AS "salesOrderId", held_order_id AS "heldOrderId",
+              slot_id AS "slotId", slot_label AS "slotLabel",
+              trading_date AS "tradingDate", kot_number AS "kotNumber",
+              token_number AS "tokenNumber", service_type AS "serviceType",
+              status, notes, created_by AS "createdBy", created_at AS "createdAt",
+              preparing_at AS "preparingAt", ready_at AS "readyAt",
+              served_at AS "servedAt", cancelled_at AS "cancelledAt"
+       FROM public.kitchen_tickets
+       WHERE organization_id = $1 AND business_id = $2 AND id = $3 LIMIT 1;`,
+      [orgId, businessId, ticketId],
+    );
+    const ticket = tRes.rows[0];
+    if (!ticket) {
+      throw new NotFoundException(`Kitchen ticket '${ticketId}' not found.`);
+    }
+    const iRes = await this.db.tenantQuery<KitchenTicketItem>(
+      orgId,
+      `SELECT id, ticket_id AS "ticketId", product_id AS "productId",
+              otc_item_id AS "otcItemId", item_name AS "itemName",
+              quantity, prep_note AS "prepNote", prep_minutes AS "prepMinutes",
+              spice_level AS "spiceLevel", customer_note AS "customerNote", status
+       FROM public.kitchen_ticket_items
+       WHERE organization_id = $1 AND ticket_id = $2;`,
+      [orgId, ticketId],
+    );
+    return {
+      ...ticket,
+      createdAt: toIso(ticket.createdAt) ?? '',
+      preparingAt: toIso(ticket.preparingAt),
+      readyAt: toIso(ticket.readyAt),
+      servedAt: toIso(ticket.servedAt),
+      cancelledAt: toIso(ticket.cancelledAt),
+      items: iRes.rows,
+    };
   }
 
   async updateKitchenTicketStatus(
@@ -659,6 +712,13 @@ export class PosCafeOpsService {
     ticketId: string,
     status: KotStatus,
   ): Promise<KitchenTicket> {
+    const ALLOWED_TRANSITIONS: Record<KotStatus, KotStatus[]> = {
+      queued: ['preparing', 'cancelled'],
+      preparing: ['ready', 'cancelled'],
+      ready: ['served'],
+      served: [],
+      cancelled: [],
+    };
     const tsCol =
       status === 'preparing'
         ? ', preparing_at = COALESCE(preparing_at, CURRENT_TIMESTAMP)'
@@ -670,23 +730,45 @@ export class PosCafeOpsService {
               ? ', cancelled_at = CURRENT_TIMESTAMP'
               : '';
 
-    const res = await this.db.tenantQuery(
-      orgId,
-      `UPDATE public.kitchen_tickets
-       SET status = $1 ${tsCol}
-       WHERE organization_id = $2 AND business_id = $3 AND id = $4;`,
-      [status, orgId, businessId, ticketId],
-    );
-    if ((res.rowCount ?? 0) === 0) {
-      throw new NotFoundException(`Kitchen ticket '${ticketId}' not found.`);
-    }
-    await this.db.tenantQuery(
-      orgId,
-      `UPDATE public.kitchen_ticket_items SET status = $1 WHERE organization_id = $2 AND ticket_id = $3;`,
-      [status, orgId, ticketId],
-    );
-    const list = await this.listKitchenTickets(orgId, businessId, [status]);
-    return list.find((t) => t.id === ticketId)!;
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const curRes = await client.query<{
+        status: KotStatus;
+        slot_id: string | null;
+      }>(
+        `SELECT status, slot_id FROM public.kitchen_tickets
+         WHERE organization_id = $1 AND business_id = $2 AND id = $3 FOR UPDATE;`,
+        [orgId, businessId, ticketId],
+      );
+      const current = curRes.rows[0];
+      if (!current) {
+        throw new NotFoundException(`Kitchen ticket '${ticketId}' not found.`);
+      }
+      if (!ALLOWED_TRANSITIONS[current.status].includes(status)) {
+        throw new ConflictException(
+          `Cannot move kitchen ticket from ${current.status} to ${status}.`,
+        );
+      }
+
+      await client.query(
+        `UPDATE public.kitchen_tickets
+         SET status = $1 ${tsCol}
+         WHERE organization_id = $2 AND business_id = $3 AND id = $4;`,
+        [status, orgId, businessId, ticketId],
+      );
+      await client.query(
+        `UPDATE public.kitchen_ticket_items SET status = $1 WHERE organization_id = $2 AND ticket_id = $3;`,
+        [status, orgId, businessId, ticketId],
+      );
+      if ((status === 'served' || status === 'cancelled') && current.slot_id) {
+        await client.query(
+          `UPDATE public.pos_service_slots
+           SET status = 'available', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND business_id = $2 AND id = $3 AND status = 'occupied';`,
+          [orgId, businessId, current.slot_id],
+        );
+      }
+    });
+    return this.getKitchenTicketById(orgId, businessId, ticketId);
   }
 
   // --- POSNIC-06: Guest Bill Split Preview ---
@@ -813,7 +895,6 @@ export class PosCafeOpsService {
       pricePaise: Number(i.pricePaise),
       availableNow:
         !i.daypartIds?.length ||
-        activeDaypartIds.size === 0 ||
         i.daypartIds.some((id) => activeDaypartIds.has(id)),
     }));
 
@@ -842,17 +923,22 @@ export class PosCafeOpsService {
         id: string;
         order_number: string;
         total_paise: string | number;
-        taxable_paise: string | number | null;
         tax_paise: string | number;
+        status: string;
         lodge_charge_id: string | null;
       }>(
-        `SELECT id, order_number, total_paise, tax_paise, lodge_charge_id
+        `SELECT id, order_number, total_paise, tax_paise, status, lodge_charge_id
          FROM public.sales_orders
          WHERE organization_id = $1 AND business_id = $2 AND id = $3 FOR UPDATE;`,
         [orgId, businessId, orderId],
       );
       const order = oRes.rows[0];
       if (!order) throw new NotFoundException(`Order '${orderId}' not found.`);
+      if (order.status !== 'COMPLETED') {
+        throw new ConflictException(
+          'Only completed orders can be charged to a Lodge folio.',
+        );
+      }
       if (order.lodge_charge_id) {
         throw new ConflictException(
           'Order is already charged to a Lodge room folio.',
@@ -878,6 +964,34 @@ export class PosCafeOpsService {
       }
 
       const totalPaise = Number(order.total_paise);
+      const taxPaise = Math.max(0, Number(order.tax_paise ?? 0));
+      const taxablePaise = Math.max(0, totalPaise - taxPaise);
+      const [guestTaxRes, orgTaxRes] = await Promise.all([
+        client.query<{ tax_id: string | null; tax_state_name: string | null }>(
+          `SELECT tax_id, tax_state_name FROM public.lodge_guests
+           WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+          [orgId, rsv.guest_id],
+        ),
+        client.query<{
+          tax_registration_number: string | null;
+          tax_state_name: string | null;
+        }>(
+          `SELECT tax_registration_number, tax_state_name
+           FROM public.organizations WHERE id = $1 LIMIT 1;`,
+          [orgId],
+        ),
+      ]);
+      const interState = isInterStateSupply({
+        supplierState: orgTaxRes.rows[0]?.tax_state_name ?? null,
+        supplierTaxId: orgTaxRes.rows[0]?.tax_registration_number ?? null,
+        recipientState: guestTaxRes.rows[0]?.tax_state_name ?? null,
+        recipientTaxId: guestTaxRes.rows[0]?.tax_id ?? null,
+      });
+      const cgstPaise = interState ? 0 : Math.round(taxPaise / 2);
+      const sgstPaise = interState ? 0 : taxPaise - cgstPaise;
+      const igstPaise = interState ? taxPaise : 0;
+      const gstRateBps =
+        taxablePaise > 0 ? Math.round((taxPaise * 10000) / taxablePaise) : 0;
       const chargeId = `lchg-${crypto.randomUUID().slice(0, 12)}`;
       const desc =
         dto.description?.trim() || `Room service order ${order.order_number}`;
@@ -886,8 +1000,10 @@ export class PosCafeOpsService {
         `INSERT INTO public.lodge_charges (
            id, organization_id, reservation_id, guest_id, charge_date,
            charge_type, description, quantity, unit_amount_paise,
-           total_paise, taxable_paise, status, created_by
-         ) VALUES ($1,$2,$3,$4,$5::date,'food_beverage',$6,1,$7,$7,$7,'posted',$8);`,
+           total_paise, taxable_paise, gst_rate_bps,
+           cgst_paise, sgst_paise, igst_paise, tax_paise,
+           status, created_by
+         ) VALUES ($1,$2,$3,$4,$5::date,'food_beverage',$6,1,$7,$7,$8,$9,$10,$11,$12,$13,'posted',$14);`,
         [
           chargeId,
           orgId,
@@ -896,6 +1012,12 @@ export class PosCafeOpsService {
           getTodayKolkata(),
           desc.slice(0, 255),
           totalPaise,
+          taxablePaise,
+          gstRateBps,
+          cgstPaise,
+          sgstPaise,
+          igstPaise,
+          taxPaise,
           user?.userId ?? null,
         ],
       );
