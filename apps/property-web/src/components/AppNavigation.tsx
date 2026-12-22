@@ -13,15 +13,18 @@ import {
   CircleHelp,
   FileText,
   FolderLock,
+  Gauge,
   IndianRupee,
   Landmark,
   LayoutDashboard,
+  Link2,
   MoreHorizontal,
   Settings,
   ShieldCheck,
   ShoppingBag,
   Upload,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
@@ -52,6 +55,9 @@ const NAV_ITEMS: NavEntry[] = [
 ];
 
 const STATIC_MORE_ITEMS = [
+  { label: 'Maintenance', href: '/maintenance', icon: Wrench, description: 'Repair & housekeeping tickets' },
+  { label: 'Utilities', href: '/utilities', icon: Gauge, description: 'Electricity & water sub-meters' },
+  { label: 'Payment Links', href: '/payment-links', icon: Link2, description: 'UPI QR & payment collection links' },
   { label: 'Document Vault', href: '/vault', icon: FolderLock, description: 'KYC, signed leases, guest IDs & bills' },
   { label: 'Bulk Import', href: '/import', icon: Upload, description: 'Upload CSV or Excel sheets' },
   { label: 'Help', href: '/help', icon: CircleHelp, description: 'Glossary and tour' },

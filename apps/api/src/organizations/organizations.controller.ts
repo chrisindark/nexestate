@@ -19,6 +19,7 @@ import {
   type AppModuleKey,
   type BusinessType,
   type OnboardingPreset,
+  type OrganizationLocaleSettings,
   type OrganizationTaxProfile,
 } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -26,6 +27,7 @@ import { FunnelService } from '../funnel/funnel.service.js';
 import {
   CompleteOnboardingDto,
   SelfPurgeOrganizationDto,
+  UpdateOrganizationLocaleDto,
   UpdateOrganizationModulesDto,
   UpdateOrganizationTaxProfileDto,
 } from './dto/organization-settings.dto.js';
@@ -68,6 +70,9 @@ export class OrganizationsController {
     const orgRes = await this.db.tenantQuery<{
       id: string;
       name: string;
+      defaultCurrency: string;
+      timezone: string;
+      locale: string;
       enabledModules: AppModuleKey[];
       onboardingPreset: OnboardingPreset | null;
       onboardingCompleted: boolean;
@@ -76,6 +81,9 @@ export class OrganizationsController {
       `SELECT
         id,
         name,
+        default_currency AS "defaultCurrency",
+        timezone,
+        locale,
         enabled_modules AS "enabledModules",
         onboarding_preset AS "onboardingPreset",
         onboarding_completed AS "onboardingCompleted"
@@ -89,6 +97,9 @@ export class OrganizationsController {
     return {
       id: row?.id ?? orgId,
       name: row?.name ?? 'My Property Portfolio',
+      defaultCurrency: row?.defaultCurrency ?? 'INR',
+      timezone: row?.timezone ?? 'Asia/Kolkata',
+      locale: row?.locale ?? 'en-IN',
       enabledModules: row?.enabledModules ?? [...ALL_APP_MODULES],
       onboardingPreset: row?.onboardingPreset ?? null,
       onboardingCompleted: Boolean(row?.onboardingCompleted),
@@ -262,6 +273,45 @@ export class OrganizationsController {
       metadata: {
         taxRegistrationNumber: updated.taxRegistrationNumber,
         taxStateName: updated.taxStateName,
+      },
+    });
+    return updated;
+  }
+
+  @Get('current/locale')
+  async getLocaleSettings(
+    @CurrentOrg() orgId: string,
+  ): Promise<OrganizationLocaleSettings> {
+    return this.organizationsService.getLocaleSettings(orgId);
+  }
+
+  @Put('current/locale')
+  async updateLocaleSettings(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateOrganizationLocaleDto,
+  ): Promise<OrganizationLocaleSettings> {
+    if (!isOrganizationOwner(user)) {
+      throw new ForbiddenException(
+        'Only organization owners can update workspace currency and timezone settings.',
+      );
+    }
+
+    const updated = await this.organizationsService.updateLocaleSettings(
+      orgId,
+      dto,
+    );
+    await this.audit.record({
+      category: 'organization',
+      action: 'organization.locale_updated',
+      organizationId: orgId,
+      user: user ?? null,
+      resourceType: 'organization',
+      resourceId: orgId,
+      metadata: {
+        defaultCurrency: updated.defaultCurrency,
+        timezone: updated.timezone,
+        locale: updated.locale,
       },
     });
     return updated;

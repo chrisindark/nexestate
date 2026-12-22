@@ -32,5 +32,7 @@ export * from './components/settings/AuditLogSection';
 export * from './components/settings/NotificationSettingsSection';
 export * from './components/settings/TaxProfileSection';
 export * from './components/settings/AccountantPackSection';
+export * from './components/settings/DigestSettingsSection';
+export * from './components/settings/LocalizationSettingsSection';
 export * from './components/settings/TwoFactorSection';
 export * from './components/settings/UsageQuotasSection';

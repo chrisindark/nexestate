@@ -102,11 +102,12 @@ process and no Redis queue. Scheduled and async jobs execute through
   or `x-cron-secret: <CRON_SECRET>`), or a verified platform-admin Bearer JWT.
 - **Per-job kill switch:** set `JOB_<UPPER_SNAKE_NAME>_DISABLED=true` (for
   example `JOB_BACKUP_ARTIFACT_CHECK_DISABLED=true`).
-- **Registered starter job:** `backup-artifact-check` (verifies a local
-  `.dump` or `.dump.enc` + `.sha256` sidecar pair; fails honestly where no
-  local dump storage exists). It is a **local** check — run it against the
-  local API (launchd on the backup Mac), never as a Vercel Cron: serverless
-  filesystems hold no dumps, so on Vercel it would record `failed` every day.
+- **Registered jobs:**
+  - `backup-artifact-check` (local-only; never schedule on Vercel Cron)
+  - `export-jobs` (async workspace export sweeper)
+  - `audit-log-retention` (retention pruning job)
+  - `notifications-sweep` (tenant/guest reminder sweep)
+  - `owner-digest` (weekly/monthly automated owner digest emails via `MailService`; opt-in per organization, kill switch `JOB_OWNER_DIGEST_DISABLED=true`)
 - **Retry semantics:** the run endpoint always returns HTTP 200 — judge by
   `results[].status` and the `public.jobs` audit rows. Re-running with the
   same idempotency key retries a `failed` run and reclaims a `running` row
