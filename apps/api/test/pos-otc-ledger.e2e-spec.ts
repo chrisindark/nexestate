@@ -85,11 +85,6 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
   afterAll(async () => {
     try {
       const db = app.get(DatabaseService);
-      await db.tenantQuery(
-        orgA,
-        'DELETE FROM barcode_reference WHERE barcode = $1',
-        [testRefBarcode],
-      );
       await db.tenantQuery(orgA, 'DELETE FROM organizations WHERE id = $1', [
         orgA,
       ]);
@@ -233,37 +228,15 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(upiAccAfter.currentBalancePaise).toBe(0);
   });
 
-  it('3. imports barcode_reference, auto-fills on scan, bulk-imports CSV with MRP/GST, and bills GST items', async () => {
-    // 1. Seed barcode_reference via bulk-import endpoint
-    const refImport = await request(app.getHttpServer())
-      .post('/api/v1/inventory/barcode-reference/bulk-import')
-      .set('x-organization-id', orgA)
-      .send({
-        csvText: [
-          'code,product_name,brands,quantity,categories_en',
-          `${testRefBarcode},Masala Oats Classic,Saffola,400g,"en:breakfasts,en:oats"`,
-        ].join('\n'),
-      })
-      .expect(201);
-    expect(refImport.body.importedCount).toBe(1);
-
-    // 2. Scan unknown barcode -> found_in_reference
-    const scanRefRes = await request(app.getHttpServer())
-      .get(`/api/v1/inventory/${businessId}/scan/${testRefBarcode}`)
-      .set('x-organization-id', orgA)
-      .expect(200);
-    expect(scanRefRes.body.status).toBe('found_in_reference');
-    expect(scanRefRes.body.reference.name).toBe('Masala Oats Classic');
-    expect(scanRefRes.body.reference.brand).toBe('Saffola');
-
-    // 3. Bulk import products CSV (one enriched from barcode_reference, one GST-exclusive)
+  it('3. bulk-imports CSV with MRP/GST and bills GST items', async () => {
+    // Bulk import products CSV (one GST-inclusive, one GST-exclusive)
     const bulkRes = await request(app.getHttpServer())
       .post(`/api/v1/inventory/${businessId}/products/bulk-import`)
       .set('x-organization-id', orgA)
       .send({
         csvText: [
           'name,sku,barcode,cost_price_rupees,mrp_rupees,selling_price_rupees,gst_percent,tax_inclusive,hsn_sac_code,current_stock',
-          `,OATS-400,${testRefBarcode},120.00,160.00,157.50,5,true,11041200,15`,
+          `Masala Oats Classic,OATS-400,${testRefBarcode},120.00,160.00,157.50,5,true,11041200,15`,
           'Cafe Sandwich,CAFE-SANDWICH,,40.00,,100.00,5,false,996331,10',
         ].join('\n'),
       })
@@ -271,7 +244,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(bulkRes.body.createdCount).toBe(2);
     expect(bulkRes.body.failedCount).toBe(0);
 
-    // 4. Scan again -> now found_in_inventory with MRP & GST
+    // Scan again -> now found_in_inventory with MRP & GST
     const scanInvRes = await request(app.getHttpServer())
       .get(`/api/v1/inventory/${businessId}/scan/${testRefBarcode}`)
       .set('x-organization-id', orgA)
@@ -477,7 +450,7 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
     expect(targetAfterUpdate.body.product.sellingPricePaise).toBe(2700);
   });
 
-  it('6. auto-syncs created/updated inventory products to barcode_reference and supports catalog sync endpoint', async () => {
+  it('6. keeps barcode_reference curated and read-only while serving catalog reads', async () => {
     const syncBarcode = `890888${Date.now().toString().slice(-7)}`;
 
     const created = await request(app.getHttpServer())
@@ -498,12 +471,11 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       })
       .expect(201);
 
-    const refAfterCreate = await request(app.getHttpServer())
+    // Product writes must not mutate the shared curated catalog.
+    await request(app.getHttpServer())
       .get(`/api/v1/inventory/barcode-reference/${syncBarcode}`)
       .set('x-organization-id', orgA)
-      .expect(200);
-    expect(refAfterCreate.body.name).toBe('Kesar Badam Milk 200ml');
-    expect(refAfterCreate.body.brand).toBe('Amul');
+      .expect(404);
 
     await request(app.getHttpServer())
       .put(`/api/v1/inventory/product/${created.body.id}`)
@@ -511,25 +483,47 @@ describe('Retail & Cafe POS - Barcode, OTC Items, Ledger Sync & Voiding (e2e)', 
       .send({ name: 'Amul Kool Kesar 200ml' })
       .expect(200);
 
-    const refAfterUpdate = await request(app.getHttpServer())
+    await request(app.getHttpServer())
       .get(`/api/v1/inventory/barcode-reference/${syncBarcode}`)
       .set('x-organization-id', orgA)
+      .expect(404);
+
+    // Read-only catalog endpoints remain available to tenants.
+    const statsRes = await request(app.getHttpServer())
+      .get('/api/v1/inventory/barcode-reference/stats')
+      .set('x-organization-id', orgA)
       .expect(200);
-    expect(refAfterUpdate.body.name).toBe('Amul Kool Kesar 200ml');
+    expect(typeof statsRes.body.count).toBe('number');
 
     const syncRes = await request(app.getHttpServer())
+      .get('/api/v1/inventory/barcode-reference/sync')
+      .set('x-organization-id', orgA)
+      .expect(200);
+    expect(Array.isArray(syncRes.body.items)).toBe(true);
+    expect(syncRes.body.totalCount).toBe(statsRes.body.count);
+
+    if (syncRes.body.items.length > 0) {
+      const sample = syncRes.body.items[0] as {
+        barcode: string;
+        name: string;
+      };
+      const refRes = await request(app.getHttpServer())
+        .get(`/api/v1/inventory/barcode-reference/${sample.barcode}`)
+        .set('x-organization-id', orgA)
+        .expect(200);
+      expect(refRes.body.name).toBe(sample.name);
+    }
+
+    // Legacy tenant write/sync endpoints are removed.
+    await request(app.getHttpServer())
+      .post('/api/v1/inventory/barcode-reference/bulk-import')
+      .set('x-organization-id', orgA)
+      .send({ csvText: '' })
+      .expect(404);
+    await request(app.getHttpServer())
       .post(`/api/v1/inventory/${businessId}/barcode-reference/sync`)
       .set('x-organization-id', orgA)
-      .expect(201);
-    expect(syncRes.body.syncedCount).toBeGreaterThanOrEqual(2);
-    expect(syncRes.body.totalReferenceCount).toBeGreaterThanOrEqual(2);
-
-    const db = app.get(DatabaseService);
-    await db.tenantQuery(
-      orgA,
-      'DELETE FROM barcode_reference WHERE barcode = $1',
-      [syncBarcode],
-    );
+      .expect(404);
   });
 
   it('7. configures cafe OTC item GST & recipe BOM, deducts ingredients on checkout, blocks insufficient stock, and restores on void', async () => {

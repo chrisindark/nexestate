@@ -10,16 +10,19 @@ import request from 'supertest';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { AppModule } from '../src/app.module.js';
 import { DatabaseService } from '../src/database/database.service.js';
+import { TwoFactorService } from '../src/two-factor/two-factor.service.js';
 
 describe('Admin organization workspace purge (e2e)', () => {
   let app: NestFastifyApplication;
   let db: DatabaseService;
+  let twoFactorGrant = '';
   let jwksServer: http.Server;
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
   let issuer = '';
   const adminUserId = crypto.randomUUID();
   const targetOrgId = crypto.randomUUID();
   const ownOrgId = crypto.randomUUID();
+  const prevAdminUserIds = process.env.PLATFORM_ADMIN_USER_IDS;
 
   async function signPlatformAdminJwt(sub: string, email: string) {
     return new SignJWT({
@@ -62,6 +65,7 @@ describe('Admin organization workspace purge (e2e)', () => {
     process.env.SUPABASE_AUTH_ENABLED = 'true';
     process.env.SUPABASE_JWKS_URL = jwksUrl;
     process.env.SUPABASE_JWT_AUDIENCE = 'authenticated';
+    process.env.PLATFORM_ADMIN_USER_IDS = adminUserId;
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -87,47 +91,74 @@ describe('Admin organization workspace purge (e2e)', () => {
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
 
-    await db.userContextQuery(
-      { platformAdmin: true },
-      `INSERT INTO public.organizations (id, name, plan, property_plan, pos_plan, billing_exempt, created_at, updated_at)
-       VALUES ($1, 'Target Workspace', 'free', 'free', 'free', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-              ($2, 'Own Workspace', 'free', 'free', 'free', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-       ON CONFLICT (id) DO NOTHING;`,
-      [targetOrgId, ownOrgId],
-    );
+    await db.tenantTransaction(targetOrgId, async (client) => {
+      await client.query(
+        `INSERT INTO public.organizations (id, name, plan, property_plan, pos_plan, billing_exempt, created_at, updated_at)
+         VALUES ($1, 'Target Workspace', 'free', 'free', 'free', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT (id) DO NOTHING;`,
+        [targetOrgId],
+      );
+      await client.query(
+        `INSERT INTO public.organization_members (id, organization_id, user_id, role, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT DO NOTHING;`,
+        [targetOrgId, adminUserId],
+      );
+    });
+
+    await db.tenantTransaction(ownOrgId, async (client) => {
+      await client.query(
+        `INSERT INTO public.organizations (id, name, plan, property_plan, pos_plan, billing_exempt, created_at, updated_at)
+         VALUES ($1, 'Own Workspace', 'free', 'free', 'free', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT (id) DO NOTHING;`,
+        [ownOrgId],
+      );
+      await client.query(
+        `INSERT INTO public.organization_members (id, organization_id, user_id, role, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT DO NOTHING;`,
+        [ownOrgId, adminUserId],
+      );
+    });
 
     await db.userContextQuery(
-      { platformAdmin: true },
-      `INSERT INTO public.organization_members (id, organization_id, user_id, role, created_at, updated_at)
-       VALUES
-         (gen_random_uuid(), $1, $2, 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-         (gen_random_uuid(), $2, $2, 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-       ON CONFLICT DO NOTHING;`,
-      [targetOrgId, adminUserId],
-    );
-
-    await db.userContextQuery(
-      { platformAdmin: true },
+      { userId: adminUserId },
       `INSERT INTO public.user_two_factors (user_id, secret_encrypted, status, recovery_codes, failed_attempts, locked_until, last_totp_step, skipped_at, enabled_at, created_at, updated_at)
        VALUES ($1, 'encrypted-secret', 'enabled', '[]'::jsonb, 0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        ON CONFLICT (user_id) DO UPDATE SET status = 'enabled';`,
       [adminUserId],
     );
+
+    twoFactorGrant = await app.get(TwoFactorService).createGrant({
+      userId: adminUserId,
+      organizationId: ownOrgId,
+      email: 'admin@nexestate.test',
+      fullName: null,
+      role: 'authenticated',
+    });
   });
 
   afterAll(async () => {
+    await db.tenantTransaction(targetOrgId, async (client) => {
+      await client.query(`DELETE FROM public.organizations WHERE id = $1;`, [
+        targetOrgId,
+      ]);
+    });
+    await db.tenantTransaction(ownOrgId, async (client) => {
+      await client.query(`DELETE FROM public.organizations WHERE id = $1;`, [
+        ownOrgId,
+      ]);
+    });
     await db.userContextQuery(
-      { platformAdmin: true },
-      `DELETE FROM public.organizations WHERE id IN ($1, $2);`,
-      [targetOrgId, ownOrgId],
-    );
-    await db.userContextQuery(
-      { platformAdmin: true },
+      { userId: adminUserId },
       `DELETE FROM public.user_two_factors WHERE user_id = $1;`,
       [adminUserId],
     );
     await app.close();
     jwksServer.close();
+    if (prevAdminUserIds === undefined)
+      delete process.env.PLATFORM_ADMIN_USER_IDS;
+    else process.env.PLATFORM_ADMIN_USER_IDS = prevAdminUserIds;
   });
 
   it('rejects unauthenticated purge requests', async () => {
@@ -150,6 +181,8 @@ describe('Admin organization workspace purge (e2e)', () => {
     const res = await request(app.getHttpServer())
       .post(`/api/v1/admin/organizations/${ownOrgId}/purge`)
       .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ownOrgId)
+      .set('x-2fa-token', twoFactorGrant)
       .send({
         confirmOrganizationId: ownOrgId,
         reason: 'Test purge',
@@ -166,6 +199,8 @@ describe('Admin organization workspace purge (e2e)', () => {
     const res = await request(app.getHttpServer())
       .post(`/api/v1/admin/organizations/${targetOrgId}/purge`)
       .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ownOrgId)
+      .set('x-2fa-token', twoFactorGrant)
       .send({
         confirmOrganizationId: 'wrong-id',
         reason: 'Test purge',
@@ -182,6 +217,8 @@ describe('Admin organization workspace purge (e2e)', () => {
     const res = await request(app.getHttpServer())
       .post(`/api/v1/admin/organizations/${targetOrgId}/purge`)
       .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ownOrgId)
+      .set('x-2fa-token', twoFactorGrant)
       .send({
         confirmOrganizationId: targetOrgId,
         reason: '',
@@ -198,6 +235,8 @@ describe('Admin organization workspace purge (e2e)', () => {
     const res = await request(app.getHttpServer())
       .post(`/api/v1/admin/organizations/${targetOrgId}/purge`)
       .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ownOrgId)
+      .set('x-2fa-token', twoFactorGrant)
       .send({
         confirmOrganizationId: targetOrgId,
         reason: 'Test purge',
@@ -215,6 +254,8 @@ describe('Admin organization workspace purge (e2e)', () => {
         '/api/v1/admin/organizations/00000000-0000-0000-0000-000000000000/purge',
       )
       .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ownOrgId)
+      .set('x-2fa-token', twoFactorGrant)
       .send({
         confirmOrganizationId: '00000000-0000-0000-0000-000000000000',
         reason: 'Test purge',

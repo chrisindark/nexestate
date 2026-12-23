@@ -316,6 +316,16 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       })
       .expect(201);
 
+    // Workspace/access behaviour is under test here; exempt from plan quotas
+    // so multi-business/seat scenarios are not blocked on the free tier.
+    await app
+      .get(DatabaseService)
+      .tenantQuery(
+        estateOwnerId,
+        'UPDATE organizations SET billing_exempt = TRUE WHERE id = $1',
+        [estateOwnerId],
+      );
+
     // Create 2 businesses and 1 property as primary owner
     const bizARes = await request(app.getHttpServer())
       .post('/api/v1/businesses')
@@ -707,6 +717,14 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ preset: 'full', organizationName: 'Scoped Portfolio' })
       .expect(201);
+
+    await app
+      .get(DatabaseService)
+      .tenantQuery(
+        scopedOwnerId,
+        'UPDATE organizations SET billing_exempt = TRUE WHERE id = $1',
+        [scopedOwnerId],
+      );
 
     const http = (
       method: 'get' | 'post' | 'put' | 'patch' | 'delete',

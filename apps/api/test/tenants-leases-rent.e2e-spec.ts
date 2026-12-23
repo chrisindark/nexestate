@@ -219,20 +219,31 @@ describe('Phase 2 - Tenants, Leases, Rent Schedules, Receipts & Arrears (e2e)', 
       .expect(201);
 
     expect(gen1.body.createdCount).toBe(2);
-    const charges = gen1.body.charges;
-    expect(charges[0].chargeType).toBe('prorated_rent');
-    expect(charges[0].periodStart).toBe('2026-10-16');
-    expect(charges[0].periodEnd).toBe('2026-10-31');
-    expect(charges[0].baseAmountPaise).toBe(1_600_000); // 16/31 of historical ₹31,000 term
-    expect(charges[0].isOverdue).toBe(true); // Oct 2026 is past due vs Nov 27, 2026
+    const charges = gen1.body.charges as Array<{
+      id: string;
+      chargeType: string;
+      periodStart: string;
+      periodEnd: string;
+      baseAmountPaise: number;
+      isOverdue: boolean;
+    }>;
+    const proratedCharge = charges.find((c) => c.periodStart === '2026-10-16');
+    const fullCharge = charges.find((c) => c.periodStart === '2026-11-01');
+    expect(proratedCharge).toBeDefined();
+    expect(fullCharge).toBeDefined();
+    expect(proratedCharge?.chargeType).toBe('prorated_rent');
+    expect(proratedCharge?.periodStart).toBe('2026-10-16');
+    expect(proratedCharge?.periodEnd).toBe('2026-10-31');
+    expect(proratedCharge?.baseAmountPaise).toBe(1_600_000); // 16/31 of historical ₹31,000 term
+    expect(proratedCharge?.isOverdue).toBe(true); // Oct 2026 is past due vs Nov 27, 2026
 
-    expect(charges[1].chargeType).toBe('rent');
-    expect(charges[1].periodStart).toBe('2026-11-01');
-    expect(charges[1].periodEnd).toBe('2026-11-30');
-    expect(charges[1].baseAmountPaise).toBe(3_200_000);
+    expect(fullCharge?.chargeType).toBe('rent');
+    expect(fullCharge?.periodStart).toBe('2026-11-01');
+    expect(fullCharge?.periodEnd).toBe('2026-11-30');
+    expect(fullCharge?.baseAmountPaise).toBe(3_200_000);
 
-    charge1Id = charges[0].id;
-    charge2Id = charges[1].id;
+    charge1Id = proratedCharge!.id;
+    charge2Id = fullCharge!.id;
 
     // Re-running generation for same range is idempotent
     const gen2 = await request(app.getHttpServer())
