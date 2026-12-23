@@ -58,6 +58,7 @@ import {
   rupeesToPaiseExact,
 } from '@/lib/api';
 import { AccountantPackSection } from '@/components/settings/AccountantPackSection';
+import { useTabParam } from '@/lib/use-tab-param';
 import {
   Badge,
   Button,
@@ -77,7 +78,8 @@ import {
   type BadgeVariant,
 } from '@/components/ui';
 
-type FinanceTab = 'transactions' | 'summaries' | 'reconciliation';
+const FINANCE_TABS = ['transactions', 'summaries', 'reconciliation'] as const;
+type FinanceTab = (typeof FINANCE_TABS)[number];
 
 const TX_TYPE_META: Record<FinanceTransactionType, { label: string; variant: BadgeVariant }> = {
   income: { label: 'Income', variant: 'success' },
@@ -117,7 +119,7 @@ function FinancePageContent() {
 
   const initialRange = useMemo(() => currentMonthRangeKolkata(), []);
 
-  const [tab, setTab] = useState<FinanceTab>('transactions');
+  const [tab, setTab] = useTabParam<FinanceTab>('tab', FINANCE_TABS, 'transactions');
   const [fromDate, setFromDate] = useState(initialRange.from);
   const [toDate, setToDate] = useState(initialRange.to);
   const [typeFilter, setTypeFilter] = useState<'all' | FinanceTransactionType>('all');
@@ -287,7 +289,10 @@ function FinancePageContent() {
   useEffect(() => {
     if (searchParams.get('new') === '1' && !isLoading && accounts.length > 0) {
       openNewTransaction('expense');
-      router.replace('/finance');
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('new');
+      const query = params.toString();
+      router.replace(query ? `/finance?${query}` : '/finance', { scroll: false });
     }
   }, [searchParams, isLoading, accounts.length, openNewTransaction, router]);
 

@@ -48,6 +48,7 @@ import {
   rupeesToPaiseExact,
   voidRentCharge,
 } from '@/lib/api';
+import { useTabParam } from '@/lib/use-tab-param';
 import {
   Badge,
   Button,
@@ -70,7 +71,8 @@ import {
   type BadgeVariant,
 } from '@/components/ui';
 
-type ActiveTab = 'charges' | 'payments' | 'expiring';
+const RENT_TABS = ['charges', 'payments', 'expiring'] as const;
+type ActiveTab = (typeof RENT_TABS)[number];
 
 const CHARGE_STATUS_META: Record<RentChargeStatus, { label: string; variant: BadgeVariant }> = {
   pending: { label: 'Pending', variant: 'warning' },
@@ -96,7 +98,7 @@ function RentPageContent() {
   const initialTenantFilter = searchParams.get('tenantId') || '';
   const initialLeaseFilter = searchParams.get('leaseId') || '';
 
-  const [tab, setTab] = useState<ActiveTab>('charges');
+  const [tab, setTab] = useTabParam<ActiveTab>('tab', RENT_TABS, 'charges');
   const [summary, setSummary] = useState<RentSummary | null>(null);
   const [charges, setCharges] = useState<RentCharge[]>([]);
   const [chargesTotal, setChargesTotal] = useState(0);

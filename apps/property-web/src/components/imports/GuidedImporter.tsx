@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -64,9 +64,13 @@ const ACTION_BADGE: Record<
 
 export interface GuidedImporterProps {
   initialEntityType?: ImportEntityType;
+  onEntityChange?: (entity: ImportEntityType) => void;
 }
 
-export function GuidedImporter({ initialEntityType }: GuidedImporterProps) {
+export function GuidedImporter({
+  initialEntityType,
+  onEntityChange,
+}: GuidedImporterProps) {
   const { profile } = useAuth();
   const toast = useToast();
 
@@ -75,6 +79,7 @@ export function GuidedImporter({ initialEntityType }: GuidedImporterProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const initialEntityRef = useRef(initialEntityType);
   const [selectedEntity, setSelectedEntity] =
     useState<ImportEntityType>('properties');
   const [format, setFormat] = useState<ImportFileFormat>('csv');
@@ -112,10 +117,11 @@ export function GuidedImporter({ initialEntityType }: GuidedImporterProps) {
       }
 
       if (tplList.length > 0) {
+        const requestedEntity = initialEntityRef.current;
         const preferred =
-          initialEntityType &&
-          tplList.some((t) => t.entityType === initialEntityType)
-            ? initialEntityType
+          requestedEntity &&
+          tplList.some((t) => t.entityType === requestedEntity)
+            ? requestedEntity
             : tplList[0].entityType;
         setSelectedEntity(preferred);
         setMode(preferred === 'products' ? 'upsert' : 'skip_existing');
@@ -129,7 +135,7 @@ export function GuidedImporter({ initialEntityType }: GuidedImporterProps) {
     } finally {
       setLoading(false);
     }
-  }, [initialEntityType, profile]);
+  }, [profile]);
 
   useEffect(() => {
     void loadMetadata();
@@ -154,6 +160,7 @@ export function GuidedImporter({ initialEntityType }: GuidedImporterProps) {
   const handleSelectEntity = (entity: ImportEntityType) => {
     setSelectedEntity(entity);
     resetDraft(entity);
+    onEntityChange?.(entity);
   };
 
   const handleDownloadTemplate = async (dlFormat: ImportFileFormat) => {

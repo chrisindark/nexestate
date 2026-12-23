@@ -55,6 +55,12 @@ function ImportPageInner() {
     );
   }
 
+  const handleEntityChange = (entity: ImportEntityType) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('entity', entity);
+    router.replace(`/import?${params.toString()}`, { scroll: false });
+  };
+
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
       <PageHeader
@@ -65,7 +71,10 @@ function ImportPageInner() {
           { label: 'Bulk Import' },
         ]}
       />
-      <GuidedImporter initialEntityType={initialEntity} />
+      <GuidedImporter
+        initialEntityType={initialEntity}
+        onEntityChange={handleEntityChange}
+      />
     </div>
   );
 }

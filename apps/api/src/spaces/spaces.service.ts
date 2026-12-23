@@ -16,12 +16,6 @@ export class SpacesService {
     private readonly quotas: QuotasService,
   ) {}
 
-  private normalizeSpaceType(spaceType: SpaceType): SpaceType {
-    return spaceType === 'lodge_room' || spaceType === 'dorm_bed'
-      ? 'accommodation'
-      : spaceType;
-  }
-
   async getAllSpaces(
     orgId: string,
     filters?: {
@@ -308,7 +302,7 @@ export class SpacesService {
     const status = dto.status ?? 'available';
     const areaSqFt = dto.areaSqFt ?? null;
     const notes = dto.notes ?? null;
-    const spaceType = this.normalizeSpaceType(dto.spaceType);
+    const spaceType = dto.spaceType;
 
     await this.db.tenantTransaction(orgId, async (client) => {
       // Verify parent floor exists and belongs to this organization
@@ -360,13 +354,15 @@ export class SpacesService {
     dto: UpdateSpaceDto,
   ): Promise<Space> {
     const existing = await this.getSpaceById(orgId, id);
-    const nextSpaceType =
-      dto.spaceType !== undefined
-        ? this.normalizeSpaceType(dto.spaceType)
-        : undefined;
+    const nextSpaceType = dto.spaceType;
 
     if (existing.accommodationLink) {
-      if (nextSpaceType !== undefined && nextSpaceType !== 'accommodation') {
+      if (
+        nextSpaceType !== undefined &&
+        nextSpaceType !== 'accommodation' &&
+        nextSpaceType !== 'lodge_room' &&
+        nextSpaceType !== 'dorm_bed'
+      ) {
         throw new ConflictException(
           `Cannot change space type while it is linked to ${existing.accommodationLink.kind === 'lodge_room' ? 'a lodge room' : 'a dormitory room'}. Unlink the room first.`,
         );

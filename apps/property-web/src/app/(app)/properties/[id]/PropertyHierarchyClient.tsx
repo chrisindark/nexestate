@@ -214,7 +214,9 @@ export default function PropertyHierarchyClient({
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [propertySpaces, setPropertySpaces] = useState<Space[]>([]);
   const [businesses, setBusinesses] = useState<Business[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>('');
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(
+    () => searchParams.get('building') || '',
+  );
   const [floors, setFloors] = useState<Floor[]>([]);
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [floorsLoadedForBuildingId, setFloorsLoadedForBuildingId] = useState<string>('');
@@ -274,6 +276,37 @@ export default function PropertyHierarchyClient({
   // Shared modal submit/error state
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const replacePropertyQuery = useCallback(
+    (mutate: (params: URLSearchParams) => void) => {
+      const params = new URLSearchParams(searchParams.toString());
+      mutate(params);
+      const query = params.toString();
+      router.replace(
+        query ? `/properties/${propertyId}?${query}` : `/properties/${propertyId}`,
+        { scroll: false },
+      );
+    },
+    [propertyId, router, searchParams],
+  );
+
+  const selectBuilding = useCallback(
+    (buildingId: string) => {
+      setSelectedBuildingId(buildingId);
+      replacePropertyQuery((params) => {
+        if (buildingId) {
+          params.set('building', buildingId);
+        } else {
+          params.delete('building');
+        }
+      });
+    },
+    [replacePropertyQuery],
+  );
+
+  const clearNewParam = useCallback(() => {
+    replacePropertyQuery((params) => params.delete('new'));
+  }, [replacePropertyQuery]);
 
   // Stable property + buildings loader (never depends on selectedBuildingId)
   const loadPropertyAndBuildings = useCallback(async () => {
@@ -441,7 +474,7 @@ export default function PropertyHierarchyClient({
 
     if (newParam === 'building') {
       openCreateBuildingModal();
-      router.replace(`/properties/${propertyId}`, { scroll: false });
+      clearNewParam();
       return;
     }
 
@@ -449,12 +482,12 @@ export default function PropertyHierarchyClient({
       if (!selectedBuildingId) {
         toast.info('Add a building first before creating a floor.');
         openCreateBuildingModal();
-        router.replace(`/properties/${propertyId}`, { scroll: false });
+        clearNewParam();
         return;
       }
       if (floorsLoadedForBuildingId !== selectedBuildingId) return;
       openCreateFloorModal();
-      router.replace(`/properties/${propertyId}`, { scroll: false });
+      clearNewParam();
       return;
     }
 
@@ -462,7 +495,7 @@ export default function PropertyHierarchyClient({
       if (!selectedBuildingId) {
         toast.info('Add a building first before creating spaces.');
         openCreateBuildingModal();
-        router.replace(`/properties/${propertyId}`, { scroll: false });
+        clearNewParam();
         return;
       }
       if (floorsLoadedForBuildingId !== selectedBuildingId) return;
@@ -472,7 +505,7 @@ export default function PropertyHierarchyClient({
       } else {
         openCreateSpaceModal(floors[0].id);
       }
-      router.replace(`/properties/${propertyId}`, { scroll: false });
+      clearNewParam();
     }
   }, [
     searchParams,
@@ -480,8 +513,7 @@ export default function PropertyHierarchyClient({
     selectedBuildingId,
     floorsLoadedForBuildingId,
     floors,
-    propertyId,
-    router,
+    clearNewParam,
     toast,
     openCreateBuildingModal,
     openCreateFloorModal,
@@ -576,7 +608,7 @@ export default function PropertyHierarchyClient({
         setIsBuildingModalOpen(false);
         setBuildingName('');
         await loadPropertyAndBuildings();
-        setSelectedBuildingId(newBld.id);
+        selectBuilding(newBld.id);
         toast.success(`Building "${newBld.name}" added`, 'Add your first floor next.');
         openCreateFloorModal('Ground Floor', 0);
       }
@@ -608,7 +640,7 @@ export default function PropertyHierarchyClient({
       await deleteBuilding(b.id);
       const remaining = buildings.filter((item) => item.id !== b.id);
       setBuildings(remaining);
-      setSelectedBuildingId(remaining[0]?.id || '');
+      selectBuilding(remaining[0]?.id || '');
       toast.success(`Building "${b.name}" deactivated`);
       await loadPropertyAndBuildings();
     } catch (err: unknown) {
@@ -1044,7 +1076,7 @@ export default function PropertyHierarchyClient({
                     key={b.id}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedBuildingId(b.id)}
+                    onClick={() => selectBuilding(b.id)}
                     className={`inline-flex items-center gap-2 min-h-11 sm:min-h-10 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer border ${
                       isSelected
                         ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
@@ -1746,6 +1778,13 @@ export default function PropertyHierarchyClient({
                 disabled={Boolean(editingSpace?.accommodationLink)}
                 onChange={(e) => setSpaceType(e.target.value as SpaceType)}
               >
+                {editingSpace &&
+                  (editingSpace.spaceType === 'lodge_room' ||
+                    editingSpace.spaceType === 'dorm_bed') && (
+                    <option value={editingSpace.spaceType}>
+                      {SPACE_TYPE_META[editingSpace.spaceType].label}
+                    </option>
+                  )}
                 <option value="commercial_retail">Retail Shop (Stores, FMCG)</option>
                 <option value="commercial_food">Food &amp; Beverage (Eatery, Cafe)</option>
                 <option value="residential">Residential Unit (Flat / Apartment)</option>
