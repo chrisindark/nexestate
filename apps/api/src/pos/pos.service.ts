@@ -1070,6 +1070,58 @@ export class PosService {
                   now.toISOString(),
                 ],
               );
+
+              // Deduct combo / item-kit BOM components when configured (OSPOS-07)
+              const bomRows = await client.query<{
+                component_product_id: string;
+                component_quantity: number;
+              }>(
+                `SELECT component_product_id, component_quantity
+                 FROM public.product_bom_items
+                 WHERE organization_id = $1 AND parent_product_id = $2`,
+                [orgId, product.id],
+              );
+              for (const bom of bomRows.rows) {
+                const needed = Number(bom.component_quantity) * item.quantity;
+                const compRes = await client.query<{
+                  id: string;
+                  name: string;
+                  current_stock: number;
+                }>(
+                  `SELECT id, name, current_stock FROM products
+                   WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+                  [orgId, bom.component_product_id],
+                );
+                const comp = compRes.rows[0];
+                if (!comp) continue;
+                if (Number(comp.current_stock) < needed) {
+                  throw new BadRequestException(
+                    `Insufficient combo component stock for ${product.name}: needs ${needed} of ${comp.name}, has ${comp.current_stock}`,
+                  );
+                }
+                const nextCompStock = Number(comp.current_stock) - needed;
+                await client.query(
+                  `UPDATE products SET current_stock = $1, updated_at = $2
+                   WHERE organization_id = $3 AND id = $4`,
+                  [nextCompStock, now.toISOString(), orgId, comp.id],
+                );
+                await client.query(
+                  `INSERT INTO inventory_transactions (
+                     id, business_id, product_id, type, quantity, balance_after,
+                     reference_id, reason_code, notes, created_at
+                   ) VALUES ($1, $2, $3, 'STOCK_OUT', $4, $5, $6, 'bom_deduction', $7, $8)`,
+                  [
+                    shortId('tx-', 33),
+                    businessId,
+                    comp.id,
+                    -needed,
+                    nextCompStock,
+                    orderNumber,
+                    `Combo BOM deduction for ${product.name} (${orderNumber})`,
+                    now.toISOString(),
+                  ],
+                );
+              }
             }
 
             orderItems.push({

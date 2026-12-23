@@ -301,10 +301,26 @@ export class PosShiftsService {
     const cashExpensesPaise = Number(expensesRes.rows[0]?.total ?? 0);
     const cashVendorPaymentsPaise = Number(vendorRes.rows[0]?.total ?? 0);
 
+    const movementsRes = await client.query<{
+      cashIn: string | number;
+      cashOut: string | number;
+    }>(
+      `SELECT
+         COALESCE(SUM(amount_paise) FILTER (WHERE direction = 'in'), 0)::bigint AS "cashIn",
+         COALESCE(SUM(amount_paise) FILTER (WHERE direction = 'out'), 0)::bigint AS "cashOut"
+       FROM public.pos_cash_movements
+       WHERE organization_id = $1 AND shift_id = $2`,
+      [orgId, shift.id],
+    );
+    const cashInPaise = Number(movementsRes.rows[0]?.cashIn ?? 0);
+    const cashOutPaise = Number(movementsRes.rows[0]?.cashOut ?? 0);
+
     const expectedCashPaise =
       openingFloatPaise +
       cashSalesPaise +
-      cashCollectionsPaise -
+      cashCollectionsPaise +
+      cashInPaise -
+      cashOutPaise -
       cashRefundsPaise -
       cashExpensesPaise -
       cashVendorPaymentsPaise;

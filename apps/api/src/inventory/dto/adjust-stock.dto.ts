@@ -8,7 +8,9 @@ import {
   Min,
 } from 'class-validator';
 import {
+  INVENTORY_REASON_CODES,
   INVENTORY_TRANSACTION_TYPES,
+  type InventoryReasonCode,
   type InventoryTransactionType,
 } from '../../common/types.js';
 
@@ -41,4 +43,8 @@ export class AdjustStockDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  @IsOptional()
+  @IsIn(INVENTORY_REASON_CODES)
+  reasonCode?: InventoryReasonCode;
 }

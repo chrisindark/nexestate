@@ -277,6 +277,27 @@ export function PosToolbar({
               </Button>
             )}
 
+            {selectedBusinessId && (
+              <>
+                <LinkButton
+                  href={`/pos/${selectedBusinessId}/kitchen`}
+                  variant="secondary"
+                  size="sm"
+                  title="Kitchen Display System (KDS) & KOT queue"
+                >
+                  KDS
+                </LinkButton>
+                <LinkButton
+                  href={`/pos/${selectedBusinessId}/ops`}
+                  variant="secondary"
+                  size="sm"
+                  title="Suppliers, batch receivings, cycle counts & invariant audits"
+                >
+                  Ops
+                </LinkButton>
+              </>
+            )}
+
             {onManageCashiers && (
               <Button
                 type="button"

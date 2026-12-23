@@ -1,6 +1,7 @@
 'use client';
 
 import React, {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -50,8 +51,10 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     <ConfirmContext.Provider value={confirm}>
       {children}
 
-      <Modal
-        open={Boolean(request)}
+      {/* Modal reads usePathname; Suspense lets static prerender stream it in. */}
+      <Suspense fallback={null}>
+        <Modal
+          open={Boolean(request)}
         onClose={() => resolveAndClose(false)}
         title={request?.title || ''}
         size="sm"
@@ -79,7 +82,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         <p className="text-sm text-zinc-300 leading-relaxed">
           {request?.description}
         </p>
-      </Modal>
+        </Modal>
+      </Suspense>
     </ConfirmContext.Provider>
   );
 }

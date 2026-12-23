@@ -40,18 +40,18 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 
 | ID | Feature | Priority | Target Area | Relation to OSPOS Tracker | Status |
 | :--- | :--- | :---: | :--- | :--- | :---: |
-| **POSNIC-01** | Cash Register Shifts with Denomination Count & Immutable Z-Close | **P0** | POS / Finance | Upgrades `OSPOS-05` | `[ ] Not Started` |
-| **POSNIC-02** | Café Menu Metadata, Dietary Marks (`Veg/Non-Veg/Egg/Vegan`) & Dayparts | **P0** | Inventory / Phase 6A Cafe | Posnic-only | `[ ] Not Started` |
-| **POSNIC-03** | Kitchen Order Tickets (KOT) & Live Web KDS Board | **P1** | POS / Phase 6A Cafe | Extends `OSPOS-03` | `[ ] Not Started` |
-| **POSNIC-04** | Spoilage / Wastage Workflow & Cycle-Count Stock Audits | **P1** | Inventory / Phase 6B | Posnic-only | `[ ] Not Started` |
-| **POSNIC-05** | Multi-Barcode Aliases, Pack/Selling Units & Scan-to-Restock | **P1** | Inventory / POS | Extends `OSPOS-01`/`02` | `[ ] Not Started` |
-| **POSNIC-06** | Guest Bill Splitting & Seat/Line Proportional Allocation | **P1** | POS / Cafe | Posnic-only | `[ ] Not Started` |
-| **POSNIC-07** | QR Table / Lodge Room-Service Storefront & Folio Charge Link | **P2** | Phase 4 Lodge + Phase 6 Cafe | Posnic-only | `[ ] Not Started` |
-| **POSNIC-08** | Paid-Bill / Payment Correction & Partial Item Return Workflows | **P2** | POS / Finance | Posnic-only | `[ ] Not Started` |
-| **POSNIC-09** | GSTR-1 B2B JSON Export & Per-Head ITC Netting (`IGST→CGST→SGST`) | **P2** | Finance / Tax | Extends `OSPOS-09` | `[ ] Not Started` |
-| **POSNIC-10** | Financial Invariant Checker (`money-invariants` Audit Suite) | **P2** | Cross-cutting / QA | Posnic-only | `[ ] Not Started` |
+| **POSNIC-01** | Cash Register Shifts with Denomination Count & Immutable Z-Close | **P0** | POS / Finance | Upgrades `OSPOS-05` | `[x] Done` |
+| **POSNIC-02** | Café Menu Metadata, Dietary Marks (`Veg/Non-Veg/Egg/Vegan`) & Dayparts | **P0** | Inventory / Phase 6A Cafe | Posnic-only | `[x] Done` |
+| **POSNIC-03** | Kitchen Order Tickets (KOT) & Live Web KDS Board | **P1** | POS / Phase 6A Cafe | Extends `OSPOS-03` | `[x] Done` |
+| **POSNIC-04** | Spoilage / Wastage Workflow & Cycle-Count Stock Audits | **P1** | Inventory / Phase 6B | Posnic-only | `[x] Done` |
+| **POSNIC-05** | Multi-Barcode Aliases, Pack/Selling Units & Scan-to-Restock | **P1** | Inventory / POS | Extends `OSPOS-01`/`02` | `[x] Done` |
+| **POSNIC-06** | Guest Bill Splitting & Seat/Line Proportional Allocation | **P1** | POS / Cafe | Posnic-only | `[x] Done` |
+| **POSNIC-07** | QR Table / Lodge Room-Service Storefront & Folio Charge Link | **P2** | Phase 4 Lodge + Phase 6 Cafe | Posnic-only | `[x] Done` |
+| **POSNIC-08** | Paid-Bill / Payment Correction & Partial Item Return Workflows | **P2** | POS / Finance | Posnic-only | `[x] Done` |
+| **POSNIC-09** | GSTR-1 B2B JSON Export & Per-Head ITC Netting (`IGST→CGST→SGST`) | **P2** | Finance / Tax | Extends `OSPOS-09` | `[x] Done` |
+| **POSNIC-10** | Financial Invariant Checker (`money-invariants` Audit Suite) | **P2** | Cross-cutting / QA | Posnic-only | `[x] Done` |
 | **POSNIC-11** | Universal Command Palette (`Cmd/Ctrl+K`) | **P3** | Web UX | Posnic-only | `[ ] Not Started` |
-| **POSNIC-12** | ESC/POS Thermal Receipt & KOT Bridge (58mm / 80mm + Cash Drawer) | **P3** | POS Hardware | Posnic-only | `[ ] Not Started` |
+| **POSNIC-12** | ESC/POS Thermal Receipt & KOT Bridge (58mm / 80mm + Cash Drawer) | **P3** | POS Hardware | Posnic-only | `[x] Done` |
 
 ---
 

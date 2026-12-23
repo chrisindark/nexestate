@@ -153,6 +153,22 @@ import {
   SendNotificationResult,
   OrganizationTaxProfile,
   AccountingTaxSummary,
+  BusinessDaypart,
+  DietType,
+  InventoryAuditSession,
+  KitchenTicket,
+  KotStatus,
+  MoneyInvariantReport,
+  PosCashMovement,
+  PosServiceSlot,
+  PosSlotType,
+  ProductBarcodeAlias,
+  ProductBomItem,
+  PublicCafeMenuResponse,
+  StockReceiving,
+  Supplier,
+  SupplierType,
+  WeightedBarcodeRule,
   CreatePaymentLinkResponse,
   FeatureFlagAdminView,
   FeatureFlagDefinition,
@@ -1867,6 +1883,27 @@ export function formatPaise(paise: number): string {
 
   const formatted = `₹${result}.${remainder.toString().padStart(2, '0')}`;
   return isNegative ? `-${formatted}` : formatted;
+}
+
+export function formatMoney(
+  minorUnits: number,
+  options?: { currency?: string; locale?: string },
+): string {
+  const currency = (options?.currency || 'INR').toUpperCase();
+  const locale = options?.locale || (currency === 'INR' ? 'en-IN' : 'en-US');
+  if (currency === 'INR' && locale === 'en-IN') {
+    return formatPaise(minorUnits);
+  }
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format((minorUnits || 0) / 100);
+  } catch {
+    return formatPaise(minorUnits);
+  }
 }
 
 /**
@@ -3853,7 +3890,6 @@ export async function downloadAuditLogsCsv(
   URL.revokeObjectURL(url);
 }
 
-
 // --- Tax Profile & Accountant Pack (P2.5) ---
 
 export async function fetchOrganizationTaxProfile(): Promise<OrganizationTaxProfile> {
@@ -3950,7 +3986,6 @@ export async function downloadAccountingStreamExport(
   URL.revokeObjectURL(url);
 }
 
-
 export async function downloadAccountingPack(
   filters?: AccountingQueryFilters & { format?: 'xlsx' | 'csv' },
 ): Promise<void> {
@@ -3979,28 +4014,343 @@ export async function downloadAccountingPack(
   URL.revokeObjectURL(url);
 }
 
-// --- P3.4 Generalized Currency / Locale / Timezone Formatting ---
-export function formatMoney(
-  minorUnits: number,
-  options?: { currency?: string; locale?: string },
-): string {
-  const currency = (options?.currency || 'INR').toUpperCase();
-  const locale = options?.locale || (currency === 'INR' ? 'en-IN' : 'en-US');
-  if (currency === 'INR' && locale === 'en-IN') {
-    return formatPaise(minorUnits);
-  }
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format((minorUnits || 0) / 100);
-  } catch {
-    return formatPaise(minorUnits);
-  }
+// --- OSPOS / Posnic APIs ---
+export async function fetchSuppliers(businessId?: string): Promise<Supplier[]> {
+  const qs = businessId ? `?businessId=${encodeURIComponent(businessId)}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/suppliers${qs}`, { cache: 'no-store' });
+  return handleResponse<Supplier[]>(res);
 }
 
+export async function createSupplier(data: {
+  businessId?: string;
+  name: string;
+  supplierType?: SupplierType;
+  phone?: string;
+  email?: string;
+  gstin?: string;
+  taxStateName?: string;
+  address?: string;
+  notes?: string;
+}): Promise<Supplier> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/suppliers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<Supplier>(res);
+}
+
+export async function fetchStockReceivings(businessId: string): Promise<StockReceiving[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/receivings`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<StockReceiving[]>(res);
+}
+
+export async function createStockReceiving(
+  businessId: string,
+  data: {
+    supplierId?: string;
+    referenceNumber?: string;
+    receivedDate?: string;
+    paymentMethod?: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE' | 'CARD' | 'CREDIT' | 'OTHER';
+    financeAccountId?: string;
+    updateProductCost?: boolean;
+    notes?: string;
+    items: Array<{
+      productId: string;
+      quantityPacks: number;
+      packMultiplier?: number;
+      unitCostPaise: number;
+    }>;
+  },
+): Promise<StockReceiving> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/receivings`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<StockReceiving>(res);
+}
+
+export async function transferInventoryStock(data: {
+  sourceBusinessId: string;
+  targetBusinessId: string;
+  sourceProductId: string;
+  targetProductId?: string;
+  quantity: number;
+  notes?: string;
+}): Promise<{
+  transferRef: string;
+  sourceBalanceAfter: number;
+  targetProductId: string;
+  targetBalanceAfter: number;
+}> {
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/transfers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchProductBarcodes(
+  businessId: string,
+  productId: string,
+): Promise<ProductBarcodeAlias[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/products/${encodeURIComponent(productId)}/barcodes`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<ProductBarcodeAlias[]>(res);
+}
+
+export async function addProductBarcode(
+  businessId: string,
+  productId: string,
+  data: { barcode: string; packMultiplier?: number; label?: string },
+): Promise<ProductBarcodeAlias> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/products/${encodeURIComponent(productId)}/barcodes`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<ProductBarcodeAlias>(res);
+}
+
+export async function fetchProductBom(
+  businessId: string,
+  productId: string,
+): Promise<ProductBomItem[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/products/${encodeURIComponent(productId)}/bom`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<ProductBomItem[]>(res);
+}
+
+export async function fetchInventoryAudits(
+  businessId: string,
+): Promise<InventoryAuditSession[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<InventoryAuditSession[]>(res);
+}
+
+export async function createInventoryAudit(
+  businessId: string,
+  data?: { notes?: string; productIds?: string[] },
+): Promise<InventoryAuditSession> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data ?? {}),
+    },
+  );
+  return handleResponse<InventoryAuditSession>(res);
+}
+
+export async function updateInventoryAuditCounts(
+  businessId: string,
+  sessionId: string,
+  lines: Array<{ productId: string; countedStock: number }>,
+): Promise<InventoryAuditSession> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits/${encodeURIComponent(sessionId)}/counts`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines }),
+    },
+  );
+  return handleResponse<InventoryAuditSession>(res);
+}
+
+export async function confirmInventoryAudit(
+  businessId: string,
+  sessionId: string,
+): Promise<InventoryAuditSession> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits/${encodeURIComponent(sessionId)}/confirm`,
+    { method: 'POST' },
+  );
+  return handleResponse<InventoryAuditSession>(res);
+}
+
+export async function fetchWeightedBarcodeRule(
+  businessId: string,
+): Promise<WeightedBarcodeRule> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/weighted-barcode-rule`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<WeightedBarcodeRule>(res);
+}
+
+export async function fetchShiftCashMovements(
+  businessId: string,
+  shiftId: string,
+): Promise<PosCashMovement[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/shifts/${encodeURIComponent(shiftId)}/cash-movements`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosCashMovement[]>(res);
+}
+
+export async function recordShiftCashMovement(
+  businessId: string,
+  shiftId: string,
+  data: { direction: 'in' | 'out'; amountPaise: number; reason: string },
+): Promise<PosCashMovement> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/shifts/${encodeURIComponent(shiftId)}/cash-movements`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosCashMovement>(res);
+}
+
+export async function fetchKitchenTickets(
+  businessId: string,
+  statuses?: KotStatus[],
+): Promise<KitchenTicket[]> {
+  const qs = statuses?.length ? `?status=${statuses.join(',')}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/kitchen-tickets${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<KitchenTicket[]>(res);
+}
+
+export async function fireKitchenTicket(
+  businessId: string,
+  data: {
+    salesOrderId?: string;
+    heldOrderId?: string;
+    slotId?: string;
+    slotLabel?: string;
+    serviceType?: PosSlotType;
+    notes?: string;
+    items: Array<{
+      productId?: string;
+      otcItemId?: string;
+      itemName: string;
+      quantity: number;
+      prepNote?: string;
+      prepMinutes?: number;
+      spiceLevel?: string;
+      customerNote?: string;
+    }>;
+  },
+): Promise<KitchenTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/kitchen-tickets`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<KitchenTicket>(res);
+}
+
+export async function updateKitchenTicketStatus(
+  businessId: string,
+  ticketId: string,
+  status: KotStatus,
+): Promise<KitchenTicket> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/kitchen-tickets/${encodeURIComponent(ticketId)}/status`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    },
+  );
+  return handleResponse<KitchenTicket>(res);
+}
+
+export async function fetchPosServiceSlots(
+  businessId: string,
+): Promise<PosServiceSlot[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/service-slots`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosServiceSlot[]>(res);
+}
+
+export async function fetchBusinessDayparts(
+  businessId: string,
+): Promise<BusinessDaypart[]> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/dayparts`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<BusinessDaypart[]>(res);
+}
+
+export async function updateMenuItemMetadata(
+  businessId: string,
+  itemType: 'product' | 'otc_item',
+  itemId: string,
+  data: {
+    diet?: DietType;
+    prepNote?: string | null;
+    prepMinutes?: number | null;
+    showOnMenu?: boolean;
+    spiceChoiceEnabled?: boolean;
+    daypartIds?: string[];
+    foodTags?: string[];
+  },
+) {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/menu-metadata/${itemType}/${encodeURIComponent(itemId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse(res);
+}
+
+export async function fetchPublicCafeMenu(
+  businessId: string,
+): Promise<PublicCafeMenuResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/pos/public-menu/${encodeURIComponent(businessId)}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PublicCafeMenuResponse>(res);
+}
+
+export async function fetchMoneyInvariants(
+  businessId: string,
+): Promise<MoneyInvariantReport> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/audit/invariants`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<MoneyInvariantReport>(res);
+}
+
+// --- P3.4 Generalized Currency / Locale / Timezone Formatting ---
 export function formatTimestamp(
   value: string | Date | null | undefined,
   options?: { timeZone?: string; locale?: string; includeTime?: boolean },
