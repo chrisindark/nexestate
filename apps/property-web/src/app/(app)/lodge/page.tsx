@@ -67,6 +67,7 @@ import {
   updateLodgeRoom,
   voidLodgeFolioCharge,
 } from '@/lib/api';
+import { useTabParam } from '@/lib/use-tab-param';
 import {
   Badge,
   Button,
@@ -86,7 +87,8 @@ import {
   type BadgeVariant,
 } from '@/components/ui';
 
-type LodgeTab = 'reservations' | 'rooms' | 'guests';
+const LODGE_TABS = ['reservations', 'rooms', 'guests'] as const;
+type LodgeTab = (typeof LODGE_TABS)[number];
 type ResViewFilter = 'all' | 'arrivals' | 'in_house' | 'departures';
 
 const RES_STATUS_META: Record<LodgeReservationStatus, { label: string; variant: BadgeVariant }> = {
@@ -127,7 +129,7 @@ function LodgePageContent() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [tab, setTab] = useState<LodgeTab>('reservations');
+  const [tab, setTab] = useTabParam<LodgeTab>('tab', LODGE_TABS, 'reservations');
   const [viewFilter, setViewFilter] = useState<ResViewFilter>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | LodgeReservationStatus>('all');
   const [guestSearch, setGuestSearch] = useState('');
@@ -316,7 +318,10 @@ function LodgePageContent() {
       } else {
         setIsGuestOpen(true);
       }
-      router.replace('/lodge');
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('new');
+      const query = params.toString();
+      router.replace(query ? `/lodge?${query}` : '/lodge', { scroll: false });
     }
   }, [searchParams, isLoading, rooms.length, guests.length, openAddRoomModal, openNewReservation, router]);
 

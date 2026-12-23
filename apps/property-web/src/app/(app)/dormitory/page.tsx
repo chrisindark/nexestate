@@ -70,6 +70,7 @@ import {
   updateDormBed,
   updateDormRoom,
 } from '@/lib/api';
+import { useTabParam } from '@/lib/use-tab-param';
 import {
   Badge,
   Button,
@@ -89,7 +90,8 @@ import {
   type BadgeVariant,
 } from '@/components/ui';
 
-type DormTab = 'allocations' | 'beds' | 'residents';
+const DORM_TABS = ['allocations', 'beds', 'residents'] as const;
+type DormTab = (typeof DORM_TABS)[number];
 
 const ALLOC_STATUS_META: Record<DormAllocationStatus, { label: string; variant: BadgeVariant }> = {
   reserved: { label: 'Reserved', variant: 'accent' },
@@ -114,7 +116,7 @@ function DormitoryPageContent() {
   const toast = useToast();
   const confirm = useConfirm();
 
-  const [tab, setTab] = useState<DormTab>('allocations');
+  const [tab, setTab] = useTabParam<DormTab>('tab', DORM_TABS, 'allocations');
   const [statusFilter, setStatusFilter] = useState<'all' | DormAllocationStatus>('all');
   const [residentSearch, setResidentSearch] = useState('');
 
@@ -352,7 +354,10 @@ function DormitoryPageContent() {
       } else {
         setIsResOpen(true);
       }
-      router.replace('/dormitory');
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('new');
+      const query = params.toString();
+      router.replace(query ? `/dormitory?${query}` : '/dormitory', { scroll: false });
     }
   }, [searchParams, isLoading, beds.length, residents.length, openAddBedModal, openNewAllocation, router]);
 
