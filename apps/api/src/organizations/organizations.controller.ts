@@ -105,6 +105,9 @@ export class OrganizationsController {
       onboardingCompleted: Boolean(row?.onboardingCompleted),
       role: user?.memberRole ?? 'owner',
       isPrimaryOwner: user?.isPrimaryOwner ?? true,
+      hideCostProfit: isOrganizationOwner(user)
+        ? false
+        : Boolean(user?.hideCostProfit),
       scopes: user?.scopes ?? [],
     };
   }

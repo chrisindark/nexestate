@@ -3125,6 +3125,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pos/{businessId}/settings/counter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PosCafeOpsController_getCounterSettings_v1"];
+        put: operations["PosCafeOpsController_updateCounterSettings_v1"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/expenses/{businessId}": {
         parameters: {
             query?: never;
@@ -4053,6 +4069,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["SearchController_search_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4150,6 +4182,7 @@ export interface components {
             role?: "owner" | "partner" | "manager" | "accountant" | "staff";
             /** @enum {string} */
             status?: "active" | "suspended";
+            hideCostProfit?: boolean;
             scopes?: components["schemas"]["MemberScopeDto"][];
         };
         AcceptInvitationDto: {
@@ -4984,6 +5017,7 @@ export interface components {
             displayName: string;
             /** @enum {string} */
             role?: "cashier" | "manager";
+            hideCostProfit?: boolean;
             pin: string;
         };
         UpdateCashierSettingsDto: {
@@ -4994,6 +5028,7 @@ export interface components {
             displayName?: string;
             /** @enum {string} */
             role?: "cashier" | "manager";
+            hideCostProfit?: boolean;
             pin?: string;
             isActive?: boolean;
             unlock?: boolean;
@@ -5286,6 +5321,14 @@ export interface components {
             reason: string;
             referenceCode?: string;
             newFinanceAccountId?: string;
+        };
+        UpdatePosCounterSettingsDto: {
+            invoicePrefix?: string | null;
+            invoiceFormat?: string | null;
+            invoicePadding?: number;
+            hotkeys?: {
+                [key: string]: string;
+            } | null;
         };
         CreateExpenseDto: {
             expenseDate: string;
@@ -9379,7 +9422,9 @@ export interface operations {
                 category?: string;
                 barcode?: string;
             };
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9425,7 +9470,9 @@ export interface operations {
     InventoryController_getLowStockProducts_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9450,7 +9497,9 @@ export interface operations {
                 productId?: string;
                 limit?: number;
             };
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9471,7 +9520,9 @@ export interface operations {
     InventoryController_scanBarcode_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
                 barcode: string;
@@ -9493,7 +9544,9 @@ export interface operations {
     InventoryController_getProductByBarcode_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
                 barcode: string;
@@ -9515,7 +9568,9 @@ export interface operations {
     InventoryController_getProductById_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 id: string;
             };
@@ -9726,7 +9781,9 @@ export interface operations {
     InventoryOpsController_listReceivings_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9888,7 +9945,9 @@ export interface operations {
     InventoryOpsController_listAudits_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9934,7 +9993,9 @@ export interface operations {
     InventoryOpsController_getAudit_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
                 sessionId: string;
@@ -11330,6 +11391,48 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
+            };
+        };
+    };
+    PosCafeOpsController_getCounterSettings_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PosCafeOpsController_updateCounterSettings_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePosCounterSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12930,6 +13033,28 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    SearchController_search_v1: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

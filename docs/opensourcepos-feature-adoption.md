@@ -47,8 +47,8 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 | **OSPOS-08** | Inter-Business / Inter-Space Stock Transfers | **P2** | Inventory | `[x] Done` |
 | **OSPOS-09** | GST Split (CGST/SGST/IGST) & Formal A4 Tax Invoice / Quotes | **P2** | POS / Invoicing | `[x] Done` |
 | **OSPOS-10** | Weighted / Price-Embedded Barcode Parsing | **P2** | Inventory / POS | `[x] Done` |
-| **OSPOS-11** | Configurable POS Hotkeys & Bill Sequence Tokens | **P3** | POS UX / Settings | `[ ] Not Started` |
-| **OSPOS-12** | Staff Scoped Permissions & Cost/Margin Visibility Toggle | **P3** | Auth / RBAC | `[ ] Not Started` |
+| **OSPOS-11** | Configurable POS Hotkeys & Bill Sequence Tokens | **P3** | POS UX / Settings | `[x] Done` |
+| **OSPOS-12** | Staff Scoped Permissions & Cost/Margin Visibility Toggle | **P3** | Auth / RBAC | `[x] Done` |
 
 ---
 
@@ -78,9 +78,9 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
   * **Auto-Barcode Helper:** Deterministic/unique internal barcode generator (e.g., EAN-13 with internal prefix `200...` + check digit, or Code 128 SKU code) when creating a product without a manufacturer barcode.
   * **Frontend Print Sheet (`apps/property-web`):** Label sheet modal/route using a lightweight client SVG barcode renderer (`jsbarcode` or `bwip-js`) with configurable label fields (shop name, product name, MRP/selling price in ₹, SKU/barcode) and print grid presets (e.g., A4 3×8 / 4×10 sticker sheets or thermal 50×25mm single labels).
 * **Acceptance Criteria:**
-  * [ ] Generate valid internal barcode on demand for products missing one.
-  * [ ] Select one or multiple products + copy counts and print clean SVG barcode stickers via `@media print`.
-  * [ ] Printed stickers scan cleanly back into `PosView` via both HID scanner and `CameraBarcodeModal`.
+  * [x] Generate valid internal barcode on demand for products missing one.
+  * [x] Select one or multiple products + copy counts and print clean SVG barcode stickers via `@media print`.
+  * [x] Printed stickers scan cleanly back into `PosView` via both HID scanner and `CameraBarcodeModal`.
 
 ---
 
@@ -190,17 +190,14 @@ Before pulling features from OSPOS, note that Nexestate **already implements** s
 ### OSPOS-11 — Configurable POS Hotkeys & Bill Sequence Tokens
 * **OSPOS Reference:** `20260506000000_AddShortcutKeys.php`, `register.php` keyboard listener, `Token_lib` (`{ISEQ}`, `{YSEQ}`, date format tokens).
 * **Gap in Nexestate:** `PosService.orderNumberFor` currently generates timestamp+random `INV-YYYYMMDD-XXXXXXRRR`, and `PosView` has no keyboard shortcuts for rapid counter billing (`F2` search, `F4` hold, `F8` checkout, `F9` clear).
-* **Proposed Nexestate Implementation:**
-  * Monotonic per-business/per-year invoice sequence (`pos_sequences` or PostgreSQL sequence/counter) supporting customizable prefixes (e.g., `CAFE-2627-0001` for fiscal year).
-  * Keyboard shortcuts overlay (`?` / Help button) in `PosView` for mouse-free cashier operation.
+* **Status:** `[x] Done` (migration `063`, `gst-invoice.util.ts`, `pos-cafe-ops` `GET/PUT /:businessId/settings/counter`, `PosView` configurable hotkeys + `?` cheat sheet modal, `PosOperationsHub` Bill Sequence & Hotkeys card; default `clearCart` bound to `F7` to avoid colliding with `F9` Instant Cash / `F10` Instant UPI).
 
 ---
 
 ### OSPOS-12 — Staff Scoped Permissions & Cost/Margin Visibility Toggle
 * **OSPOS Reference:** `ospos_permissions`, `ospos_grants`, `ReportPermissions.php`, `hide_cost_profit.js`.
 * **Alignment with Nexestate Roadmap:** Maps to `Phase 8` / multi-staff roles (`cafe_staff`, `lodge_staff`, `manager`, `accountant`).
-* **Proposed Nexestate Implementation:**
-  * Extend `organization_members` / role guards so counter staff can operate assigned businesses' POS & stock counts without seeing `cost_price_paise`, profit margins, or owner-wide property financials.
+* **Status:** `[x] Done` (migration `063` adds `hide_cost_profit` on `organization_members` and `pos_cashiers`; enforced server-side via `cost-visibility.util.ts` across `InventoryController` and `InventoryOpsController` for both restricted non-owner members and PIN-authenticated cashiers via `X-Pos-Cashier-Token`, with owners bypassing the member flag; toggles in `TeamAndInvitesSection` and `CashiersManageModal`).
 
 ---
 

@@ -80,6 +80,7 @@ interface WorkspaceRow {
   enabledModules: unknown;
   onboardingPreset: OnboardingPreset | null;
   onboardingCompleted: boolean;
+  hideCostProfit?: boolean;
 }
 
 interface ScopeRow {
@@ -186,7 +187,8 @@ export class OrganizationsService implements OnModuleInit {
         m.is_primary_owner AS "isPrimaryOwner",
         o.enabled_modules AS "enabledModules",
         o.onboarding_preset AS "onboardingPreset",
-        o.onboarding_completed AS "onboardingCompleted"
+        o.onboarding_completed AS "onboardingCompleted",
+        m.hide_cost_profit AS "hideCostProfit"
       FROM organization_members m
       JOIN organizations o ON o.id = m.organization_id
       WHERE m.user_id = $1 AND m.status = 'active'
@@ -235,6 +237,8 @@ export class OrganizationsService implements OnModuleInit {
       enabledModules: normalizeEnabledModules(row.enabledModules),
       onboardingPreset: row.onboardingPreset,
       onboardingCompleted: Boolean(row.onboardingCompleted),
+      hideCostProfit:
+        row.role === 'owner' ? false : Boolean(row.hideCostProfit),
       scopes: scopesByMember.get(row.memberId) ?? [],
     }));
   }

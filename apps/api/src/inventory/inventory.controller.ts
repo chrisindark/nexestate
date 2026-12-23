@@ -9,7 +9,15 @@ import {
   Body,
   Query,
 } from '@nestjs/common';
-import { POS_CASHIER_TOKEN_HEADER } from '../pos/pos-cashiers.service.js';
+import {
+  POS_CASHIER_TOKEN_HEADER,
+  PosCashiersService,
+} from '../pos/pos-cashiers.service.js';
+import {
+  maskProductCost,
+  maskTransactionCost,
+  shouldHideCostProfit,
+} from './cost-visibility.util.js';
 import { assertEntityScope } from '../auth/access-control.util.js';
 import {
   CurrentUser,
@@ -39,7 +47,29 @@ import { AdjustStockDto } from './dto/adjust-stock.dto.js';
 @RequiresModule('pos')
 @Controller('inventory')
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(
+    private readonly inventoryService: InventoryService,
+    private readonly cashiers: PosCashiersService,
+  ) {}
+
+  private async isCostHidden(
+    orgId: string,
+    businessId: string,
+    user: AuthenticatedUser | undefined,
+    cashierToken?: string,
+  ): Promise<boolean> {
+    const token = cashierToken?.trim();
+    if (!token) {
+      return shouldHideCostProfit(user, null);
+    }
+    const resolved = await this.cashiers.resolveOptionalCashier(
+      orgId,
+      businessId,
+      token,
+      false,
+    );
+    return shouldHideCostProfit(user, resolved.cashier);
+  }
 
   @Get('import-template.csv')
   @RequireAccess('pos', 'read')
@@ -78,67 +108,91 @@ export class InventoryController {
 
   @Get(':businessId/products')
   @RequireAccess('pos', 'read')
-  getProducts(
+  async getProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Query() query: InventoryProductsQueryDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getProducts(orgId, businessId, query);
+    const [products, hideCost] = await Promise.all([
+      this.inventoryService.getProducts(orgId, businessId, query),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return hideCost ? products.map((p) => maskProductCost(p, true)) : products;
   }
 
   @Get(':businessId/low-stock')
   @RequireAccess('pos', 'read')
-  getLowStockProducts(
+  async getLowStockProducts(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getLowStockProducts(orgId, businessId);
+    const [products, hideCost] = await Promise.all([
+      this.inventoryService.getLowStockProducts(orgId, businessId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return hideCost ? products.map((p) => maskProductCost(p, true)) : products;
   }
 
   @Get(':businessId/transactions')
   @RequireAccess('pos', 'read')
-  getTransactions(
+  async getTransactions(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Query() query: InventoryTransactionsQueryDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getTransactions(orgId, businessId, {
-      type: query.type,
-      productId: query.productId,
-      limit: query.limit ?? 100,
-    });
+    const [txs, hideCost] = await Promise.all([
+      this.inventoryService.getTransactions(orgId, businessId, {
+        type: query.type,
+        productId: query.productId,
+        limit: query.limit ?? 100,
+      }),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return hideCost ? txs.map((tx) => maskTransactionCost(tx, true)) : txs;
   }
 
   @Get(':businessId/scan/:barcode')
   @RequireAccess('pos', 'read')
-  scanBarcode(
+  async scanBarcode(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId, barcode }: BusinessBarcodeParamsDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.scanBarcode(orgId, businessId, barcode);
+    const [res, hideCost] = await Promise.all([
+      this.inventoryService.scanBarcode(orgId, businessId, barcode),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    if (hideCost && res.status === 'found_in_inventory') {
+      return { ...res, product: maskProductCost(res.product, true) };
+    }
+    return res;
   }
 
   @Get(':businessId/barcode/:barcode')
   @RequireAccess('pos', 'read')
-  getProductByBarcode(
+  async getProductByBarcode(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId, barcode }: BusinessBarcodeParamsDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.inventoryService.getProductByBarcode(
-      orgId,
-      businessId,
-      barcode,
-    );
+    const [product, hideCost] = await Promise.all([
+      this.inventoryService.getProductByBarcode(orgId, businessId, barcode),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskProductCost(product, hideCost);
   }
 
   @Get('product/:id')
@@ -147,22 +201,34 @@ export class InventoryController {
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { id }: IdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     const product = await this.inventoryService.getProductById(orgId, id);
     assertEntityScope(user, 'pos', 'read', { businessId: product.businessId });
-    return product;
+    const hideCost = await this.isCostHidden(
+      orgId,
+      product.businessId,
+      user,
+      cashierToken,
+    );
+    return maskProductCost(product, hideCost);
   }
 
   @Post(':businessId/products')
   @RequireAccess('pos', 'manage')
-  createProduct(
+  async createProduct(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CreateProductDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'manage', { businessId });
-    return this.inventoryService.createProduct(orgId, businessId, dto);
+    const [product, hideCost] = await Promise.all([
+      this.inventoryService.createProduct(orgId, businessId, dto),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskProductCost(product, hideCost);
   }
 
   @Post(':businessId/products/bulk-import')
@@ -199,12 +265,36 @@ export class InventoryController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { id }: IdParamDto,
     @Body() dto: UpdateProductDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     const existing = await this.inventoryService.getProductById(orgId, id);
     assertEntityScope(user, 'pos', 'manage', {
       businessId: existing.businessId,
     });
-    return this.inventoryService.updateProduct(orgId, id, dto);
+    const [product, hideCost] = await Promise.all([
+      this.inventoryService.updateProduct(orgId, id, dto),
+      this.isCostHidden(orgId, existing.businessId, user, cashierToken),
+    ]);
+    return maskProductCost(product, hideCost);
+  }
+
+  @Post('product/:id/generate-barcode')
+  @RequireAccess('pos', 'manage')
+  async generateProductBarcode(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
+  ) {
+    const existing = await this.inventoryService.getProductById(orgId, id);
+    assertEntityScope(user, 'pos', 'manage', {
+      businessId: existing.businessId,
+    });
+    const [product, hideCost] = await Promise.all([
+      this.inventoryService.generateProductBarcode(orgId, id),
+      this.isCostHidden(orgId, existing.businessId, user, cashierToken),
+    ]);
+    return maskProductCost(product, hideCost);
   }
 
   @Post(':businessId/adjust-stock')

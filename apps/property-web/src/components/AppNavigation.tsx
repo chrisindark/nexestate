@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   Link2,
   MoreHorizontal,
+  Search,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -28,8 +29,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
-import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
-import { CreateMenu } from './CreateMenu';
+import {
+  getDefaultLandingRoute,
+  hasModuleAccess,
+  isRouteEnabled,
+} from '@/lib/workspace-access';
+import { CommandPalette } from '@nexestate/pos-ui';
+import { CreateMenu, QUICK_CREATE_ACTIONS } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
 import { Menu, MenuLink, MenuSectionLabel, Tooltip } from '@/components/ui';
@@ -73,6 +79,7 @@ export function AppNavigation() {
   const { profile } = useAuth();
   const [mounted, setMounted] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
@@ -86,10 +93,30 @@ export function AppNavigation() {
     setMoreOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const activeProfile = mounted ? profile : null;
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     isRouteEnabled(activeProfile, item.href),
   );
+  const quickCreateLinks = QUICK_CREATE_ACTIONS.filter((action) =>
+    hasModuleAccess(activeProfile, action.module, action.level),
+  ).map((action) => ({
+    id: `create:${action.href}`,
+    label: action.label,
+    description: action.menuLabel,
+    href: action.href,
+    keywords: `new create quick add ${action.menuLabel}`,
+  }));
 
   const updateNavScrollState = useCallback(() => {
     const nav = desktopNavRef.current;
@@ -256,6 +283,18 @@ export function AppNavigation() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search workspace"
+                className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-zinc-800 bg-zinc-900/80 px-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden sm:inline rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-[10px] font-mono text-zinc-400">
+                  ⌘K
+                </kbd>
+              </button>
               <ThemeToggle />
               <CreateMenu />
               <UserMenu />
@@ -341,6 +380,22 @@ export function AppNavigation() {
           />
         ))}
       </Menu>
+      <CommandPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        quickLinks={[
+          ...quickCreateLinks,
+          ...visibleNavItems,
+          ...allowedStaticMore,
+          ...adminItems,
+        ].map((item) => ({
+          id: 'id' in item ? item.id : item.href,
+          label: item.label,
+          description: item.description,
+          href: item.href,
+          ...('keywords' in item ? { keywords: item.keywords } : {}),
+        }))}
+      />
     </>
   );
 }

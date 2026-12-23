@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesOrderItem } from '../common/types.js';
 import {
+  allocateDocumentNumberInTx,
   amountInWords,
   buildGstTaxSummary,
+  formatDocumentNumber,
+  getDocumentNumberTemplateError,
   indianFinancialYear,
 } from './gst-invoice.util.js';
 
@@ -156,4 +159,94 @@ describe('GST tax invoice utilities', () => {
     expect(amountInWords(100_000_000)).toBe('Ten Lakh Rupees Only');
     expect(amountInWords(1_50)).toBe('One Rupee and Fifty Paise Only');
   });
+
+  it('formats custom bill sequence token templates while keeping defaults intact', () => {
+    expect(formatDocumentNumber('TAX_INVOICE', '2026-27', 7, 'ONLINE')).toBe(
+      'INV-2026-27-000007',
+    );
+    expect(
+      formatDocumentNumber('TAX_INVOICE', '2026-27', 42, 'ONLINE', {
+        customPrefix: 'cafe',
+        formatTemplate: '{PREFIX}-{FY_SHORT}-{SEQ}',
+        padding: 4,
+        date: new Date('2026-12-23T08:00:00Z'),
+      }),
+    ).toBe('CAFE-2627-0042');
+    expect(
+      formatDocumentNumber('ESTIMATE', '2026-27', 9, 'POS2', {
+        customPrefix: 'SHOP',
+        formatTemplate: '{PREFIX}-{TERMINAL}-{YYYY}{MM}-{SEQ}',
+        padding: 3,
+        date: new Date('2026-12-23T08:00:00Z'),
+      }),
+    ).toBe('SHOP-POS2-202612-009');
+    expect(
+      formatDocumentNumber('TAX_INVOICE', '2026-27', 7, 'ONLINE', {
+        customPrefix: 'CAFE',
+        formatTemplate: '{PREFIX}/{FY_SHORT}/{SEQ}',
+        padding: 4,
+        date: new Date('2026-12-23T08:00:00Z'),
+      }),
+    ).toBe('CAFE/2627/0007');
+  });
+
+  it('rejects ambiguous or malformed document-number templates', () => {
+    expect(
+      getDocumentNumberTemplateError('{PREFIX}/{FY_SHORT}/{SEQ}', null),
+    ).toBeNull();
+    expect(getDocumentNumberTemplateError('{DOC}/{SEQ}', 'CAFE')).toBeNull();
+    expect(
+      getDocumentNumberTemplateError('{PREFIX}/{FY_SHORT}', 'CAFE'),
+    ).toContain('{SEQ}');
+    expect(getDocumentNumberTemplateError('{SEQ}', null)).toContain('{DOC}');
+    expect(getDocumentNumberTemplateError('{SEQ}', 'CAFE')).toContain('{DOC}');
+    expect(
+      getDocumentNumberTemplateError('{PREFIX}/{BOGUS}/{SEQ}', null),
+    ).toContain('Unknown');
+    expect(
+      getDocumentNumberTemplateError('{PREFIX}/{SEQ}/bad*', null),
+    ).toContain('may only contain');
+  });
+
+  it('loads business document format settings inside allocateDocumentNumberInTx', async () => {
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const client = {
+      query: async (sql: string, params: unknown[] = []) => {
+        queries.push({ sql, params });
+        if (sql.includes('FROM public.businesses')) {
+          return {
+            rows: [
+              {
+                pos_invoice_prefix: 'CAFE',
+                pos_invoice_format: '{DOC}-{PREFIX}-{SEQ}',
+                pos_invoice_padding: 4,
+              },
+            ],
+          };
+        }
+        return { rows: [{ last_number: 23 }] };
+      },
+    };
+    const allocated = await allocateDocumentNumberInTx(
+      client as never,
+      'org-1',
+      'biz-1',
+      'CREDIT_NOTE',
+      new Date('2026-12-15T10:00:00Z'),
+      'TAB-1',
+    );
+    expect(queriedBusinessSettings(queries)).toBe(true);
+    expect(allocated.number).toBe('CN-CAFE-0023');
+  });
 });
+
+function queriedBusinessSettings(
+  queries: Array<{ sql: string; params: unknown[] }>,
+): boolean {
+  return queries.some(
+    (q) =>
+      q.sql.includes('FROM public.businesses') &&
+      q.params[0] === 'org-1' &&
+      q.params[1] === 'biz-1',
+  );
+}

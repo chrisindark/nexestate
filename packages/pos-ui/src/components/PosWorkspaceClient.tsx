@@ -89,7 +89,11 @@ export function PosWorkspaceClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const { profile } = useAuth();
-  const activeTab = parseTabParam(searchParams.get('tab'));
+  const newAction = searchParams.get('new');
+  const activeTab: PosWorkspaceTab =
+    newAction === 'product'
+      ? 'inventory'
+      : parseTabParam(searchParams.get('tab'));
 
   const normalizedBasePath =
     basePath === '/' ? '' : basePath.replace(/\/+$/, '');
@@ -188,7 +192,12 @@ export function PosWorkspaceClient({
           savedId && bizList.some((b) => b.id === savedId)
             ? savedId
             : bizList[0].id;
-        router.replace(buildBusinessRoute(targetId, activeTab));
+        const targetRoute = buildBusinessRoute(targetId, activeTab);
+        router.replace(
+          newAction === 'product'
+            ? `${targetRoute}${targetRoute.includes('?') ? '&' : '?'}new=product`
+            : targetRoute,
+        );
       }
     } catch (err: unknown) {
       setApiError(
@@ -199,7 +208,14 @@ export function PosWorkspaceClient({
     } finally {
       setIsLoading(false);
     }
-  }, [routeBusinessId, activeTab, router, propertiesEnabled, buildBusinessRoute]);
+  }, [
+    routeBusinessId,
+    activeTab,
+    newAction,
+    router,
+    propertiesEnabled,
+    buildBusinessRoute,
+  ]);
 
   useEffect(() => {
     loadInitial();
@@ -600,6 +616,7 @@ export function PosWorkspaceClient({
                 business={currentBusiness}
                 businesses={businesses}
                 products={products}
+                initialOpenAdd={newAction === 'product'}
                 onRefresh={() => loadProducts(currentBusiness.id)}
               />
             )}

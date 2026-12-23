@@ -12,6 +12,7 @@ export interface UserProfile {
   enabledModules: AppModuleKey[];
   onboardingPreset: OnboardingPreset | null;
   onboardingCompleted: boolean;
+  hideCostProfit?: boolean;
   scopes: MemberScope[];
   workspaces: WorkspaceMembership[];
   isPlatformAdmin: boolean;

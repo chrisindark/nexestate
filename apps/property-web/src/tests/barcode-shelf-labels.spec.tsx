@@ -8,6 +8,8 @@ import {
   CODE128_PATTERNS,
   encodeCode128BBits,
   encodeEan13Bits,
+  generateInternalBarcode,
+  isInternalEan13,
   isValidEan13,
 } from '@nexestate/pos-ui';
 
@@ -54,7 +56,7 @@ describe('Slice 2G Barcode & Shelf-Label Printing (POS-P2)', () => {
     expect(skuSpec.value).toBe('NES-ATTA-5KG');
   });
 
-  it('renders BarcodeLabelModal with inline SVG barcodes, MRP, and fallback SKU code', () => {
+  it('renders BarcodeLabelModal with inline SVG barcodes, MRP, and generated internal EAN-13 for missing barcodes', () => {
     const business: Business = {
       id: 'biz-1',
       organizationId: 'org-1',
@@ -113,7 +115,11 @@ describe('Slice 2G Barcode & Shelf-Label Printing (POS-P2)', () => {
     expect(html).toContain('Barcode 8901058852424 (EAN13)');
     expect(html).toContain('MRP ₹30.00');
     expect(html).toContain('₹28.00');
-    expect(html).toContain('Barcode BESAN-500G (CODE128)');
+    const internalCode = generateInternalBarcode('prod-2');
+    expect(isValidEan13(internalCode)).toBe(true);
+    expect(isInternalEan13(internalCode)).toBe(true);
+    expect(html).toContain(`Barcode ${internalCode} (EAN13)`);
+    expect(html).not.toContain('BESAN-500G (CODE128)');
     expect(html).toContain('Print 2 Labels');
   });
 });

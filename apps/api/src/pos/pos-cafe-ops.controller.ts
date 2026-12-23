@@ -38,6 +38,7 @@ import {
   UpdateKotStatusDto,
   UpdateMenuMetadataDto,
   UpdateMenuMetadataParamsDto,
+  UpdatePosCounterSettingsDto,
   UpdateServiceSlotDto,
 } from './dto/pos-cafe-ops.dto.js';
 import { PosCafeOpsService } from './pos-cafe-ops.service.js';
@@ -278,5 +279,27 @@ export class PosCafeOpsController {
     @Param() { businessId }: BusinessIdParamDto,
   ) {
     return this.ops.checkMoneyInvariants(orgId, businessId);
+  }
+
+  @RequiresModule('pos')
+  @Get(':businessId/settings/counter')
+  @RequireAccess('pos', 'read')
+  getCounterSettings(
+    @CurrentOrg() orgId: string,
+    @Param() { businessId }: BusinessIdParamDto,
+  ) {
+    return this.ops.getCounterSettings(orgId, businessId);
+  }
+
+  @RequiresModule('pos')
+  @Put(':businessId/settings/counter')
+  @RequireAccess('pos', 'manage')
+  updateCounterSettings(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { businessId }: BusinessIdParamDto,
+    @Body() dto: UpdatePosCounterSettingsDto,
+  ) {
+    return this.ops.updateCounterSettings(orgId, businessId, dto, user);
   }
 }

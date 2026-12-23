@@ -50,6 +50,7 @@ import { UtilitiesModule } from './utilities/utilities.module.js';
 import { PaymentLinksModule } from './payment-links/payment-links.module.js';
 import { PortalModule } from './portal/portal.module.js';
 import { DigestsModule } from './digests/digests.module.js';
+import { SearchModule } from './search/search.module.js';
 
 @Module({
   imports: [
@@ -97,6 +98,7 @@ import { DigestsModule } from './digests/digests.module.js';
     PaymentLinksModule,
     PortalModule,
     DigestsModule,
+    SearchModule,
   ],
   controllers: [AppController],
   providers: [

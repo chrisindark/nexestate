@@ -369,3 +369,27 @@ export class CorrectOrderPaymentDto {
   @MaxLength(36)
   newFinanceAccountId?: string;
 }
+
+export class UpdatePosCounterSettingsDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,24}$/)
+  invoicePrefix?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^[A-Za-z0-9_{}/.-]+$/)
+  invoiceFormat?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(3)
+  @Max(10)
+  invoicePadding?: number;
+
+  @IsOptional()
+  @IsObject()
+  hotkeys?: Record<string, string> | null;
+}

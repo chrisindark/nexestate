@@ -10,7 +10,9 @@ import {
   ChevronDown,
   FileText,
   Landmark,
+  IndianRupee,
   Plus,
+  Receipt,
   ShoppingBag,
   Users,
   type LucideIcon,
@@ -20,7 +22,7 @@ import { hasModuleAccess } from '@/lib/workspace-access';
 import type { AccessLevel, AppModuleKey } from '@/types';
 import { Button, Menu, MenuDivider, MenuLink, MenuSectionLabel } from '@/components/ui';
 
-interface QuickCreateAction {
+export interface QuickCreateAction {
   prefix: string;
   label: string;
   menuLabel: string;
@@ -30,7 +32,7 @@ interface QuickCreateAction {
   level: AccessLevel;
 }
 
-const QUICK_CREATE_ACTIONS: QuickCreateAction[] = [
+export const QUICK_CREATE_ACTIONS: QuickCreateAction[] = [
   {
     prefix: '/properties',
     label: 'Add property',
@@ -102,6 +104,33 @@ const QUICK_CREATE_ACTIONS: QuickCreateAction[] = [
     icon: ShoppingBag,
     module: 'pos',
     level: 'manage',
+  },
+  {
+    prefix: '/pos/sale',
+    label: 'New sale',
+    menuLabel: 'New POS sale',
+    href: '/pos',
+    icon: ShoppingBag,
+    module: 'pos',
+    level: 'operate',
+  },
+  {
+    prefix: '/pos/expense',
+    label: 'Add expense',
+    menuLabel: 'Record POS expense',
+    href: '/pos?tab=expenses',
+    icon: Receipt,
+    module: 'pos',
+    level: 'operate',
+  },
+  {
+    prefix: '/rent/new',
+    label: 'Record rent payment',
+    menuLabel: 'Rent payment receipt',
+    href: '/rent?new=payment',
+    icon: IndianRupee,
+    module: 'tenancy',
+    level: 'operate',
   },
 ];
 
