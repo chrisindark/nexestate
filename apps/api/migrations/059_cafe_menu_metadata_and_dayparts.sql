@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Migration: 059_cafe_menu_metadata_and_dayparts.sql
--- POSNIC-02 (P0): Cafe dietary marks, prep metadata, show_on_menu, dayparts.
--- POSNIC-07 (P2): Public QR menu lookup function (read-only, non-sensitive).
+-- Cafe dietary marks, prep metadata, show_on_menu, dayparts.
+-- Public QR menu lookup function (read-only, non-sensitive).
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.business_dayparts (

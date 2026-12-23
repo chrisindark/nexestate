@@ -500,7 +500,7 @@ export class InventoryService {
       };
     }
 
-    // Check alternate/pack barcode aliases (POSNIC-05)
+    // Check alternate/pack barcode aliases
     const aliasResult = await this.db.tenantQuery<
       ProductRow & { pack_multiplier: number }
     >(
@@ -525,7 +525,7 @@ export class InventoryService {
       };
     }
 
-    // Check weighted/price-embedded scale barcode rule (OSPOS-10)
+    // Check weighted/price-embedded scale barcode rule
     const ruleRes = await this.db.tenantQuery<{
       enabled: boolean;
       prefix: string;

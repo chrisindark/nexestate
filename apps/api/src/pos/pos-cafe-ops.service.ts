@@ -91,7 +91,7 @@ export class PosCafeOpsService {
     private readonly audit: AuditService,
   ) {}
 
-  // --- POSNIC-01: Shift Cash Movements & Denomination Z-Close ---
+  // --- Shift Cash Movements & Denomination Z-Close ---
   async listCashMovements(
     orgId: string,
     businessId: string,
@@ -280,7 +280,7 @@ export class PosCafeOpsService {
     });
   }
 
-  // --- POSNIC-02: Dayparts & Menu Metadata ---
+  // --- Dayparts & Menu Metadata ---
   async listDayparts(
     orgId: string,
     businessId: string,
@@ -444,7 +444,7 @@ export class PosCafeOpsService {
     return res.rows[0];
   }
 
-  // --- OSPOS-03: Service Slots (Tables / Takeaway / Room Service) ---
+  // --- Service Slots (Tables / Takeaway / Room Service) ---
   async listServiceSlots(
     orgId: string,
     businessId: string,
@@ -528,7 +528,7 @@ export class PosCafeOpsService {
     return res.rows[0];
   }
 
-  // --- POSNIC-03: Kitchen Order Tickets (KOT) & KDS ---
+  // --- Kitchen Order Tickets (KOT) & KDS ---
   async listKitchenTickets(
     orgId: string,
     businessId: string,
@@ -778,7 +778,7 @@ export class PosCafeOpsService {
     return this.getKitchenTicketById(orgId, businessId, ticketId);
   }
 
-  // --- POSNIC-06: Guest Bill Split Preview ---
+  // --- Guest Bill Split Preview ---
   previewBillSplit(dto: BillSplitPreviewDto) {
     if (dto.weights && dto.weights.length >= 2) {
       return splitBillByWeights({
@@ -802,7 +802,7 @@ export class PosCafeOpsService {
     });
   }
 
-  // --- POSNIC-07: Public QR Cafe Menu & Room-Service Folio Charge ---
+  // --- Public QR Cafe Menu & Room-Service Folio Charge ---
   async getPublicMenu(businessId: string) {
     const bizRes = await this.db.userContextQuery<{
       id: string;
@@ -1062,7 +1062,7 @@ export class PosCafeOpsService {
     });
   }
 
-  // --- POSNIC-08: Paid-Bill Payment Method Correction ---
+  // --- Paid-Bill Payment Method Correction ---
   async correctOrderPayment(
     orgId: string,
     businessId: string,
@@ -1229,7 +1229,7 @@ export class PosCafeOpsService {
     });
   }
 
-  // --- POSNIC-10: Read-Only Financial Invariant Checker ---
+  // --- Read-Only Financial Invariant Checker ---
   async checkMoneyInvariants(
     orgId: string,
     businessId: string,
@@ -1292,7 +1292,7 @@ export class PosCafeOpsService {
     );
   }
 
-  // --- OSPOS-11: Configurable POS Counter Settings (Bill Sequence & Hotkeys) ---
+  // --- Configurable POS Counter Settings (Bill Sequence & Hotkeys) ---
   static normalizeHotkeyBinding(raw: string): string | null {
     const trimmed = raw.trim();
     if (!trimmed) return null;

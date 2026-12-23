@@ -1080,7 +1080,7 @@ export class PosService {
                 ],
               );
 
-              // Deduct combo / item-kit BOM components when configured (OSPOS-07)
+              // Deduct combo / item-kit BOM components when configured
               const bomRows = await client.query<{
                 component_product_id: string;
                 component_quantity: number;

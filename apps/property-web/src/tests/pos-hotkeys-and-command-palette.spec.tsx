@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/dashboard',
 }));
 
-describe('OSPOS-11 & POSNIC-11 UI helpers', () => {
+describe('POS counter settings, hotkeys, and command palette UI helpers', () => {
   it('uses collision-free default POS hotkeys (does not collide with F9 Cash / F10 UPI)', () => {
     expect(DEFAULT_POS_HOTKEYS.focusSearch).toBe('F2');
     expect(DEFAULT_POS_HOTKEYS.holdOrder).toBe('F4');

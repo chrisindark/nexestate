@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Read-only CLI audit script (POSNIC-10): checks sales order arithmetic,
+ * Read-only CLI audit script: checks sales order arithmetic,
  * duplicate Finance postings, and product stock vs. inventory_transactions sum.
  * Exits non-zero when any invariant violation is found.
  *

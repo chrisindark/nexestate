@@ -1,9 +1,9 @@
 -- ============================================================================
 -- Migration: 057_product_barcodes_audits_and_bom.sql
--- POSNIC-05 (P1): Alternate/pack barcodes per product.
--- POSNIC-04 (P1): Cycle-count stock audit sessions & variance posting.
--- OSPOS-07  (P2): Product combo / item-kit BOM component mapping.
--- OSPOS-10  (P2): Per-business weighted/price-embedded barcode rules.
+-- Alternate/pack barcodes per product.
+-- Cycle-count stock audit sessions & variance posting.
+-- Product combo / item-kit BOM component mapping.
+-- Per-business weighted/price-embedded barcode rules.
 -- ============================================================================
 
 -- 1. Alternate / Pack Barcode Aliases
@@ -94,7 +94,7 @@ CREATE POLICY tenant_isolation_inventory_audit_lines ON public.inventory_audit_l
     USING (organization_id = public.current_organization_id())
     WITH CHECK (organization_id = public.current_organization_id());
 
--- 3. Product Combo / Item-Kit BOM Components (OSPOS-07)
+-- 3. Product Combo / Item-Kit BOM Components
 CREATE TABLE IF NOT EXISTS public.product_bom_items (
     id VARCHAR(36) PRIMARY KEY,
     organization_id VARCHAR(36) NOT NULL
@@ -123,7 +123,7 @@ CREATE POLICY tenant_isolation_product_bom_items ON public.product_bom_items
     USING (organization_id = public.current_organization_id())
     WITH CHECK (organization_id = public.current_organization_id());
 
--- 4. Weighted / Price-Embedded Scale Barcode Rules (OSPOS-10)
+-- 4. Weighted / Price-Embedded Scale Barcode Rules
 CREATE TABLE IF NOT EXISTS public.business_weighted_barcode_rules (
     organization_id VARCHAR(36) NOT NULL
         REFERENCES public.organizations(id) ON DELETE CASCADE,
