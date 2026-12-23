@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module.js';
+import { CacheModule } from './cache/cache.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { FunnelModule } from './funnel/funnel.module.js';
 import { ThrottlerGuard } from './common/throttle/throttle.guard.js';
@@ -55,6 +56,7 @@ import { SearchModule } from './search/search.module.js';
 @Module({
   imports: [
     AppConfigModule,
+    CacheModule,
     DatabaseModule,
     AuditModule,
     FunnelModule,
