@@ -639,11 +639,12 @@ function RentPageContent() {
             : 'Rent schedules, receipts, and overdue tracking (Asia/Kolkata).'
         }
         actions={
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="flex flex-col items-end gap-1">
+          <div className="grid w-full grid-cols-1 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-start sm:justify-end sm:gap-3">
+            <div className="flex flex-col gap-1 sm:items-end">
               <Button
                 variant="secondary"
                 size="sm"
+                className="w-full sm:w-auto"
                 onClick={() => {
                   setGenLeaseId(leaseFilter || '');
                   setGenUpToDate(todayKolkataInput());
@@ -653,12 +654,13 @@ function RentPageContent() {
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
                 <span>Create monthly rent bills</span>
               </Button>
-              <span className="text-[11px] text-zinc-400">Builds bills from lease terms</span>
+              <span className="text-[11px] text-zinc-400 sm:text-right">Builds bills from lease terms</span>
             </div>
-            <div className="flex flex-col items-end gap-1">
+            <div className="flex flex-col gap-1 sm:items-end">
               <Button
                 variant="secondary"
                 size="sm"
+                className="w-full sm:w-auto"
                 onClick={() => {
                   setManualLeaseId(leaseFilter || leases[0]?.id || '');
                   setManualChargeType('utility');
@@ -674,14 +676,14 @@ function RentPageContent() {
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Add one-off charge</span>
               </Button>
-              <span className="text-[11px] text-zinc-400">For utilities, fees, or extras</span>
+              <span className="text-[11px] text-zinc-400 sm:text-right">For utilities, fees, or extras</span>
             </div>
-            <div className="flex flex-col items-end gap-1">
-              <Button variant="primary" size="sm" onClick={openNewPayment}>
+            <div className="flex flex-col gap-1 sm:items-end">
+              <Button variant="primary" size="sm" className="w-full sm:w-auto" onClick={openNewPayment}>
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Receive rent payment</span>
               </Button>
-              <span className="text-[11px] text-zinc-400">Record money received from a tenant</span>
+              <span className="text-[11px] text-zinc-400 sm:text-right">Record money received from a tenant</span>
             </div>
           </div>
         }
@@ -704,8 +706,8 @@ function RentPageContent() {
 
       {/* Summary Cards */}
       {summary && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Card padding="sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <Card padding="sm" className="min-w-0">
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>Total outstanding</span>
               <IndianRupee className="w-4 h-4 text-amber-400" aria-hidden="true" />
@@ -718,7 +720,7 @@ function RentPageContent() {
             </p>
           </Card>
 
-          <Card padding="sm">
+          <Card padding="sm" className="min-w-0">
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>Overdue arrears</span>
               <AlertTriangle className="w-4 h-4 text-rose-400" aria-hidden="true" />
@@ -731,7 +733,7 @@ function RentPageContent() {
             </p>
           </Card>
 
-          <Card padding="sm">
+          <Card padding="sm" className="min-w-0">
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>Upcoming (7d)</span>
               <CalendarClock className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -744,7 +746,7 @@ function RentPageContent() {
             </p>
           </Card>
 
-          <Card padding="sm">
+          <Card padding="sm" className="min-w-0">
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>Collected this month</span>
               <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -772,14 +774,39 @@ function RentPageContent() {
           label="Rent sections"
           value={tab}
           onChange={setTab}
+          className="w-full min-w-0 xl:w-auto"
           tabs={[
-            { id: 'charges', label: `Charges (${chargesTotal})` },
-            { id: 'payments', label: `Receipts (${paymentsTotal})` },
-            { id: 'expiring', label: `Expiring leases (${expiringLeases.length})` },
+            {
+              id: 'charges',
+              label: (
+                <>
+                  Charges
+                  <span className="hidden sm:inline"> ({chargesTotal})</span>
+                </>
+              ),
+            },
+            {
+              id: 'payments',
+              label: (
+                <>
+                  Receipts
+                  <span className="hidden sm:inline"> ({paymentsTotal})</span>
+                </>
+              ),
+            },
+            {
+              id: 'expiring',
+              label: (
+                <>
+                  Expiring leases
+                  <span className="hidden sm:inline"> ({expiringLeases.length})</span>
+                </>
+              ),
+            },
           ]}
         />
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <Select
             value={tenantFilter}
             onChange={(e) => {
@@ -788,7 +815,7 @@ function RentPageContent() {
               setPaymentsPage(1);
             }}
             aria-label="Filter by tenant"
-            className="w-40"
+            className="w-full sm:w-40"
           >
             <option value="">All tenants</option>
             {tenants.map((t) => (
@@ -806,7 +833,7 @@ function RentPageContent() {
               setPaymentsPage(1);
             }}
             aria-label="Filter by lease"
-            className="w-44"
+            className="w-full sm:w-44"
           >
             <option value="">All leases</option>
             {allFilterLeases.map((l) => (
@@ -827,7 +854,7 @@ function RentPageContent() {
                   setChargesPage(1);
                 }}
                 aria-label="Filter charges by status"
-                className="w-40"
+                className="w-full sm:w-40"
               >
                 <option value="all">Active &amp; settled</option>
                 <option value="pending">Pending</option>
@@ -836,10 +863,11 @@ function RentPageContent() {
                 <option value="waived">Waived</option>
                 <option value="void">Voided</option>
               </Select>
-              <div className="flex items-center gap-1.5">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1.5">
                 <Button
                   variant={chargeFilter === 'overdue' ? 'danger' : 'secondary'}
                   size="sm"
+                  className="w-full"
                   onClick={() => {
                     setChargeFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'));
                     setChargeStatusFilter('all');
@@ -852,6 +880,7 @@ function RentPageContent() {
                 <Button
                   variant={chargeFilter === 'upcoming' ? 'primary' : 'secondary'}
                   size="sm"
+                  className="w-full"
                   onClick={() => {
                     setChargeFilter((prev) => (prev === 'upcoming' ? 'all' : 'upcoming'));
                     setChargeStatusFilter('all');
@@ -873,7 +902,7 @@ function RentPageContent() {
                 setPaymentsPage(1);
               }}
               aria-label="Filter receipts by status"
-              className="w-36"
+              className="w-full sm:w-36"
             >
               <option value="all">All receipts</option>
               <option value="posted">Posted</option>
@@ -889,6 +918,7 @@ function RentPageContent() {
             <Button
               variant="ghost"
               size="sm"
+              className="w-full sm:w-auto"
               onClick={() => {
                 setTenantFilter('');
                 setLeaseFilter('');
@@ -965,7 +995,7 @@ function RentPageContent() {
         ) : (
           <div className="space-y-3">
             {voidableVisibleCharges.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-xl border border-zinc-800 bg-zinc-900/70 text-xs">
+              <div className="flex flex-col gap-2 px-3.5 py-2 rounded-xl border border-zinc-800 bg-zinc-900/70 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                 <Checkbox
                   id="select-all-voidable-charges"
                   checked={allVoidableSelected}
@@ -1022,7 +1052,7 @@ function RentPageContent() {
                     isSelected ? 'border-rose-500/40 bg-rose-500/[0.03]' : ''
                   }`}
                 >
-                  <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex flex-1 items-start gap-3 min-w-0">
                     {isVoidable && (
                       <div className="pt-1">
                         <Checkbox
@@ -1032,7 +1062,7 @@ function RentPageContent() {
                         />
                       </div>
                     )}
-                    <div className="space-y-1.5 min-w-0">
+                    <div className="flex-1 space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-zinc-400">
                           {c.chargeNumber}
@@ -1043,17 +1073,17 @@ function RentPageContent() {
                           <Badge variant="danger">{c.daysOverdue}d overdue</Badge>
                         )}
                       </div>
-                      <div className="text-sm font-semibold text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-100 break-words">
                         {c.tenantName} ·{' '}
                         <span className="text-zinc-400 font-normal">{c.leaseNumber}</span>
                       </div>
-                      <div className="text-xs text-zinc-400 font-mono">
+                      <div className="text-xs text-zinc-400 font-mono break-words">
                         Period: {c.periodStart} → {c.periodEnd} · Due: {c.dueDate}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 shrink-0">
+                  <div className="flex w-full flex-col gap-3 lg:w-auto lg:shrink-0 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end lg:gap-4">
                     <div className="text-xs space-y-0.5 lg:text-right tabular-nums">
                       <div className="text-zinc-400">
                         Net: <span className="text-zinc-200 font-medium">{formatPaise(c.netAmountPaise)}</span>
@@ -1079,7 +1109,7 @@ function RentPageContent() {
                     </div>
 
                     {c.status !== 'void' && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1172,7 +1202,7 @@ function RentPageContent() {
                 padding="md"
                 className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
               >
-                <div className="space-y-1.5 min-w-0">
+                <div className="flex-1 space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs text-zinc-300 font-semibold">
                       {p.receiptNumber}
@@ -1193,7 +1223,7 @@ function RentPageContent() {
                       <span className="text-zinc-400 font-normal"> · {p.leaseNumber}</span>
                     )}
                   </div>
-                  <div className="text-xs text-zinc-400">
+                  <div className="text-xs text-zinc-400 break-words">
                     Date: <span className="font-mono">{p.paymentDate}</span>
                     {p.referenceNumber ? ` · Ref: ${p.referenceNumber}` : ''}
                     {p.reversalReason ? ` · Reversed: ${p.reversalReason}` : ''}
@@ -1212,11 +1242,11 @@ function RentPageContent() {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+                <div className="flex w-full flex-col gap-3 lg:w-auto lg:shrink-0 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
                   <div className="text-lg font-bold text-zinc-100 tabular-nums">
                     {formatPaise(p.amountPaise)}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1296,19 +1326,19 @@ function RentPageContent() {
                   padding="md"
                   className="flex flex-wrap items-center justify-between gap-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-zinc-400">{l.leaseNumber}</span>
                       <Badge variant="warning">Ends {l.endDate}</Badge>
                     </div>
-                    <div className="text-sm font-semibold text-zinc-100">{l.tenantName}</div>
+                    <div className="text-sm font-semibold text-zinc-100 break-words">{l.tenantName}</div>
                     <div className="text-xs text-zinc-400">
                       Rent: {formatPaise(l.monthlyRentPaise)}/mo
                     </div>
                   </div>
                   <Link
                     href="/leases"
-                    className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                    className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap text-xs font-semibold text-emerald-400 hover:text-emerald-300 sm:min-h-0"
                   >
                     Manage renewal →
                   </Link>

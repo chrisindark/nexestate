@@ -25,10 +25,37 @@ import { formatPaise } from '@nexestate/api-client';
 import { Badge, Button, LinkButton, Select, TabBar, type TabItem } from '@nexestate/ui';
 
 const WORKSPACE_TABS: readonly TabItem<PosWorkspaceTab>[] = [
-  { id: 'pos', label: 'POS & Billing', icon: ShoppingBag },
-  { id: 'orders', label: 'Bills & Orders', icon: ClipboardList },
+  {
+    id: 'pos',
+    label: (
+      <>
+        <span className="sm:hidden">Billing</span>
+        <span className="hidden sm:inline">POS &amp; Billing</span>
+      </>
+    ),
+    icon: ShoppingBag,
+  },
+  {
+    id: 'orders',
+    label: (
+      <>
+        <span className="sm:hidden">Orders</span>
+        <span className="hidden sm:inline">Bills &amp; Orders</span>
+      </>
+    ),
+    icon: ClipboardList,
+  },
   { id: 'inventory', label: 'Inventory', icon: Package },
-  { id: 'expenses', label: 'Expenses & Day-End', icon: Receipt },
+  {
+    id: 'expenses',
+    label: (
+      <>
+        <span className="sm:hidden">Expenses</span>
+        <span className="hidden sm:inline">Expenses &amp; Day-End</span>
+      </>
+    ),
+    icon: Receipt,
+  },
 ];
 
 export type PosWorkspaceTab = 'pos' | 'orders' | 'inventory' | 'expenses';
@@ -154,7 +181,7 @@ export function PosToolbar({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
             {onOpenCashierPin &&
               (activeCashier ? (
                 <div className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
@@ -169,7 +196,7 @@ export function PosToolbar({
                     ) : (
                       <UserCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                     )}
-                    <span>{activeCashier.displayName}</span>
+                    <span className="max-w-36 truncate sm:max-w-none">{activeCashier.displayName}</span>
                     {activeCashier.role === 'manager' && (
                       <span className="text-[10px] uppercase tracking-wide text-emerald-300/90">
                         · Mgr

@@ -388,8 +388,8 @@ export function StandaloneCheckoutClient({
     <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
       <header className="sticky top-0 z-40 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md print:hidden">
         <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
+            <div className="flex shrink-0 items-center gap-2">
               <div className="w-8 h-8 rounded-xl bg-emerald-600 flex items-center justify-center text-white text-sm font-bold shrink-0">
                 N
               </div>
@@ -399,12 +399,12 @@ export function StandaloneCheckoutClient({
             </div>
 
             {businesses.length > 0 && (
-              <div className="flex items-center gap-2 min-w-0 sm:ml-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:ml-2 sm:flex-initial">
                 <Select
                   aria-label="Select business for checkout"
                   value={selectedBusinessId}
                   onChange={(e) => handleSelectBusiness(e.target.value)}
-                  className="min-h-9 py-1 text-xs sm:w-64"
+                  className="min-h-9 w-full min-w-0 py-1 text-xs sm:w-64"
                 >
                   {businesses.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -433,22 +433,22 @@ export function StandaloneCheckoutClient({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
             {currentBusiness &&
               (activeCashier ? (
-                <div className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
+                <div className="inline-flex max-w-full items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setIsCashierPinOpen(true)}
                     title="Switch active cashier PIN"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                    className="inline-flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/15 transition-colors cursor-pointer"
                   >
                     {activeCashier.role === 'manager' ? (
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
                     ) : (
-                      <UserCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <UserCheck className="w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
                     )}
-                    <span>{activeCashier.displayName}</span>
+                    <span className="max-w-36 truncate sm:max-w-none">{activeCashier.displayName}</span>
                   </button>
                   <button
                     type="button"
