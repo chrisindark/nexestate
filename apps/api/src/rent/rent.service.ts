@@ -826,7 +826,7 @@ export class RentService {
          FROM rent_charges rc
          LEFT JOIN tenants t ON t.id = rc.tenant_id
          WHERE rc.organization_id = $1 AND rc.id = $2
-         FOR UPDATE;`,
+         FOR UPDATE OF rc;`,
         [orgId, chargeId],
       );
 

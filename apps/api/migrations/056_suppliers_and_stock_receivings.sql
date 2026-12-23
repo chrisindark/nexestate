@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Migration: 056_suppliers_and_stock_receivings.sql
--- OSPOS-01 (P0): Supplier directory & transactional batch stock receivings.
--- POSNIC-04 (P1): Structured wastage/adjustment reason codes on inventory ledger.
+-- Supplier directory & transactional batch stock receivings.
+-- Structured wastage/adjustment reason codes on inventory ledger.
 -- ============================================================================
 
 -- 1. Extend finance_transactions source_type constraint & unique index

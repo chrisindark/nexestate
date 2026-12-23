@@ -15,3 +15,4 @@ peerDependencyRules:
 # same pathToRegexp(...).regexp API middie uses and is what Fastify/Nest pin.
 overrides:
   path-to-regexp: 8.4.2
+  cross-spawn: 7.1.2

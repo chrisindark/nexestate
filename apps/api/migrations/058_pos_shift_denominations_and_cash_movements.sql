@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Migration: 058_pos_shift_denominations_and_cash_movements.sql
--- POSNIC-01 (P0): Upgrade pos_shifts with mid-shift cash-in/cash-out drawer
---                 movements and deterministic currency denomination counts.
+-- Upgrade pos_shifts with mid-shift cash-in/cash-out drawer
+-- movements and deterministic currency denomination counts.
 -- ============================================================================
 
 ALTER TABLE public.pos_shifts

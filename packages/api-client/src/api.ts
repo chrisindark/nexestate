@@ -4071,7 +4071,7 @@ export async function downloadAccountingPack(
   URL.revokeObjectURL(url);
 }
 
-// --- OSPOS / Posnic APIs ---
+// --- Extended POS APIs ---
 export async function fetchSuppliers(businessId?: string): Promise<Supplier[]> {
   const qs = businessId ? `?businessId=${encodeURIComponent(businessId)}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/suppliers${qs}`, { cache: 'no-store' });
@@ -4965,7 +4965,7 @@ export async function sendDigestNow(data?: {
   return handleResponse<OwnerDigestLog>(res);
 }
 
-// --- OSPOS-11: Configurable POS Counter Settings ---
+// --- Configurable POS Counter Settings ---
 export async function fetchPosCounterSettings(
   businessId: string,
 ): Promise<PosCounterSettings> {
@@ -4996,7 +4996,7 @@ export async function updatePosCounterSettings(
   return handleResponse<PosCounterSettings>(res);
 }
 
-// --- POSNIC-11: Universal Command Palette Search ---
+// --- Universal Command Palette Search ---
 export async function fetchUniversalSearch(
   query: string,
   limit = 5,

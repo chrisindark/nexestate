@@ -2564,7 +2564,7 @@ export interface AccountingTaxSummary {
   completenessWarnings?: AccountingCompletenessWarning[];
 }
 
-// --- OSPOS / Posnic Additions ---
+// --- Extended POS Additions ---
 export const INVENTORY_REASON_CODES = [
   'expired',
   'damaged',
@@ -3296,7 +3296,7 @@ export interface OwnerDigestLog {
   createdAt: string;
 }
 
-// --- OSPOS-11: Configurable POS Counter Settings ---
+// --- Configurable POS Counter Settings ---
 export interface PosCounterHotkeys {
   focusSearch: string;
   holdOrder: string;
@@ -3316,7 +3316,7 @@ export interface PosCounterSettings {
   availableTokens: string[];
 }
 
-// --- POSNIC-11: Universal Command Palette Search ---
+// --- Universal Command Palette Search ---
 export const SEARCH_RESULT_CATEGORIES = [
   'property',
   'building',

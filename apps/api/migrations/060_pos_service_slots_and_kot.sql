@@ -1,9 +1,9 @@
 -- ============================================================================
 -- Migration: 060_pos_service_slots_and_kot.sql
--- OSPOS-03  (P1): Cafe dining table / takeaway / room-service slots linked to
---                 held/parked orders.
--- POSNIC-03 (P1): Kitchen Order Tickets (KOT) & live KDS board with daily
---                 resetting KOT and token numbers.
+-- Cafe dining table / takeaway / room-service slots linked to
+-- held/parked orders.
+-- Kitchen Order Tickets (KOT) & live KDS board with daily
+-- resetting KOT and token numbers.
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.pos_service_slots (

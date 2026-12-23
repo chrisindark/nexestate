@@ -43,7 +43,7 @@ export class InventoryOpsService {
     private readonly audit: AuditService,
   ) {}
 
-  // --- OSPOS-01: Suppliers ---
+  // --- Suppliers ---
   async listSuppliers(orgId: string, businessId?: string): Promise<Supplier[]> {
     const conds = ['organization_id = $1'];
     const params: unknown[] = [orgId];
@@ -185,7 +185,7 @@ export class InventoryOpsService {
     };
   }
 
-  // --- OSPOS-01: Batch Stock Receivings ---
+  // --- Batch Stock Receivings ---
   async listReceivings(
     orgId: string,
     businessId: string,
@@ -465,7 +465,7 @@ export class InventoryOpsService {
     };
   }
 
-  // --- POSNIC-05: Product Barcode Aliases ---
+  // --- Product Barcode Aliases ---
   async listProductBarcodes(
     orgId: string,
     businessId: string,
@@ -551,7 +551,7 @@ export class InventoryOpsService {
     return { deleted: (res.rowCount ?? 0) > 0 };
   }
 
-  // --- POSNIC-04: Cycle-Count Stock Audits ---
+  // --- Cycle-Count Stock Audits ---
   async listAuditSessions(
     orgId: string,
     businessId: string,
@@ -835,7 +835,7 @@ export class InventoryOpsService {
     return this.getAuditSession(orgId, businessId, sessionId);
   }
 
-  // --- OSPOS-07: Product Combo / BOM ---
+  // --- Product Combo / BOM ---
   async getProductBom(
     orgId: string,
     businessId: string,
@@ -923,7 +923,7 @@ export class InventoryOpsService {
     return this.getProductBom(orgId, businessId, parentProductId);
   }
 
-  // --- OSPOS-08: Inter-Business Stock Transfer ---
+  // --- Inter-Business Stock Transfer ---
   async transferStock(
     orgId: string,
     dto: TransferStockDto,
@@ -1091,7 +1091,7 @@ export class InventoryOpsService {
     });
   }
 
-  // --- OSPOS-10: Weighted Barcode Rule ---
+  // --- Weighted Barcode Rule ---
   async getWeightedBarcodeRule(
     orgId: string,
     businessId: string,

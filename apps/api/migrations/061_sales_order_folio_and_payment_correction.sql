@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Migration: 061_sales_order_folio_and_payment_correction.sql
--- POSNIC-07 (P2): Link cafe/POS orders charged to a Lodge room folio.
--- POSNIC-08 (P2): Auditable paid-bill payment-method correction ledger.
+-- Link cafe/POS orders charged to a Lodge room folio.
+-- Auditable paid-bill payment-method correction ledger.
 -- ============================================================================
 
 ALTER TABLE public.sales_orders
