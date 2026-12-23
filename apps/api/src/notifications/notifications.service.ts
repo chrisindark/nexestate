@@ -16,7 +16,11 @@ import {
   isOrganizationOwner,
 } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
-import { addDaysYmd, getTodayKolkata } from '../common/date.util.js';
+import {
+  addDaysYmd,
+  getTodayKolkata,
+  toYmdString,
+} from '../common/date.util.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
 import type { AppModuleKey, PaginatedResult } from '../common/types.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -31,7 +35,9 @@ import {
   buildWhatsAppUrl,
   renderCreditReminderMessage,
   renderDormFeeReminderMessage,
+  renderDormStayEndReminderMessage,
   renderLeaseExpiryMessage,
+  renderLodgeCheckoutReminderMessage,
   renderLodgeConfirmationMessage,
   renderRentDueMessage,
   renderRentReceiptMessage,
@@ -58,7 +64,11 @@ interface RawSettingsRow {
   leaseExpiryAlertEnabled: boolean;
   leaseExpiryDaysBefore: number;
   lodgeConfirmationEnabled: boolean;
+  lodgeCheckoutReminderEnabled: boolean;
+  lodgeCheckoutDaysBefore: number;
   dormFeeReminderEnabled: boolean;
+  dormStayEndReminderEnabled: boolean;
+  dormStayEndDaysBefore: number;
   creditReminderEnabled: boolean;
   updatedAt: Date | string | null;
 }
@@ -150,7 +160,11 @@ function defaultSettings(organizationId: string): NotificationSettings {
     leaseExpiryAlertEnabled: true,
     leaseExpiryDaysBefore: 30,
     lodgeConfirmationEnabled: true,
+    lodgeCheckoutReminderEnabled: true,
+    lodgeCheckoutDaysBefore: 1,
     dormFeeReminderEnabled: true,
+    dormStayEndReminderEnabled: true,
+    dormStayEndDaysBefore: 3,
     creditReminderEnabled: true,
     updatedAt: null,
   };
@@ -168,7 +182,11 @@ function mapSettings(row: RawSettingsRow): NotificationSettings {
     leaseExpiryAlertEnabled: Boolean(row.leaseExpiryAlertEnabled),
     leaseExpiryDaysBefore: Number(row.leaseExpiryDaysBefore ?? 30),
     lodgeConfirmationEnabled: Boolean(row.lodgeConfirmationEnabled),
+    lodgeCheckoutReminderEnabled: row.lodgeCheckoutReminderEnabled !== false,
+    lodgeCheckoutDaysBefore: Number(row.lodgeCheckoutDaysBefore ?? 1),
     dormFeeReminderEnabled: Boolean(row.dormFeeReminderEnabled),
+    dormStayEndReminderEnabled: row.dormStayEndReminderEnabled !== false,
+    dormStayEndDaysBefore: Number(row.dormStayEndDaysBefore ?? 3),
     creditReminderEnabled: Boolean(row.creditReminderEnabled),
     updatedAt: toIso(row.updatedAt),
   };
@@ -199,8 +217,10 @@ export function moduleForTrigger(
     case 'lease_expiry':
       return 'tenancy';
     case 'lodge_confirmation':
+    case 'lodge_checkout_reminder':
       return 'lodge';
     case 'dorm_fee_due':
+    case 'dorm_stay_end_reminder':
       return 'dormitory';
     case 'credit_reminder':
       return 'pos';
@@ -241,7 +261,11 @@ export class NotificationsService implements OnModuleInit {
          lease_expiry_alert_enabled AS "leaseExpiryAlertEnabled",
          lease_expiry_days_before AS "leaseExpiryDaysBefore",
          lodge_confirmation_enabled AS "lodgeConfirmationEnabled",
+         lodge_checkout_reminder_enabled AS "lodgeCheckoutReminderEnabled",
+         lodge_checkout_days_before AS "lodgeCheckoutDaysBefore",
          dorm_fee_reminder_enabled AS "dormFeeReminderEnabled",
+         dorm_stay_end_reminder_enabled AS "dormStayEndReminderEnabled",
+         dorm_stay_end_days_before AS "dormStayEndDaysBefore",
          credit_reminder_enabled AS "creditReminderEnabled",
          updated_at AS "updatedAt"
        FROM public.notification_settings
@@ -276,8 +300,17 @@ export class NotificationsService implements OnModuleInit {
         dto.leaseExpiryDaysBefore ?? current.leaseExpiryDaysBefore,
       lodgeConfirmationEnabled:
         dto.lodgeConfirmationEnabled ?? current.lodgeConfirmationEnabled,
+      lodgeCheckoutReminderEnabled:
+        dto.lodgeCheckoutReminderEnabled ??
+        current.lodgeCheckoutReminderEnabled,
+      lodgeCheckoutDaysBefore:
+        dto.lodgeCheckoutDaysBefore ?? current.lodgeCheckoutDaysBefore,
       dormFeeReminderEnabled:
         dto.dormFeeReminderEnabled ?? current.dormFeeReminderEnabled,
+      dormStayEndReminderEnabled:
+        dto.dormStayEndReminderEnabled ?? current.dormStayEndReminderEnabled,
+      dormStayEndDaysBefore:
+        dto.dormStayEndDaysBefore ?? current.dormStayEndDaysBefore,
       creditReminderEnabled:
         dto.creditReminderEnabled ?? current.creditReminderEnabled,
       updatedAt: current.updatedAt,
@@ -296,12 +329,16 @@ export class NotificationsService implements OnModuleInit {
            lease_expiry_alert_enabled,
            lease_expiry_days_before,
            lodge_confirmation_enabled,
+           lodge_checkout_reminder_enabled,
+           lodge_checkout_days_before,
            dorm_fee_reminder_enabled,
+           dorm_stay_end_reminder_enabled,
+           dorm_stay_end_days_before,
            credit_reminder_enabled,
            updated_by,
            updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CURRENT_TIMESTAMP)
          ON CONFLICT (organization_id) DO UPDATE SET
            email_enabled = EXCLUDED.email_enabled,
            whatsapp_links_enabled = EXCLUDED.whatsapp_links_enabled,
@@ -312,7 +349,11 @@ export class NotificationsService implements OnModuleInit {
            lease_expiry_alert_enabled = EXCLUDED.lease_expiry_alert_enabled,
            lease_expiry_days_before = EXCLUDED.lease_expiry_days_before,
            lodge_confirmation_enabled = EXCLUDED.lodge_confirmation_enabled,
+           lodge_checkout_reminder_enabled = EXCLUDED.lodge_checkout_reminder_enabled,
+           lodge_checkout_days_before = EXCLUDED.lodge_checkout_days_before,
            dorm_fee_reminder_enabled = EXCLUDED.dorm_fee_reminder_enabled,
+           dorm_stay_end_reminder_enabled = EXCLUDED.dorm_stay_end_reminder_enabled,
+           dorm_stay_end_days_before = EXCLUDED.dorm_stay_end_days_before,
            credit_reminder_enabled = EXCLUDED.credit_reminder_enabled,
            updated_by = EXCLUDED.updated_by,
            updated_at = CURRENT_TIMESTAMP
@@ -327,7 +368,11 @@ export class NotificationsService implements OnModuleInit {
            lease_expiry_alert_enabled AS "leaseExpiryAlertEnabled",
            lease_expiry_days_before AS "leaseExpiryDaysBefore",
            lodge_confirmation_enabled AS "lodgeConfirmationEnabled",
+           lodge_checkout_reminder_enabled AS "lodgeCheckoutReminderEnabled",
+           lodge_checkout_days_before AS "lodgeCheckoutDaysBefore",
            dorm_fee_reminder_enabled AS "dormFeeReminderEnabled",
+           dorm_stay_end_reminder_enabled AS "dormStayEndReminderEnabled",
+           dorm_stay_end_days_before AS "dormStayEndDaysBefore",
            credit_reminder_enabled AS "creditReminderEnabled",
            updated_at AS "updatedAt";`,
         [
@@ -429,8 +474,12 @@ export class NotificationsService implements OnModuleInit {
         return settings.leaseExpiryAlertEnabled;
       case 'lodge_confirmation':
         return settings.lodgeConfirmationEnabled;
+      case 'lodge_checkout_reminder':
+        return settings.lodgeCheckoutReminderEnabled;
       case 'dorm_fee_due':
         return settings.dormFeeReminderEnabled;
+      case 'dorm_stay_end_reminder':
+        return settings.dormStayEndReminderEnabled;
       case 'credit_reminder':
         return settings.creditReminderEnabled;
     }
@@ -509,13 +558,41 @@ export class NotificationsService implements OnModuleInit {
       };
     }
 
-    if (triggerType === 'lodge_confirmation') {
+    if (
+      triggerType === 'lodge_confirmation' ||
+      triggerType === 'lodge_checkout_reminder'
+    ) {
       const res = await this.db.tenantQuery<{ propertyId: string | null }>(
         orgId,
         `SELECT rm.property_id AS "propertyId"
          FROM public.lodge_reservations r
          JOIN public.lodge_rooms rm ON rm.id = r.room_id
          WHERE r.organization_id = $1 AND r.id = $2
+         LIMIT 1;`,
+        [orgId, entityId],
+      );
+      if (res.rows.length === 0) {
+        return { propertyId: null, businessId: null, found: false };
+      }
+      return {
+        propertyId: res.rows[0]?.propertyId ?? null,
+        businessId: null,
+        found: true,
+      };
+    }
+
+    if (triggerType === 'dorm_stay_end_reminder') {
+      const res = await this.db.tenantQuery<{ propertyId: string | null }>(
+        orgId,
+        `SELECT p.id AS "propertyId"
+         FROM public.dorm_allocations a
+         LEFT JOIN public.dorm_beds b ON b.id = a.bed_id
+         LEFT JOIN public.dorm_rooms dr ON dr.id = b.dorm_room_id
+         LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+         LEFT JOIN public.floors f ON f.id = sp.floor_id
+         LEFT JOIN public.buildings bld ON bld.id = f.building_id
+         LEFT JOIN public.properties p ON p.id = bld.property_id
+         WHERE a.organization_id = $1 AND a.id = $2
          LIMIT 1;`,
         [orgId, entityId],
       );
@@ -783,6 +860,68 @@ export class NotificationsService implements OnModuleInit {
       };
     }
 
+    if (triggerType === 'lodge_checkout_reminder') {
+      const res = await this.db.tenantQuery<{
+        id: string;
+        reservationNumber: string;
+        checkOutDate: string;
+        roomNumber: string;
+        guestId: string;
+        guestName: string;
+        guestEmail: string | null;
+        guestPhone: string | null;
+        propertyId: string | null;
+      }>(
+        orgId,
+        `SELECT
+           r.id,
+           r.reservation_number AS "reservationNumber",
+           r.check_out_date AS "checkOutDate",
+           rm.room_number AS "roomNumber",
+           rm.property_id AS "propertyId",
+           g.id AS "guestId",
+           g.name AS "guestName",
+           g.email AS "guestEmail",
+           g.phone AS "guestPhone"
+         FROM public.lodge_reservations r
+         JOIN public.lodge_rooms rm ON rm.id = r.room_id
+         JOIN public.lodge_guests g ON g.id = r.guest_id
+         WHERE r.organization_id = $1 AND r.id = $2
+         LIMIT 1;`,
+        [orgId, entityId],
+      );
+      const row = res.rows[0];
+      if (!row) {
+        throw new NotFoundException(
+          `Lodge reservation '${entityId}' not found.`,
+        );
+      }
+      const endDate = toYmdString(row.checkOutDate) ?? today;
+      const isOverdue = endDate < today;
+      const rendered = renderLodgeCheckoutReminderMessage({
+        orgName,
+        guestName: row.guestName,
+        reservationNumber: row.reservationNumber,
+        roomLabel: row.roomNumber,
+        checkOutDate: endDate,
+        isOverdue,
+        overdueDays: isOverdue ? daysBetweenYmd(endDate, today) : undefined,
+      });
+      return {
+        recipientType: 'lodge_guest',
+        recipientId: row.guestId,
+        recipientName: row.guestName,
+        recipientEmail: row.guestEmail,
+        recipientPhone: row.guestPhone,
+        entityType: 'lodge_reservation',
+        entityId: row.id,
+        propertyId: row.propertyId,
+        subject: rendered.subject,
+        text: rendered.text,
+        whatsappUrl: buildWhatsAppUrl(row.guestPhone, rendered.text),
+      };
+    }
+
     if (triggerType === 'lodge_confirmation') {
       const res = await this.db.tenantQuery<{
         id: string;
@@ -847,6 +986,78 @@ export class NotificationsService implements OnModuleInit {
         subject: rendered.subject,
         text: rendered.text,
         whatsappUrl: buildWhatsAppUrl(row.guestPhone, rendered.text),
+      };
+    }
+
+    if (triggerType === 'dorm_stay_end_reminder') {
+      const res = await this.db.tenantQuery<{
+        id: string;
+        allocationNumber: string;
+        endDate: string;
+        bedCode: string | null;
+        propertyId: string | null;
+        residentId: string;
+        residentName: string;
+        residentEmail: string | null;
+        residentPhone: string | null;
+      }>(
+        orgId,
+        `SELECT
+           a.id,
+           a.allocation_number AS "allocationNumber",
+           a.end_date AS "endDate",
+           COALESCE(b.bed_identifier, sp.identifier, b.id) AS "bedCode",
+           p.id AS "propertyId",
+           r.id AS "residentId",
+           r.name AS "residentName",
+           r.email AS "residentEmail",
+           r.phone AS "residentPhone"
+         FROM public.dorm_allocations a
+         JOIN public.dorm_residents r ON r.id = a.resident_id
+         LEFT JOIN public.dorm_beds b ON b.id = a.bed_id
+         LEFT JOIN public.dorm_rooms dr ON dr.id = b.dorm_room_id
+         LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+         LEFT JOIN public.floors f ON f.id = sp.floor_id
+         LEFT JOIN public.buildings bld ON bld.id = f.building_id
+         LEFT JOIN public.properties p ON p.id = bld.property_id
+         WHERE a.organization_id = $1 AND a.id = $2
+         LIMIT 1;`,
+        [orgId, entityId],
+      );
+      const row = res.rows[0];
+      if (!row) {
+        throw new NotFoundException(
+          `Dormitory allocation '${entityId}' not found.`,
+        );
+      }
+      if (!row.endDate) {
+        throw new BadRequestException(
+          'This allocation is open-ended and has no stay end date.',
+        );
+      }
+      const endDate = toYmdString(row.endDate) ?? today;
+      const isOverdue = endDate < today;
+      const rendered = renderDormStayEndReminderMessage({
+        orgName,
+        residentName: row.residentName,
+        allocationNumber: row.allocationNumber,
+        bedLabel: row.bedCode,
+        endDate,
+        isOverdue,
+        overdueDays: isOverdue ? daysBetweenYmd(endDate, today) : undefined,
+      });
+      return {
+        recipientType: 'dorm_resident',
+        recipientId: row.residentId,
+        recipientName: row.residentName,
+        recipientEmail: row.residentEmail,
+        recipientPhone: row.residentPhone,
+        entityType: 'dorm_allocation',
+        entityId: row.id,
+        propertyId: row.propertyId,
+        subject: rendered.subject,
+        text: rendered.text,
+        whatsappUrl: buildWhatsAppUrl(row.residentPhone, rendered.text),
       };
     }
 
@@ -1384,7 +1595,11 @@ export class NotificationsService implements OnModuleInit {
         leaseExpiryAlertEnabled: boolean | null;
         leaseExpiryDaysBefore: number | null;
         lodgeConfirmationEnabled: boolean | null;
+        lodgeCheckoutReminderEnabled: boolean | null;
+        lodgeCheckoutDaysBefore: number | null;
         dormFeeReminderEnabled: boolean | null;
+        dormStayEndReminderEnabled: boolean | null;
+        dormStayEndDaysBefore: number | null;
         creditReminderEnabled: boolean | null;
       }>(
         { platformAdmin: true },
@@ -1399,7 +1614,11 @@ export class NotificationsService implements OnModuleInit {
          ns.lease_expiry_alert_enabled AS "leaseExpiryAlertEnabled",
          ns.lease_expiry_days_before AS "leaseExpiryDaysBefore",
          ns.lodge_confirmation_enabled AS "lodgeConfirmationEnabled",
+         ns.lodge_checkout_reminder_enabled AS "lodgeCheckoutReminderEnabled",
+         ns.lodge_checkout_days_before AS "lodgeCheckoutDaysBefore",
          ns.dorm_fee_reminder_enabled AS "dormFeeReminderEnabled",
+         ns.dorm_stay_end_reminder_enabled AS "dormStayEndReminderEnabled",
+         ns.dorm_stay_end_days_before AS "dormStayEndDaysBefore",
          ns.credit_reminder_enabled AS "creditReminderEnabled"
        FROM public.organizations o
        LEFT JOIN public.notification_settings ns
@@ -1685,6 +1904,152 @@ export class NotificationsService implements OnModuleInit {
                 subject: rendered.subject,
                 text: rendered.text,
                 idempotencyKey: `lodge_checkin:${stay.id}:${stay.checkInDate}`,
+              }),
+            );
+          }
+        }
+
+        if (
+          modules.includes('lodge') &&
+          org.lodgeCheckoutReminderEnabled !== false
+        ) {
+          const leadDays = Math.max(
+            0,
+            Number(org.lodgeCheckoutDaysBefore ?? 1),
+          );
+          const horizon = addDaysYmd(today, leadDays);
+          const lookback = addDaysYmd(today, -90);
+          const stayEnds = await this.db.tenantQuery<{
+            id: string;
+            reservationNumber: string;
+            checkOutDate: string;
+            roomNumber: string;
+            guestId: string;
+            guestName: string;
+            guestEmail: string | null;
+          }>(
+            org.id,
+            `SELECT
+               r.id,
+               r.reservation_number AS "reservationNumber",
+               r.check_out_date AS "checkOutDate",
+               rm.room_number AS "roomNumber",
+               g.id AS "guestId",
+               g.name AS "guestName",
+               g.email AS "guestEmail"
+             FROM public.lodge_reservations r
+             JOIN public.lodge_rooms rm ON rm.id = r.room_id
+             JOIN public.lodge_guests g ON g.id = r.guest_id
+             WHERE r.organization_id = $1
+               AND r.status = 'checked_in'
+               AND r.check_out_date >= $2
+               AND r.check_out_date <= $3
+               AND g.email IS NOT NULL;`,
+            [org.id, lookback, horizon],
+          );
+
+          for (const stay of stayEnds.rows) {
+            const endDate = toYmdString(stay.checkOutDate) ?? today;
+            const isOverdue = endDate < today;
+            const overdueDays = isOverdue ? daysBetweenYmd(endDate, today) : 0;
+            const weekBucket = Math.floor(Math.max(0, overdueDays - 1) / 7);
+            const rendered = renderLodgeCheckoutReminderMessage({
+              orgName: org.name,
+              guestName: stay.guestName,
+              reservationNumber: stay.reservationNumber,
+              roomLabel: stay.roomNumber,
+              checkOutDate: endDate,
+              isOverdue,
+              overdueDays: isOverdue ? overdueDays : undefined,
+            });
+            bump(
+              await this.dispatchScheduledEmail({
+                orgId: org.id,
+                triggerType: 'lodge_checkout_reminder',
+                recipientType: 'lodge_guest',
+                recipientId: stay.guestId,
+                recipientName: stay.guestName,
+                recipientEmail: stay.guestEmail,
+                entityType: 'lodge_reservation',
+                entityId: stay.id,
+                subject: rendered.subject,
+                text: rendered.text,
+                idempotencyKey: isOverdue
+                  ? `lodge_checkout:${stay.id}:${endDate}:overstay:w${weekBucket}`
+                  : `lodge_checkout:${stay.id}:${endDate}:reminder`,
+              }),
+            );
+          }
+        }
+
+        if (
+          modules.includes('dormitory') &&
+          org.dormStayEndReminderEnabled !== false
+        ) {
+          const leadDays = Math.max(0, Number(org.dormStayEndDaysBefore ?? 3));
+          const horizon = addDaysYmd(today, leadDays);
+          const lookback = addDaysYmd(today, -90);
+          const stayEnds = await this.db.tenantQuery<{
+            id: string;
+            allocationNumber: string;
+            endDate: string;
+            bedCode: string | null;
+            residentId: string;
+            residentName: string;
+            residentEmail: string | null;
+          }>(
+            org.id,
+            `SELECT
+               a.id,
+               a.allocation_number AS "allocationNumber",
+               a.end_date AS "endDate",
+               COALESCE(b.bed_identifier, sp.identifier, b.id) AS "bedCode",
+               r.id AS "residentId",
+               r.name AS "residentName",
+               r.email AS "residentEmail"
+             FROM public.dorm_allocations a
+             JOIN public.dorm_residents r ON r.id = a.resident_id
+             LEFT JOIN public.dorm_beds b ON b.id = a.bed_id
+             LEFT JOIN public.dorm_rooms dr ON dr.id = b.dorm_room_id
+             LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+             WHERE a.organization_id = $1
+               AND a.status = 'active'
+               AND a.end_date IS NOT NULL
+               AND a.end_date >= $2
+               AND a.end_date <= $3
+               AND r.email IS NOT NULL;`,
+            [org.id, lookback, horizon],
+          );
+
+          for (const stay of stayEnds.rows) {
+            const endDate = toYmdString(stay.endDate) ?? today;
+            const isOverdue = endDate < today;
+            const overdueDays = isOverdue ? daysBetweenYmd(endDate, today) : 0;
+            const weekBucket = Math.floor(Math.max(0, overdueDays - 1) / 7);
+            const rendered = renderDormStayEndReminderMessage({
+              orgName: org.name,
+              residentName: stay.residentName,
+              allocationNumber: stay.allocationNumber,
+              bedLabel: stay.bedCode,
+              endDate,
+              isOverdue,
+              overdueDays: isOverdue ? overdueDays : undefined,
+            });
+            bump(
+              await this.dispatchScheduledEmail({
+                orgId: org.id,
+                triggerType: 'dorm_stay_end_reminder',
+                recipientType: 'dorm_resident',
+                recipientId: stay.residentId,
+                recipientName: stay.residentName,
+                recipientEmail: stay.residentEmail,
+                entityType: 'dorm_allocation',
+                entityId: stay.id,
+                subject: rendered.subject,
+                text: rendered.text,
+                idempotencyKey: isOverdue
+                  ? `dorm_stay_end:${stay.id}:${endDate}:overstay:w${weekBucket}`
+                  : `dorm_stay_end:${stay.id}:${endDate}:reminder`,
               }),
             );
           }

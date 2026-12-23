@@ -98,7 +98,31 @@ export class MoveOutDormAllocationDto {
 
   @IsOptional()
   @IsBoolean()
+  allowOutstandingBalance?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   markDirty?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+}
+
+export class ExtendDormAllocationDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDate must be YYYY-MM-DD' })
+  endDate?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  openEnded?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  feeAmountPaise?: number;
 
   @IsOptional()
   @IsString()

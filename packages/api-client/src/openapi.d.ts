@@ -4664,7 +4664,8 @@ export interface components {
             bedType?: "single" | "lower_bunk" | "upper_bunk";
             /** @enum {string} */
             genderPolicy?: "mixed" | "male" | "female";
-            monthlyFeePaise: number;
+            monthlyFeePaise?: number;
+            weeklyFeePaise?: number;
             dailyFeePaise?: number;
             securityDepositPaise?: number;
             isSellable?: boolean;
@@ -4683,6 +4684,7 @@ export interface components {
             /** @enum {string} */
             genderPolicy?: "mixed" | "male" | "female";
             monthlyFeePaise?: number;
+            weeklyFeePaise?: number;
             dailyFeePaise?: number;
             securityDepositPaise?: number;
             isSellable?: boolean;
@@ -5513,12 +5515,16 @@ export interface components {
             leaseExpiryAlertEnabled?: boolean;
             leaseExpiryDaysBefore?: number;
             lodgeConfirmationEnabled?: boolean;
+            lodgeCheckoutReminderEnabled?: boolean;
+            lodgeCheckoutDaysBefore?: number;
             dormFeeReminderEnabled?: boolean;
+            dormStayEndReminderEnabled?: boolean;
+            dormStayEndDaysBefore?: number;
             creditReminderEnabled?: boolean;
         };
         SendNotificationDto: {
             /** @enum {string} */
-            triggerType: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+            triggerType: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "lodge_checkout_reminder" | "dorm_fee_due" | "dorm_stay_end_reminder" | "credit_reminder";
             /** @enum {string} */
             channel: "email" | "whatsapp_link";
             entityId: string;

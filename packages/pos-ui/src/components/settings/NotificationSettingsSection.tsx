@@ -31,7 +31,9 @@ const TRIGGER_LABELS: Record<NotificationTriggerType, string> = {
   rent_receipt: 'Rent payment receipt',
   lease_expiry: 'Lease expiry alert',
   lodge_confirmation: 'Lodge booking confirmation',
+  lodge_checkout_reminder: 'Lodge check-out & overstay reminder',
   dorm_fee_due: 'Dormitory fee reminder',
+  dorm_stay_end_reminder: 'Dormitory stay-end reminder',
   credit_reminder: 'POS credit balance reminder',
 };
 
@@ -324,6 +326,41 @@ export function NotificationSettingsSection() {
                 <span>Lodge arrival &amp; confirmation reminders</span>
               </label>
 
+              <label className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <Checkbox
+                    checked={settings.lodgeCheckoutReminderEnabled}
+                    disabled={saving}
+                    onChange={(e) =>
+                      void patchSettings({
+                        lodgeCheckoutReminderEnabled: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>Lodge check-out &amp; overstay reminder</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-zinc-400">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={30}
+                    aria-label="Lodge check-out days before"
+                    className="w-16 text-center"
+                    value={settings.lodgeCheckoutDaysBefore}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 0 && val <= 30) {
+                        void patchSettings({
+                          lodgeCheckoutDaysBefore: Math.trunc(val),
+                        });
+                      }
+                    }}
+                  />
+                  <span>days prior</span>
+                </span>
+              </label>
+
               <label className="flex items-center gap-2">
                 <Checkbox
                   checked={settings.dormFeeReminderEnabled}
@@ -335,6 +372,41 @@ export function NotificationSettingsSection() {
                   }
                 />
                 <span>Dormitory fee due reminders</span>
+              </label>
+
+              <label className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <Checkbox
+                    checked={settings.dormStayEndReminderEnabled}
+                    disabled={saving}
+                    onChange={(e) =>
+                      void patchSettings({
+                        dormStayEndReminderEnabled: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>Dormitory stay-end &amp; overstay reminder</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-zinc-400">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={30}
+                    aria-label="Dormitory stay-end days before"
+                    className="w-16 text-center"
+                    value={settings.dormStayEndDaysBefore}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 0 && val <= 30) {
+                        void patchSettings({
+                          dormStayEndDaysBefore: Math.trunc(val),
+                        });
+                      }
+                    }}
+                  />
+                  <span>days prior</span>
+                </span>
               </label>
 
               <label className="flex items-center gap-2">

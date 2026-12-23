@@ -34,6 +34,7 @@ import type {
   DormOperationalStatus,
   DormResident,
   DormRoom,
+  DormSettlementPreview,
   DormitorySummary,
   FinanceAccount,
   RentPaymentMethod,
@@ -47,6 +48,8 @@ import {
   configureDormRoom,
   createDormAllocation,
   createDormResident,
+  extendDormAllocation,
+  getDormSettlementPreview,
   fetchAvailableDormBeds,
   fetchBusinesses,
   fetchDormAllocations,
@@ -110,6 +113,54 @@ function todayKolkataInput(): string {
   }).format(new Date());
 }
 
+function addDaysYmdInput(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map((n) => Number.parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    dt.getUTCDate(),
+  ).padStart(2, '0')}`;
+}
+
+function inclusiveDaysBetween(start: string, end: string): number {
+  if (!start || !end) return 0;
+  const [sy, sm, sd] = start.split('-').map((n) => Number.parseInt(n, 10));
+  const [ey, em, ed] = end.split('-').map((n) => Number.parseInt(n, 10));
+  return (
+    Math.floor((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86_400_000) +
+    1
+  );
+}
+
+function allocationOverdueDays(
+  endDate: string | null | undefined,
+  status: DormAllocationStatus,
+): number {
+  if (status !== 'active' || !endDate) return 0;
+  const today = todayKolkataInput();
+  if (endDate >= today) return 0;
+  return inclusiveDaysBetween(endDate, today) - 1;
+}
+
+function defaultBedRateForCycle(bed: DormBed, cycle: DormBillingCycle): number {
+  if (cycle === 'daily') {
+    return bed.dailyFeePaise > 0 ? bed.dailyFeePaise : bed.monthlyFeePaise;
+  }
+  if (cycle === 'weekly') {
+    if (bed.weeklyFeePaise > 0) return bed.weeklyFeePaise;
+    if (bed.dailyFeePaise > 0) return bed.dailyFeePaise * 7;
+    return bed.monthlyFeePaise;
+  }
+  return bed.monthlyFeePaise;
+}
+
+function bedRateSummary(bed: DormBed): string {
+  const parts: string[] = [];
+  if (bed.monthlyFeePaise > 0) parts.push(`${formatPaise(bed.monthlyFeePaise)}/mo`);
+  if (bed.weeklyFeePaise > 0) parts.push(`${formatPaise(bed.weeklyFeePaise)}/wk`);
+  if (bed.dailyFeePaise > 0) parts.push(`${formatPaise(bed.dailyFeePaise)}/day`);
+  return parts.join(' · ') || 'No rate set';
+}
+
 function DormitoryPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -160,6 +211,8 @@ function DormitoryPageContent() {
   const [bedType, setBedType] = useState<DormBedType>('single');
   const [bedGender, setBedGender] = useState<DormGenderPolicy>('mixed');
   const [bedMonthlyRupees, setBedMonthlyRupees] = useState('5000');
+  const [bedWeeklyRupees, setBedWeeklyRupees] = useState('0');
+  const [bedDailyRupees, setBedDailyRupees] = useState('0');
   const [bedDepositRupees, setBedDepositRupees] = useState('5000');
   const [isSavingBed, setIsSavingBed] = useState(false);
 
@@ -211,6 +264,22 @@ function DormitoryPageContent() {
   const [depType, setDepType] = useState<'received' | 'refunded' | 'deducted'>('received');
   const [depAmountRupees, setDepAmountRupees] = useState('');
   const [isRecordingDep, setIsRecordingDep] = useState(false);
+
+  // Extend Stay Modal
+  const [extendTarget, setExtendTarget] = useState<DormAllocation | null>(null);
+  const [extendEndDate, setExtendEndDate] = useState('');
+  const [extendOpenEnded, setExtendOpenEnded] = useState(false);
+  const [extendNotes, setExtendNotes] = useState('');
+  const [isExtending, setIsExtending] = useState(false);
+
+  // Move-out Settlement Modal
+  const [moveOutTarget, setMoveOutTarget] = useState<DormAllocation | null>(null);
+  const [moveOutDate, setMoveOutDate] = useState(todayKolkataInput);
+  const [moveOutPreview, setMoveOutPreview] =
+    useState<DormSettlementPreview | null>(null);
+  const [moveOutLoading, setMoveOutLoading] = useState(false);
+  const [moveOutAllowBalance, setMoveOutAllowBalance] = useState(false);
+  const [isMovingOut, setIsMovingOut] = useState(false);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -315,6 +384,8 @@ function DormitoryPageContent() {
     setBedType('single');
     setBedGender(targetRoom?.genderPolicy || 'mixed');
     setBedMonthlyRupees('5000');
+    setBedWeeklyRupees('0');
+    setBedDailyRupees('0');
     setBedDepositRupees('5000');
     setIsBedOpen(true);
   }, [rooms, openAddRoomModal]);
@@ -327,6 +398,8 @@ function DormitoryPageContent() {
     setBedType(bed.bedType);
     setBedGender(bed.genderPolicy);
     setBedMonthlyRupees((bed.monthlyFeePaise / 100).toFixed(2));
+    setBedWeeklyRupees((bed.weeklyFeePaise / 100).toFixed(2));
+    setBedDailyRupees((bed.dailyFeePaise / 100).toFixed(2));
     setBedDepositRupees((bed.securityDepositPaise / 100).toFixed(2));
     setIsBedOpen(true);
   }, []);
@@ -335,7 +408,9 @@ function DormitoryPageContent() {
     const firstBed =
       beds.find((b) => b.isSellable && b.operationalStatus === 'available') ?? beds[0];
     setAlBedId(firstBed?.id || '');
-    setAlFeeRupees(firstBed ? (firstBed.monthlyFeePaise / 100).toFixed(2) : '');
+    setAlFeeRupees(
+      firstBed ? (defaultBedRateForCycle(firstBed, 'monthly') / 100).toFixed(2) : '',
+    );
     setAlDepositPaidRupees(firstBed ? (firstBed.securityDepositPaise / 100).toFixed(2) : '0');
     setAlResidentId(residents[0]?.id || '');
     setAlStartDate(todayKolkataInput());
@@ -424,6 +499,7 @@ function DormitoryPageContent() {
       }
       setIsRoomOpen(false);
       setEditingRoom(null);
+      setTab('beds');
       await loadData();
     } catch (err: unknown) {
       toast.error(
@@ -456,9 +532,18 @@ function DormitoryPageContent() {
   const handleConfigureBed = async (e: React.FormEvent) => {
     e.preventDefault();
     const monthlyPaise = rupeesToPaiseExact(bedMonthlyRupees || '0');
+    const weeklyPaise = rupeesToPaiseExact(bedWeeklyRupees || '0');
+    const dailyPaise = rupeesToPaiseExact(bedDailyRupees || '0');
     const depPaise = rupeesToPaiseExact(bedDepositRupees || '0');
-    if (Number.isNaN(monthlyPaise) || monthlyPaise < 0) {
-      toast.error('Invalid fee', 'Enter a non-negative INR monthly fee.');
+    if (
+      Number.isNaN(monthlyPaise) ||
+      monthlyPaise < 0 ||
+      Number.isNaN(weeklyPaise) ||
+      weeklyPaise < 0 ||
+      Number.isNaN(dailyPaise) ||
+      dailyPaise < 0
+    ) {
+      toast.error('Invalid fee', 'Enter non-negative INR fee amounts.');
       return;
     }
     if (!bedRoomId) {
@@ -479,6 +564,8 @@ function DormitoryPageContent() {
           bedType,
           genderPolicy: bedGender,
           monthlyFeePaise: monthlyPaise,
+          weeklyFeePaise: weeklyPaise,
+          dailyFeePaise: dailyPaise,
           securityDepositPaise: Number.isNaN(depPaise) ? 0 : depPaise,
         });
         toast.success('Bed updated', 'Bed details saved.');
@@ -490,6 +577,8 @@ function DormitoryPageContent() {
           bedType,
           genderPolicy: bedGender,
           monthlyFeePaise: monthlyPaise,
+          weeklyFeePaise: weeklyPaise,
+          dailyFeePaise: dailyPaise,
           securityDepositPaise: Number.isNaN(depPaise) ? 0 : depPaise,
         });
         toast.success('Bed added', 'Bed added to Dormitory inventory.');
@@ -578,6 +667,83 @@ function DormitoryPageContent() {
       toast.error('Allocation failed', err instanceof Error ? err.message : 'Unable to allocate bed.');
     } finally {
       setIsSavingAlloc(false);
+    }
+  };
+
+  const openExtendAllocation = (al: DormAllocation) => {
+    setExtendTarget(al);
+    setExtendEndDate(
+      addDaysYmdInput(al.endDate || todayKolkataInput(), 1),
+    );
+    setExtendOpenEnded(!al.endDate);
+    setExtendNotes('');
+  };
+
+  const handleExtendAllocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extendTarget) return;
+    setIsExtending(true);
+    try {
+      const updated = await extendDormAllocation(extendTarget.id, {
+        openEnded: extendOpenEnded || undefined,
+        endDate: extendOpenEnded ? undefined : extendEndDate,
+        notes: extendNotes.trim() || undefined,
+      });
+      toast.success('Stay extended', updated.endDate ? `New end date ${updated.endDate}` : 'Marked open-ended');
+      if (ledgerAlloc?.id === updated.id) setLedgerAlloc(updated);
+      setExtendTarget(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Extension failed', err instanceof Error ? err.message : 'Unable to extend stay.');
+    } finally {
+      setIsExtending(false);
+    }
+  };
+
+  const loadMoveOutPreview = async (al: DormAllocation, date: string) => {
+    setMoveOutLoading(true);
+    try {
+      const preview = await getDormSettlementPreview(al.id, date);
+      setMoveOutPreview(preview);
+    } catch (err: unknown) {
+      toast.error(
+        'Unable to load settlement',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+      setMoveOutPreview(null);
+    } finally {
+      setMoveOutLoading(false);
+    }
+  };
+
+  const openMoveOutModal = (al: DormAllocation) => {
+    const date = todayKolkataInput();
+    setMoveOutTarget(al);
+    setMoveOutDate(date);
+    setMoveOutAllowBalance(false);
+    setMoveOutPreview(null);
+    void loadMoveOutPreview(al, date);
+  };
+
+  const handleConfirmMoveOut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveOutTarget) return;
+    setIsMovingOut(true);
+    try {
+      const updated = await moveOutDormAllocation(moveOutTarget.id, {
+        moveOutDate,
+        allowOutstandingBalance: moveOutAllowBalance,
+        markDirty: true,
+      });
+      toast.success('Resident moved out', `${updated.allocationNumber} · Bed marked dirty.`);
+      if (ledgerAlloc?.id === updated.id) setLedgerAlloc(updated);
+      setMoveOutTarget(null);
+      setMoveOutPreview(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Move-out failed', err instanceof Error ? err.message : 'Request failed.');
+    } finally {
+      setIsMovingOut(false);
     }
   };
 
@@ -739,6 +905,21 @@ function DormitoryPageContent() {
     if (!availableBedIds) return beds;
     return beds.filter((b) => availableBedIds.has(b.id));
   }, [beds, availableBedIds]);
+
+  const selectedAllocBed = beds.find((b) => b.id === alBedId);
+  const allocStayDays =
+    alStartDate && alEndDate ? inclusiveDaysBetween(alStartDate, alEndDate) : 0;
+  const allocUnits =
+    alCycle === 'daily'
+      ? Math.max(1, allocStayDays || 1)
+      : alCycle === 'weekly'
+        ? Math.max(1, Math.ceil((allocStayDays || 7) / 7))
+        : 1;
+  const allocRatePaise = Number.parseFloat(alFeeRupees || '0');
+  const allocEstimatedPaise =
+    Number.isFinite(allocRatePaise) && allocRatePaise > 0
+      ? Math.round(allocRatePaise * 100) * allocUnits
+      : 0;
 
   return (
     <main
@@ -913,6 +1094,14 @@ function DormitoryPageContent() {
                 </Button>
               )
             }
+            secondaryAction={
+              rooms.length > 0 ? (
+                <Button variant="secondary" size="lg" onClick={() => setTab('beds')}>
+                  <Pencil className="w-4 h-4" aria-hidden="true" />
+                  <span>Edit rooms</span>
+                </Button>
+              ) : undefined
+            }
           />
         ) : allocations.length === 0 ? (
           <EmptyState
@@ -937,6 +1126,11 @@ function DormitoryPageContent() {
           <div className="space-y-3">
             {allocations.map((al) => {
               const meta = ALLOC_STATUS_META[al.status];
+              const overdueDays = allocationOverdueDays(al.endDate, al.status);
+              const endsToday =
+                al.status === 'active' &&
+                Boolean(al.endDate) &&
+                al.endDate === todayKolkataInput();
               return (
                 <Card
                   key={al.id}
@@ -955,6 +1149,10 @@ function DormitoryPageContent() {
                       {al.previousAllocationId && (
                         <Badge variant="accent">Transferred in</Badge>
                       )}
+                      {overdueDays > 0 && (
+                        <Badge variant="danger">Overdue {overdueDays}d</Badge>
+                      )}
+                      {endsToday && <Badge variant="warning">Ends today</Badge>}
                     </div>
                     <div className="text-sm font-semibold text-zinc-100">
                       {al.residentName}
@@ -998,6 +1196,23 @@ function DormitoryPageContent() {
                         <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Ledger</span>
                       </Button>
+                      {al.status === 'active' && al.endDate && (
+                        <NotificationActionButtons
+                          triggerType="dorm_stay_end_reminder"
+                          entityId={al.id}
+                          whatsAppLabel="Stay reminder (WA)"
+                        />
+                      )}
+                      {(al.status === 'active' || al.status === 'reserved') && al.endDate && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => openExtendAllocation(al)}
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Extend</span>
+                        </Button>
+                      )}
                       {al.status === 'reserved' && (
                         <>
                           <Button
@@ -1042,7 +1257,7 @@ function DormitoryPageContent() {
                           <Button
                             variant="danger"
                             size="sm"
-                            onClick={() => handleAction('move_out', al.id)}
+                            onClick={() => openMoveOutModal(al)}
                           >
                             <DoorClosed className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Move out</span>
@@ -1145,6 +1360,13 @@ function DormitoryPageContent() {
             )}
           </Card>
 
+          {beds.length === 0 && rooms.length > 0 && (
+            <Card padding="md" className="text-xs text-zinc-400">
+              Rooms are ready. Add beds to them to start tracking vacancies and
+              allocating residents — room details can still be edited above.
+            </Card>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {visibleBeds.map((b) => (
               <Card key={b.id} padding="md" className="space-y-3 flex flex-col justify-between">
@@ -1184,7 +1406,7 @@ function DormitoryPageContent() {
                       {b.housekeepingStatus}
                     </Badge>
                     <span className="font-semibold text-zinc-200 tabular-nums">
-                      {formatPaise(b.monthlyFeePaise)}/mo
+                      {bedRateSummary(b)}
                     </span>
                     <span className="text-zinc-400 tabular-nums">
                       Dep {formatPaise(b.securityDepositPaise)}
@@ -1523,27 +1745,44 @@ function DormitoryPageContent() {
               </Select>
             </Field>
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="Monthly fee (₹)" required>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Monthly fee (₹)" hint="Long-term stays">
               <Input
                 type="number"
                 step="0.01"
                 min="0"
                 value={bedMonthlyRupees}
                 onChange={(e) => setBedMonthlyRupees(e.target.value)}
-                required
               />
             </Field>
-            <Field label="Security deposit (₹)">
+            <Field label="Weekly fee (₹)" hint="Week-long stays">
               <Input
                 type="number"
                 step="0.01"
                 min="0"
-                value={bedDepositRupees}
-                onChange={(e) => setBedDepositRupees(e.target.value)}
+                value={bedWeeklyRupees}
+                onChange={(e) => setBedWeeklyRupees(e.target.value)}
+              />
+            </Field>
+            <Field label="Daily fee (₹)" hint="Temporary / nightly">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={bedDailyRupees}
+                onChange={(e) => setBedDailyRupees(e.target.value)}
               />
             </Field>
           </div>
+          <Field label="Security deposit (₹)">
+            <Input
+              type="number"
+              step="0.01"
+              min="0"
+              value={bedDepositRupees}
+              onChange={(e) => setBedDepositRupees(e.target.value)}
+            />
+          </Field>
         </form>
       </Modal>
 
@@ -1612,7 +1851,9 @@ function DormitoryPageContent() {
                   setAlBedId(id);
                   const found = beds.find((b) => b.id === id);
                   if (found) {
-                    setAlFeeRupees((found.monthlyFeePaise / 100).toFixed(2));
+                    setAlFeeRupees(
+                      (defaultBedRateForCycle(found, alCycle) / 100).toFixed(2),
+                    );
                     setAlDepositPaidRupees((found.securityDepositPaise / 100).toFixed(2));
                   }
                 }}
@@ -1620,7 +1861,7 @@ function DormitoryPageContent() {
               >
                 {beds.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.spaceIdentifier} ({b.roomLabel}) — {formatPaise(b.monthlyFeePaise)}/mo
+                    {b.spaceIdentifier} ({b.roomLabel}) — {bedRateSummary(b)}
                   </option>
                 ))}
               </Select>
@@ -1635,7 +1876,7 @@ function DormitoryPageContent() {
               </Select>
             </Field>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Field label="Start date" required>
               <DateInput
                 value={alStartDate}
@@ -1643,8 +1884,25 @@ function DormitoryPageContent() {
                 required
               />
             </Field>
-            <Field label="End date (optional)">
+            <Field label="End date (optional)" hint="Blank = ongoing stay">
               <DateInput value={alEndDate} onChange={(e) => setAlEndDate(e.target.value)} />
+            </Field>
+            <Field label="Duration (days)" hint="For temporary bookings">
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Ongoing"
+                value={allocStayDays > 0 ? String(allocStayDays) : ''}
+                onChange={(e) => {
+                  const days = Number.parseInt(e.target.value, 10);
+                  if (!days || days < 1) {
+                    setAlEndDate('');
+                    return;
+                  }
+                  setAlEndDate(addDaysYmdInput(alStartDate || todayKolkataInput(), days - 1));
+                }}
+              />
             </Field>
             <Field label="Status">
               <Select
@@ -1660,20 +1918,30 @@ function DormitoryPageContent() {
             <Field label="Billing cycle">
               <Select
                 value={alCycle}
-                onChange={(e) => setAlCycle(e.target.value as DormBillingCycle)}
+                onChange={(e) => {
+                  const cycle = e.target.value as DormBillingCycle;
+                  setAlCycle(cycle);
+                  const found = beds.find((b) => b.id === alBedId) ?? selectedAllocBed;
+                  if (found) {
+                    setAlFeeRupees(
+                      (defaultBedRateForCycle(found, cycle) / 100).toFixed(2),
+                    );
+                  }
+                }}
               >
                 <option value="monthly">Monthly</option>
                 <option value="weekly">Weekly</option>
                 <option value="daily">Daily</option>
               </Select>
             </Field>
-            <Field label="Fee amount (₹)">
+            <Field label={`Fee per ${alCycle} (₹)`} required>
               <Input
                 type="number"
                 step="0.01"
                 min="0"
                 value={alFeeRupees}
                 onChange={(e) => setAlFeeRupees(e.target.value)}
+                required
               />
             </Field>
             <Field label="Deposit collected (₹)">
@@ -1686,6 +1954,14 @@ function DormitoryPageContent() {
               />
             </Field>
           </div>
+          {allocStayDays > 0 && (
+            <p className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200">
+              {allocStayDays} day(s)
+              {alCycle !== 'monthly'
+                ? ` · ${allocUnits} ${alCycle === 'daily' ? 'day' : 'week'}(s) · estimated initial charge ${formatPaise(allocEstimatedPaise)}`
+                : ` · initial charge ${formatPaise(allocEstimatedPaise)}`}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
             <Field label="Tax / GST Rate (%)">
               <Input
@@ -1747,7 +2023,7 @@ function DormitoryPageContent() {
                 )
                 .map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.spaceIdentifier} ({b.roomLabel}) — {formatPaise(b.monthlyFeePaise)}/mo
+                    {b.spaceIdentifier} ({b.roomLabel}) — {bedRateSummary(b)}
                   </option>
                 ))}
             </Select>
@@ -1970,6 +2246,140 @@ function DormitoryPageContent() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Extend Stay Modal */}
+      <Modal
+        open={Boolean(extendTarget)}
+        onClose={() => setExtendTarget(null)}
+        title={`Extend stay · ${extendTarget?.allocationNumber || ''}`}
+        description={
+          extendTarget
+            ? `${extendTarget.residentName} · current end ${extendTarget.endDate || 'Ongoing'}`
+            : ''
+        }
+      >
+        <form onSubmit={handleExtendAllocation} className="space-y-4">
+          <label className="flex items-center gap-2 text-xs text-zinc-300">
+            <input
+              type="checkbox"
+              checked={extendOpenEnded}
+              onChange={(e) => setExtendOpenEnded(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+            />
+            <span>Keep open-ended (no fixed end date)</span>
+          </label>
+          {!extendOpenEnded && (
+            <Field label="New end date" required>
+              <DateInput
+                value={extendEndDate}
+                onChange={(e) => setExtendEndDate(e.target.value)}
+                required
+              />
+            </Field>
+          )}
+          <Field label="Notes">
+            <Textarea value={extendNotes} onChange={(e) => setExtendNotes(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setExtendTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={isExtending}>
+              Extend stay
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Move-out Settlement Modal */}
+      <Modal
+        open={Boolean(moveOutTarget)}
+        onClose={() => setMoveOutTarget(null)}
+        title={`Move out · ${moveOutTarget?.allocationNumber || ''}`}
+        description={
+          moveOutTarget
+            ? `${moveOutTarget.residentName} · ${moveOutTarget.bedIdentifier} (${moveOutTarget.roomLabel})`
+            : ''
+        }
+      >
+        <form onSubmit={handleConfirmMoveOut} className="space-y-4 text-xs">
+          <Field label="Move-out date" required>
+            <DateInput
+              value={moveOutDate}
+              onChange={(e) => {
+                const next = e.target.value;
+                setMoveOutDate(next);
+                setMoveOutAllowBalance(false);
+                if (moveOutTarget && next) void loadMoveOutPreview(moveOutTarget, next);
+              }}
+              required
+            />
+          </Field>
+          {moveOutLoading ? (
+            <Skeleton className="h-32 w-full" />
+          ) : moveOutPreview ? (
+            <>
+              <div className="grid grid-cols-3 gap-3 tabular-nums">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="text-zinc-400">Total charges</div>
+                  <div className="mt-1 text-sm font-bold text-zinc-100">
+                    {formatPaise(moveOutPreview.totalChargesPaise)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="text-zinc-400">Paid</div>
+                  <div className="mt-1 text-sm font-bold text-emerald-400">
+                    {formatPaise(moveOutPreview.totalPaymentsPaise)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="text-zinc-400">Balance due</div>
+                  <div
+                    className={`mt-1 text-sm font-bold ${
+                      moveOutPreview.balanceDuePaise > 0 ? 'text-amber-300' : 'text-emerald-400'
+                    }`}
+                  >
+                    {formatPaise(moveOutPreview.balanceDuePaise)}
+                  </div>
+                </div>
+              </div>
+              {moveOutPreview.additionalChargePaise > 0 && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-200">
+                  {moveOutPreview.uncoveredDays} uncovered day(s) will add{' '}
+                  {formatPaise(moveOutPreview.additionalChargePaise)} to the ledger.
+                </p>
+              )}
+              {moveOutPreview.balanceDuePaise > 0 && (
+                <label className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-100">
+                  <input
+                    type="checkbox"
+                    checked={moveOutAllowBalance}
+                    onChange={(e) => setMoveOutAllowBalance(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                  />
+                  <span>Move out with {formatPaise(moveOutPreview.balanceDuePaise)} balance due</span>
+                </label>
+              )}
+            </>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setMoveOutTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={isMovingOut}
+              disabled={
+                !moveOutPreview ||
+                (moveOutPreview.balanceDuePaise > 0 && !moveOutAllowBalance)
+              }
+            >
+              Confirm move out
+            </Button>
+          </div>
+        </form>
       </Modal>
     </main>
   );

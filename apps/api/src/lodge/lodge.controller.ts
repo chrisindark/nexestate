@@ -49,6 +49,7 @@ import {
   CheckInReservationDto,
   CheckOutReservationDto,
   CreateLodgeReservationDto,
+  ExtendLodgeReservationDto,
 } from './dto/reservation.dto.js';
 import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
 import { LodgeService } from './lodge.service.js';
@@ -334,6 +335,36 @@ export class LodgeController {
     return this.lodgeService.checkInReservation(orgId, id, dto, user?.userId);
   }
 
+  @Get('reservations/:id/settlement')
+  @RequireAccess('lodge', 'operate')
+  async getReservationSettlementPreview(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Query('asOfDate') asOfDate?: string,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    return this.lodgeService.getReservationSettlementPreview(
+      orgId,
+      id,
+      asOfDate || undefined,
+    );
+  }
+
+  @Post('reservations/:id/extend')
+  @RequireAccess('lodge', 'operate')
+  async extendReservation(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: ExtendLodgeReservationDto,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    return this.lodgeService.extendReservation(orgId, id, dto, user?.userId);
+  }
+
   @Post('reservations/:id/check-out')
   @RequireAccess('lodge', 'operate')
   async checkOutReservation(
@@ -344,7 +375,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.checkOutReservation(orgId, id, dto);
+    return this.lodgeService.checkOutReservation(orgId, id, dto, user?.userId);
   }
 
   @Post('reservations/:id/cancel')

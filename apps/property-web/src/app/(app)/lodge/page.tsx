@@ -31,6 +31,7 @@ import type {
   LodgeOperationalStatus,
   LodgeReservation,
   LodgeReservationStatus,
+  LodgeSettlementPreview,
   LodgeRoom,
   LodgeRoomCategory,
   LodgeSummary,
@@ -50,6 +51,8 @@ import {
   createLodgeGuest,
   deleteLodgeRoom,
   createLodgeReservation,
+  extendLodgeReservation,
+  getLodgeSettlementPreview,
   fetchAvailableLodgeRooms,
   fetchBusinesses,
   fetchFinanceAccounts,
@@ -121,6 +124,17 @@ function addDaysYmdClient(ymd: string, days: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
     dt.getUTCDate(),
   ).padStart(2, '0')}`;
+}
+
+function stayOverdueDays(checkOutDate: string, status: LodgeReservationStatus): number {
+  if (status !== 'checked_in') return 0;
+  const today = todayKolkataInput();
+  if (checkOutDate >= today) return 0;
+  const [y, m, d] = checkOutDate.split('-').map((n) => Number.parseInt(n, 10));
+  const [ty, tm, td] = today.split('-').map((n) => Number.parseInt(n, 10));
+  return Math.round(
+    (Date.UTC(ty, tm - 1, td) - Date.UTC(y, m - 1, d)) / 86_400_000,
+  );
 }
 
 function LodgePageContent() {
@@ -197,6 +211,20 @@ function LodgePageContent() {
   const [chgQty, setChgQty] = useState('1');
   const [chgAmountRupees, setChgAmountRupees] = useState('');
   const [isAddingCharge, setIsAddingCharge] = useState(false);
+
+  // Extend Stay Modal
+  const [extendTarget, setExtendTarget] = useState<LodgeReservation | null>(null);
+  const [extendCheckOut, setExtendCheckOut] = useState('');
+  const [extendNotes, setExtendNotes] = useState('');
+  const [isExtending, setIsExtending] = useState(false);
+
+  // Checkout Settlement Modal
+  const [checkoutTarget, setCheckoutTarget] = useState<LodgeReservation | null>(null);
+  const [checkoutPreview, setCheckoutPreview] =
+    useState<LodgeSettlementPreview | null>(null);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutAllowBalance, setCheckoutAllowBalance] = useState(false);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
 
   const [payAmountRupees, setPayAmountRupees] = useState('');
   const [payMethod, setPayMethod] = useState<RentPaymentMethod>('UPI');
@@ -481,6 +509,72 @@ function LodgePageContent() {
       toast.error('Booking failed', err instanceof Error ? err.message : 'Unable to book room.');
     } finally {
       setIsSavingRes(false);
+    }
+  };
+
+  const openExtendModal = (res: LodgeReservation) => {
+    setExtendTarget(res);
+    setExtendCheckOut(addDaysYmdClient(res.checkOutDate || todayKolkataInput(), 1));
+    setExtendNotes('');
+  };
+
+  const handleExtendReservation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extendTarget) return;
+    setIsExtending(true);
+    try {
+      const updated = await extendLodgeReservation(extendTarget.id, {
+        checkOutDate: extendCheckOut,
+        notes: extendNotes.trim() || undefined,
+      });
+      toast.success('Stay extended', `New check-out ${updated.checkOutDate}`);
+      if (folioRes?.id === updated.id) setFolioRes(updated);
+      setExtendTarget(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Extension failed', err instanceof Error ? err.message : 'Unable to extend stay.');
+    } finally {
+      setIsExtending(false);
+    }
+  };
+
+  const openCheckoutModal = async (res: LodgeReservation) => {
+    setCheckoutTarget(res);
+    setCheckoutPreview(null);
+    setCheckoutAllowBalance(false);
+    setCheckoutLoading(true);
+    try {
+      const preview = await getLodgeSettlementPreview(res.id);
+      setCheckoutPreview(preview);
+    } catch (err: unknown) {
+      toast.error(
+        'Unable to load settlement',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+      setCheckoutTarget(null);
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
+
+  const handleConfirmCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutTarget) return;
+    setIsCheckingOut(true);
+    try {
+      const updated = await checkOutLodgeReservation(checkoutTarget.id, {
+        allowOutstandingBalance: checkoutAllowBalance,
+        markDirty: true,
+      });
+      toast.success('Guest checked out', `${updated.reservationNumber} · Room marked dirty.`);
+      if (folioRes?.id === updated.id) setFolioRes(updated);
+      setCheckoutTarget(null);
+      setCheckoutPreview(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Checkout failed', err instanceof Error ? err.message : 'Unable to check out.');
+    } finally {
+      setIsCheckingOut(false);
     }
   };
 
@@ -817,6 +911,9 @@ function LodgePageContent() {
           <div className="space-y-3">
             {reservations.map((res) => {
               const meta = RES_STATUS_META[res.status];
+              const overdueDays = stayOverdueDays(res.checkOutDate, res.status);
+              const dueOutToday =
+                res.status === 'checked_in' && res.checkOutDate === todayKolkataInput();
               return (
                 <Card
                   key={res.id}
@@ -832,6 +929,10 @@ function LodgePageContent() {
                       <Badge variant="neutral">
                         {res.roomIdentifier} · {res.nights} night{res.nights === 1 ? '' : 's'}
                       </Badge>
+                      {overdueDays > 0 && (
+                        <Badge variant="danger">Overdue {overdueDays}d</Badge>
+                      )}
+                      {dueOutToday && <Badge variant="warning">Due out today</Badge>}
                     </div>
                     <div className="text-sm font-semibold text-zinc-100">
                       {res.guestName}
@@ -892,11 +993,18 @@ function LodgePageContent() {
                         <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Folio</span>
                       </Button>
-                      {(res.status === 'confirmed' || res.status === 'checked_in') && (
+                      {res.status === 'confirmed' && (
                         <NotificationActionButtons
                           triggerType="lodge_confirmation"
                           entityId={res.id}
                           whatsAppLabel="Confirm (WA)"
+                        />
+                      )}
+                      {res.status === 'checked_in' && (
+                        <NotificationActionButtons
+                          triggerType="lodge_checkout_reminder"
+                          entityId={res.id}
+                          whatsAppLabel="Remind (WA)"
                         />
                       )}
                       {res.status === 'confirmed' && (
@@ -910,6 +1018,14 @@ function LodgePageContent() {
                             <span>Check in</span>
                           </Button>
                           <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openExtendModal(res)}
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Extend</span>
+                          </Button>
+                          <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => handleTransition('cancel', res.id)}
@@ -920,14 +1036,24 @@ function LodgePageContent() {
                         </>
                       )}
                       {res.status === 'checked_in' && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => handleTransition('check_out', res.id)}
-                        >
-                          <DoorClosed className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Check out</span>
-                        </Button>
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openExtendModal(res)}
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Extend</span>
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => void openCheckoutModal(res)}
+                          >
+                            <DoorClosed className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Check out</span>
+                          </Button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1617,6 +1743,114 @@ function LodgePageContent() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Extend Stay Modal */}
+      <Modal
+        open={Boolean(extendTarget)}
+        onClose={() => setExtendTarget(null)}
+        title={`Extend stay · ${extendTarget?.reservationNumber || ''}`}
+        description={
+          extendTarget
+            ? `${extendTarget.guestName} · current check-out ${extendTarget.checkOutDate}`
+            : ''
+        }
+      >
+        <form onSubmit={handleExtendReservation} className="space-y-4">
+          <Field label="New check-out date" required>
+            <DateInput
+              value={extendCheckOut}
+              onChange={(e) => setExtendCheckOut(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Notes">
+            <Textarea value={extendNotes} onChange={(e) => setExtendNotes(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setExtendTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={isExtending}>
+              Extend stay
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Checkout Settlement Modal */}
+      <Modal
+        open={Boolean(checkoutTarget)}
+        onClose={() => setCheckoutTarget(null)}
+        title={`Check out · ${checkoutTarget?.reservationNumber || ''}`}
+        description={
+          checkoutTarget
+            ? `${checkoutTarget.guestName} · book ends ${checkoutTarget.checkOutDate}`
+            : ''
+        }
+      >
+        {checkoutLoading ? (
+          <Skeleton className="h-32 w-full" />
+        ) : checkoutPreview ? (
+          <form onSubmit={handleConfirmCheckout} className="space-y-4 text-xs">
+            <div className="grid grid-cols-3 gap-3 tabular-nums">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-zinc-400">Total charges</div>
+                <div className="mt-1 text-sm font-bold text-zinc-100">
+                  {formatPaise(checkoutPreview.totalChargesPaise)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-zinc-400">Paid</div>
+                <div className="mt-1 text-sm font-bold text-emerald-400">
+                  {formatPaise(checkoutPreview.totalPaymentsPaise)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-zinc-400">Balance due</div>
+                <div
+                  className={`mt-1 text-sm font-bold ${
+                    checkoutPreview.balanceDuePaise > 0 ? 'text-amber-300' : 'text-emerald-400'
+                  }`}
+                >
+                  {formatPaise(checkoutPreview.balanceDuePaise)}
+                </div>
+              </div>
+            </div>
+            {checkoutPreview.overstayNights > 0 && (
+              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-200">
+                {checkoutPreview.overstayNights} overstay night(s) detected —{' '}
+                {formatPaise(checkoutPreview.additionalChargePaise)} will be added to the folio.
+              </p>
+            )}
+            {checkoutPreview.balanceDuePaise > 0 && (
+              <label className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={checkoutAllowBalance}
+                  onChange={(e) => setCheckoutAllowBalance(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                />
+                <span>Check out with {formatPaise(checkoutPreview.balanceDuePaise)} balance due</span>
+              </label>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setCheckoutTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                loading={isCheckingOut}
+                disabled={
+                  checkoutPreview.balanceDuePaise > 0 && !checkoutAllowBalance
+                }
+              >
+                Confirm check out
+              </Button>
+            </div>
+          </form>
+        ) : null}
       </Modal>
 
       <EntityDocumentsModal

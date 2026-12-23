@@ -17,6 +17,10 @@
       "staging": true
     }
   },
+  "crons": [
+    { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" },
+    { "path": "/api/v1/internal/jobs/run?jobName=dorm-recurring-billing", "schedule": "15 3 * * *" }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",
