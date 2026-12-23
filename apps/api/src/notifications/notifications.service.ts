@@ -532,10 +532,15 @@ export class NotificationsService implements OnModuleInit {
     if (triggerType === 'dorm_fee_due') {
       const res = await this.db.tenantQuery<{ propertyId: string | null }>(
         orgId,
-        `SELECT b.property_id AS "propertyId"
+        `SELECT p.id AS "propertyId"
          FROM public.dorm_fee_charges c
          JOIN public.dorm_allocations a ON a.id = c.allocation_id
          LEFT JOIN public.dorm_beds b ON b.id = a.bed_id
+         LEFT JOIN public.dorm_rooms dr ON dr.id = b.dorm_room_id
+         LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+         LEFT JOIN public.floors f ON f.id = sp.floor_id
+         LEFT JOIN public.buildings bld ON bld.id = f.building_id
+         LEFT JOIN public.properties p ON p.id = bld.property_id
          WHERE c.organization_id = $1 AND c.id = $2
          LIMIT 1;`,
         [orgId, entityId],
@@ -866,8 +871,8 @@ export class NotificationsService implements OnModuleInit {
            c.due_date AS "dueDate",
            c.net_amount_paise AS "netAmountPaise",
            c.paid_amount_paise AS "paidAmountPaise",
-           b.bed_code AS "bedCode",
-           b.property_id AS "propertyId",
+           COALESCE(b.bed_identifier, sp.identifier, b.id) AS "bedCode",
+           p.id AS "propertyId",
            r.id AS "residentId",
            r.name AS "residentName",
            r.email AS "residentEmail",
@@ -876,6 +881,11 @@ export class NotificationsService implements OnModuleInit {
          JOIN public.dorm_residents r ON r.id = c.resident_id
          JOIN public.dorm_allocations a ON a.id = c.allocation_id
          LEFT JOIN public.dorm_beds b ON b.id = a.bed_id
+         LEFT JOIN public.dorm_rooms dr ON dr.id = b.dorm_room_id
+         LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+         LEFT JOIN public.floors f ON f.id = sp.floor_id
+         LEFT JOIN public.buildings bld ON bld.id = f.building_id
+         LEFT JOIN public.properties p ON p.id = bld.property_id
          WHERE c.organization_id = $1 AND c.id = $2
          LIMIT 1;`,
         [orgId, entityId],

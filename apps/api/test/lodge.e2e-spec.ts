@@ -86,7 +86,7 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       .send({
         identifier: 'Room 101',
         displayName: 'Deluxe AC Room 101',
-        spaceType: 'lodge_room',
+        spaceType: 'accommodation',
       })
       .expect(201);
     room101SpaceId = sp101.body.id;
@@ -97,7 +97,7 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
       .send({
         identifier: 'Room 102',
         displayName: 'Standard Room 102',
-        spaceType: 'lodge_room',
+        spaceType: 'accommodation',
       })
       .expect(201);
     room102SpaceId = sp102.body.id;
@@ -137,14 +137,14 @@ describe('Phase 4 - Lodge / Guesthouse Operations & Finance Sync (e2e)', () => {
     await app.close();
   });
 
-  it('1. configures lodge_room spaces, rejects non-lodge spaces, and lists unconfigured rooms', async () => {
+  it('1. configures accommodation spaces, rejects non-accommodation spaces, and lists unconfigured rooms', async () => {
     const unconfBefore = await request(app.getHttpServer())
       .get('/api/v1/lodge/rooms/unconfigured')
       .set('x-organization-id', orgA)
       .expect(200);
     expect(unconfBefore.body).toHaveLength(2);
 
-    // Non-lodge_room space rejected
+    // Non-accommodation space rejected
     await request(app.getHttpServer())
       .post('/api/v1/lodge/rooms')
       .set('x-organization-id', orgA)

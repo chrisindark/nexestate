@@ -102,7 +102,7 @@ describe('FloorsService.deleteFloor', () => {
       /assigned to a business/,
     ],
     ['lodge rooms', { hasLodgeRooms: true }, /lodge rooms/],
-    ['dormitory beds', { hasDormBeds: true }, /dormitory beds/],
+    ['dormitory rooms', { hasDormBeds: true }, /dormitory rooms/],
     ['active spaces', { hasActiveSpaces: true }, /active spaces/],
   ])('refuses to delete a floor with %s', async (_label, flags, message) => {
     const { service, client } = setup(flags);

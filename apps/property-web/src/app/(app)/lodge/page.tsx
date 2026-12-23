@@ -11,10 +11,12 @@ import {
   DoorOpen,
   FolderLock,
   IndianRupee,
+  Pencil,
   Plus,
   Receipt,
   RotateCcw,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   Wrench,
@@ -46,6 +48,7 @@ import {
   checkOutLodgeReservation,
   configureLodgeRoom,
   createLodgeGuest,
+  deleteLodgeRoom,
   createLodgeReservation,
   fetchAvailableLodgeRooms,
   fetchBusinesses,
@@ -78,6 +81,7 @@ import {
   Skeleton,
   TabBar,
   Textarea,
+  useConfirm,
   useToast,
   type BadgeVariant,
 } from '@/components/ui';
@@ -121,6 +125,7 @@ function LodgePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
+  const confirm = useConfirm();
 
   const [tab, setTab] = useState<LodgeTab>('reservations');
   const [viewFilter, setViewFilter] = useState<ResViewFilter>('all');
@@ -145,6 +150,7 @@ function LodgePageContent() {
 
   // Configure Room Modal
   const [isRoomOpen, setIsRoomOpen] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<LodgeRoom | null>(null);
   const [rmMode, setRmMode] = useState<'standalone' | 'space'>('standalone');
   const [rmSpaceId, setRmSpaceId] = useState('');
   const [rmNumber, setRmNumber] = useState('');
@@ -236,13 +242,56 @@ function LodgePageContent() {
 
   const openAddRoomModal = useCallback(() => {
     const hasSpaces = unconfiguredSpaces.length > 0;
+    setEditingRoom(null);
     setRmMode(hasSpaces ? 'space' : 'standalone');
     setRmSpaceId(hasSpaces ? unconfiguredSpaces[0].id : '');
     setRmNumber('');
     setRmName('');
     setRmBusinessId(businesses.find((b) => b.businessType === 'lodge')?.id || businesses[0]?.id || '');
+    setRmCategory('standard');
+    setRmBedCount('1');
+    setRmMaxOcc('2');
+    setRmRateRupees('1500');
+    setRmAmenities('');
     setIsRoomOpen(true);
   }, [unconfiguredSpaces, businesses]);
+
+  const openEditRoomModal = useCallback((room: LodgeRoom) => {
+    setEditingRoom(room);
+    setRmMode(room.spaceId ? 'space' : 'standalone');
+    setRmSpaceId(room.spaceId || unconfiguredSpaces[0]?.id || '');
+    setRmNumber(room.roomNumber || '');
+    setRmName(room.roomName || '');
+    setRmBusinessId(room.businessId || '');
+    setRmCategory(room.roomCategory);
+    setRmBedCount(String(room.bedCount));
+    setRmMaxOcc(String(room.maxOccupancy));
+    setRmRateRupees((room.baseNightlyRatePaise / 100).toFixed(2));
+    setRmAmenities(room.amenities || '');
+    setIsRoomOpen(true);
+  }, [unconfiguredSpaces]);
+
+  const spaceOptions = useMemo(() => {
+    const list = [...unconfiguredSpaces];
+    if (
+      editingRoom?.spaceId &&
+      !list.some((sp) => sp.id === editingRoom.spaceId)
+    ) {
+      list.unshift({
+        id: editingRoom.spaceId,
+        organizationId: editingRoom.organizationId,
+        floorId: editingRoom.floorId || '',
+        identifier: editingRoom.spaceIdentifier,
+        displayName: editingRoom.spaceDisplayName,
+        spaceType: 'accommodation',
+        status: 'available',
+        propertyName: editingRoom.propertyName || undefined,
+        createdAt: editingRoom.createdAt,
+        updatedAt: editingRoom.updatedAt,
+      });
+    }
+    return list;
+  }, [unconfiguredSpaces, editingRoom]);
 
   const openNewReservation = useCallback(() => {
     const firstRoom = rooms.find((r) => r.isSellable && r.operationalStatus !== 'maintenance') ?? rooms[0];
@@ -308,26 +357,65 @@ function LodgePageContent() {
       toast.error('Room number required', 'Enter a room number or identifier.');
       return;
     }
+    if (rmMode === 'space' && !rmSpaceId) {
+      toast.error('Space required', 'Select a property space for this room.');
+      return;
+    }
     setIsSavingRoom(true);
     try {
-      await configureLodgeRoom({
-        spaceId: rmMode === 'space' ? rmSpaceId : undefined,
-        businessId: rmBusinessId || undefined,
-        roomNumber: rmMode === 'standalone' ? rmNumber.trim() : undefined,
-        roomName: rmMode === 'standalone' ? rmName.trim() || rmNumber.trim() : undefined,
+      const payload = {
+        spaceId: rmMode === 'space' ? rmSpaceId : null,
+        businessId: rmBusinessId || null,
+        roomNumber: rmMode === 'standalone' ? rmNumber.trim() : null,
+        roomName: rmMode === 'standalone' ? rmName.trim() || rmNumber.trim() : null,
         roomCategory: rmCategory,
         bedCount: Number.parseInt(rmBedCount, 10) || 1,
         maxOccupancy: Number.parseInt(rmMaxOcc, 10) || 2,
         baseNightlyRatePaise: ratePaise,
-        amenities: rmAmenities.trim() || undefined,
-      });
-      toast.success('Room added', 'Room is now active in Lodge inventory.');
+        amenities: rmAmenities.trim() || null,
+      };
+      if (editingRoom) {
+        await updateLodgeRoom(editingRoom.id, payload);
+        toast.success('Room updated', 'Room details saved.');
+      } else {
+        await configureLodgeRoom({
+          ...payload,
+          spaceId: payload.spaceId || undefined,
+          businessId: payload.businessId || undefined,
+          roomNumber: payload.roomNumber || undefined,
+          roomName: payload.roomName || undefined,
+          amenities: payload.amenities || undefined,
+        });
+        toast.success('Room added', 'Room is now active in Lodge inventory.');
+      }
       setIsRoomOpen(false);
+      setEditingRoom(null);
       await loadData();
     } catch (err: unknown) {
-      toast.error('Failed to add room', err instanceof Error ? err.message : 'Request failed.');
+      toast.error(
+        editingRoom ? 'Failed to update room' : 'Failed to add room',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
     } finally {
       setIsSavingRoom(false);
+    }
+  };
+
+  const handleDeleteRoom = async (room: LodgeRoom) => {
+    const ok = await confirm({
+      title: `Delete room "${room.spaceIdentifier}"?`,
+      description:
+        'This removes the lodge room and releases its linked space. Rooms with reservation history cannot be deleted.',
+      confirmLabel: 'Delete room',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await deleteLodgeRoom(room.id);
+      toast.success('Room deleted', 'Linked space released back to available.');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Delete failed', err instanceof Error ? err.message : 'Unable to delete room.');
     }
   };
 
@@ -550,7 +638,7 @@ function LodgePageContent() {
               <BedDouble className="w-4 h-4" aria-hidden="true" />
               <span>
                 {unconfiguredSpaces.length > 0
-                  ? `Add room (${unconfiguredSpaces.length} unconfigured)`
+                  ? `Add room (${unconfiguredSpaces.length} spaces)`
                   : 'Add room'}
               </span>
             </Button>
@@ -691,7 +779,7 @@ function LodgePageContent() {
             title="No lodge rooms configured yet"
             description={
               unconfiguredSpaces.length > 0
-                ? 'You have Lodge Room spaces ready in your properties, or you can add standalone lodge rooms directly.'
+                ? 'You have accommodation spaces ready in your properties, or you can add standalone lodge rooms directly.'
                 : 'Add rooms with room numbers and nightly rates to start taking guest reservations right away.'
             }
             primaryAction={
@@ -960,6 +1048,22 @@ function LodgePageContent() {
                         </span>
                       </Button>
                     )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openEditRoomModal(rm)}
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Edit</span>
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => handleDeleteRoom(rm)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Delete</span>
+                    </Button>
                   </div>
                 </Card>
               );
@@ -1026,21 +1130,25 @@ function LodgePageContent() {
       <Modal
         open={isRoomOpen}
         onClose={() => setIsRoomOpen(false)}
-        title="Configure lodge room"
-        description="Attach nightly rate, category, and occupancy rules to a Lodge Room space."
+        title={editingRoom ? 'Edit lodge room' : 'Configure lodge room'}
+        description={
+          editingRoom
+            ? 'Update room details, reassign or unlink its physical space, or change the owning lodge business.'
+            : 'Attach nightly rate, category, and occupancy rules to an accommodation space.'
+        }
         footer={
           <>
             <Button variant="ghost" onClick={() => setIsRoomOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" form="cfg-lodge-room" variant="primary" loading={isSavingRoom}>
-              Save room
+              {editingRoom ? 'Save changes' : 'Save room'}
             </Button>
           </>
         }
       >
         <form id="cfg-lodge-room" onSubmit={handleConfigureRoom} className="space-y-4">
-          {unconfiguredSpaces.length > 0 && (
+          {(spaceOptions.length > 0 || editingRoom?.spaceId) && (
             <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1">
               <button
                 type="button"
@@ -1062,17 +1170,18 @@ function LodgePageContent() {
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Link property space ({unconfiguredSpaces.length})
+                Link property space ({spaceOptions.length})
               </button>
             </div>
           )}
 
-          {rmMode === 'space' && unconfiguredSpaces.length > 0 ? (
+          {rmMode === 'space' && (spaceOptions.length > 0) ? (
             <Field label="Space" required>
               <Select value={rmSpaceId} onChange={(e) => setRmSpaceId(e.target.value)} required>
-                {unconfiguredSpaces.map((sp) => (
+                {spaceOptions.map((sp) => (
                   <option key={sp.id} value={sp.id}>
                     {sp.propertyName} — {sp.identifier} ({sp.displayName})
+                    {editingRoom?.spaceId === sp.id ? ' · current' : ''}
                   </option>
                 ))}
               </Select>

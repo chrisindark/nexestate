@@ -16,6 +16,12 @@ export class SpacesService {
     private readonly quotas: QuotasService,
   ) {}
 
+  private normalizeSpaceType(spaceType: SpaceType): SpaceType {
+    return spaceType === 'lodge_room' || spaceType === 'dorm_bed'
+      ? 'accommodation'
+      : spaceType;
+  }
+
   async getAllSpaces(
     orgId: string,
     filters?: {
@@ -80,7 +86,11 @@ export class SpacesService {
         al.id AS "leaseId",
         al.lease_number AS "leaseNumber",
         al.tenant_name AS "leaseTenantName",
-        al.start_date AS "leaseStartDate"
+        al.start_date AS "leaseStartDate",
+        lrm.id AS "lodgeRoomId",
+        COALESCE(lrm.room_name, lrm.room_number) AS "lodgeRoomLabel",
+        drm.id AS "dormRoomId",
+        COALESCE(drm.room_name, drm.room_number) AS "dormRoomLabel"
       FROM spaces s
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
@@ -107,6 +117,10 @@ export class SpacesService {
         ORDER BY l.created_at DESC
         LIMIT 1
       ) al ON TRUE
+      LEFT JOIN lodge_rooms lrm
+        ON lrm.organization_id = s.organization_id AND lrm.space_id = s.id
+      LEFT JOIN dorm_rooms drm
+        ON drm.organization_id = s.organization_id AND drm.space_id = s.id
       WHERE ${where.join(' AND ')}
       ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
       params,
@@ -143,6 +157,19 @@ export class SpacesService {
             startDate: r.leaseStartDate,
           }
         : null,
+      accommodationLink: r.lodgeRoomId
+        ? {
+            kind: 'lodge_room',
+            id: r.lodgeRoomId,
+            label: r.lodgeRoomLabel || r.identifier,
+          }
+        : r.dormRoomId
+          ? {
+              kind: 'dorm_room',
+              id: r.dormRoomId,
+              label: r.dormRoomLabel || r.identifier,
+            }
+          : null,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     }));
@@ -179,7 +206,11 @@ export class SpacesService {
         al.id AS "leaseId",
         al.lease_number AS "leaseNumber",
         al.tenant_name AS "leaseTenantName",
-        al.start_date AS "leaseStartDate"
+        al.start_date AS "leaseStartDate",
+        lrm.id AS "lodgeRoomId",
+        COALESCE(lrm.room_name, lrm.room_number) AS "lodgeRoomLabel",
+        drm.id AS "dormRoomId",
+        COALESCE(drm.room_name, drm.room_number) AS "dormRoomLabel"
       FROM spaces s
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
@@ -206,6 +237,10 @@ export class SpacesService {
         ORDER BY l.created_at DESC
         LIMIT 1
       ) al ON TRUE
+      LEFT JOIN lodge_rooms lrm
+        ON lrm.organization_id = s.organization_id AND lrm.space_id = s.id
+      LEFT JOIN dorm_rooms drm
+        ON drm.organization_id = s.organization_id AND drm.space_id = s.id
       WHERE s.organization_id = $1 AND s.id = $2 AND s.status != 'inactive';`,
       [orgId, id],
     );
@@ -246,6 +281,19 @@ export class SpacesService {
             startDate: r.leaseStartDate,
           }
         : null,
+      accommodationLink: r.lodgeRoomId
+        ? {
+            kind: 'lodge_room',
+            id: r.lodgeRoomId,
+            label: r.lodgeRoomLabel || r.identifier,
+          }
+        : r.dormRoomId
+          ? {
+              kind: 'dorm_room',
+              id: r.dormRoomId,
+              label: r.dormRoomLabel || r.identifier,
+            }
+          : null,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     };
@@ -260,6 +308,7 @@ export class SpacesService {
     const status = dto.status ?? 'available';
     const areaSqFt = dto.areaSqFt ?? null;
     const notes = dto.notes ?? null;
+    const spaceType = this.normalizeSpaceType(dto.spaceType);
 
     await this.db.tenantTransaction(orgId, async (client) => {
       // Verify parent floor exists and belongs to this organization
@@ -294,7 +343,7 @@ export class SpacesService {
           floorId,
           dto.identifier,
           dto.displayName,
-          dto.spaceType,
+          spaceType,
           status,
           areaSqFt,
           notes,
@@ -311,6 +360,23 @@ export class SpacesService {
     dto: UpdateSpaceDto,
   ): Promise<Space> {
     const existing = await this.getSpaceById(orgId, id);
+    const nextSpaceType =
+      dto.spaceType !== undefined
+        ? this.normalizeSpaceType(dto.spaceType)
+        : undefined;
+
+    if (existing.accommodationLink) {
+      if (nextSpaceType !== undefined && nextSpaceType !== 'accommodation') {
+        throw new ConflictException(
+          `Cannot change space type while it is linked to ${existing.accommodationLink.kind === 'lodge_room' ? 'a lodge room' : 'a dormitory room'}. Unlink the room first.`,
+        );
+      }
+      if (dto.status !== undefined && dto.status !== existing.status) {
+        throw new ConflictException(
+          `Cannot change space status while it is linked to ${existing.accommodationLink.kind === 'lodge_room' ? 'a lodge room' : 'a dormitory room'}. Update the room or unlink it first.`,
+        );
+      }
+    }
 
     if (dto.identifier && dto.identifier !== existing.identifier) {
       const dupCheck = await this.db.tenantQuery(
@@ -337,9 +403,9 @@ export class SpacesService {
       fields.push(`display_name = $${idx++}`);
       values.push(dto.displayName);
     }
-    if (dto.spaceType !== undefined) {
+    if (nextSpaceType !== undefined) {
       fields.push(`space_type = $${idx++}`);
-      values.push(dto.spaceType);
+      values.push(nextSpaceType);
     }
     if (dto.status !== undefined) {
       fields.push(`status = $${idx++}`);
@@ -374,6 +440,12 @@ export class SpacesService {
 
   async deleteSpace(orgId: string, id: string): Promise<void> {
     const space = await this.getSpaceById(orgId, id);
+
+    if (space.accommodationLink) {
+      throw new ConflictException(
+        `Cannot delete space '${space.identifier}' because it is linked to ${space.accommodationLink.kind === 'lodge_room' ? 'a lodge room' : 'a dormitory room'}. Remove or unlink the room first.`,
+      );
+    }
 
     if (space.assignedBusiness) {
       throw new ConflictException(

@@ -1,4 +1,4 @@
-import { OmitType, PartialType } from '@nestjs/swagger';
+import { PartialType } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsIn,
@@ -20,11 +20,11 @@ import {
 export class ConfigureLodgeRoomDto {
   @IsOptional()
   @IsString()
-  spaceId?: string;
+  spaceId?: string | null;
 
   @IsOptional()
   @IsString()
-  businessId?: string;
+  businessId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -77,6 +77,4 @@ export class ConfigureLodgeRoomDto {
   notes?: string;
 }
 
-export class UpdateLodgeRoomDto extends PartialType(
-  OmitType(ConfigureLodgeRoomDto, ['spaceId', 'businessId'] as const),
-) {}
+export class UpdateLodgeRoomDto extends PartialType(ConfigureLodgeRoomDto) {}

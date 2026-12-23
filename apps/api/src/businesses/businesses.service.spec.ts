@@ -51,10 +51,18 @@ describe('BusinessesService space assignment & lease coexistence', () => {
     });
 
     db.tenantQuery.mockImplementation(async (_orgId: string, sql: string) => {
+      if (sql.includes("sp.space_type IN ('accommodation'")) {
+        return { rows: [] };
+      }
       if (sql.includes('FROM spaces')) {
         return {
           rows: [
-            { id: 'spc-1', status: 'occupied', space_type: 'commercial_food' },
+            {
+              id: 'spc-1',
+              identifier: 'Shop G-01',
+              status: 'occupied',
+              space_type: 'commercial_food',
+            },
           ],
         };
       }
@@ -72,12 +80,20 @@ describe('BusinessesService space assignment & lease coexistence', () => {
       }),
     ).resolves.toMatchObject({ id: 'biz-1' });
 
-    // Lodge room with active lease is still blocked
+    // Legacy lodge space is blocked as accommodation
     db.tenantQuery.mockImplementation(async (_orgId: string, sql: string) => {
+      if (sql.includes("sp.space_type IN ('accommodation'")) {
+        return { rows: [{ '?column?': 1 }] };
+      }
       if (sql.includes('FROM spaces')) {
         return {
           rows: [
-            { id: 'spc-room', status: 'occupied', space_type: 'lodge_room' },
+            {
+              id: 'spc-room',
+              identifier: 'Room 102',
+              status: 'occupied',
+              space_type: 'lodge_room',
+            },
           ],
         };
       }

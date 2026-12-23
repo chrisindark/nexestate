@@ -1407,7 +1407,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["LodgeController_deleteRoom_v1"];
         options?: never;
         head?: never;
         patch: operations["LodgeController_updateRoom_v1"];
@@ -1621,7 +1621,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/dormitory/beds/unconfigured": {
+    "/api/v1/dormitory/rooms/unconfigured": {
         parameters: {
             query?: never;
             header?: never;
@@ -1635,6 +1635,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dormitory/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DormitoryController_getRooms_v1"];
+        put?: never;
+        post: operations["DormitoryController_configureRoom_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dormitory/rooms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["DormitoryController_deleteRoom_v1"];
+        options?: never;
+        head?: never;
+        patch: operations["DormitoryController_updateRoom_v1"];
         trace?: never;
     };
     "/api/v1/dormitory/beds/available": {
@@ -1679,7 +1711,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["DormitoryController_deleteBed_v1"];
         options?: never;
         head?: never;
         patch: operations["DormitoryController_updateBed_v1"];
@@ -2223,6 +2255,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["InventoryController_copyProducts_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/product/{id}/generate-barcode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InventoryController_generateProductBarcode_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4294,7 +4342,7 @@ export interface components {
             identifier: string;
             displayName: string;
             /** @enum {string} */
-            spaceType: "commercial_retail" | "commercial_food" | "residential" | "lodge_room" | "dorm_bed" | "common_area";
+            spaceType: "commercial_retail" | "commercial_food" | "residential" | "accommodation" | "lodge_room" | "dorm_bed" | "common_area";
             /** @enum {string} */
             status?: "available" | "occupied" | "maintenance" | "inactive";
             areaSqFt?: number;
@@ -4304,7 +4352,7 @@ export interface components {
             identifier?: string;
             displayName?: string;
             /** @enum {string} */
-            spaceType?: "commercial_retail" | "commercial_food" | "residential" | "lodge_room" | "dorm_bed" | "common_area";
+            spaceType?: "commercial_retail" | "commercial_food" | "residential" | "accommodation" | "lodge_room" | "dorm_bed" | "common_area";
             /** @enum {string} */
             status?: "available" | "occupied" | "maintenance" | "inactive";
             areaSqFt?: number;
@@ -4467,8 +4515,8 @@ export interface components {
             referenceNumber?: string;
         };
         ConfigureLodgeRoomDto: {
-            spaceId?: string;
-            businessId?: string;
+            spaceId?: string | null;
+            businessId?: string | null;
             roomNumber?: string;
             roomName?: string;
             /** @enum {string} */
@@ -4485,6 +4533,8 @@ export interface components {
             notes?: string;
         };
         UpdateLodgeRoomDto: {
+            spaceId?: string | null;
+            businessId?: string | null;
             roomNumber?: string;
             roomName?: string;
             /** @enum {string} */
@@ -4580,12 +4630,36 @@ export interface components {
         ReverseLodgePaymentDto: {
             reason: string;
         };
+        ConfigureDormRoomDto: {
+            spaceId?: string | null;
+            businessId?: string | null;
+            roomNumber?: string | null;
+            roomName?: string | null;
+            /** @enum {string} */
+            genderPolicy?: "mixed" | "male" | "female";
+            /** @enum {string} */
+            operationalStatus?: "available" | "occupied" | "maintenance";
+            /** @enum {string} */
+            housekeepingStatus?: "clean" | "dirty" | "out_of_order";
+            notes?: string | null;
+        };
+        UpdateDormRoomDto: {
+            spaceId?: string | null;
+            businessId?: string | null;
+            roomNumber?: string | null;
+            roomName?: string | null;
+            /** @enum {string} */
+            genderPolicy?: "mixed" | "male" | "female";
+            /** @enum {string} */
+            operationalStatus?: "available" | "occupied" | "maintenance";
+            /** @enum {string} */
+            housekeepingStatus?: "clean" | "dirty" | "out_of_order";
+            notes?: string | null;
+        };
         ConfigureDormBedDto: {
-            spaceId?: string;
-            businessId?: string;
+            dormRoomId: string;
             bedIdentifier?: string;
             bedName?: string;
-            roomLabel?: string;
             /** @enum {string} */
             bedType?: "single" | "lower_bunk" | "upper_bunk";
             /** @enum {string} */
@@ -4601,9 +4675,9 @@ export interface components {
             notes?: string;
         };
         UpdateDormBedDto: {
+            dormRoomId?: string;
             bedIdentifier?: string;
             bedName?: string;
-            roomLabel?: string;
             /** @enum {string} */
             bedType?: "single" | "lower_bunk" | "upper_bunk";
             /** @enum {string} */
@@ -6964,7 +7038,7 @@ export interface operations {
                 propertyId?: string;
                 buildingId?: string;
                 floorId?: string;
-                spaceType?: "commercial_retail" | "commercial_food" | "residential" | "lodge_room" | "dorm_bed" | "common_area";
+                spaceType?: "commercial_retail" | "commercial_food" | "residential" | "accommodation" | "lodge_room" | "dorm_bed" | "common_area";
                 status?: "available" | "occupied" | "maintenance" | "inactive";
             };
             header?: never;
@@ -8157,6 +8231,25 @@ export interface operations {
             };
         };
     };
+    LodgeController_deleteRoom_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     LodgeController_updateRoom_v1: {
         parameters: {
             query?: never;
@@ -8559,6 +8652,98 @@ export interface operations {
             };
         };
     };
+    DormitoryController_getRooms_v1: {
+        parameters: {
+            query?: {
+                propertyId?: string;
+                businessId?: string;
+                operationalStatus?: "available" | "occupied" | "maintenance";
+                housekeepingStatus?: "clean" | "dirty" | "out_of_order";
+                genderPolicy?: "mixed" | "male" | "female";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+        };
+    };
+    DormitoryController_configureRoom_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigureDormRoomDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    DormitoryController_deleteRoom_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DormitoryController_updateRoom_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDormRoomDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     DormitoryController_getAvailableBeds_v1: {
         parameters: {
             query: {
@@ -8626,6 +8811,25 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
+            };
+        };
+    };
+    DormitoryController_deleteBed_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -9445,7 +9649,9 @@ export interface operations {
     InventoryController_createProduct_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9591,7 +9797,9 @@ export interface operations {
     InventoryController_updateProduct_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 id: string;
             };
@@ -9652,6 +9860,29 @@ export interface operations {
                 "application/json": components["schemas"]["CopyProductsDto"];
             };
         };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    InventoryController_generateProductBarcode_v1: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             201: {
                 headers: {
@@ -9804,7 +10035,9 @@ export interface operations {
     InventoryOpsController_createReceiving_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -9968,7 +10201,9 @@ export interface operations {
     InventoryOpsController_createAudit_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
             };
@@ -10017,7 +10252,9 @@ export interface operations {
     InventoryOpsController_updateAuditCounts_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
                 sessionId: string;
@@ -10043,7 +10280,9 @@ export interface operations {
     InventoryOpsController_confirmAudit_v1: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "x-pos-cashier-token": string;
+            };
             path: {
                 businessId: string;
                 sessionId: string;

@@ -1,8 +1,9 @@
-import { OmitType, PartialType } from '@nestjs/swagger';
+import { PartialType } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
@@ -20,13 +21,9 @@ import {
 } from '../../common/types.js';
 
 export class ConfigureDormBedDto {
-  @IsOptional()
+  @IsNotEmpty()
   @IsString()
-  spaceId?: string;
-
-  @IsOptional()
-  @IsString()
-  businessId?: string;
+  dormRoomId!: string;
 
   @IsOptional()
   @IsString()
@@ -37,11 +34,6 @@ export class ConfigureDormBedDto {
   @IsString()
   @MaxLength(128)
   bedName?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  roomLabel?: string;
 
   @IsOptional()
   @IsIn(DORM_BED_TYPES)
@@ -83,6 +75,4 @@ export class ConfigureDormBedDto {
   notes?: string;
 }
 
-export class UpdateDormBedDto extends PartialType(
-  OmitType(ConfigureDormBedDto, ['spaceId', 'businessId'] as const),
-) {}
+export class UpdateDormBedDto extends PartialType(ConfigureDormBedDto) {}

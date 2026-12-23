@@ -56,6 +56,7 @@ const SPACE_TYPE_META: Record<string, { label: string; icon: LucideIcon }> = {
   commercial_retail: { label: 'Retail shop', icon: ShoppingBag },
   commercial_food: { label: 'Food & beverage', icon: Utensils },
   residential: { label: 'Residential unit', icon: Building2 },
+  accommodation: { label: 'Accommodation', icon: BedDouble },
   lodge_room: { label: 'Lodge room', icon: BedDouble },
   dorm_bed: { label: 'Dormitory bed', icon: Bed },
   common_area: { label: 'Common area', icon: Landmark },

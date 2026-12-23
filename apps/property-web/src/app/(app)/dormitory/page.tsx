@@ -10,10 +10,12 @@ import {
   DoorClosed,
   DoorOpen,
   IndianRupee,
+  Pencil,
   Plus,
   Receipt,
   RotateCcw,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   Wrench,
@@ -31,6 +33,7 @@ import type {
   DormHousekeepingStatus,
   DormOperationalStatus,
   DormResident,
+  DormRoom,
   DormitorySummary,
   FinanceAccount,
   RentPaymentMethod,
@@ -41,6 +44,7 @@ import {
   addDormFeeCharge,
   cancelDormAllocation,
   configureDormBed,
+  configureDormRoom,
   createDormAllocation,
   createDormResident,
   fetchAvailableDormBeds,
@@ -49,9 +53,12 @@ import {
   fetchDormAllocation,
   fetchDormBeds,
   fetchDormResidents,
+  fetchDormRooms,
   fetchDormitorySummary,
   fetchFinanceAccounts,
-  fetchUnconfiguredDormBeds,
+  fetchUnconfiguredDormRooms,
+  deleteDormBed,
+  deleteDormRoom,
   formatPaise,
   moveInDormAllocation,
   moveOutDormAllocation,
@@ -61,6 +68,7 @@ import {
   rupeesToPaiseExact,
   transferDormBed,
   updateDormBed,
+  updateDormRoom,
 } from '@/lib/api';
 import {
   Badge,
@@ -76,6 +84,7 @@ import {
   Skeleton,
   TabBar,
   Textarea,
+  useConfirm,
   useToast,
   type BadgeVariant,
 } from '@/components/ui';
@@ -103,6 +112,7 @@ function DormitoryPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
+  const confirm = useConfirm();
 
   const [tab, setTab] = useState<DormTab>('allocations');
   const [statusFilter, setStatusFilter] = useState<'all' | DormAllocationStatus>('all');
@@ -110,6 +120,7 @@ function DormitoryPageContent() {
 
   const [summary, setSummary] = useState<DormitorySummary | null>(null);
   const [beds, setBeds] = useState<DormBed[]>([]);
+  const [rooms, setRooms] = useState<DormRoom[]>([]);
   const [unconfiguredSpaces, setUnconfiguredSpaces] = useState<Space[]>([]);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [residents, setResidents] = useState<DormResident[]>([]);
@@ -124,14 +135,26 @@ function DormitoryPageContent() {
   const [availEnd, setAvailEnd] = useState('');
   const [availableBedIds, setAvailableBedIds] = useState<Set<string> | null>(null);
 
+  // Configure Room Modal
+  const [isRoomOpen, setIsRoomOpen] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<DormRoom | null>(null);
+  const [roomMode, setRoomMode] = useState<'standalone' | 'space'>('standalone');
+  const [roomSpaceId, setRoomSpaceId] = useState('');
+  const [roomNumber, setRoomNumber] = useState('');
+  const [roomName, setRoomName] = useState('');
+  const [roomBusinessId, setRoomBusinessId] = useState('');
+  const [roomGender, setRoomGender] = useState<DormGenderPolicy>('mixed');
+  const [roomOpStatus, setRoomOpStatus] = useState<DormOperationalStatus>('available');
+  const [roomHkStatus, setRoomHkStatus] = useState<DormHousekeepingStatus>('clean');
+  const [roomNotes, setRoomNotes] = useState('');
+  const [isSavingRoom, setIsSavingRoom] = useState(false);
+
   // Configure Bed Modal
   const [isBedOpen, setIsBedOpen] = useState(false);
-  const [bedMode, setBedMode] = useState<'standalone' | 'space'>('standalone');
-  const [bedSpaceId, setBedSpaceId] = useState('');
+  const [editingBed, setEditingBed] = useState<DormBed | null>(null);
+  const [bedRoomId, setBedRoomId] = useState('');
   const [bedIdentifier, setBedIdentifier] = useState('');
   const [bedName, setBedName] = useState('');
-  const [bedBusinessId, setBedBusinessId] = useState('');
-  const [bedRoomLabel, setBedRoomLabel] = useState('General Dorm');
   const [bedType, setBedType] = useState<DormBedType>('single');
   const [bedGender, setBedGender] = useState<DormGenderPolicy>('mixed');
   const [bedMonthlyRupees, setBedMonthlyRupees] = useState('5000');
@@ -191,10 +214,11 @@ function DormitoryPageContent() {
     setIsLoading(true);
     setError(null);
     try {
-      const [sumData, bedRows, unconfRows, bizRows, resRows, allocRows, accRows] = await Promise.all([
+      const [sumData, bedRows, roomRows, unconfRows, bizRows, resRows, allocRows, accRows] = await Promise.all([
         fetchDormitorySummary(),
         fetchDormBeds(),
-        fetchUnconfiguredDormBeds().catch(() => [] as Space[]),
+        fetchDormRooms(),
+        fetchUnconfiguredDormRooms().catch(() => [] as Space[]),
         fetchBusinesses().catch(() => [] as Business[]),
         fetchDormResidents(residentSearch || undefined),
         fetchDormAllocations({
@@ -204,6 +228,7 @@ function DormitoryPageContent() {
       ]);
       setSummary(sumData);
       setBeds(bedRows);
+      setRooms(roomRows);
       setUnconfiguredSpaces(unconfRows);
       setBusinesses(bizRows);
       setResidents(resRows);
@@ -220,17 +245,89 @@ function DormitoryPageContent() {
     loadData();
   }, [loadData]);
 
-  const openAddBedModal = useCallback(() => {
+  const openAddRoomModal = useCallback(() => {
     const hasSpaces = unconfiguredSpaces.length > 0;
-    setBedMode(hasSpaces ? 'space' : 'standalone');
-    setBedSpaceId(hasSpaces ? unconfiguredSpaces[0].id : '');
-    setBedIdentifier('');
-    setBedName('');
-    setBedBusinessId(
+    setEditingRoom(null);
+    setRoomMode(hasSpaces ? 'space' : 'standalone');
+    setRoomSpaceId(hasSpaces ? unconfiguredSpaces[0].id : '');
+    setRoomNumber('');
+    setRoomName('');
+    setRoomBusinessId(
       businesses.find((b) => b.businessType === 'dormitory')?.id || businesses[0]?.id || '',
     );
-    setIsBedOpen(true);
+    setRoomGender('mixed');
+    setRoomOpStatus('available');
+    setRoomHkStatus('clean');
+    setRoomNotes('');
+    setIsRoomOpen(true);
   }, [unconfiguredSpaces, businesses]);
+
+  const openEditRoomModal = useCallback((room: DormRoom) => {
+    setEditingRoom(room);
+    setRoomMode(room.spaceId ? 'space' : 'standalone');
+    setRoomSpaceId(room.spaceId || unconfiguredSpaces[0]?.id || '');
+    setRoomNumber(room.roomNumber || '');
+    setRoomName(room.roomName || '');
+    setRoomBusinessId(room.businessId || '');
+    setRoomGender(room.genderPolicy);
+    setRoomOpStatus(room.operationalStatus);
+    setRoomHkStatus(room.housekeepingStatus);
+    setRoomNotes(room.notes || '');
+    setIsRoomOpen(true);
+  }, [unconfiguredSpaces]);
+
+  const roomSpaceOptions = useMemo(() => {
+    const list = [...unconfiguredSpaces];
+    if (
+      editingRoom?.spaceId &&
+      !list.some((sp) => sp.id === editingRoom.spaceId)
+    ) {
+      list.unshift({
+        id: editingRoom.spaceId,
+        organizationId: editingRoom.organizationId,
+        floorId: editingRoom.floorId || '',
+        identifier: editingRoom.spaceIdentifier || editingRoom.roomLabel,
+        displayName: editingRoom.spaceDisplayName || editingRoom.roomLabel,
+        spaceType: 'accommodation',
+        status: 'available',
+        propertyName: editingRoom.propertyName || undefined,
+        createdAt: editingRoom.createdAt,
+        updatedAt: editingRoom.updatedAt,
+      });
+    }
+    return list;
+  }, [unconfiguredSpaces, editingRoom]);
+
+  const openAddBedModal = useCallback((roomId?: string) => {
+    if (rooms.length === 0) {
+      openAddRoomModal();
+      return;
+    }
+    const targetRoomId =
+      roomId && rooms.some((r) => r.id === roomId) ? roomId : rooms[0].id;
+    const targetRoom = rooms.find((r) => r.id === targetRoomId);
+    setEditingBed(null);
+    setBedRoomId(targetRoomId);
+    setBedIdentifier('');
+    setBedName('');
+    setBedType('single');
+    setBedGender(targetRoom?.genderPolicy || 'mixed');
+    setBedMonthlyRupees('5000');
+    setBedDepositRupees('5000');
+    setIsBedOpen(true);
+  }, [rooms, openAddRoomModal]);
+
+  const openEditBedModal = useCallback((bed: DormBed) => {
+    setEditingBed(bed);
+    setBedRoomId(bed.dormRoomId);
+    setBedIdentifier(bed.bedIdentifier || '');
+    setBedName(bed.bedName || '');
+    setBedType(bed.bedType);
+    setBedGender(bed.genderPolicy);
+    setBedMonthlyRupees((bed.monthlyFeePaise / 100).toFixed(2));
+    setBedDepositRupees((bed.securityDepositPaise / 100).toFixed(2));
+    setIsBedOpen(true);
+  }, []);
 
   const openNewAllocation = useCallback(() => {
     const firstBed =
@@ -284,6 +381,73 @@ function DormitoryPageContent() {
     }
   };
 
+  const handleConfigureRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (roomMode === 'standalone' && !roomNumber.trim()) {
+      toast.error('Room number required', 'Enter a room number or identifier.');
+      return;
+    }
+    if (roomMode === 'space' && !roomSpaceId) {
+      toast.error('Space required', 'Select a property space for this room.');
+      return;
+    }
+    setIsSavingRoom(true);
+    try {
+      const payload = {
+        spaceId: roomMode === 'space' ? roomSpaceId : null,
+        businessId: roomBusinessId || null,
+        roomNumber: roomMode === 'standalone' ? roomNumber.trim() : null,
+        roomName: roomName.trim() || null,
+        genderPolicy: roomGender,
+        operationalStatus: roomOpStatus,
+        housekeepingStatus: roomHkStatus,
+        notes: roomNotes.trim() || null,
+      };
+      if (editingRoom) {
+        await updateDormRoom(editingRoom.id, payload);
+        toast.success('Room updated', 'Dormitory room saved.');
+      } else {
+        await configureDormRoom({
+          ...payload,
+          spaceId: payload.spaceId || undefined,
+          businessId: payload.businessId || undefined,
+          roomNumber: payload.roomNumber || undefined,
+          roomName: payload.roomName || undefined,
+          notes: payload.notes || undefined,
+        });
+        toast.success('Room added', 'Add beds to this room to start allocating residents.');
+      }
+      setIsRoomOpen(false);
+      setEditingRoom(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        editingRoom ? 'Failed to update room' : 'Failed to add room',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
+    } finally {
+      setIsSavingRoom(false);
+    }
+  };
+
+  const handleDeleteRoom = async (room: DormRoom) => {
+    const ok = await confirm({
+      title: `Delete room "${room.roomLabel}"?`,
+      description:
+        'This removes the dormitory room and releases its linked space. Rooms that still contain beds cannot be deleted.',
+      confirmLabel: 'Delete room',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await deleteDormRoom(room.id);
+      toast.success('Room deleted', 'Linked space released back to available.');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Delete failed', err instanceof Error ? err.message : 'Unable to delete room.');
+    }
+  };
+
   const handleConfigureBed = async (e: React.FormEvent) => {
     e.preventDefault();
     const monthlyPaise = rupeesToPaiseExact(bedMonthlyRupees || '0');
@@ -292,30 +456,67 @@ function DormitoryPageContent() {
       toast.error('Invalid fee', 'Enter a non-negative INR monthly fee.');
       return;
     }
-    if (bedMode === 'standalone' && !bedIdentifier.trim()) {
+    if (!bedRoomId) {
+      toast.error('Dormitory room required', 'Create or select a dormitory room first.');
+      return;
+    }
+    if (!bedIdentifier.trim()) {
       toast.error('Bed identifier required', 'Enter a bed code such as B-01.');
       return;
     }
     setIsSavingBed(true);
     try {
-      await configureDormBed({
-        spaceId: bedMode === 'space' ? bedSpaceId : undefined,
-        businessId: bedBusinessId || undefined,
-        bedIdentifier: bedMode === 'standalone' ? bedIdentifier.trim() : undefined,
-        bedName: bedMode === 'standalone' ? bedName.trim() || bedIdentifier.trim() : undefined,
-        roomLabel: bedRoomLabel.trim() || 'General Dorm',
-        bedType,
-        genderPolicy: bedGender,
-        monthlyFeePaise: monthlyPaise,
-        securityDepositPaise: Number.isNaN(depPaise) ? 0 : depPaise,
-      });
-      toast.success('Bed added', 'Bed added to Dormitory inventory.');
+      if (editingBed) {
+        await updateDormBed(editingBed.id, {
+          dormRoomId: bedRoomId,
+          bedIdentifier: bedIdentifier.trim(),
+          bedName: bedName.trim() || null,
+          bedType,
+          genderPolicy: bedGender,
+          monthlyFeePaise: monthlyPaise,
+          securityDepositPaise: Number.isNaN(depPaise) ? 0 : depPaise,
+        });
+        toast.success('Bed updated', 'Bed details saved.');
+      } else {
+        await configureDormBed({
+          dormRoomId: bedRoomId,
+          bedIdentifier: bedIdentifier.trim(),
+          bedName: bedName.trim() || undefined,
+          bedType,
+          genderPolicy: bedGender,
+          monthlyFeePaise: monthlyPaise,
+          securityDepositPaise: Number.isNaN(depPaise) ? 0 : depPaise,
+        });
+        toast.success('Bed added', 'Bed added to Dormitory inventory.');
+      }
       setIsBedOpen(false);
+      setEditingBed(null);
       await loadData();
     } catch (err: unknown) {
-      toast.error('Failed to add bed', err instanceof Error ? err.message : 'Request failed.');
+      toast.error(
+        editingBed ? 'Failed to update bed' : 'Failed to add bed',
+        err instanceof Error ? err.message : 'Request failed.',
+      );
     } finally {
       setIsSavingBed(false);
+    }
+  };
+
+  const handleDeleteBed = async (bed: DormBed) => {
+    const ok = await confirm({
+      title: `Delete bed "${bed.bedIdentifier || bed.spaceIdentifier}"?`,
+      description:
+        'This removes the bed from its dormitory room. Beds with allocation history cannot be deleted.',
+      confirmLabel: 'Delete bed',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await deleteDormBed(bed.id);
+      toast.success('Bed deleted');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Delete failed', err instanceof Error ? err.message : 'Unable to delete bed.');
     }
   };
 
@@ -557,13 +758,17 @@ function DormitoryPageContent() {
               <UserPlus className="w-4 h-4" aria-hidden="true" />
               <span>Add resident</span>
             </Button>
-            <Button variant="secondary" size="sm" onClick={openAddBedModal}>
-              <Bed className="w-4 h-4" aria-hidden="true" />
+            <Button variant="secondary" size="sm" onClick={openAddRoomModal}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
               <span>
                 {unconfiguredSpaces.length > 0
-                  ? `Add bed (${unconfiguredSpaces.length} unconfigured)`
-                  : 'Add bed'}
+                  ? `Add room (${unconfiguredSpaces.length} spaces)`
+                  : 'Add room'}
               </span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => openAddBedModal()}>
+              <Bed className="w-4 h-4" aria-hidden="true" />
+              <span>Add bed</span>
             </Button>
           </div>
         }
@@ -684,17 +889,24 @@ function DormitoryPageContent() {
         beds.length === 0 ? (
           <EmptyState
             icon={Bed}
-            title="No dormitory beds configured yet"
+            title={rooms.length === 0 ? 'No dormitory rooms configured yet' : 'No beds in your dormitory rooms yet'}
             description={
-              unconfiguredSpaces.length > 0
-                ? 'You have Dormitory Bed spaces ready in your properties, or you can add standalone beds directly.'
-                : 'Add dormitory beds with identifiers, hall labels, and monthly or daily fees right away.'
+              rooms.length === 0
+                ? 'Create a dormitory room linked to a physical space (or standalone), then add beds inside it.'
+                : 'Add beds to a dormitory room with identifiers, bunk type, and monthly or daily fees.'
             }
             primaryAction={
-              <Button variant="primary" size="lg" onClick={openAddBedModal}>
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Add your first bed</span>
-              </Button>
+              rooms.length === 0 ? (
+                <Button variant="primary" size="lg" onClick={openAddRoomModal}>
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add your first room</span>
+                </Button>
+              ) : (
+                <Button variant="primary" size="lg" onClick={() => openAddBedModal()}>
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add your first bed</span>
+                </Button>
+              )
             }
           />
         ) : allocations.length === 0 ? (
@@ -840,7 +1052,69 @@ function DormitoryPageContent() {
           </div>
         )
       ) : tab === 'beds' ? (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-zinc-100">
+                Dormitory rooms ({rooms.length})
+              </h2>
+              <Button variant="secondary" size="sm" onClick={openAddRoomModal}>
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Add room</span>
+              </Button>
+            </div>
+            {rooms.length === 0 ? (
+              <Card padding="md" className="text-xs text-zinc-400">
+                No dormitory rooms yet. Create a room linked to an accommodation space (or a
+                standalone room), then add beds inside it.
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {rooms.map((room) => (
+                  <Card key={room.id} padding="md" className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-zinc-100 truncate">
+                          {room.roomLabel}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {[
+                            room.propertyName || 'Standalone',
+                            room.spaceIdentifier && room.spaceIdentifier !== room.roomLabel
+                              ? room.spaceIdentifier
+                              : null,
+                            room.genderPolicy,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      </div>
+                      <Badge variant="accent">{room.bedCount} bed(s)</Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openAddBedModal(room.id)}
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Add bed</span>
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => openEditRoomModal(room)}>
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Edit</span>
+                      </Button>
+                      <Button variant="danger" size="sm" onClick={() => handleDeleteRoom(room)}>
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Delete</span>
+                      </Button>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </div>
+
           <Card padding="sm" className="flex flex-wrap items-end gap-3">
             <Field label="Start date">
               <DateInput
@@ -873,7 +1147,7 @@ function DormitoryPageContent() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-sm font-semibold text-zinc-100">
-                        {b.spaceIdentifier} · {b.roomLabel}
+                        {b.bedIdentifier || b.spaceIdentifier} · {b.roomLabel}
                       </div>
                       <div className="text-xs text-zinc-400">
                         {[b.propertyName || 'Standalone', b.bedType.replace('_', ' '), b.genderPolicy].join(' · ')}
@@ -957,6 +1231,14 @@ function DormitoryPageContent() {
                       </span>
                     </Button>
                   )}
+                  <Button variant="secondary" size="sm" onClick={() => openEditBedModal(b)}>
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Edit</span>
+                  </Button>
+                  <Button variant="danger" size="sm" onClick={() => handleDeleteBed(b)}>
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Delete</span>
+                  </Button>
                 </div>
               </Card>
             ))}
@@ -1006,100 +1288,218 @@ function DormitoryPageContent() {
         </div>
       )}
 
+      {/* Configure Dormitory Room Modal */}
+      <Modal
+        open={isRoomOpen}
+        onClose={() => {
+          setIsRoomOpen(false);
+          setEditingRoom(null);
+        }}
+        title={editingRoom ? 'Edit dormitory room' : 'Configure dormitory room'}
+        description={
+          editingRoom
+            ? 'Update room details, reassign or unlink its physical space, or change the owning business.'
+            : 'Create a dormitory room linked to an accommodation space, or as a standalone room.'
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIsRoomOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="cfg-dorm-room" variant="primary" loading={isSavingRoom}>
+              {editingRoom ? 'Save changes' : 'Save room'}
+            </Button>
+          </>
+        }
+      >
+        <form id="cfg-dorm-room" onSubmit={handleConfigureRoom} className="space-y-4">
+          {(roomSpaceOptions.length > 0 || editingRoom?.spaceId) && (
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1">
+              <button
+                type="button"
+                onClick={() => setRoomMode('standalone')}
+                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  roomMode === 'standalone'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Standalone room
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomMode('space')}
+                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  roomMode === 'space'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Link property space ({roomSpaceOptions.length})
+              </button>
+            </div>
+          )}
+
+          {roomMode === 'space' && roomSpaceOptions.length > 0 ? (
+            <Field
+              label="Space"
+              required
+              hint="Physical room space. Its identifier is shown unless you set a room label."
+            >
+              <Select
+                value={roomSpaceId}
+                onChange={(e) => setRoomSpaceId(e.target.value)}
+                required
+              >
+                {roomSpaceOptions.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.propertyName} — {sp.identifier} ({sp.displayName})
+                    {editingRoom?.spaceId === sp.id ? ' · current' : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : (
+            <Field label="Room number" required>
+              <Input
+                value={roomNumber}
+                onChange={(e) => setRoomNumber(e.target.value)}
+                placeholder="e.g. 101 / Hall A"
+                required
+              />
+            </Field>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field
+              label="Room label"
+              hint={
+                roomMode === 'space'
+                  ? 'Optional friendly name shown in room and bed lists.'
+                  : undefined
+              }
+            >
+              <Input
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                placeholder="e.g. Hall A / Boys Dorm"
+              />
+            </Field>
+            {businesses.length > 0 && (
+              <Field label="Dormitory / Business (optional)">
+                <Select
+                  value={roomBusinessId}
+                  onChange={(e) => setRoomBusinessId(e.target.value)}
+                >
+                  <option value="">Workspace-wide / Unassigned</option>
+                  {businesses.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Policy">
+              <Select
+                value={roomGender}
+                onChange={(e) => setRoomGender(e.target.value as DormGenderPolicy)}
+              >
+                <option value="mixed">Mixed</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </Select>
+            </Field>
+            <Field label="Operational status">
+              <Select
+                value={roomOpStatus}
+                onChange={(e) => setRoomOpStatus(e.target.value as DormOperationalStatus)}
+              >
+                <option value="available">Available</option>
+                <option value="occupied">Occupied</option>
+                <option value="maintenance">Maintenance</option>
+              </Select>
+            </Field>
+            <Field label="Housekeeping">
+              <Select
+                value={roomHkStatus}
+                onChange={(e) => setRoomHkStatus(e.target.value as DormHousekeepingStatus)}
+              >
+                <option value="clean">Clean</option>
+                <option value="dirty">Dirty</option>
+                <option value="out_of_order">Out of order</option>
+              </Select>
+            </Field>
+          </div>
+
+          <Field label="Notes">
+            <Textarea
+              value={roomNotes}
+              onChange={(e) => setRoomNotes(e.target.value)}
+              placeholder="e.g. Attached bath, 6 beds, ground floor"
+            />
+          </Field>
+        </form>
+      </Modal>
+
       {/* Configure Bed Modal */}
       <Modal
         open={isBedOpen}
-        onClose={() => setIsBedOpen(false)}
-        title="Configure dormitory bed"
+        onClose={() => {
+          setIsBedOpen(false);
+          setEditingBed(null);
+        }}
+        title={editingBed ? 'Edit dormitory bed' : 'Configure dormitory bed'}
+        description="Beds belong to a dormitory room. Fees and bunk type apply per bed."
         footer={
           <>
             <Button variant="ghost" onClick={() => setIsBedOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" form="cfg-dorm-bed" variant="primary" loading={isSavingBed}>
-              Save bed
+              {editingBed ? 'Save changes' : 'Save bed'}
             </Button>
           </>
         }
       >
         <form id="cfg-dorm-bed" onSubmit={handleConfigureBed} className="space-y-4">
-          {unconfiguredSpaces.length > 0 && (
-            <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1">
-              <button
-                type="button"
-                onClick={() => setBedMode('standalone')}
-                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  bedMode === 'standalone'
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Standalone bed
-              </button>
-              <button
-                type="button"
-                onClick={() => setBedMode('space')}
-                className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  bedMode === 'space'
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Link property space ({unconfiguredSpaces.length})
-              </button>
-            </div>
-          )}
+          <Field label="Dormitory room" required>
+            <Select
+              value={bedRoomId}
+              onChange={(e) => setBedRoomId(e.target.value)}
+              required
+            >
+              {rooms.map((room) => (
+                <option key={room.id} value={room.id}>
+                  {room.roomLabel}
+                  {room.propertyName ? ` — ${room.propertyName}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
 
-          {bedMode === 'space' && unconfiguredSpaces.length > 0 ? (
-            <Field label="Space" required>
-              <Select value={bedSpaceId} onChange={(e) => setBedSpaceId(e.target.value)} required>
-                {unconfiguredSpaces.map((sp) => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.propertyName} — {sp.identifier} ({sp.displayName})
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Bed code / identifier" required>
-                <Input
-                  value={bedIdentifier}
-                  onChange={(e) => setBedIdentifier(e.target.value)}
-                  placeholder="e.g. B-01"
-                  required
-                />
-              </Field>
-              <Field label="Bed label">
-                <Input
-                  value={bedName}
-                  onChange={(e) => setBedName(e.target.value)}
-                  placeholder="e.g. Lower Bunk near Window"
-                />
-              </Field>
-            </div>
-          )}
-
-          {businesses.length > 0 && (
-            <Field label="Dormitory / Business (optional)">
-              <Select value={bedBusinessId} onChange={(e) => setBedBusinessId(e.target.value)}>
-                <option value="">Workspace-wide / Unassigned</option>
-                {businesses.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          <div className="grid grid-cols-3 gap-3">
-            <Field label="Dorm / Hall label">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Bed code / identifier" required>
               <Input
-                value={bedRoomLabel}
-                onChange={(e) => setBedRoomLabel(e.target.value)}
-                placeholder="Hall A"
+                value={bedIdentifier}
+                onChange={(e) => setBedIdentifier(e.target.value)}
+                placeholder="e.g. B-01"
+                required
               />
             </Field>
+            <Field label="Bed label">
+              <Input
+                value={bedName}
+                onChange={(e) => setBedName(e.target.value)}
+                placeholder="e.g. Lower Bunk near Window"
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Bed type">
               <Select value={bedType} onChange={(e) => setBedType(e.target.value as DormBedType)}>
                 <option value="single">Single</option>

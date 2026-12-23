@@ -1401,7 +1401,8 @@ export class FinanceService {
          JOIN dorm_allocations da ON da.id = dp.allocation_id
          JOIN dorm_residents dr ON dr.id = dp.resident_id
          JOIN dorm_beds db ON db.id = da.bed_id
-         JOIN spaces sp ON sp.id = db.space_id
+         JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+         JOIN spaces sp ON sp.id = drm.space_id
          JOIN floors f ON f.id = sp.floor_id
          JOIN buildings b ON b.id = f.building_id
          JOIN properties p ON p.id = b.property_id
@@ -1617,7 +1618,7 @@ export class FinanceService {
       ? buildEntityScope('rm.business_id', 'b.property_id', dateParams)
       : emptyScope;
     const dormTotalScope = includeProperty
-      ? buildEntityScope('db.business_id', 'b.property_id', dateParams)
+      ? buildEntityScope('drm.business_id', 'b.property_id', dateParams)
       : emptyScope;
     const propDirectScope =
       domain !== 'business'
@@ -1650,7 +1651,7 @@ export class FinanceService {
             };
     const dormDepositScope = includeProperty
       ? buildEntityScope(
-          'db.business_id',
+          'drm.business_id',
           'b.property_id',
           leaseDepositClause.params,
         )
@@ -1748,7 +1749,8 @@ export class FinanceService {
          FROM dorm_payments dp
          JOIN dorm_allocations da ON da.id = dp.allocation_id
          JOIN dorm_beds db ON db.id = da.bed_id
-         LEFT JOIN spaces sp ON sp.id = db.space_id
+         JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+         LEFT JOIN spaces sp ON sp.id = drm.space_id
          LEFT JOIN floors f ON f.id = sp.floor_id
          LEFT JOIN buildings b ON b.id = f.building_id
          WHERE dp.organization_id = $1
@@ -1783,7 +1785,8 @@ export class FinanceService {
              FROM dorm_deposit_transactions ddt
              JOIN dorm_allocations da ON da.id = ddt.allocation_id
              JOIN dorm_beds db ON db.id = da.bed_id
-             LEFT JOIN spaces sp ON sp.id = db.space_id
+             JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+             LEFT JOIN spaces sp ON sp.id = drm.space_id
              LEFT JOIN floors f ON f.id = sp.floor_id
              LEFT JOIN buildings b ON b.id = f.building_id
              WHERE ddt.organization_id = $1
@@ -1896,7 +1899,8 @@ export class FinanceService {
         FROM dorm_payments dp
         JOIN dorm_allocations da ON da.id = dp.allocation_id
         JOIN dorm_beds db ON db.id = da.bed_id
-        JOIN spaces sp ON sp.id = db.space_id
+        JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+        JOIN spaces sp ON sp.id = drm.space_id
         JOIN floors f ON f.id = sp.floor_id
         JOIN buildings b ON b.id = f.building_id
         JOIN properties p ON p.id = b.property_id
@@ -2348,7 +2352,8 @@ export class FinanceService {
         JOIN dorm_allocations da ON da.id = dp.allocation_id
         JOIN dorm_residents dr ON dr.id = dp.resident_id
         JOIN dorm_beds db ON db.id = da.bed_id
-        JOIN spaces sp ON sp.id = db.space_id
+        JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+        JOIN spaces sp ON sp.id = drm.space_id
         JOIN floors f ON f.id = sp.floor_id
         JOIN buildings b ON b.id = f.building_id
         LEFT JOIN finance_transactions ft
@@ -2387,7 +2392,8 @@ export class FinanceService {
           FROM dorm_deposit_transactions ddt
           LEFT JOIN dorm_allocations da ON da.id = ddt.allocation_id
           LEFT JOIN dorm_beds db ON db.id = da.bed_id
-          LEFT JOIN spaces sp ON sp.id = db.space_id
+          JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+          LEFT JOIN spaces sp ON sp.id = drm.space_id
           LEFT JOIN floors f ON f.id = sp.floor_id
           LEFT JOIN buildings b ON b.id = f.building_id
           WHERE ddt.organization_id = $1
@@ -2650,11 +2656,12 @@ export class FinanceService {
         property_id: string | null;
       }>(
         orgId,
-        `SELECT db.business_id, b.property_id
+        `SELECT drm.business_id, b.property_id
          FROM dorm_payments dp
          JOIN dorm_allocations da ON da.id = dp.allocation_id
          JOIN dorm_beds db ON db.id = da.bed_id
-         LEFT JOIN spaces sp ON sp.id = db.space_id
+         JOIN dorm_rooms drm ON drm.id = db.dorm_room_id
+         LEFT JOIN spaces sp ON sp.id = drm.space_id
          LEFT JOIN floors f ON f.id = sp.floor_id
          LEFT JOIN buildings b ON b.id = f.building_id
          WHERE dp.organization_id = $1 AND dp.id = $2

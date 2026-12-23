@@ -65,6 +65,8 @@ export class DormBedsQueryDto {
   genderPolicy?: DormGenderPolicy;
 }
 
+export class DormRoomsQueryDto extends DormBedsQueryDto {}
+
 export class DormResidentsQueryDto {
   @IsOptional()
   @TrimOptionalString()

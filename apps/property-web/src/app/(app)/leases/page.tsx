@@ -242,7 +242,10 @@ function LeasesPageContent() {
           sp.status !== 'inactive' &&
           sp.status !== 'maintenance' &&
           !sp.activeLease &&
-          !(sp.assignedBusiness && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
+          !sp.accommodationLink &&
+          sp.spaceType !== 'accommodation' &&
+          sp.spaceType !== 'lodge_room' &&
+          sp.spaceType !== 'dorm_bed',
       );
       setLeases(leaseRows);
       setTenants(tenantRows);

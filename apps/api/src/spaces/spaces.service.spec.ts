@@ -1,0 +1,99 @@
+import { ConflictException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+import type { QuotasService } from '../quotas/quotas.service.js';
+import type { Space } from '../common/types.js';
+import { SpacesService } from './spaces.service.js';
+
+const linkedSpace: Space = {
+  id: 'spc-1',
+  organizationId: 'org-1',
+  floorId: 'flr-1',
+  identifier: 'Room 101',
+  displayName: 'Deluxe 101',
+  spaceType: 'accommodation',
+  status: 'available',
+  propertyId: 'prop-1',
+  propertyName: 'Hillview',
+  accommodationLink: {
+    kind: 'lodge_room',
+    id: 'lrm-1',
+    label: 'Room 101',
+  },
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+};
+
+function setup() {
+  const exec = vi.fn().mockResolvedValue({ rows: [] });
+  const client = { query: exec };
+  const db = {
+    tenantQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    tenantTransaction: vi
+      .fn()
+      .mockImplementation(
+        async (_orgId: string, fn: (c: typeof client) => Promise<unknown>) =>
+          fn(client),
+      ),
+  };
+  const quotas = {
+    lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
+    assertCanCreate: vi.fn().mockResolvedValue(undefined),
+  } as unknown as QuotasService;
+  const service = new SpacesService(db as never, quotas);
+  return { service, db, exec };
+}
+
+describe('SpacesService accommodation lifecycle guards', () => {
+  it('blocks changing space type while a lodge/dorm room is linked', async () => {
+    const { service } = setup();
+    vi.spyOn(service, 'getSpaceById').mockResolvedValue(linkedSpace);
+
+    await expect(
+      service.updateSpace('org-1', 'spc-1', { spaceType: 'commercial_retail' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('blocks changing status or deactivating a linked accommodation space', async () => {
+    const { service } = setup();
+    vi.spyOn(service, 'getSpaceById').mockResolvedValue(linkedSpace);
+
+    await expect(
+      service.updateSpace('org-1', 'spc-1', { status: 'maintenance' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service.updateSpace('org-1', 'spc-1', { status: 'inactive' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('blocks deleting a space while a lodge/dorm room is linked', async () => {
+    const { service } = setup();
+    vi.spyOn(service, 'getSpaceById').mockResolvedValue(linkedSpace);
+
+    await expect(service.deleteSpace('org-1', 'spc-1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('normalizes legacy lodge_room/dorm_bed types to accommodation on create', async () => {
+    const { service, exec } = setup();
+    vi.spyOn(service, 'getSpaceById').mockResolvedValue(linkedSpace);
+    exec.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('FROM floors')) {
+        return { rows: [{ id: 'flr-1' }] };
+      }
+      return { rows: [] };
+    });
+
+    await service.createSpace('org-1', 'flr-1', {
+      identifier: 'Room 102',
+      displayName: 'Room 102',
+      spaceType: 'lodge_room',
+    });
+
+    const insertCall = exec.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO spaces'),
+    );
+    expect(insertCall).toBeTruthy();
+    expect(insertCall?.[1]).toEqual(expect.arrayContaining(['accommodation']));
+  });
+});

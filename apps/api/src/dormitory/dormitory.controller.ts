@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -36,7 +39,9 @@ import {
   DormAllocationsQueryDto,
   DormBedsQueryDto,
   DormResidentsQueryDto,
+  DormRoomsQueryDto,
 } from './dto/dormitory-query.dto.js';
+import { ConfigureDormRoomDto, UpdateDormRoomDto } from './dto/room.dto.js';
 import {
   CreateDormFeeChargeDto,
   RecordDormDepositDto,
@@ -121,7 +126,7 @@ export class DormitoryController {
     );
   }
 
-  @Get('beds/unconfigured')
+  @Get('rooms/unconfigured')
   @RequireAccess('dormitory', 'read')
   async getUnconfiguredSpaces(
     @CurrentOrg() orgId: string,
@@ -139,6 +144,91 @@ export class DormitoryController {
     return spaces.filter((s) =>
       Boolean(s.propertyId && propSet.has(s.propertyId)),
     );
+  }
+
+  @Get('rooms')
+  @RequireAccess('dormitory', 'read')
+  async getRooms(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query() query: DormRoomsQueryDto,
+  ) {
+    if (query.propertyId) {
+      assertEntityScope(user, 'dormitory', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    if (query.businessId) {
+      assertEntityScope(user, 'dormitory', 'read', {
+        businessId: query.businessId,
+      });
+    }
+    const rooms = await this.dormitoryService.getRooms(orgId, query);
+    return this.filterBedsByScope(user, rooms);
+  }
+
+  @Post('rooms')
+  @RequireAccess('dormitory', 'manage')
+  async configureRoom(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: ConfigureDormRoomDto,
+  ) {
+    const propertyId = dto.spaceId
+      ? await this.dormitoryService.getSpacePropertyId(orgId, dto.spaceId)
+      : null;
+    this.assertTargetScope(user, 'manage', {
+      businessId: dto.businessId ?? null,
+      propertyId,
+    });
+    return this.dormitoryService.configureRoom(orgId, dto);
+  }
+
+  @Patch('rooms/:id')
+  @RequireAccess('dormitory', 'manage')
+  async updateRoom(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: UpdateDormRoomDto,
+  ) {
+    const scope = await this.dormitoryService.getRoomScope(orgId, id);
+    const nextBusinessId =
+      dto.businessId === undefined
+        ? (scope.businessId ?? null)
+        : dto.businessId;
+    const nextPropertyId =
+      dto.spaceId === undefined
+        ? (scope.propertyId ?? null)
+        : dto.spaceId
+          ? await this.dormitoryService.getSpacePropertyId(orgId, dto.spaceId)
+          : null;
+    if (nextBusinessId || nextPropertyId) {
+      this.assertTargetScope(user, 'manage', {
+        businessId: nextBusinessId,
+        propertyId: nextPropertyId,
+      });
+    } else {
+      assertOrgScope(user, 'dormitory', 'manage');
+    }
+    return this.dormitoryService.updateRoom(orgId, id, dto);
+  }
+
+  @Delete('rooms/:id')
+  @RequireAccess('dormitory', 'manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteRoom(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+  ) {
+    const scope = await this.dormitoryService.getRoomScope(orgId, id);
+    if (scope.businessId || scope.propertyId) {
+      this.assertTargetScope(user, 'manage', scope);
+    } else {
+      assertOrgScope(user, 'dormitory', 'manage');
+    }
+    await this.dormitoryService.deleteRoom(orgId, id);
   }
 
   @Get('beds/available')
@@ -184,13 +274,11 @@ export class DormitoryController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: ConfigureDormBedDto,
   ) {
-    const propertyId = dto.spaceId
-      ? await this.dormitoryService.getSpacePropertyId(orgId, dto.spaceId)
-      : null;
-    this.assertTargetScope(user, 'manage', {
-      businessId: dto.businessId ?? null,
-      propertyId,
-    });
+    const scope = await this.dormitoryService.getRoomScope(
+      orgId,
+      dto.dormRoomId,
+    );
+    this.assertTargetScope(user, 'manage', scope);
     return this.dormitoryService.configureBed(orgId, dto);
   }
 
@@ -208,7 +296,31 @@ export class DormitoryController {
     } else {
       assertOrgScope(user, 'dormitory', 'manage');
     }
+    if (dto.dormRoomId) {
+      const targetScope = await this.dormitoryService.getRoomScope(
+        orgId,
+        dto.dormRoomId,
+      );
+      this.assertTargetScope(user, 'manage', targetScope);
+    }
     return this.dormitoryService.updateBed(orgId, id, dto);
+  }
+
+  @Delete('beds/:id')
+  @RequireAccess('dormitory', 'manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteBed(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+  ) {
+    const scope = await this.dormitoryService.getBedScope(orgId, id);
+    if (scope.businessId || scope.propertyId) {
+      this.assertTargetScope(user, 'manage', scope);
+    } else {
+      assertOrgScope(user, 'dormitory', 'manage');
+    }
+    await this.dormitoryService.deleteBed(orgId, id);
   }
 
   @Get('residents')

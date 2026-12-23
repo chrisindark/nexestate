@@ -189,7 +189,10 @@ function BusinessesPageContent() {
           !sp.assignedBusiness &&
           sp.status !== 'inactive' &&
           sp.status !== 'maintenance' &&
-          !(sp.activeLease && (sp.spaceType === 'lodge_room' || sp.spaceType === 'dorm_bed')),
+          !sp.accommodationLink &&
+          sp.spaceType !== 'accommodation' &&
+          sp.spaceType !== 'lodge_room' &&
+          sp.spaceType !== 'dorm_bed',
       );
       setSummary(summaryData);
       setBusinesses(bizPage.items);

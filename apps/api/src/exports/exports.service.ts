@@ -326,6 +326,9 @@ export class ExportsService implements OnModuleInit {
         `SELECT * FROM public.lodge_payments WHERE organization_id = $1 ORDER BY created_at;`,
       );
 
+      const dorm_rooms = await q(
+        `SELECT * FROM public.dorm_rooms WHERE organization_id = $1 ORDER BY created_at;`,
+      );
       const dorm_beds = await q(
         `SELECT * FROM public.dorm_beds WHERE organization_id = $1 ORDER BY created_at;`,
       );
@@ -467,6 +470,7 @@ export class ExportsService implements OnModuleInit {
         lodge_reservations,
         lodge_charges,
         lodge_payments,
+        dorm_rooms,
         dorm_beds,
         dorm_residents,
         dorm_allocations,
