@@ -1746,6 +1746,13 @@ export default function PropertyHierarchyClient({
                 disabled={Boolean(editingSpace?.accommodationLink)}
                 onChange={(e) => setSpaceType(e.target.value as SpaceType)}
               >
+                {editingSpace &&
+                  (editingSpace.spaceType === 'lodge_room' ||
+                    editingSpace.spaceType === 'dorm_bed') && (
+                    <option value={editingSpace.spaceType}>
+                      {SPACE_TYPE_META[editingSpace.spaceType].label}
+                    </option>
+                  )}
                 <option value="commercial_retail">Retail Shop (Stores, FMCG)</option>
                 <option value="commercial_food">Food &amp; Beverage (Eatery, Cafe)</option>
                 <option value="residential">Residential Unit (Flat / Apartment)</option>

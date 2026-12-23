@@ -74,7 +74,7 @@ describe('SpacesService accommodation lifecycle guards', () => {
     );
   });
 
-  it('normalizes legacy lodge_room/dorm_bed types to accommodation on create', async () => {
+  it('preserves legacy lodge_room/dorm_bed types on create', async () => {
     const { service, exec } = setup();
     vi.spyOn(service, 'getSpaceById').mockResolvedValue(linkedSpace);
     exec.mockImplementation(async (sql: string) => {
@@ -94,6 +94,27 @@ describe('SpacesService accommodation lifecycle guards', () => {
       String(sql).includes('INSERT INTO spaces'),
     );
     expect(insertCall).toBeTruthy();
-    expect(insertCall?.[1]).toEqual(expect.arrayContaining(['accommodation']));
+    expect(insertCall?.[1]).toEqual(expect.arrayContaining(['lodge_room']));
   });
+
+  it.each(['lodge_room', 'dorm_bed'] as const)(
+    'saves legacy %s space type on update',
+    async (spaceType) => {
+      const { service, db } = setup();
+      const existing = {
+        ...linkedSpace,
+        accommodationLink: null,
+        spaceType: 'residential' as const,
+      };
+      vi.spyOn(service, 'getSpaceById').mockResolvedValue(existing);
+
+      await service.updateSpace('org-1', 'spc-1', { spaceType });
+
+      const updateCall = db.tenantQuery.mock.calls.find(([, sql]) =>
+        String(sql).includes('UPDATE spaces'),
+      );
+      expect(updateCall).toBeTruthy();
+      expect(updateCall?.[2]).toEqual(expect.arrayContaining([spaceType]));
+    },
+  );
 });
