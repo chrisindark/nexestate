@@ -787,8 +787,12 @@ export class PosService {
           const businessResult = await client.query<{
             id: string;
             name: string;
+            pos_invoice_prefix?: string | null;
+            pos_invoice_format?: string | null;
+            pos_invoice_padding?: number | null;
           }>(
-            'SELECT id, name FROM businesses WHERE organization_id = $1 AND id = $2',
+            `SELECT id, name, pos_invoice_prefix, pos_invoice_format, pos_invoice_padding
+             FROM businesses WHERE organization_id = $1 AND id = $2`,
             [orgId, businessId],
           );
           const business = businessResult.rows[0];
@@ -848,6 +852,11 @@ export class PosService {
             documentType,
             now,
             dto.terminalPrefix,
+            {
+              customPrefix: business.pos_invoice_prefix ?? null,
+              formatTemplate: business.pos_invoice_format ?? null,
+              padding: business.pos_invoice_padding ?? 6,
+            },
           );
           const invoiceNumber = docSeq.number;
           const terminalPrefix = docSeq.terminalPrefix;

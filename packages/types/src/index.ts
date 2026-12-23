@@ -232,6 +232,7 @@ export interface Product {
   barcodeKind?: BarcodeKind | null;
   category: string;
   costPricePaise: number;
+  costHidden?: boolean;
   mrpPaise?: number | null;
   sellingPricePaise: number;
   gstRateBps: number;
@@ -325,6 +326,7 @@ export interface InventoryTransaction {
   referenceId?: string;
   supplierName?: string | null;
   unitCostPaise?: number | null;
+  costHidden?: boolean;
   notes?: string;
   createdAt: string;
 }
@@ -402,6 +404,7 @@ export interface PosCashier {
   displayName: string;
   role: PosCashierRole;
   isActive: boolean;
+  hideCostProfit?: boolean;
   lockedUntil?: string | null;
   lastUsedAt?: string | null;
   /** Server-side session version; bumped on PIN reset/deactivation/lock. */
@@ -1787,6 +1790,7 @@ export interface WorkspaceMembership {
   enabledModules: AppModuleKey[];
   onboardingPreset?: OnboardingPreset | null;
   onboardingCompleted: boolean;
+  hideCostProfit?: boolean;
   scopes: MemberScope[];
 }
 
@@ -1941,6 +1945,7 @@ export interface OrganizationMember {
   role: MemberRole;
   isPrimaryOwner: boolean;
   status: 'active' | 'disabled';
+  hideCostProfit?: boolean;
   scopes: MemberScope[];
   createdAt: string;
   updatedAt: string;
@@ -2635,6 +2640,7 @@ export interface StockReceivingItem {
   baseUnitsAdded: number;
   unitCostPaise: number;
   lineTotalPaise: number;
+  costHidden?: boolean;
 }
 
 export interface StockReceiving {
@@ -2648,6 +2654,7 @@ export interface StockReceiving {
   receivedDate: string;
   paymentMethod: string | null;
   totalPaise: number;
+  costHidden?: boolean;
   financeTransactionId: string | null;
   notes: string | null;
   createdBy: string | null;
@@ -2678,6 +2685,7 @@ export interface InventoryAuditLine {
   variance: number;
   unitCostPaise: number;
   costImpactPaise: number;
+  costHidden?: boolean;
 }
 
 export interface InventoryAuditSession {
@@ -2689,6 +2697,7 @@ export interface InventoryAuditSession {
   notes: string | null;
   totalVarianceUnits: number;
   totalCostImpactPaise: number;
+  costHidden?: boolean;
   createdBy: string | null;
   confirmedBy: string | null;
   createdAt: string;
@@ -3285,4 +3294,54 @@ export interface OwnerDigestLog {
   triggeredBy: string | null;
   sentAt: string | null;
   createdAt: string;
+}
+
+// --- OSPOS-11: Configurable POS Counter Settings ---
+export interface PosCounterHotkeys {
+  focusSearch: string;
+  holdOrder: string;
+  clearCart: string;
+  checkout: string;
+  showHelp: string;
+  [key: string]: string;
+}
+
+export interface PosCounterSettings {
+  businessId: string;
+  invoicePrefix: string | null;
+  invoiceFormat: string | null;
+  invoicePadding: number;
+  hotkeys: PosCounterHotkeys;
+  sampleNumber: string;
+  availableTokens: string[];
+}
+
+// --- POSNIC-11: Universal Command Palette Search ---
+export const SEARCH_RESULT_CATEGORIES = [
+  'property',
+  'building',
+  'space',
+  'tenant',
+  'lease',
+  'business',
+  'product',
+  'order',
+  'lodge_guest',
+  'lodge_reservation',
+  'dorm_resident',
+  'maintenance_ticket',
+] as const;
+export type SearchResultCategory = (typeof SEARCH_RESULT_CATEGORIES)[number];
+
+export interface SearchResultItem {
+  id: string;
+  category: SearchResultCategory;
+  title: string;
+  subtitle: string | null;
+  href: string;
+}
+
+export interface UniversalSearchResponse {
+  query: string;
+  results: SearchResultItem[];
 }

@@ -12,6 +12,7 @@ import {
   Clock,
   CreditCard,
   Flame,
+  Keyboard,
   KeyRound,
   Lock,
   Minus,
@@ -45,6 +46,7 @@ import type {
   PaymentMethod,
   PosCashier,
   PosCashierSettings,
+  PosCounterHotkeys,
   PosCustomer,
   PosHeldOrder,
   PrintableReceipt,
@@ -61,6 +63,7 @@ import {
   deleteOtcItem,
   fetchHeldOrders,
   fetchOtcItems,
+  fetchPosCounterSettings,
   fetchPosCustomers,
   fetchPosOrders,
   fetchReceipt,
@@ -77,6 +80,8 @@ import { buildSplitPaymentsPayload } from '../lib/split-tender';
 import { playScanFeedback } from '../lib/scan-feedback';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
+import { DEFAULT_POS_HOTKEYS, PosHotkeysModal } from './PosHotkeysModal';
+import { matchesPosHotkey } from '../lib/pos-hotkeys';
 import { PrintableReceiptModal } from './PrintableReceiptModal';
 import {
   loadPrinterConfig,
@@ -358,6 +363,9 @@ export function PosView({
 
   // Payment Modal State
   const [isPaymentOpen, setIsPaymentOpen] = useState<boolean>(false);
+  const [counterHotkeys, setCounterHotkeys] =
+    useState<PosCounterHotkeys>(DEFAULT_POS_HOTKEYS);
+  const [isHotkeysModalOpen, setIsHotkeysModalOpen] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [singleMarkPending, setSingleMarkPending] = useState<boolean>(false);
   const [singleExtRef, setSingleExtRef] = useState<string>('');
@@ -1742,31 +1750,115 @@ export function PosView({
   };
 
   const quickCheckoutRef = useRef<(method: 'CASH' | 'UPI') => void>(() => {});
+  const holdCartRef = useRef<() => void>(() => {});
+  const clearCartRef = useRef<() => void>(() => {});
+  const openPaymentModalRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    let active = true;
+    fetchPosCounterSettings(business.id)
+      .then((res) => {
+        if (!active) return;
+        setCounterHotkeys({ ...DEFAULT_POS_HOTKEYS, ...res.hotkeys });
+      })
+      .catch(() => {
+        // Keep default hotkeys when offline or unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [business.id]);
+
   useEffect(() => {
     quickCheckoutRef.current = (method) => {
       void submitDirectCheckout(method);
     };
+    holdCartRef.current = () => {
+      void handleHoldCurrentCart();
+    };
+    clearCartRef.current = () => {
+      clearCart();
+    };
+    openPaymentModalRef.current = () => {
+      if (cart.length > 0) openPaymentModal();
+    };
   });
 
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable
+      );
+    };
+
     const onShortcut = (e: KeyboardEvent) => {
-      if (e.key === 'F2') {
+      const noBlockingModal =
+        !isPaymentOpen &&
+        !receipt &&
+        !quickRegisterOpen &&
+        !isCameraOpen &&
+        !isManageOtcOpen &&
+        !isHotkeysModalOpen;
+      const isFnKey = /^F([1-9]|1[0-2])$/i.test(e.key);
+      const typingInField = isEditableTarget(e.target);
+
+      if (
+        matchesPosHotkey(e, counterHotkeys.focusSearch) &&
+        (!typingInField || isFnKey)
+      ) {
         e.preventDefault();
         focusBarcodeInput(true);
         return;
       }
-      if (e.key === 'Escape' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+      if (
+        matchesPosHotkey(e, counterHotkeys.showHelp) &&
+        (!typingInField || isFnKey) &&
+        !isPaymentOpen &&
+        !receipt &&
+        !quickRegisterOpen &&
+        !isCameraOpen &&
+        !isManageOtcOpen
+      ) {
+        e.preventDefault();
+        setIsHotkeysModalOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === 'Escape' && noBlockingModal) {
         setIsOtcDropdownOpen(false);
         setHighlightedOtcIndex(-1);
         focusBarcodeInput();
         return;
       }
-      if (e.key === 'F9' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+      if (!noBlockingModal || (typingInField && !isFnKey)) return;
+
+      if (matchesPosHotkey(e, counterHotkeys.holdOrder)) {
+        e.preventDefault();
+        holdCartRef.current();
+        return;
+      }
+      if (matchesPosHotkey(e, counterHotkeys.clearCart)) {
+        e.preventDefault();
+        clearCartRef.current();
+        return;
+      }
+      if (matchesPosHotkey(e, counterHotkeys.checkout)) {
+        e.preventDefault();
+        openPaymentModalRef.current();
+        return;
+      }
+      const boundKeys = Object.values(counterHotkeys).map((k) =>
+        k.trim().toLowerCase(),
+      );
+      if (e.key === 'F9' && !boundKeys.includes('f9')) {
         e.preventDefault();
         quickCheckoutRef.current('CASH');
         return;
       }
-      if (e.key === 'F10' && !isPaymentOpen && !receipt && !quickRegisterOpen && !isCameraOpen && !isManageOtcOpen) {
+      if (e.key === 'F10' && !boundKeys.includes('f10')) {
         e.preventDefault();
         quickCheckoutRef.current('UPI');
       }
@@ -1778,7 +1870,15 @@ export function PosView({
         clearTimeout(autoScanTimerRef.current);
       }
     };
-  }, [isPaymentOpen, receipt, quickRegisterOpen, isCameraOpen, isManageOtcOpen]);
+  }, [
+    counterHotkeys,
+    isCameraOpen,
+    isHotkeysModalOpen,
+    isManageOtcOpen,
+    isPaymentOpen,
+    quickRegisterOpen,
+    receipt,
+  ]);
 
   const submitCheckout = async (shouldPrintReceipt: boolean) => {
     if (cart.length === 0 || checkoutInFlightRef.current) return;
@@ -2084,6 +2184,12 @@ export function PosView({
         onClose={() => setReceipt(null)}
       />
 
+      <PosHotkeysModal
+        open={isHotkeysModalOpen}
+        onClose={() => setIsHotkeysModalOpen(false)}
+        hotkeys={counterHotkeys}
+      />
+
       <CameraBarcodeModal
         open={isCameraOpen}
         onClose={() => setIsCameraOpen(false)}
@@ -2103,20 +2209,33 @@ export function PosView({
                 <Barcode className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                 <span>Scan items to add them to the bill</span>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsScannerSettingsOpen((v) => !v)}
-                aria-expanded={isScannerSettingsOpen}
-                className="gap-1.5 px-2 text-[11px]"
-              >
-                <Settings2 className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-                <span>Scanner settings</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${isScannerSettingsOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setIsHotkeysModalOpen(true)}
+                  aria-label="Show keyboard shortcuts"
+                  title={`Keyboard shortcuts (${counterHotkeys.showHelp})`}
+                  className="gap-1 px-2 text-[11px]"
+                >
+                  <Keyboard className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                  <span className="hidden sm:inline">{counterHotkeys.showHelp}</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setIsScannerSettingsOpen((v) => !v)}
+                  aria-expanded={isScannerSettingsOpen}
+                  className="gap-1.5 px-2 text-[11px]"
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                  <span>Scanner settings</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${isScannerSettingsOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </Button>
+              </div>
             </div>
 
             {isScannerSettingsOpen && (
@@ -2165,9 +2284,13 @@ export function PosView({
                   )}
                   <span>{soundEnabled ? 'Beep on' : 'Muted'}</span>
                 </Button>
-                <Badge variant="success">USB / IR Ready (F2)</Badge>
+                <Badge variant="success">
+                  USB / IR Ready ({counterHotkeys.focusSearch})
+                </Badge>
                 <span className="ml-auto text-[11px] text-zinc-500">
-                  Shortcuts: F2 Scan · F9 Instant Cash · F10 Instant UPI
+                  {counterHotkeys.focusSearch} Scan · {counterHotkeys.holdOrder} Hold ·{' '}
+                  {counterHotkeys.checkout} Pay · {counterHotkeys.clearCart} Clear ·{' '}
+                  {counterHotkeys.showHelp} Help
                 </span>
               </div>
             )}

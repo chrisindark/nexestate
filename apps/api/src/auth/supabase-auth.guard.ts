@@ -120,6 +120,10 @@ export class SupabaseAuthGuard implements CanActivate {
         user.memberRole = workspace.role;
         user.isPrimaryOwner = workspace.isPrimaryOwner;
         user.enabledModules = workspace.enabledModules;
+        user.hideCostProfit =
+          workspace.role === 'owner'
+            ? false
+            : Boolean(workspace.hideCostProfit);
         user.scopes = workspace.scopes;
       }
     } catch (error) {

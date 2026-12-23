@@ -9,6 +9,7 @@ export interface AuthenticatedUser {
   memberRole?: MemberRole;
   isPrimaryOwner?: boolean;
   enabledModules?: AppModuleKey[];
+  hideCostProfit?: boolean;
   scopes?: MemberScope[];
   sessionId?: string;
   issuedAt?: string;

@@ -44,6 +44,7 @@ interface CashierDbRow {
   pin_salt: string;
   pin_fingerprint: string | null;
   is_active: boolean;
+  hide_cost_profit?: boolean;
   failed_attempts: number;
   locked_until: Date | string | null;
   last_used_at: Date | string | null;
@@ -57,7 +58,7 @@ type CashierPublicRow = Omit<
 >;
 
 const CASHIER_RETURNING_COLS =
-  'id, organization_id, business_id, display_name, role, is_active, locked_until, last_used_at, token_version, created_at';
+  'id, organization_id, business_id, display_name, role, is_active, hide_cost_profit, locked_until, last_used_at, token_version, created_at';
 
 export type ManagerOverrideResult =
   | { ok: true; manager: VerifiedCashierActor }
@@ -73,6 +74,7 @@ export interface VerifiedCashierActor {
   cashierId: string;
   displayName: string;
   role: PosCashierRole;
+  hideCostProfit?: boolean;
 }
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -88,6 +90,7 @@ function mapCashier(row: CashierPublicRow): PosCashier {
     displayName: row.display_name,
     role: row.role,
     isActive: row.is_active,
+    hideCostProfit: Boolean(row.hide_cost_profit),
     lockedUntil: toIso(row.locked_until),
     lastUsedAt: toIso(row.last_used_at),
     tokenVersion: Number(row.token_version ?? 0),
@@ -288,8 +291,8 @@ export class PosCashiersService {
 
         const res = await client.query<CashierPublicRow>(
           `INSERT INTO pos_cashiers (
-             id, organization_id, business_id, display_name, role, pin_hash, pin_salt, pin_fingerprint, created_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             id, organization_id, business_id, display_name, role, hide_cost_profit, pin_hash, pin_salt, pin_fingerprint, created_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            RETURNING ${CASHIER_RETURNING_COLS}`,
           [
             id,
@@ -297,6 +300,7 @@ export class PosCashiersService {
             businessId,
             displayName,
             role,
+            dto.hideCostProfit === true,
             hash,
             salt,
             fingerprint,
@@ -352,6 +356,8 @@ export class PosCashiersService {
         const nextName = dto.displayName?.trim() ?? existing.display_name;
         const nextRole = dto.role ?? existing.role;
         const nextActive = dto.isActive ?? existing.is_active;
+        const nextHideCostProfit =
+          dto.hideCostProfit ?? Boolean(existing.hide_cost_profit);
 
         const countActiveExcludingSelf = async (managersOnly: boolean) => {
           const cntRes = await client.query<{ cnt: number }>(
@@ -454,10 +460,11 @@ export class PosCashiersService {
                failed_attempts = CASE WHEN $6 THEN 0 ELSE failed_attempts END,
                locked_until = CASE WHEN $6 THEN NULL ELSE locked_until END,
                pin_fingerprint = COALESCE($10, pin_fingerprint),
-               token_version = token_version + CASE WHEN $11 THEN 1 ELSE 0 END,
-               updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $7 AND business_id = $8 AND id = $9
-           RETURNING ${CASHIER_RETURNING_COLS}`,
+                token_version = token_version + CASE WHEN $11 THEN 1 ELSE 0 END,
+                hide_cost_profit = $12,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE organization_id = $7 AND business_id = $8 AND id = $9
+            RETURNING ${CASHIER_RETURNING_COLS}`,
           [
             nextName,
             nextRole,
@@ -470,6 +477,7 @@ export class PosCashiersService {
             cashierId,
             newFingerprint,
             bumpTokenVersion,
+            nextHideCostProfit,
           ],
         );
         return mapCashier(res.rows[0]);
@@ -492,6 +500,7 @@ export class PosCashiersService {
         displayName: updated.displayName,
         role: updated.role,
         isActive: updated.isActive,
+        hideCostProfit: Boolean(updated.hideCostProfit),
         pinReset: Boolean(dto.pin),
         unlocked: dto.unlock === true,
       },
@@ -794,10 +803,11 @@ export class PosCashiersService {
       display_name: string;
       role: PosCashierRole;
       is_active: boolean;
+      hide_cost_profit?: boolean;
       locked_until: Date | string | null;
       token_version: number;
     }>(
-      `SELECT id, display_name, role, is_active, locked_until, token_version
+      `SELECT id, display_name, role, is_active, hide_cost_profit, locked_until, token_version
        FROM pos_cashiers
        WHERE organization_id = $1 AND business_id = $2 AND id = $3
        LIMIT 1`,
@@ -829,6 +839,7 @@ export class PosCashiersService {
         cashierId: row.id,
         displayName: row.display_name,
         role: row.role,
+        hideCostProfit: Boolean(row.hide_cost_profit),
       },
       settings,
     };
@@ -894,6 +905,7 @@ export class PosCashiersService {
         cashierId: row.id,
         displayName: row.display_name,
         role: 'manager',
+        hideCostProfit: Boolean(row.hide_cost_profit),
       },
     };
   }

@@ -112,7 +112,10 @@ function createSlice2DHarness(opts?: { withManager?: boolean }) {
   const runSql = async (sql: string, params: unknown[] = []) => {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
-    if (normalized.startsWith('SELECT id, name FROM businesses')) {
+    if (
+      normalized.startsWith('SELECT id, name') &&
+      normalized.includes('FROM businesses')
+    ) {
       return { rows: [{ id: 'biz-1', name: 'Market Express' }] };
     }
     if (normalized.startsWith('SELECT id FROM businesses')) {

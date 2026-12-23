@@ -28,6 +28,12 @@ import { isInterStateSupply } from '../common/tax.util.js';
 import { DatabaseService } from '../database/database.service.js';
 import { splitBillByWeights, splitBillEvenly } from './bill-split.util.js';
 import { computeDenominationTotalPaise } from './denomination.util.js';
+import {
+  DOCUMENT_NUMBER_TOKENS,
+  formatDocumentNumber,
+  getDocumentNumberTemplateError,
+  indianFinancialYear,
+} from './gst-invoice.util.js';
 import type {
   BillSplitPreviewDto,
   ChargeOrderToLodgeFolioDto,
@@ -39,6 +45,7 @@ import type {
   RecordCashMovementDto,
   UpdateDaypartDto,
   UpdateMenuMetadataDto,
+  UpdatePosCounterSettingsDto,
   UpdateServiceSlotDto,
 } from './dto/pos-cafe-ops.dto.js';
 
@@ -1283,5 +1290,215 @@ export class PosCafeOpsService {
         ledgerSum: Number(p.ledgerSum),
       })),
     );
+  }
+
+  // --- OSPOS-11: Configurable POS Counter Settings (Bill Sequence & Hotkeys) ---
+  static normalizeHotkeyBinding(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parts = trimmed.split('+').map((p) => p.trim());
+    const keyToken = parts.pop() ?? '';
+    if (!keyToken) return null;
+
+    let key: string;
+    if (/^F([1-9]|1[0-2])$/i.test(keyToken)) {
+      key = keyToken.toUpperCase();
+    } else if (
+      keyToken.length === 1 &&
+      /[\x21-\x7e]/.test(keyToken) &&
+      keyToken !== '+'
+    ) {
+      key = /[a-z]/i.test(keyToken) ? keyToken.toUpperCase() : keyToken;
+    } else if (
+      [
+        'Escape',
+        'Enter',
+        'Tab',
+        'Space',
+        'Backspace',
+        'Delete',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+      ].some((name) => name.toLowerCase() === keyToken.toLowerCase())
+    ) {
+      key = keyToken.charAt(0).toUpperCase() + keyToken.slice(1).toLowerCase();
+    } else {
+      return null;
+    }
+
+    const modifiers = new Set<string>();
+    for (const part of parts) {
+      const lower = part.toLowerCase();
+      if (lower === 'ctrl' || lower === 'control') modifiers.add('Ctrl');
+      else if (lower === 'alt' || lower === 'option') modifiers.add('Alt');
+      else if (lower === 'shift') modifiers.add('Shift');
+      else if (lower === 'meta' || lower === 'cmd' || lower === 'command') {
+        modifiers.add('Meta');
+      } else {
+        return null;
+      }
+    }
+    const ordered = ['Ctrl', 'Alt', 'Shift', 'Meta'].filter((m) =>
+      modifiers.has(m),
+    );
+    return [...ordered, key].join('+');
+  }
+
+  private readonly defaultHotkeys: Record<string, string> = {
+    focusSearch: 'F2',
+    holdOrder: 'F4',
+    clearCart: 'F7',
+    checkout: 'F8',
+    showHelp: '?',
+  };
+
+  async getCounterSettings(orgId: string, businessId: string) {
+    const res = await this.db.tenantQuery<{
+      pos_invoice_prefix: string | null;
+      pos_invoice_format: string | null;
+      pos_invoice_padding: number | null;
+      pos_hotkeys_jsonb: Record<string, string> | null;
+    }>(
+      orgId,
+      `SELECT pos_invoice_prefix, pos_invoice_format, pos_invoice_padding, pos_hotkeys_jsonb
+       FROM public.businesses
+       WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+      [orgId, businessId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new NotFoundException(`Business '${businessId}' not found.`);
+    }
+    const invoicePrefix = row.pos_invoice_prefix ?? null;
+    const invoiceFormat = row.pos_invoice_format ?? null;
+    const invoicePadding = Number(row.pos_invoice_padding ?? 6);
+    const hotkeys = { ...this.defaultHotkeys, ...row.pos_hotkeys_jsonb };
+    const now = new Date();
+    const fy = indianFinancialYear(now);
+    return {
+      businessId,
+      invoicePrefix,
+      invoiceFormat,
+      invoicePadding,
+      hotkeys,
+      sampleNumber: formatDocumentNumber('TAX_INVOICE', fy, 1, 'ONLINE', {
+        customPrefix: invoicePrefix,
+        formatTemplate: invoiceFormat,
+        padding: invoicePadding,
+        date: now,
+      }),
+      availableTokens: [...DOCUMENT_NUMBER_TOKENS],
+    };
+  }
+
+  async updateCounterSettings(
+    orgId: string,
+    businessId: string,
+    dto: UpdatePosCounterSettingsDto,
+    user?: AuthenticatedUser,
+  ) {
+    const fields: string[] = [];
+    const params: unknown[] = [];
+    let idx = 1;
+
+    const nextPrefix =
+      dto.invoicePrefix !== undefined
+        ? dto.invoicePrefix?.trim().toUpperCase() || null
+        : undefined;
+    let nextFormat =
+      dto.invoiceFormat !== undefined
+        ? dto.invoiceFormat?.trim() || null
+        : undefined;
+
+    if (dto.invoiceFormat !== undefined || dto.invoicePrefix !== undefined) {
+      const current = await this.db.tenantQuery<{
+        pos_invoice_prefix: string | null;
+        pos_invoice_format: string | null;
+      }>(
+        orgId,
+        `SELECT pos_invoice_prefix, pos_invoice_format
+         FROM public.businesses
+         WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, businessId],
+      );
+      if (!current.rows[0]) {
+        throw new NotFoundException(`Business '${businessId}' not found.`);
+      }
+      const effectivePrefix =
+        nextPrefix !== undefined
+          ? nextPrefix
+          : (current.rows[0].pos_invoice_prefix ?? null);
+      const effectiveFormat =
+        nextFormat !== undefined
+          ? nextFormat
+          : (current.rows[0].pos_invoice_format ?? null);
+      const templateError = getDocumentNumberTemplateError(
+        effectiveFormat,
+        effectivePrefix,
+      );
+      if (templateError) {
+        throw new BadRequestException(templateError);
+      }
+      nextFormat = effectiveFormat;
+    }
+
+    if (dto.invoicePrefix !== undefined) {
+      fields.push(`pos_invoice_prefix = $${idx++}`);
+      params.push(nextPrefix ?? null);
+    }
+    if (dto.invoiceFormat !== undefined) {
+      fields.push(`pos_invoice_format = $${idx++}`);
+      params.push(nextFormat ?? null);
+    }
+    if (dto.invoicePadding !== undefined) {
+      fields.push(`pos_invoice_padding = $${idx++}`);
+      params.push(dto.invoicePadding);
+    }
+    if (dto.hotkeys !== undefined) {
+      const sanitized: Record<string, string> = {};
+      if (dto.hotkeys) {
+        for (const [k, v] of Object.entries(dto.hotkeys)) {
+          if (!(k in this.defaultHotkeys)) continue;
+          if (typeof v !== 'string' || !v.trim()) continue;
+          const normalized = PosCafeOpsService.normalizeHotkeyBinding(v);
+          if (!normalized) {
+            throw new BadRequestException(
+              `Invalid hotkey binding "${v}" for ${k}. Use F1-F12, a single printable key, or modifiers like Ctrl+K.`,
+            );
+          }
+          sanitized[k] = normalized;
+        }
+      }
+      fields.push(`pos_hotkeys_jsonb = $${idx++}::jsonb`);
+      params.push(JSON.stringify(sanitized));
+    }
+    if (fields.length > 0) {
+      params.push(orgId, businessId);
+      const upd = await this.db.tenantQuery(
+        orgId,
+        `UPDATE public.businesses SET ${fields.join(', ')}
+         WHERE organization_id = $${idx++} AND id = $${idx};`,
+        params,
+      );
+      if ((upd.rowCount ?? 0) === 0) {
+        throw new NotFoundException(`Business '${businessId}' not found.`);
+      }
+      await this.audit.record({
+        category: 'pos',
+        action: 'pos.counter_settings.updated',
+        organizationId: orgId,
+        user: user ?? null,
+        resourceType: 'business',
+        resourceId: businessId,
+        metadata: {
+          invoicePrefix: dto.invoicePrefix ?? undefined,
+          invoiceFormat: dto.invoiceFormat ?? undefined,
+          invoicePadding: dto.invoicePadding ?? undefined,
+        },
+      });
+    }
+    return this.getCounterSettings(orgId, businessId);
   }
 }

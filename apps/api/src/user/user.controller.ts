@@ -70,6 +70,10 @@ export class UserController {
         user.enabledModules ?? [...ALL_APP_MODULES],
       onboardingPreset: active?.onboardingPreset ?? null,
       onboardingCompleted: active?.onboardingCompleted ?? false,
+      hideCostProfit:
+        memberRole === 'owner'
+          ? false
+          : Boolean(active?.hideCostProfit ?? user.hideCostProfit),
       scopes: active?.scopes ?? user.scopes ?? [],
       workspaces,
       isPlatformAdmin: await this.platformAccess.isPlatformAdmin(user),

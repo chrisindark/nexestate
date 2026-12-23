@@ -49,6 +49,7 @@ import {
   suggestSku,
 } from '../lib/csv';
 import { playScanFeedback } from '../lib/scan-feedback';
+import { generateInternalBarcode } from '../lib/internal-barcode';
 import {
   enqueueOfflineCreateProduct,
   findOfflineBarcodeReference,
@@ -77,6 +78,7 @@ interface InventoryViewProps {
   business: Business;
   businesses?: Business[];
   products: Product[];
+  initialOpenAdd?: boolean;
   onRefresh: () => void;
 }
 
@@ -92,6 +94,7 @@ export function InventoryView({
   business,
   businesses = [],
   products,
+  initialOpenAdd = false,
   onRefresh,
 }: InventoryViewProps) {
   const toast = useToast();
@@ -401,7 +404,7 @@ export function InventoryView({
     }
   };
 
-  const openAddModal = (initialBarcode = '') => {
+  const openAddModal = useCallback((initialBarcode = '') => {
     setEditingProduct(null);
     setFormName('');
     setFormSku('');
@@ -425,7 +428,14 @@ export function InventoryView({
     if (!initialBarcode) {
       requestAnimationFrame(() => formBarcodeInputRef.current?.focus());
     }
-  };
+  }, []);
+
+  const initialOpenAddHandledRef = useRef(false);
+  useEffect(() => {
+    if (!initialOpenAdd || initialOpenAddHandledRef.current) return;
+    initialOpenAddHandledRef.current = true;
+    openAddModal();
+  }, [initialOpenAdd, openAddModal]);
 
   const openEditModal = (p: Product) => {
     if (isPendingSyncProduct(p)) {
@@ -441,7 +451,7 @@ export function InventoryView({
     setFormBrand(p.brand ?? '');
     setFormPackSize(p.packSize ?? '');
     setFormHsnSac(p.hsnSacCode ?? '');
-    setFormCostRupees((p.costPricePaise / 100).toFixed(2));
+    setFormCostRupees(p.costHidden ? '' : (p.costPricePaise / 100).toFixed(2));
     setFormMrpRupees(p.mrpPaise !== null && p.mrpPaise !== undefined ? (p.mrpPaise / 100).toFixed(2) : '');
     setFormSellingRupees((p.sellingPricePaise / 100).toFixed(2));
     setFormGstPercent(String((p.gstRateBps ?? 0) / 100));
@@ -679,6 +689,27 @@ export function InventoryView({
     void lookupBarcodeReferenceForCode(formBarcode);
   };
 
+  const handleGenerateInternalBarcode = () => {
+    clearBarcodeAutoLookupTimer();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const candidate = generateInternalBarcode(
+        attempt === 0 && editingProduct ? editingProduct.id : undefined,
+      );
+      const alreadyUsed = products.some(
+        (p) => p.id !== editingProduct?.id && p.barcode?.trim() === candidate,
+      );
+      if (!alreadyUsed) {
+        setFormBarcode(candidate);
+        setFormBarcodeKind('custom');
+        return;
+      }
+    }
+    toast.error(
+      'Could not generate barcode',
+      'Please try again to allocate an internal EAN-13.',
+    );
+  };
+
   const handleScannedBarcodeForForm = (code: string) => {
     const trimmed = code.trim();
     if (!trimmed) return;
@@ -832,14 +863,20 @@ export function InventoryView({
       return;
     }
 
+    const typedBarcode = formBarcode.trim();
+    const resolvedCreateBarcode =
+      typedBarcode || (editingProduct ? '' : generateInternalBarcode());
     const createPayload = {
       name: formName.trim(),
       sku: skuValue,
-      barcode: formBarcode.trim() || undefined,
-      barcodeKind:
-        formBarcode.trim() && formBarcodeKind !== 'auto'
-          ? formBarcodeKind
-          : undefined,
+      barcode: resolvedCreateBarcode || undefined,
+      barcodeKind: resolvedCreateBarcode
+        ? typedBarcode
+          ? formBarcodeKind !== 'auto'
+            ? formBarcodeKind
+            : undefined
+          : 'custom'
+        : undefined,
       category: formCategory.trim(),
       brand: formBrand.trim() || undefined,
       packSize: formPackSize.trim() || undefined,
@@ -906,14 +943,14 @@ export function InventoryView({
           brand: formBrand.trim(),
           packSize: formPackSize.trim(),
           hsnSacCode: formHsnSac.trim(),
-          costPricePaise: costPaise,
+          ...(editingProduct.costHidden ? {} : { costPricePaise: costPaise }),
           mrpPaise,
           sellingPricePaise: sellingPaise,
           gstRateBps: Math.round(gstPct * 100),
           taxInclusive: formTaxInclusive,
           lowStockThreshold: lowThreshold,
           unit: formUnit,
-        });
+        }, business.id);
         await stampEditedReference();
         toast.success(`Updated "${formName.trim()}"`);
         finishSaved();
@@ -1438,7 +1475,7 @@ export function InventoryView({
                               )}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-400">
-                              {formatPaise(p.costPricePaise)}
+                              {p.costHidden ? 'Hidden' : formatPaise(p.costPricePaise)}
                             </td>
                             <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-400">
                               {p.mrpPaise !== null && p.mrpPaise !== undefined
@@ -1562,7 +1599,7 @@ export function InventoryView({
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70 text-xs">
                         <div className="flex flex-wrap items-center gap-2.5 tabular-nums font-mono">
                           <span className="text-zinc-400">
-                            Cost {formatPaise(p.costPricePaise)}
+                            Cost {p.costHidden ? 'Hidden' : formatPaise(p.costPricePaise)}
                           </span>
                           {p.mrpPaise !== null && p.mrpPaise !== undefined && (
                             <span className="text-zinc-400">
@@ -1694,7 +1731,9 @@ export function InventoryView({
                     </div>
                     <div className="text-[11px] text-zinc-400">
                       {tx.notes || 'Stock movement'}
-                      {tx.unitCostPaise !== null && tx.unitCostPaise !== undefined
+                      {!tx.costHidden &&
+                      tx.unitCostPaise !== null &&
+                      tx.unitCostPaise !== undefined
                         ? ` · Unit cost ${formatPaise(tx.unitCostPaise)}`
                         : ''}
                     </div>
@@ -1995,6 +2034,17 @@ export function InventoryView({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    onClick={handleGenerateInternalBarcode}
+                    title="Generate internal 200... EAN-13 barcode"
+                    className="shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Generate</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
                     loading={isLookingUpRef}
                     onClick={handleLookupBarcodeReference}
                     className="shrink-0"
@@ -2109,18 +2159,27 @@ export function InventoryView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <Field label="Purchase / Cost (₹)" required>
-              <Input
-                ref={formCostInputRef}
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                placeholder="22.00"
-                className="font-mono tabular-nums"
-                value={formCostRupees}
-                onChange={(e) => setFormCostRupees(e.target.value)}
-              />
+            <Field
+              label="Purchase / Cost (₹)"
+              required={!editingProduct?.costHidden}
+            >
+              {editingProduct?.costHidden ? (
+                <div className="h-10 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 flex items-center text-xs text-zinc-400">
+                  Hidden by workspace policy
+                </div>
+              ) : (
+                <Input
+                  ref={formCostInputRef}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  placeholder="22.00"
+                  className="font-mono tabular-nums"
+                  value={formCostRupees}
+                  onChange={(e) => setFormCostRupees(e.target.value)}
+                />
+              )}
             </Field>
             <Field label="MRP (₹)">
               <Input

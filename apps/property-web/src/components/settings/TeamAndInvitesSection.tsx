@@ -100,6 +100,7 @@ export function TeamAndInvitesSection() {
   // Edit member modal state
   const [editingMember, setEditingMember] = useState<OrganizationMember | null>(null);
   const [editRole, setEditRole] = useState<MemberRole>('staff');
+  const [editHideCostProfit, setEditHideCostProfit] = useState(false);
   const [editScopes, setEditScopes] = useState<EditableScopeRow[]>([]);
   const [savingMember, setSavingMember] = useState(false);
 
@@ -267,6 +268,7 @@ export function TeamAndInvitesSection() {
   const openEditMember = (member: OrganizationMember) => {
     setEditingMember(member);
     setEditRole(member.role);
+    setEditHideCostProfit(Boolean(member.hideCostProfit));
     setEditScopes(
       member.scopes.map((s) => ({
         module: s.module,
@@ -284,6 +286,7 @@ export function TeamAndInvitesSection() {
     try {
       await updateMember(editingMember.id, {
         role: editRole,
+        hideCostProfit: editRole === 'owner' ? false : editHideCostProfit,
         scopes:
           editRole === 'owner'
             ? []
@@ -429,6 +432,9 @@ export function TeamAndInvitesSection() {
                         <Badge variant={m.role === 'owner' ? 'accent' : 'neutral'}>
                           {m.isPrimaryOwner ? 'Primary Owner' : ROLE_LABELS[m.role] ?? m.role}
                         </Badge>
+                        {m.role !== 'owner' && m.hideCostProfit && (
+                          <Badge variant="warning">Cost hidden</Badge>
+                        )}
                       </div>
                       {m.email && <p className="text-xs text-zinc-400">{m.email}</p>}
                       {m.role !== 'owner' && m.scopes.length > 0 && (
@@ -783,6 +789,15 @@ export function TeamAndInvitesSection() {
               <option value="staff">Staff</option>
             </Select>
           </Field>
+
+          {editRole !== 'owner' && (
+            <Checkbox
+              checked={editHideCostProfit}
+              onChange={(e) => setEditHideCostProfit(e.target.checked)}
+              label="Hide purchase cost & margin data"
+              description="Enforced server-side on inventory products, stock movements, receivings, and cycle-count audits."
+            />
+          )}
 
           {editRole !== 'owner' && (
             <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">

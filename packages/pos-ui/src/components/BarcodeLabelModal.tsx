@@ -6,6 +6,7 @@ import type { Business, Product } from '@nexestate/types';
 import { formatPaise } from '@nexestate/api-client';
 import { Button, Input, Modal, Select } from '@nexestate/ui';
 import { buildBarcodeSvgSpec } from '../lib/barcode-svg';
+import { generateInternalBarcode } from '../lib/internal-barcode';
 
 export type BarcodeLabelLayout = 'a4_24up' | 'a4_12up' | 'thermal_50x25';
 
@@ -19,6 +20,14 @@ export interface BarcodeLabelModalProps {
 interface LabelEntry {
   product: Product;
   code: string;
+}
+
+function labelCodeForProduct(product: Product): string {
+  const persisted = product.barcode?.trim();
+  if (persisted) return persisted;
+  // Products without a manufacturer barcode print a valid internal EAN-13
+  // (`200...`) rather than a Code-128 SKU fallback.
+  return generateInternalBarcode(product.id);
 }
 
 export function BarcodeLabelModal({
@@ -62,7 +71,7 @@ export function BarcodeLabelModal({
     const list: LabelEntry[] = [];
     for (const product of products) {
       const count = Math.max(0, Math.min(99, copiesByProduct[product.id] ?? 1));
-      const code = product.barcode?.trim() || product.sku;
+      const code = labelCodeForProduct(product);
       for (let i = 0; i < count && list.length < MAX_EXPANDED_LABELS; i += 1) {
         list.push({ product, code });
       }
@@ -225,7 +234,7 @@ export function BarcodeLabelModal({
           {/* Copy Counts per SKU */}
           <div className="max-h-40 overflow-y-auto divide-y divide-zinc-800/70 rounded-lg border border-zinc-800/80 bg-zinc-950/60">
             {products.map((p) => {
-              const code = p.barcode?.trim() || p.sku;
+              const code = labelCodeForProduct(p);
               const copies = copiesByProduct[p.id] ?? 1;
               return (
                 <div

@@ -60,6 +60,7 @@ export function CashiersManageModal({
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState<PosCashierRole>('cashier');
   const [newPin, setNewPin] = useState('');
+  const [newHideCost, setNewHideCost] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // Per-row inline reset PIN
@@ -95,6 +96,7 @@ export function CashiersManageModal({
     setNewName('');
     setNewPin('');
     setNewRole('cashier');
+    setNewHideCost(false);
     void loadCashiers();
   }, [open, loadCashiers]);
 
@@ -148,10 +150,12 @@ export function CashiersManageModal({
         displayName: newName.trim(),
         role: newRole,
         pin: newPin,
+        hideCostProfit: newHideCost,
       });
       setNewName('');
       setNewPin('');
       setNewRole('cashier');
+      setNewHideCost(false);
       toast.success(
         `Added ${created.displayName}`,
         created.role === 'manager'
@@ -175,6 +179,7 @@ export function CashiersManageModal({
       role?: PosCashierRole;
       pin?: string;
       isActive?: boolean;
+      hideCostProfit?: boolean;
       unlock?: boolean;
     },
     successMsg: string,
@@ -353,6 +358,16 @@ export function CashiersManageModal({
               </Button>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newHideCost}
+              onChange={(e) => setNewHideCost(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500 focus:ring-emerald-500"
+            />
+            <span>Hide purchase cost &amp; margin data for this staff profile</span>
+          </label>
         </form>
 
         {/* Section 3: Existing Cashiers */}
@@ -392,6 +407,7 @@ export function CashiersManageModal({
                           <span>{c.role === 'manager' ? 'Manager' : 'Cashier'}</span>
                         </Badge>
                         {!c.isActive && <Badge variant="neutral">Inactive</Badge>}
+                        {c.hideCostProfit && <Badge variant="warning">Cost hidden</Badge>}
                         {isLocked && <Badge variant="danger">PIN Locked</Badge>}
                       </div>
 
@@ -449,6 +465,24 @@ export function CashiersManageModal({
                           <span>
                             {c.role === 'manager' ? 'Make Cashier' : 'Make Manager'}
                           </span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void handlePatchCashier(
+                              c,
+                              { hideCostProfit: !c.hideCostProfit },
+                              c.hideCostProfit
+                                ? `Cost & margin visible for ${c.displayName}`
+                                : `Cost & margin hidden for ${c.displayName}`,
+                            )
+                          }
+                        >
+                          <span>{c.hideCostProfit ? 'Show Cost' : 'Hide Cost'}</span>
                         </Button>
 
                         <Button

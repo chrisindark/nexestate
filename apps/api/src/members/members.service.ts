@@ -27,6 +27,7 @@ export interface OrganizationMemberDetail {
   role: MemberRole;
   isPrimaryOwner: boolean;
   status: 'active' | 'invited' | 'suspended';
+  hideCostProfit: boolean;
   scopes: MemberScope[];
   createdAt: string;
   updatedAt: string;
@@ -41,6 +42,7 @@ interface MemberRow {
   role: MemberRole;
   isPrimaryOwner: boolean;
   status: 'active' | 'invited' | 'suspended';
+  hideCostProfit?: boolean;
   createdAt: string | Date;
   updatedAt: string | Date;
 }
@@ -75,6 +77,7 @@ export class MembersService {
           role,
           is_primary_owner AS "isPrimaryOwner",
           status,
+          hide_cost_profit AS "hideCostProfit",
           created_at AS "createdAt",
           updated_at AS "updatedAt"
          FROM organization_members
@@ -120,6 +123,7 @@ export class MembersService {
       role: m.role,
       isPrimaryOwner: Boolean(m.isPrimaryOwner),
       status: m.status,
+      hideCostProfit: m.role === 'owner' ? false : Boolean(m.hideCostProfit),
       scopes: byMember.get(m.id) ?? [],
       createdAt:
         m.createdAt instanceof Date
@@ -159,8 +163,9 @@ export class MembersService {
         role: MemberRole;
         is_primary_owner: boolean;
         status: string;
+        hide_cost_profit?: boolean;
       }>(
-        `SELECT id, role, is_primary_owner, status
+        `SELECT id, role, is_primary_owner, status, hide_cost_profit
          FROM organization_members
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
@@ -203,6 +208,10 @@ export class MembersService {
 
       const nextRole = dto.role ?? target.role;
       const nextStatus = dto.status ?? target.status;
+      const nextHideCostProfit =
+        nextRole === 'owner'
+          ? false
+          : (dto.hideCostProfit ?? Boolean(target.hide_cost_profit));
 
       // Reactivating a suspended/invited member consumes a seat again.
       if (nextStatus === 'active' && target.status !== 'active') {
@@ -212,9 +221,9 @@ export class MembersService {
 
       await client.query(
         `UPDATE organization_members
-         SET role = $1, status = $2, updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $3 AND id = $4;`,
-        [nextRole, nextStatus, orgId, memberId],
+         SET role = $1, status = $2, hide_cost_profit = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $4 AND id = $5;`,
+        [nextRole, nextStatus, nextHideCostProfit, orgId, memberId],
       );
 
       if (dto.scopes !== undefined) {
@@ -255,10 +264,12 @@ export class MembersService {
           before: {
             role: target.role,
             status: target.status,
+            hideCostProfit: Boolean(target.hide_cost_profit),
           },
           after: {
             role: nextRole,
             status: nextStatus,
+            hideCostProfit: nextHideCostProfit,
             scopesUpdated: dto.scopes !== undefined,
             scopesCount:
               dto.scopes !== undefined

@@ -3,12 +3,22 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
   Put,
   Query,
 } from '@nestjs/common';
+import {
+  POS_CASHIER_TOKEN_HEADER,
+  PosCashiersService,
+} from '../pos/pos-cashiers.service.js';
+import {
+  maskAuditCost,
+  maskStockReceivingCost,
+  shouldHideCostProfit,
+} from './cost-visibility.util.js';
 import { assertEntityScope } from '../auth/access-control.util.js';
 import {
   CurrentUser,
@@ -38,7 +48,29 @@ import { InventoryOpsService } from './inventory-ops.service.js';
 @RequiresModule('pos')
 @Controller('inventory')
 export class InventoryOpsController {
-  constructor(private readonly ops: InventoryOpsService) {}
+  constructor(
+    private readonly ops: InventoryOpsService,
+    private readonly cashiers: PosCashiersService,
+  ) {}
+
+  private async isCostHidden(
+    orgId: string,
+    businessId: string,
+    user: AuthenticatedUser | undefined,
+    cashierToken?: string,
+  ): Promise<boolean> {
+    const token = cashierToken?.trim();
+    if (!token) {
+      return shouldHideCostProfit(user, null);
+    }
+    const resolved = await this.cashiers.resolveOptionalCashier(
+      orgId,
+      businessId,
+      token,
+      false,
+    );
+    return shouldHideCostProfit(user, resolved.cashier);
+  }
 
   @Get('suppliers')
   @RequireAccess('pos', 'read')
@@ -83,25 +115,35 @@ export class InventoryOpsController {
 
   @Get(':businessId/receivings')
   @RequireAccess('pos', 'read')
-  listReceivings(
+  async listReceivings(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'read', { businessId });
-    return this.ops.listReceivings(orgId, businessId);
+    const [items, hideCost] = await Promise.all([
+      this.ops.listReceivings(orgId, businessId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return hideCost ? items.map((r) => maskStockReceivingCost(r, true)) : items;
   }
 
   @Post(':businessId/receivings')
   @RequireAccess('pos', 'operate')
-  createReceiving(
+  async createReceiving(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CreateStockReceivingDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
     assertEntityScope(user, 'pos', 'operate', { businessId });
-    return this.ops.createStockReceiving(orgId, businessId, dto, user?.userId);
+    const [receiving, hideCost] = await Promise.all([
+      this.ops.createStockReceiving(orgId, businessId, dto, user?.userId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskStockReceivingCost(receiving, hideCost);
   }
 
   @Get(':businessId/products/:productId/barcodes')
@@ -153,56 +195,84 @@ export class InventoryOpsController {
 
   @Get(':businessId/audits')
   @RequireAccess('pos', 'read')
-  listAudits(
+  async listAudits(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
-    return this.ops.listAuditSessions(orgId, businessId);
+    assertEntityScope(user, 'pos', 'read', { businessId });
+    const [audits, hideCost] = await Promise.all([
+      this.ops.listAuditSessions(orgId, businessId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return hideCost ? audits.map((a) => maskAuditCost(a, true)) : audits;
   }
 
   @Post(':businessId/audits')
   @RequireAccess('pos', 'operate')
-  createAudit(
+  async createAudit(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId }: BusinessIdParamDto,
     @Body() dto: CreateAuditSessionDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
-    return this.ops.createAuditSession(orgId, businessId, dto, user?.userId);
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    const [audit, hideCost] = await Promise.all([
+      this.ops.createAuditSession(orgId, businessId, dto, user?.userId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskAuditCost(audit, hideCost);
   }
 
   @Get(':businessId/audits/:sessionId')
   @RequireAccess('pos', 'read')
-  getAudit(
+  async getAudit(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId, sessionId }: BusinessAuditParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
-    return this.ops.getAuditSession(orgId, businessId, sessionId);
+    assertEntityScope(user, 'pos', 'read', { businessId });
+    const [audit, hideCost] = await Promise.all([
+      this.ops.getAuditSession(orgId, businessId, sessionId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskAuditCost(audit, hideCost);
   }
 
   @Patch(':businessId/audits/:sessionId/counts')
   @RequireAccess('pos', 'operate')
-  updateAuditCounts(
+  async updateAuditCounts(
     @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId, sessionId }: BusinessAuditParamDto,
     @Body() dto: UpsertAuditCountsDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
-    return this.ops.upsertAuditCounts(orgId, businessId, sessionId, dto);
+    assertEntityScope(user, 'pos', 'operate', { businessId });
+    const [audit, hideCost] = await Promise.all([
+      this.ops.upsertAuditCounts(orgId, businessId, sessionId, dto),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskAuditCost(audit, hideCost);
   }
 
   @Post(':businessId/audits/:sessionId/confirm')
   @RequireAccess('pos', 'manage')
-  confirmAudit(
+  async confirmAudit(
     @CurrentOrg() orgId: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Param() { businessId, sessionId }: BusinessAuditParamDto,
+    @Headers(POS_CASHIER_TOKEN_HEADER) cashierToken?: string,
   ) {
-    return this.ops.confirmAuditSession(
-      orgId,
-      businessId,
-      sessionId,
-      user?.userId,
-    );
+    assertEntityScope(user, 'pos', 'manage', { businessId });
+    const [audit, hideCost] = await Promise.all([
+      this.ops.confirmAuditSession(orgId, businessId, sessionId, user?.userId),
+      this.isCostHidden(orgId, businessId, user, cashierToken),
+    ]);
+    return maskAuditCost(audit, hideCost);
   }
 
   @Get(':businessId/weighted-barcode-rule')

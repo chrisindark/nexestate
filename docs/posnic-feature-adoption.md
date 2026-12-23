@@ -50,7 +50,7 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
 | **POSNIC-08** | Paid-Bill / Payment Correction & Partial Item Return Workflows | **P2** | POS / Finance | Posnic-only | `[x] Done` |
 | **POSNIC-09** | GSTR-1 B2B JSON Export & Per-Head ITC Netting (`IGST→CGST→SGST`) | **P2** | Finance / Tax | Extends `OSPOS-09` | `[x] Done` |
 | **POSNIC-10** | Financial Invariant Checker (`money-invariants` Audit Suite) | **P2** | Cross-cutting / QA | Posnic-only | `[x] Done` |
-| **POSNIC-11** | Universal Command Palette (`Cmd/Ctrl+K`) | **P3** | Web UX | Posnic-only | `[ ] Not Started` |
+| **POSNIC-11** | Universal Command Palette (`Cmd/Ctrl+K`) | **P3** | Web UX | Posnic-only | `[x] Done` |
 | **POSNIC-12** | ESC/POS Thermal Receipt & KOT Bridge (58mm / 80mm + Cash Drawer) | **P3** | POS Hardware | Posnic-only | `[x] Done` |
 
 ---
@@ -212,8 +212,8 @@ As of migrations `001`–`010`, Nexestate **already implements** these core reta
   * Global `CommandPalette` modal in `apps/property-web` (`Cmd/Ctrl+K`) combining static navigation/actions + debounced `GET /api/v1/search?q=...` scoped to `organization_id`.
   * Selecting a create action opens the target form/modal without ever auto-submitting mutations.
 * **Acceptance Criteria:**
-  * [ ] `Cmd/Ctrl+K` navigates across properties, spaces, tenants, businesses, products, and orders.
-  * [ ] Strictly respects `organization_id` isolation and opens forms safely without side effects.
+  * [x] `Cmd/Ctrl+K` navigates across properties, spaces, tenants, businesses, products, and orders.
+  * [x] Strictly respects `organization_id` isolation and opens forms safely without side effects.
 
 ---
 

@@ -48,6 +48,10 @@ export class CreateCashierDto {
   @IsIn(['cashier', 'manager'])
   role?: PosCashierRole;
 
+  @IsOptional()
+  @IsBoolean()
+  hideCostProfit?: boolean;
+
   @Transform(trimString)
   @IsString()
   @Matches(CASHIER_PIN_RE, {
@@ -67,6 +71,10 @@ export class UpdateCashierDto {
   @IsOptional()
   @IsIn(['cashier', 'manager'])
   role?: PosCashierRole;
+
+  @IsOptional()
+  @IsBoolean()
+  hideCostProfit?: boolean;
 
   @Transform(trimString)
   @IsOptional()

@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -40,6 +41,10 @@ export class UpdateMemberDto {
   @IsOptional()
   @IsIn(['active', 'suspended'])
   status?: 'active' | 'suspended';
+
+  @IsOptional()
+  @IsBoolean()
+  hideCostProfit?: boolean;
 
   @IsOptional()
   @IsArray()

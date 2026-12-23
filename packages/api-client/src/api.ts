@@ -132,6 +132,9 @@ import {
   PosCashierRole,
   PosCashierSession,
   PosCashierSettings,
+  PosCounterHotkeys,
+  PosCounterSettings,
+  UniversalSearchResponse,
   DocumentEntityType,
   DocumentCategory,
   VaultDocument,
@@ -967,14 +970,21 @@ export async function fetchProducts(
   if (query?.category) params.append('category', query.category);
   if (query?.barcode) params.append('barcode', query.barcode);
 
+  const cashierToken = getPosCashierToken(businessId);
   const url = `${API_BASE}/api/v1/inventory/${businessId}/products?${params.toString()}`;
-  const res = await apiFetch(url, { cache: 'no-store', bypassCache: options?.bypassCache });
+  const res = await apiFetch(url, {
+    cache: 'no-store',
+    bypassCache: options?.bypassCache,
+    ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+  });
   return handleResponse<Product[]>(res);
 }
 
 export async function fetchProductByBarcode(businessId: string, barcode: string): Promise<Product> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/barcode/${encodeURIComponent(barcode)}`, {
     cache: 'no-store',
+    ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
   });
   return handleResponse<Product>(res);
 }
@@ -983,9 +993,13 @@ export async function scanBarcode(
   businessId: string,
   barcode: string,
 ): Promise<BarcodeScanResult> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${businessId}/scan/${encodeURIComponent(barcode)}`,
-    { cache: 'no-store' },
+    {
+      cache: 'no-store',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<BarcodeScanResult>(res);
 }
@@ -1023,7 +1037,11 @@ export async function syncBarcodeReferencePage(query?: {
 }
 
 export async function fetchLowStockProducts(businessId: string): Promise<Product[]> {
-  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/low-stock`, { cache: 'no-store' });
+  const cashierToken = getPosCashierToken(businessId);
+  const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/low-stock`, {
+    cache: 'no-store',
+    ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+  });
   return handleResponse<Product[]>(res);
 }
 
@@ -1048,9 +1066,13 @@ export async function createProduct(
     unit: string;
   },
 ): Promise<Product> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/products`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<Product>(res);
@@ -1076,12 +1098,32 @@ export async function updateProduct(
     unit: string;
     isActive: boolean;
   }>,
+  businessId?: string,
 ): Promise<Product> {
+  const cashierToken = businessId ? getPosCashierToken(businessId) : null;
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/product/${productId}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
+  return handleResponse<Product>(res);
+}
+
+export async function generateProductBarcode(
+  productId: string,
+  businessId?: string,
+): Promise<Product> {
+  const cashierToken = businessId ? getPosCashierToken(businessId) : null;
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/inventory/product/${productId}/generate-barcode`,
+    {
+      method: 'POST',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
+  );
   return handleResponse<Product>(res);
 }
 
@@ -1093,9 +1135,13 @@ export async function bulkImportProducts(
     stockMode?: 'set' | 'add';
   },
 ): Promise<BulkImportProductsResult> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(`${API_BASE}/api/v1/inventory/${businessId}/products/bulk-import`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+    },
     body: JSON.stringify(data),
   });
   return handleResponse<BulkImportProductsResult>(res);
@@ -1155,9 +1201,13 @@ export async function fetchInventoryTransactions(
   if (params?.productId) qs.set('productId', params.productId);
   if (params?.limit !== undefined) qs.set('limit', String(params.limit));
   const query = qs.toString() ? `?${qs.toString()}` : '';
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${businessId}/transactions${query}`,
-    { cache: 'no-store' },
+    {
+      cache: 'no-store',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<InventoryTransaction[]>(res);
 }
@@ -1281,7 +1331,12 @@ export async function fetchPosCashiers(
 
 export async function createPosCashier(
   businessId: string,
-  input: { displayName: string; role?: PosCashierRole; pin: string },
+  input: {
+    displayName: string;
+    role?: PosCashierRole;
+    pin: string;
+    hideCostProfit?: boolean;
+  },
 ): Promise<PosCashier> {
   const res = await apiFetch(`${API_BASE}/api/v1/pos/${businessId}/cashiers`, {
     method: 'POST',
@@ -1299,6 +1354,7 @@ export async function updatePosCashier(
     role?: PosCashierRole;
     pin?: string;
     isActive?: boolean;
+    hideCostProfit?: boolean;
     unlock?: boolean;
   },
 ): Promise<PosCashier> {
@@ -3306,6 +3362,7 @@ export async function updateMember(
   data: {
     role?: MemberRole;
     status?: 'active' | 'disabled';
+    hideCostProfit?: boolean;
     scopes?: Array<{
       module: AppModuleKey;
       scopeType: ScopeType;
@@ -4041,9 +4098,13 @@ export async function createSupplier(data: {
 }
 
 export async function fetchStockReceivings(businessId: string): Promise<StockReceiving[]> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/receivings`,
-    { cache: 'no-store' },
+    {
+      cache: 'no-store',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<StockReceiving[]>(res);
 }
@@ -4066,11 +4127,15 @@ export async function createStockReceiving(
     }>;
   },
 ): Promise<StockReceiving> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/receivings`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
       body: JSON.stringify(data),
     },
   );
@@ -4129,9 +4194,13 @@ export async function fetchProductBom(
   businessId: string,
   productId: string,
 ): Promise<ProductBomItem[]> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/products/${encodeURIComponent(productId)}/bom`,
-    { cache: 'no-store' },
+    {
+      cache: 'no-store',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<ProductBomItem[]>(res);
 }
@@ -4139,9 +4208,13 @@ export async function fetchProductBom(
 export async function fetchInventoryAudits(
   businessId: string,
 ): Promise<InventoryAuditSession[]> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits`,
-    { cache: 'no-store' },
+    {
+      cache: 'no-store',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<InventoryAuditSession[]>(res);
 }
@@ -4150,11 +4223,15 @@ export async function createInventoryAudit(
   businessId: string,
   data?: { notes?: string; productIds?: string[] },
 ): Promise<InventoryAuditSession> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
       body: JSON.stringify(data ?? {}),
     },
   );
@@ -4166,11 +4243,15 @@ export async function updateInventoryAuditCounts(
   sessionId: string,
   lines: Array<{ productId: string; countedStock: number }>,
 ): Promise<InventoryAuditSession> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits/${encodeURIComponent(sessionId)}/counts`,
     {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cashierToken ? { 'X-Pos-Cashier-Token': cashierToken } : {}),
+      },
       body: JSON.stringify({ lines }),
     },
   );
@@ -4181,9 +4262,13 @@ export async function confirmInventoryAudit(
   businessId: string,
   sessionId: string,
 ): Promise<InventoryAuditSession> {
+  const cashierToken = getPosCashierToken(businessId);
   const res = await apiFetch(
     `${API_BASE}/api/v1/inventory/${encodeURIComponent(businessId)}/audits/${encodeURIComponent(sessionId)}/confirm`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      ...(cashierToken ? { headers: { 'X-Pos-Cashier-Token': cashierToken } } : {}),
+    },
   );
   return handleResponse<InventoryAuditSession>(res);
 }
@@ -4878,4 +4963,50 @@ export async function sendDigestNow(data?: {
     body: JSON.stringify(data ?? {}),
   });
   return handleResponse<OwnerDigestLog>(res);
+}
+
+// --- OSPOS-11: Configurable POS Counter Settings ---
+export async function fetchPosCounterSettings(
+  businessId: string,
+): Promise<PosCounterSettings> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/settings/counter`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<PosCounterSettings>(res);
+}
+
+export async function updatePosCounterSettings(
+  businessId: string,
+  data: {
+    invoicePrefix?: string | null;
+    invoiceFormat?: string | null;
+    invoicePadding?: number;
+    hotkeys?: Partial<PosCounterHotkeys>;
+  },
+): Promise<PosCounterSettings> {
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/pos/${encodeURIComponent(businessId)}/settings/counter`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return handleResponse<PosCounterSettings>(res);
+}
+
+// --- POSNIC-11: Universal Command Palette Search ---
+export async function fetchUniversalSearch(
+  query: string,
+  limit = 5,
+): Promise<UniversalSearchResponse> {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+  });
+  const res = await apiFetch(`${API_BASE}/api/v1/search?${params.toString()}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<UniversalSearchResponse>(res);
 }

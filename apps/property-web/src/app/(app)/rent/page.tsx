@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -305,7 +305,7 @@ function RentPageContent() {
     setIsPayOpen(true);
   };
 
-  const openNewPayment = () => {
+  const openNewPayment = useCallback(() => {
     const firstTenant = tenantFilter || tenants[0]?.id || '';
     setPayTenantId(firstTenant);
     setPayLeaseId(leaseFilter || '');
@@ -318,7 +318,16 @@ function RentPageContent() {
     setPayRef('');
     setPayNotes('');
     setIsPayOpen(true);
-  };
+  }, [tenantFilter, leaseFilter, tenants]);
+
+  const newPaymentOpenedRef = useRef(false);
+  useEffect(() => {
+    const newParam = searchParams.get('new');
+    if (newParam !== 'payment' && newParam !== '1') return;
+    if (isLoading || newPaymentOpenedRef.current) return;
+    newPaymentOpenedRef.current = true;
+    openNewPayment();
+  }, [searchParams, isLoading, openNewPayment]);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();

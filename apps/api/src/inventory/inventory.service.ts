@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
 import {
   BadRequestException,
   Injectable,
@@ -30,7 +31,16 @@ import { CopyProductsDto } from './dto/copy-products.dto.js';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { AdjustStockDto } from './dto/adjust-stock.dto.js';
-import { autoDetectBarcodeKind, isValidGtin } from './barcode.util.js';
+import {
+  autoDetectBarcodeKind,
+  generateInternalEan13,
+  isValidGtin,
+} from './barcode.util.js';
+import {
+  maskProductCost,
+  maskTransactionCost,
+  shouldHideCostProfit,
+} from './cost-visibility.util.js';
 import {
   type ParsedWeightedBarcode,
   parseWeightedBarcode,
@@ -575,13 +585,36 @@ export class InventoryService {
     return { status: 'not_found', barcode: code };
   }
 
+  private async allocateInternalBarcodeInTx(
+    client: Pick<pg.PoolClient, 'query'>,
+    orgId: string,
+    businessId: string,
+  ): Promise<string> {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const code = generateInternalEan13();
+      const res = await client.query(
+        `SELECT 1 FROM public.products
+         WHERE organization_id = $1 AND business_id = $2 AND barcode = $3
+         UNION ALL
+         SELECT 1 FROM public.product_barcodes
+         WHERE organization_id = $1 AND business_id = $2 AND barcode = $3
+         LIMIT 1`,
+        [orgId, businessId, code],
+      );
+      if (!res.rows[0]) return code;
+    }
+    throw new BadRequestException(
+      'Could not allocate a unique internal barcode. Please retry.',
+    );
+  }
+
   async createProduct(
     orgId: string,
     businessId: string,
     dto: CreateProductDto,
   ): Promise<Product> {
     const cleanBarcode = dto.barcode?.trim() || undefined;
-    const barcodeKind = resolveBarcodeKindForWrite(
+    let barcodeKind = resolveBarcodeKindForWrite(
       cleanBarcode ?? null,
       dto.barcodeKind,
     );
@@ -607,6 +640,7 @@ export class InventoryService {
           throw new NotFoundException(`Business '${businessId}' not found`);
         }
 
+        let resolvedBarcode: string | null = cleanBarcode ?? null;
         if (cleanBarcode) {
           const duplicate = await client.query(
             'SELECT name FROM products WHERE organization_id = $1 AND business_id = $2 AND barcode = $3 AND is_active = TRUE',
@@ -618,6 +652,13 @@ export class InventoryService {
               `Product with barcode '${cleanBarcode}' already exists: ${existing.name}`,
             );
           }
+        } else {
+          resolvedBarcode = await this.allocateInternalBarcodeInTx(
+            client,
+            orgId,
+            businessId,
+          );
+          barcodeKind = 'custom';
         }
 
         const result = await client.query(
@@ -639,7 +680,7 @@ export class InventoryService {
             orgId,
             dto.name.trim(),
             normalizedSku,
-            cleanBarcode ?? null,
+            resolvedBarcode,
             barcodeKind,
             dto.category.trim(),
             dto.costPricePaise,
@@ -1345,6 +1386,20 @@ export class InventoryService {
           }
 
           const newId = shortId('prod-', 31);
+          const generatedBarcode =
+            !c.barcode && !dryRun
+              ? await this.allocateInternalBarcodeInTx(
+                  client,
+                  orgId,
+                  businessId,
+                )
+              : null;
+          const insertedBarcode = c.barcode ?? generatedBarcode;
+          const insertedBarcodeKind = c.barcode
+            ? c.barcodeKind
+            : generatedBarcode
+              ? ('custom' as BarcodeKind)
+              : null;
           if (!dryRun) {
             await client.query(
               `INSERT INTO products (
@@ -1364,8 +1419,8 @@ export class InventoryService {
                 orgId,
                 resolvedName,
                 c.sku!,
-                c.barcode ?? null,
-                c.barcodeKind,
+                insertedBarcode,
+                insertedBarcodeKind,
                 resolvedCategory,
                 c.costPricePaise ?? 0,
                 c.mrpPaise,
@@ -1403,8 +1458,8 @@ export class InventoryService {
 
           bySku.set(c.sku!, {
             id: newId,
-            barcode: c.barcode ?? null,
-            barcodeKind: c.barcodeKind,
+            barcode: insertedBarcode ?? null,
+            barcodeKind: insertedBarcodeKind,
             name: resolvedName,
             category: resolvedCategory,
             unit: c.unit ?? 'piece',
@@ -1419,8 +1474,8 @@ export class InventoryService {
             currentStock: c.currentStock,
             lowStockThreshold: c.lowStockThreshold,
           });
-          if (c.barcode) {
-            byBarcode.set(c.barcode, { id: newId, sku: c.sku! });
+          if (insertedBarcode) {
+            byBarcode.set(insertedBarcode, { id: newId, sku: c.sku! });
           }
           createdCount += 1;
           rowOutcomes.push({ rowNumber: c.rowNumber, action: 'create' });
@@ -1549,6 +1604,45 @@ export class InventoryService {
       }
       throw err;
     }
+  }
+
+  /**
+   * On-demand internal EAN-13 assignment for an existing product with no
+   * barcode. Returns the existing barcode unchanged when already present.
+   */
+  async generateProductBarcode(orgId: string, id: string): Promise<Product> {
+    return this.db.tenantTransaction(orgId, async (client) => {
+      const existingRes = await client.query<ProductRow>(
+        `SELECT ${PRODUCT_SELECT_COLS}
+         FROM products
+         WHERE organization_id = $1 AND id = $2 AND is_active = TRUE
+         FOR UPDATE`,
+        [orgId, id],
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        throw new NotFoundException(`Product '${id}' not found`);
+      }
+      if (existing.barcode?.trim()) {
+        return mapProduct(existing);
+      }
+      const barcode = await this.allocateInternalBarcodeInTx(
+        client,
+        orgId,
+        existing.business_id,
+      );
+      const updated = await client.query<ProductRow>(
+        `UPDATE products
+         SET barcode = $2, barcode_kind = 'custom', updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $3
+         RETURNING ${PRODUCT_SELECT_COLS}`,
+        [orgId, barcode, id],
+      );
+      if (!updated.rows[0]) {
+        throw new NotFoundException(`Product '${id}' not found`);
+      }
+      return mapProduct(updated.rows[0]);
+    });
   }
 
   async copyProducts(
@@ -1736,6 +1830,16 @@ export class InventoryService {
 
         const newId = shortId('prod-', 31);
         const initialStock = copyStock ? src.currentStock : 0;
+        const copyTargetBarcode =
+          src.barcode ??
+          (await this.allocateInternalBarcodeInTx(
+            client,
+            orgId,
+            targetBusinessId,
+          ));
+        const copyTargetBarcodeKind = src.barcode
+          ? copyBarcodeKind
+          : ('custom' as BarcodeKind);
 
         await client.query(
           `INSERT INTO products (
@@ -1755,8 +1859,8 @@ export class InventoryService {
             orgId,
             src.name,
             sku,
-            src.barcode ?? null,
-            copyBarcodeKind,
+            copyTargetBarcode,
+            copyTargetBarcodeKind,
             src.category,
             src.costPricePaise,
             src.mrpPaise ?? null,
@@ -1791,10 +1895,8 @@ export class InventoryService {
           );
         }
 
-        targetBySku.set(sku, { id: newId, barcode: src.barcode ?? null });
-        if (src.barcode) {
-          targetByBarcode.set(src.barcode, { id: newId, sku });
-        }
+        targetBySku.set(sku, { id: newId, barcode: copyTargetBarcode });
+        targetByBarcode.set(copyTargetBarcode, { id: newId, sku });
         copiedCount += 1;
       }
 
@@ -1903,13 +2005,15 @@ export class InventoryService {
         },
       });
 
+      const hideCost = shouldHideCostProfit(options?.user, ctx.cashier);
+      const mappedTransaction = mapInventoryTransaction({
+        ...(transactionResult.rows[0] as InventoryTransactionRow),
+        product_name: productRow.name,
+        product_unit: productRow.unit,
+      });
       return {
-        product: mappedProduct,
-        transaction: mapInventoryTransaction({
-          ...(transactionResult.rows[0] as InventoryTransactionRow),
-          product_name: productRow.name,
-          product_unit: productRow.unit,
-        }),
+        product: maskProductCost(mappedProduct, hideCost),
+        transaction: maskTransactionCost(mappedTransaction, hideCost),
       };
     });
 

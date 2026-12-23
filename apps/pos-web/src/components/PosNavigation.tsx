@@ -6,12 +6,14 @@ import { usePathname } from 'next/navigation';
 import {
   ExternalLink,
   FileSpreadsheet,
+  Search,
   Settings,
   ShoppingBag,
   Store,
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { isPosRouteEnabled } from '@/lib/workspace-access';
+import { CommandPalette } from '@nexestate/pos-ui';
 import { PosUserMenu } from './PosUserMenu';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -26,9 +28,21 @@ export function PosNavigation() {
   const pathname = usePathname();
   const { profile } = useAuth();
   const [mounted, setMounted] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const visibleItems = POS_NAV_ITEMS.filter((item) =>
@@ -79,6 +93,18 @@ export function PosNavigation() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search workspace"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+            >
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden sm:inline rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-[10px] font-mono">
+                ⌘K
+              </kbd>
+            </button>
             <Link
               href="/checkout"
               target="_blank"
@@ -118,6 +144,15 @@ export function PosNavigation() {
           })}
         </div>
       </nav>
+      <CommandPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        quickLinks={visibleItems.map((item) => ({
+          id: item.href,
+          label: item.label,
+          href: item.href,
+        }))}
+      />
     </>
   );
 }

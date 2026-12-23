@@ -51,6 +51,7 @@ function createHarness(opts?: {
     role: 'cashier' | 'manager';
     pin: string;
     is_active?: boolean;
+    hide_cost_profit?: boolean;
     failed_attempts?: number;
     locked_until?: string | null;
   }>;
@@ -67,6 +68,7 @@ function createHarness(opts?: {
       pin_salt: salt,
       pin_fingerprint: fingerprintFor(c.pin),
       is_active: c.is_active ?? true,
+      hide_cost_profit: c.hide_cost_profit ?? false,
       failed_attempts: c.failed_attempts ?? 0,
       locked_until: c.locked_until ?? null,
       last_used_at: null,
@@ -91,7 +93,10 @@ function createHarness(opts?: {
       if (normalized.startsWith('SELECT id, require_cashier_pin')) {
         return { rows: [bizSettings] };
       }
-      if (normalized.startsWith('SELECT id, name FROM businesses')) {
+      if (
+        normalized.startsWith('SELECT id, name') &&
+        normalized.includes('FROM businesses')
+      ) {
         return { rows: [{ id: bizSettings.id, name: bizSettings.name }] };
       }
       if (normalized.includes('COUNT(*)')) {
@@ -176,9 +181,10 @@ function createHarness(opts?: {
           business_id: String(params[2]),
           display_name: String(params[3]),
           role: params[4] as 'cashier' | 'manager',
-          pin_hash: String(params[5]),
-          pin_salt: String(params[6]),
-          pin_fingerprint: String(params[7]),
+          hide_cost_profit: Boolean(params[5]),
+          pin_hash: String(params[6]),
+          pin_salt: String(params[7]),
+          pin_fingerprint: String(params[8]),
           is_active: true,
           failed_attempts: 0,
           locked_until: null,
@@ -208,6 +214,9 @@ function createHarness(opts?: {
           }
           if (params[10]) {
             target.token_version += 1;
+          }
+          if (typeof params[11] === 'boolean') {
+            target.hide_cost_profit = params[11];
           }
         }
         return { rows: target ? [target] : [] };

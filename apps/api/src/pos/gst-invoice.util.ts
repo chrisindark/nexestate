@@ -217,18 +217,176 @@ export function sanitizeTerminalPrefix(raw?: string | null): string {
   return cleaned.length > 0 ? cleaned : 'ONLINE';
 }
 
+export interface DocumentNumberFormatOptions {
+  customPrefix?: string | null;
+  formatTemplate?: string | null;
+  padding?: number | null;
+  date?: Date;
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function istDateParts(date: Date): {
+  yyyy: string;
+  yy: string;
+  mm: string;
+  dd: string;
+} {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const yyyy = String(ist.getUTCFullYear());
+  return {
+    yyyy,
+    yy: yyyy.slice(-2),
+    mm: String(ist.getUTCMonth() + 1).padStart(2, '0'),
+    dd: String(ist.getUTCDate()).padStart(2, '0'),
+  };
+}
+
+export function sanitizeInvoicePrefix(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export const DOCUMENT_NUMBER_TOKENS = [
+  '{DOC}',
+  '{PREFIX}',
+  '{TERMINAL}',
+  '{FY}',
+  '{FY_SHORT}',
+  '{YYYY}',
+  '{YY}',
+  '{MM}',
+  '{DD}',
+  '{SEQ}',
+] as const;
+
+const DOCUMENT_NUMBER_TOKEN_SET = new Set<string>(DOCUMENT_NUMBER_TOKENS);
+const DOCUMENT_NUMBER_TEMPLATE_CHARS = /^[A-Za-z0-9_{}/.-]+$/;
+
+/**
+ * Validates a custom document-number format template. Returns an error
+ * message when invalid, or null when acceptable.
+ */
+export function getDocumentNumberTemplateError(
+  template: string | null | undefined,
+  customPrefix?: string | null,
+): string | null {
+  const trimmed = template?.trim();
+  if (!trimmed) return null;
+  if (!DOCUMENT_NUMBER_TEMPLATE_CHARS.test(trimmed)) {
+    return 'Format template may only contain letters, numbers, and - _ / . separators plus {TOKENS}.';
+  }
+  const tokens = Array.from(trimmed.matchAll(/\{([^{}]*)\}/g), (m) => m[0]);
+  const stripped = trimmed.replace(/\{[^{}]*\}/g, '');
+  if (/[{}]/.test(stripped)) {
+    return 'Format template has unmatched braces.';
+  }
+  for (const token of tokens) {
+    if (!DOCUMENT_NUMBER_TOKEN_SET.has(token)) {
+      return `Unknown format template token ${token}. Allowed: ${DOCUMENT_NUMBER_TOKENS.join(' ')}.`;
+    }
+  }
+  if (!trimmed.includes('{SEQ}')) {
+    return 'Format template must include {SEQ} so each document number is unique.';
+  }
+  if (sanitizeInvoicePrefix(customPrefix)) {
+    if (!trimmed.includes('{DOC}')) {
+      return 'When a custom invoice prefix is set, the format template must include {DOC} so invoices, estimates, and credit notes never collide.';
+    }
+  } else if (!trimmed.includes('{DOC}') && !trimmed.includes('{PREFIX}')) {
+    return 'Format template must include {DOC} or {PREFIX} to distinguish document types.';
+  }
+  return null;
+}
+
+/**
+ * Reads the business's configured document-number formatting inside an open
+ * transaction. Returns undefined when defaults should be used.
+ */
+export async function loadBusinessDocumentFormatOptionsInTx(
+  client: pg.PoolClient,
+  orgId: string,
+  businessId: string,
+): Promise<Omit<DocumentNumberFormatOptions, 'date'> | undefined> {
+  const res = await client.query<{
+    pos_invoice_prefix: string | null;
+    pos_invoice_format: string | null;
+    pos_invoice_padding: number | string | null;
+  }>(
+    `SELECT pos_invoice_prefix, pos_invoice_format, pos_invoice_padding
+     FROM public.businesses
+     WHERE organization_id = $1 AND id = $2
+     LIMIT 1`,
+    [orgId, businessId],
+  );
+  const row = res.rows[0];
+  if (!row) return undefined;
+  const padding =
+    row.pos_invoice_padding == null ? null : Number(row.pos_invoice_padding);
+  const hasCustom =
+    Boolean(row.pos_invoice_prefix) ||
+    Boolean(row.pos_invoice_format) ||
+    (padding !== null && Number.isFinite(padding) && padding !== 6);
+  if (!hasCustom) return undefined;
+  return {
+    customPrefix: row.pos_invoice_prefix ?? null,
+    formatTemplate: row.pos_invoice_format ?? null,
+    padding: padding ?? 6,
+  };
+}
+
 export function formatDocumentNumber(
   documentType: PosDocumentType,
   financialYear: string,
   sequence: number,
   terminalPrefix = 'ONLINE',
+  options?: DocumentNumberFormatOptions,
 ): string {
   const docCode = DOC_TYPE_PREFIX[documentType];
-  const prefix = sanitizeTerminalPrefix(terminalPrefix);
-  const seqStr = String(sequence).padStart(6, '0');
-  return prefix === 'ONLINE'
-    ? `${docCode}-${financialYear}-${seqStr}`
-    : `${docCode}-${prefix}-${financialYear}-${seqStr}`;
+  const terminal = sanitizeTerminalPrefix(terminalPrefix);
+  const rawPad = Number(options?.padding ?? 6);
+  const pad = Number.isInteger(rawPad) ? Math.min(10, Math.max(3, rawPad)) : 6;
+  const seqStr = String(sequence).padStart(pad, '0');
+  const template = options?.formatTemplate?.trim();
+  const customPrefix = sanitizeInvoicePrefix(options?.customPrefix);
+
+  if (!template && !customPrefix && pad === 6) {
+    return terminal === 'ONLINE'
+      ? `${docCode}-${financialYear}-${seqStr}`
+      : `${docCode}-${terminal}-${financialYear}-${seqStr}`;
+  }
+
+  const effectiveTemplate =
+    template ||
+    (terminal === 'ONLINE'
+      ? '{PREFIX}-{FY}-{SEQ}'
+      : '{PREFIX}-{TERMINAL}-{FY}-{SEQ}');
+  const fyShort = financialYear
+    .replace(/^(\d{2})(\d{2})-(\d{2})$/, '$2$3')
+    .replace('-', '');
+  const parts = istDateParts(options?.date ?? new Date());
+  const effectivePrefix = customPrefix ?? docCode;
+
+  return effectiveTemplate
+    .replaceAll('{DOC}', docCode)
+    .replaceAll('{PREFIX}', effectivePrefix)
+    .replaceAll('{TERMINAL}', terminal === 'ONLINE' ? '' : terminal)
+    .replaceAll('{FY_SHORT}', fyShort)
+    .replaceAll('{FY}', financialYear)
+    .replaceAll('{YYYY}', parts.yyyy)
+    .replaceAll('{YY}', parts.yy)
+    .replaceAll('{MM}', parts.mm)
+    .replaceAll('{DD}', parts.dd)
+    .replaceAll('{SEQ}', seqStr)
+    .replace(/-{2,}/g, '-')
+    .replace(/^-|-$/g, '');
 }
 
 /**
@@ -243,6 +401,7 @@ export async function allocateDocumentNumberInTx(
   documentType: PosDocumentType,
   date: Date,
   terminalPrefixInput?: string | null,
+  formatOptions?: Omit<DocumentNumberFormatOptions, 'date'>,
 ): Promise<{
   number: string;
   terminalPrefix: string;
@@ -251,6 +410,9 @@ export async function allocateDocumentNumberInTx(
 }> {
   const financialYear = indianFinancialYear(date);
   const terminalPrefix = sanitizeTerminalPrefix(terminalPrefixInput);
+  const effectiveFormatOptions =
+    formatOptions ??
+    (await loadBusinessDocumentFormatOptionsInTx(client, orgId, businessId));
   const result = await client.query<{ last_number: string | number }>(
     `INSERT INTO pos_invoice_sequences (
        organization_id, business_id, document_type, financial_year, terminal_prefix, last_number
@@ -268,6 +430,7 @@ export async function allocateDocumentNumberInTx(
       financialYear,
       sequence,
       terminalPrefix,
+      effectiveFormatOptions ? { ...effectiveFormatOptions, date } : undefined,
     ),
     terminalPrefix,
     financialYear,
