@@ -39,7 +39,7 @@ jobs:
       # surface passphrase presence as a plain env flag for them.
       BACKUP_HAS_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v4
 
