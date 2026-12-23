@@ -42,7 +42,7 @@
     "@nestjs/swagger": "12.1.3",
     "@nestjs/terminus": "12.2.0",
     "@nexestate/types": "workspace:*",
-    "@supabase/supabase-js": "2.119.2",
+    "@supabase/supabase-js": "2.120.1",
     "@sentry/nestjs": "11.23.0",
     "@sentry/profiling-node": "11.23.0",
     "class-transformer": "0.5.1",

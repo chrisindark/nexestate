@@ -12,7 +12,7 @@
     "@nexestate/supabase": "workspace:*",
     "@nexestate/types": "workspace:*",
     "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.119.2",
+    "@supabase/supabase-js": "2.120.1",
     "next": "16.4.6",
     "react": "19.3.1"
   },
