@@ -207,9 +207,9 @@ export class FloorsService {
            ) AS "hasLodgeRooms",
            EXISTS (
              SELECT 1
-             FROM dorm_beds db
-             JOIN spaces s ON s.id = db.space_id
-             WHERE db.organization_id = $1 AND s.floor_id = $2
+             FROM dorm_rooms dr
+             JOIN spaces s ON s.id = dr.space_id
+             WHERE dr.organization_id = $1 AND s.floor_id = $2
            ) AS "hasDormBeds",
            EXISTS (
              SELECT 1
@@ -249,7 +249,7 @@ export class FloorsService {
       }
       if (dependencyRow.hasDormBeds) {
         throw new ConflictException(
-          `Cannot delete ${floorLabel}: its spaces are used by dormitory beds. Remove those beds first.`,
+          `Cannot delete ${floorLabel}: its spaces are used by dormitory rooms. Remove those rooms first.`,
         );
       }
       if (dependencyRow.hasActiveSpaces) {

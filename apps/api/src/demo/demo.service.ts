@@ -139,6 +139,10 @@ const RESET_DELETE_ORDER: ReadonlyArray<{
     table: 'dorm_beds',
     archiveSql: `UPDATE public.dorm_beds SET is_sellable = FALSE, operational_status = 'maintenance', updated_at = CURRENT_TIMESTAMP WHERE organization_id = $1 AND id = $2;`,
   },
+  {
+    table: 'dorm_rooms',
+    archiveSql: `UPDATE public.dorm_rooms SET operational_status = 'maintenance', updated_at = CURRENT_TIMESTAMP WHERE organization_id = $1 AND id = $2;`,
+  },
   { table: 'otc_item_recipes' },
   {
     table: 'otc_items',
@@ -497,7 +501,7 @@ export class DemoService {
               floorId: firstFloorId,
               identifier: 'Room 102',
               displayName: 'Deluxe Room 102',
-              spaceType: 'lodge_room',
+              spaceType: 'accommodation',
               status: 'available',
             },
             {
@@ -505,7 +509,7 @@ export class DemoService {
               floorId: firstFloorId,
               identifier: 'Bed D-01',
               displayName: 'Dormitory Bed D-01',
-              spaceType: 'dorm_bed',
+              spaceType: 'accommodation',
               status: 'available',
             },
           ];
@@ -611,14 +615,25 @@ export class DemoService {
           );
           await this.trackDemoRecord(client, orgId, 'lodge_rooms', lodgeRoomId);
 
+          const dormRoomId = `drm-demo-${shortSuffix}`;
+          await client.query(
+            `INSERT INTO public.dorm_rooms (
+               id, organization_id, space_id, room_number, room_name,
+               gender_policy, operational_status, housekeeping_status, notes
+             ) VALUES ($1, $2, $3, 'D-01', 'Dorm Hall A', 'mixed', 'available', 'clean', 'Sample dormitory room');`,
+            [dormRoomId, orgId, dormSpaceId],
+          );
+          await this.trackDemoRecord(client, orgId, 'dorm_rooms', dormRoomId);
+
           const dormBedId = `dbd-demo-${shortSuffix}`;
           await client.query(
             `INSERT INTO public.dorm_beds (
-               id, organization_id, space_id, room_label, bed_type, gender_policy,
+               id, organization_id, dorm_room_id, bed_identifier, bed_name,
+               bed_type, gender_policy,
                monthly_fee_paise, daily_fee_paise, security_deposit_paise,
                is_sellable, operational_status, housekeeping_status, notes
-             ) VALUES ($1, $2, $3, 'Dorm Hall A', 'lower_bunk', 'mixed', 650000, 35000, 500000, TRUE, 'available', 'clean', 'Sample dormitory bed');`,
-            [dormBedId, orgId, dormSpaceId],
+             ) VALUES ($1, $2, $3, 'B-01', 'Lower Bunk', 'lower_bunk', 'mixed', 650000, 35000, 500000, TRUE, 'available', 'clean', 'Sample dormitory bed');`,
+            [dormBedId, orgId, dormRoomId],
           );
           await this.trackDemoRecord(client, orgId, 'dorm_beds', dormBedId);
         }

@@ -2,6 +2,7 @@ export type SpaceType =
   | 'commercial_retail'
   | 'commercial_food'
   | 'residential'
+  | 'accommodation'
   | 'lodge_room'
   | 'dorm_bed'
   | 'common_area';
@@ -90,6 +91,11 @@ export interface Space {
     tenantName: string;
     startDate: string;
   } | null;
+  accommodationLink?: {
+    kind: 'lodge_room' | 'dorm_room';
+    id: string;
+    label: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -145,6 +151,7 @@ export interface DashboardSummary {
     commercial_retail: number;
     commercial_food: number;
     residential: number;
+    accommodation: number;
     lodge_room: number;
     dorm_bed: number;
     common_area: number;
@@ -1565,11 +1572,37 @@ export type DormFeeChargeType =
   | 'discount'
   | 'other';
 
+export interface DormRoom {
+  id: string;
+  organizationId: string;
+  businessId?: string | null;
+  spaceId: string | null;
+  roomNumber?: string | null;
+  roomName?: string | null;
+  roomLabel: string;
+  spaceIdentifier?: string;
+  spaceDisplayName?: string;
+  propertyId: string | null;
+  propertyName: string | null;
+  buildingId: string | null;
+  buildingName: string | null;
+  floorId: string | null;
+  floorName: string | null;
+  genderPolicy: DormGenderPolicy;
+  operationalStatus: DormOperationalStatus;
+  housekeepingStatus: DormHousekeepingStatus;
+  bedCount: number;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DormBed {
   id: string;
   organizationId: string;
   businessId?: string | null;
   spaceId: string | null;
+  dormRoomId: string;
   bedIdentifier?: string | null;
   bedName?: string | null;
   spaceIdentifier: string;
@@ -1580,6 +1613,8 @@ export interface DormBed {
   buildingName: string | null;
   floorId: string | null;
   floorName: string | null;
+  roomNumber?: string | null;
+  roomName?: string | null;
   roomLabel: string;
   bedType: DormBedType;
   genderPolicy: DormGenderPolicy;

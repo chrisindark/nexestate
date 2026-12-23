@@ -250,19 +250,30 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       .expect(201);
     expect(stayRes.body.status).toBe('confirmed');
 
-    // Create standalone dorm bed (no spaceId)
+    // Create standalone dorm room (no spaceId) then a bed inside it
+    const dormRoomRes = await request(app.getHttpServer())
+      .post('/api/v1/dormitory/rooms')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        roomNumber: 'North Wing',
+        roomName: 'North Wing',
+      })
+      .expect(201);
+    expect(dormRoomRes.body.spaceId).toBeNull();
+
     const bedRes = await request(app.getHttpServer())
       .post('/api/v1/dormitory/beds')
       .set('Authorization', `Bearer ${token}`)
       .send({
+        dormRoomId: dormRoomRes.body.id,
         bedIdentifier: 'B-01',
         bedName: 'Window Bunk',
-        roomLabel: 'North Wing',
         monthlyFeePaise: 600000,
         dailyFeePaise: 30000,
       })
       .expect(201);
     expect(bedRes.body.spaceId).toBeNull();
+    expect(bedRes.body.dormRoomId).toBe(dormRoomRes.body.id);
     expect(bedRes.body.bedIdentifier).toBe('B-01');
 
     const residentRes = await request(app.getHttpServer())
@@ -879,20 +890,32 @@ describe('Workspaces, Standalone Modules & Scoped Access (e2e)', () => {
       })
       .expect(201);
 
-    const bedA = await http('post', '/api/v1/dormitory/beds')
+    const dormRoomA = await http('post', '/api/v1/dormitory/rooms')
       .send({
         businessId: bizAId,
+        roomNumber: 'Wing A',
+        roomName: 'Wing A',
+      })
+      .expect(201);
+    const dormRoomB = await http('post', '/api/v1/dormitory/rooms')
+      .send({
+        businessId: bizBId,
+        roomNumber: 'Wing B',
+        roomName: 'Wing B',
+      })
+      .expect(201);
+    const bedA = await http('post', '/api/v1/dormitory/beds')
+      .send({
+        dormRoomId: dormRoomA.body.id,
         bedIdentifier: 'A-01',
-        roomLabel: 'Wing A',
         monthlyFeePaise: 600000,
         dailyFeePaise: 30000,
       })
       .expect(201);
     const bedB = await http('post', '/api/v1/dormitory/beds')
       .send({
-        businessId: bizBId,
+        dormRoomId: dormRoomB.body.id,
         bedIdentifier: 'B-01',
-        roomLabel: 'Wing B',
         monthlyFeePaise: 600000,
         dailyFeePaise: 30000,
       })

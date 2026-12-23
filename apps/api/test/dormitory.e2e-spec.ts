@@ -86,7 +86,7 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       .send({
         identifier: 'Bed B-01',
         displayName: 'Dorm Bed 1',
-        spaceType: 'dorm_bed',
+        spaceType: 'accommodation',
       })
       .expect(201);
     bed1SpaceId = sp1.body.id;
@@ -97,7 +97,7 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       .send({
         identifier: 'Bed B-02',
         displayName: 'Dorm Bed 2',
-        spaceType: 'dorm_bed',
+        spaceType: 'accommodation',
       })
       .expect(201);
     bed2SpaceId = sp2.body.id;
@@ -137,25 +137,44 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
     await app.close();
   });
 
-  it('1. configures dorm_bed spaces and rejects non-dorm spaces', async () => {
+  it('1. configures dormitory rooms and beds, and rejects non-accommodation spaces', async () => {
     const unconf = await request(app.getHttpServer())
-      .get('/api/v1/dormitory/beds/unconfigured')
+      .get('/api/v1/dormitory/rooms/unconfigured')
       .set('x-organization-id', orgA)
       .expect(200);
     expect(unconf.body).toHaveLength(2);
 
     await request(app.getHttpServer())
-      .post('/api/v1/dormitory/beds')
+      .post('/api/v1/dormitory/rooms')
       .set('x-organization-id', orgA)
-      .send({ spaceId: shopSpaceId, monthlyFeePaise: 500_000 })
+      .send({ spaceId: shopSpaceId, roomNumber: 'X' })
       .expect(400);
+
+    const room1 = await request(app.getHttpServer())
+      .post('/api/v1/dormitory/rooms')
+      .set('x-organization-id', orgA)
+      .send({
+        spaceId: bed1SpaceId,
+        roomName: 'Dorm Hall A',
+        genderPolicy: 'male',
+      })
+      .expect(201);
+    const room2 = await request(app.getHttpServer())
+      .post('/api/v1/dormitory/rooms')
+      .set('x-organization-id', orgA)
+      .send({
+        spaceId: bed2SpaceId,
+        roomName: 'Dorm Hall A',
+        genderPolicy: 'male',
+      })
+      .expect(201);
 
     const b1 = await request(app.getHttpServer())
       .post('/api/v1/dormitory/beds')
       .set('x-organization-id', orgA)
       .send({
-        spaceId: bed1SpaceId,
-        roomLabel: 'Dorm Hall A',
+        dormRoomId: room1.body.id,
+        bedIdentifier: 'B-01',
         bedType: 'lower_bunk',
         genderPolicy: 'male',
         monthlyFeePaise: 600_000, // ₹6,000/month
@@ -168,8 +187,8 @@ describe('Phase 5 - Dormitory Bed Allocations, Transfers & Collections (e2e)', (
       .post('/api/v1/dormitory/beds')
       .set('x-organization-id', orgA)
       .send({
-        spaceId: bed2SpaceId,
-        roomLabel: 'Dorm Hall A',
+        dormRoomId: room2.body.id,
+        bedIdentifier: 'B-02',
         bedType: 'upper_bunk',
         genderPolicy: 'male',
         monthlyFeePaise: 550_000,

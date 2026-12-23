@@ -332,21 +332,29 @@ export class LeasesService {
       );
     }
 
-    // Lodge/dormitory spaces assigned to an operating business cannot also take a tenancy lease
-    const activeBizRes = await client.query<{ identifier: string }>(
+    // Accommodation spaces (or spaces linked to a lodge/dorm room) cannot be leased
+    const accommodationRes = await client.query<{ identifier: string }>(
       `SELECT sp.identifier
-       FROM business_space_assignments bsa
-       JOIN spaces sp ON sp.id = bsa.space_id
-       WHERE bsa.organization_id = $1
-         AND bsa.space_id = ANY($2::varchar[])
-         AND bsa.status = 'active'
-         AND sp.space_type IN ('lodge_room', 'dorm_bed')
+       FROM spaces sp
+       WHERE sp.organization_id = $1
+         AND sp.id = ANY($2::varchar[])
+         AND (
+           sp.space_type IN ('accommodation', 'lodge_room', 'dorm_bed')
+           OR EXISTS (
+             SELECT 1 FROM lodge_rooms lr
+             WHERE lr.organization_id = sp.organization_id AND lr.space_id = sp.id
+           )
+           OR EXISTS (
+             SELECT 1 FROM dorm_rooms dr
+             WHERE dr.organization_id = sp.organization_id AND dr.space_id = sp.id
+           )
+         )
        LIMIT 1;`,
       [orgId, uniqueSpaceIds],
     );
-    if (activeBizRes.rows.length > 0) {
+    if (accommodationRes.rows.length > 0) {
       throw new ConflictException(
-        `Lodge or dormitory space '${activeBizRes.rows[0].identifier}' is already assigned to an active business.`,
+        `Space '${accommodationRes.rows[0].identifier}' is an accommodation space managed through Lodge/Dormitory rooms and cannot be leased.`,
       );
     }
   }

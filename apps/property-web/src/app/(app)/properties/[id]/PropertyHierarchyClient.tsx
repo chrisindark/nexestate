@@ -98,6 +98,11 @@ const SPACE_TYPE_META: Record<
     icon: Home,
     badgeVariant: 'neutral',
   },
+  accommodation: {
+    label: 'Accommodation',
+    icon: BedDouble,
+    badgeVariant: 'accent',
+  },
   lodge_room: {
     label: 'Lodge Room',
     icon: BedDouble,
@@ -1249,6 +1254,23 @@ export default function PropertyHierarchyClient({
                                       )}
                                     </div>
 
+                                    {space.accommodationLink && (
+                                      <div className="rounded-lg border border-violet-500/25 bg-violet-500/[0.06] px-3 py-2 flex items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <span className="block text-[11px] text-violet-300/90">
+                                            Linked {space.accommodationLink.kind === 'lodge_room' ? 'lodge room' : 'dormitory room'}
+                                          </span>
+                                          <span className="text-xs font-semibold text-zinc-100 truncate block">
+                                            {space.accommodationLink.label}
+                                          </span>
+                                        </div>
+                                        <BedDouble
+                                          className="w-4 h-4 text-violet-300 shrink-0"
+                                          aria-hidden="true"
+                                        />
+                                      </div>
+                                    )}
+
                                     {space.assignedBusiness && (
                                       <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 flex items-center justify-between gap-2">
                                         <div className="min-w-0">
@@ -1304,11 +1326,10 @@ export default function PropertyHierarchyClient({
                                       {!space.assignedBusiness &&
                                         space.status !== 'inactive' &&
                                         space.status !== 'maintenance' &&
-                                        !(
-                                          space.activeLease &&
-                                          (space.spaceType === 'lodge_room' ||
-                                            space.spaceType === 'dorm_bed')
-                                        ) && (
+                                        !space.accommodationLink &&
+                                        space.spaceType !== 'accommodation' &&
+                                        space.spaceType !== 'lodge_room' &&
+                                        space.spaceType !== 'dorm_bed' && (
                                           <Button
                                             variant="ghost"
                                             size="sm"
@@ -1337,6 +1358,7 @@ export default function PropertyHierarchyClient({
                                         variant="ghost"
                                         size="sm"
                                         className="text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+                                        disabled={Boolean(space.accommodationLink)}
                                         onClick={() => handleDeactivateSpace(space)}
                                       >
                                         <PowerOff className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1709,17 +1731,25 @@ export default function PropertyHierarchyClient({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Space Type" required>
+            <Field
+              label="Space Type"
+              required
+              hint={
+                editingSpace?.accommodationLink
+                  ? 'Linked to a lodge/dormitory room. Unlink the room from its module before changing the space type.'
+                  : undefined
+              }
+            >
               <Select
                 name="spaceType"
                 value={spaceType}
+                disabled={Boolean(editingSpace?.accommodationLink)}
                 onChange={(e) => setSpaceType(e.target.value as SpaceType)}
               >
                 <option value="commercial_retail">Retail Shop (Stores, FMCG)</option>
                 <option value="commercial_food">Food &amp; Beverage (Eatery, Cafe)</option>
                 <option value="residential">Residential Unit (Flat / Apartment)</option>
-                <option value="lodge_room">Lodge / Guesthouse Room</option>
-                <option value="dorm_bed">Dormitory Bed Area</option>
+                <option value="accommodation">Accommodation (Lodge / Dorm Room)</option>
                 <option value="common_area">Common Area / Utility</option>
               </Select>
             </Field>
@@ -1736,7 +1766,11 @@ export default function PropertyHierarchyClient({
                 <Select
                   name="spaceStatus"
                   value={spaceStatus}
-                  disabled={Boolean(editingSpace.assignedBusiness || editingSpace.activeLease)}
+                  disabled={Boolean(
+                    editingSpace.assignedBusiness ||
+                      editingSpace.activeLease ||
+                      editingSpace.accommodationLink,
+                  )}
                   onChange={(e) => setSpaceStatus(e.target.value as SpaceStatus)}
                 >
                   <option value="available">Available</option>

@@ -35,6 +35,7 @@ import type {
   DormOperationalStatus,
   DormPayment,
   DormResident,
+  DormRoom,
   DormitorySummary,
   RentPaymentMethod,
   Space,
@@ -47,6 +48,7 @@ import {
   TransferDormBedDto,
 } from './dto/allocation.dto.js';
 import { ConfigureDormBedDto, UpdateDormBedDto } from './dto/bed.dto.js';
+import { ConfigureDormRoomDto, UpdateDormRoomDto } from './dto/room.dto.js';
 import {
   CreateDormFeeChargeDto,
   RecordDormDepositDto,
@@ -93,6 +95,44 @@ export class DormitoryService {
     return endDate && endDate < monthEnd ? endDate : monthEnd;
   }
 
+  private mapRoomRow(row: Record<string, unknown>): DormRoom {
+    const spaceIdentifier =
+      this.asOptionalString(row.spaceIdentifier) ??
+      this.asOptionalString(row.roomNumber) ??
+      this.asOptionalString(row.roomName) ??
+      'Room';
+    const roomLabel =
+      this.asOptionalString(row.roomName) ??
+      this.asOptionalString(row.roomNumber) ??
+      spaceIdentifier;
+
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      businessId: (row.businessId as string | null) ?? null,
+      spaceId: (row.spaceId as string | null) ?? null,
+      roomNumber: (row.roomNumber as string | null) ?? null,
+      roomName: (row.roomName as string | null) ?? null,
+      roomLabel,
+      spaceIdentifier,
+      spaceDisplayName:
+        this.asOptionalString(row.spaceDisplayName) ?? roomLabel,
+      propertyId: (row.propertyId as string | null) ?? null,
+      propertyName: (row.propertyName as string | null) ?? null,
+      buildingId: (row.buildingId as string | null) ?? null,
+      buildingName: (row.buildingName as string | null) ?? null,
+      floorId: (row.floorId as string | null) ?? null,
+      floorName: (row.floorName as string | null) ?? null,
+      genderPolicy: row.genderPolicy as DormGenderPolicy,
+      operationalStatus: row.operationalStatus as DormOperationalStatus,
+      housekeepingStatus: row.housekeepingStatus as DormHousekeepingStatus,
+      bedCount: Number(row.bedCount ?? 0),
+      notes: (row.notes as string | null) ?? null,
+      createdAt: String(row.createdAt),
+      updatedAt: String(row.updatedAt),
+    };
+  }
+
   private mapBedRow(row: Record<string, unknown>): DormBed {
     const spaceIdentifier =
       this.asOptionalString(row.spaceIdentifier) ??
@@ -108,6 +148,7 @@ export class DormitoryService {
       organizationId: String(row.organizationId),
       businessId: (row.businessId as string | null) ?? null,
       spaceId: (row.spaceId as string | null) ?? null,
+      dormRoomId: String(row.dormRoomId),
       bedIdentifier: (row.bedIdentifier as string | null) ?? null,
       bedName: (row.bedName as string | null) ?? null,
       spaceIdentifier,
@@ -118,6 +159,8 @@ export class DormitoryService {
       buildingName: (row.buildingName as string | null) ?? null,
       floorId: (row.floorId as string | null) ?? null,
       floorName: (row.floorName as string | null) ?? null,
+      roomNumber: (row.roomNumber as string | null) ?? null,
+      roomName: (row.roomName as string | null) ?? null,
       roomLabel: this.asOptionalString(row.roomLabel) ?? 'General Dorm',
       bedType: row.bedType as DormBedType,
       genderPolicy: row.genderPolicy as DormGenderPolicy,
@@ -302,18 +345,25 @@ export class DormitoryService {
   }> {
     const bedRes = await client.query<{
       id: string;
+      dorm_room_id: string;
       space_id: string | null;
       is_sellable: boolean;
       operational_status: string;
       housekeeping_status: string;
+      room_operational_status: string;
+      room_housekeeping_status: string;
       monthly_fee_paise: string | number;
       daily_fee_paise: string | number;
       security_deposit_paise: string | number;
     }>(
-      `SELECT id, space_id, is_sellable, operational_status, housekeeping_status,
-              monthly_fee_paise, daily_fee_paise, security_deposit_paise
-       FROM dorm_beds
-       WHERE organization_id = $1 AND id = $2
+      `SELECT db.id, db.dorm_room_id, dr.space_id, db.is_sellable,
+              db.operational_status, db.housekeeping_status,
+              dr.operational_status AS room_operational_status,
+              dr.housekeeping_status AS room_housekeeping_status,
+              db.monthly_fee_paise, db.daily_fee_paise, db.security_deposit_paise
+       FROM dorm_beds db
+       JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+       WHERE db.organization_id = $1 AND db.id = $2
        FOR UPDATE;`,
       [orgId, bedId],
     );
@@ -328,10 +378,12 @@ export class DormitoryService {
     }
     if (
       bed.operational_status === 'maintenance' ||
-      bed.housekeeping_status === 'out_of_order'
+      bed.housekeeping_status === 'out_of_order' ||
+      bed.room_operational_status === 'maintenance' ||
+      bed.room_housekeeping_status === 'out_of_order'
     ) {
       throw new ConflictException(
-        'Selected dormitory bed is under maintenance or out of order.',
+        'Selected dormitory bed or its room is under maintenance or out of order.',
       );
     }
     if (targetStatus === 'active' && bed.operational_status === 'occupied') {
@@ -379,6 +431,211 @@ export class DormitoryService {
     };
   }
 
+  private async validateBusinessInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    businessId: string,
+  ): Promise<void> {
+    const bizRes = await client.query<{ id: string }>(
+      `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      [orgId, businessId],
+    );
+    if (bizRes.rows.length === 0) {
+      throw new NotFoundException(`Business '${businessId}' not found.`);
+    }
+  }
+
+  private async assertSpaceLinkableInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceId: string,
+    excludeRoomId?: string,
+  ): Promise<void> {
+    const spaceRes = await client.query<{
+      id: string;
+      space_type: string;
+      status: string;
+    }>(
+      `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+      [orgId, spaceId],
+    );
+    if (spaceRes.rows.length === 0) {
+      throw new NotFoundException(`Space '${spaceId}' not found.`);
+    }
+    const sp = spaceRes.rows[0];
+    if (sp.status === 'inactive') {
+      throw new ConflictException(
+        'Cannot link an inactive space to a dormitory room.',
+      );
+    }
+    if (!['accommodation', 'lodge_room', 'dorm_bed'].includes(sp.space_type)) {
+      throw new BadRequestException(
+        `Space '${spaceId}' has type '${sp.space_type}'; expected 'accommodation'.`,
+      );
+    }
+
+    const dormExisting = await client.query<{ id: string }>(
+      `SELECT id FROM dorm_rooms
+       WHERE organization_id = $1
+         AND space_id = $2
+         AND ($3::varchar IS NULL OR id != $3)
+       LIMIT 1;`,
+      [orgId, spaceId, excludeRoomId ?? null],
+    );
+    if (dormExisting.rows.length > 0) {
+      throw new ConflictException(
+        'This space is already configured as a dormitory room.',
+      );
+    }
+
+    const lodgeExisting = await client.query<{ id: string }>(
+      `SELECT id FROM lodge_rooms
+       WHERE organization_id = $1 AND space_id = $2
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (lodgeExisting.rows.length > 0) {
+      throw new ConflictException(
+        'This space is already configured as a lodge room.',
+      );
+    }
+
+    const bizAssign = await client.query(
+      `SELECT 1 FROM business_space_assignments
+       WHERE organization_id = $1 AND space_id = $2 AND status = 'active'
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (bizAssign.rows.length > 0) {
+      throw new ConflictException(
+        'This space is actively assigned to a business. Release that assignment first.',
+      );
+    }
+
+    const leaseRes = await client.query(
+      `SELECT 1 FROM lease_spaces ls
+       JOIN leases l ON l.id = ls.lease_id
+       WHERE ls.organization_id = $1
+         AND ls.space_id = $2
+         AND ls.status = 'active'
+         AND l.status = 'active'
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (leaseRes.rows.length > 0) {
+      throw new ConflictException(
+        'This space is allocated to an active lease. End the lease first.',
+      );
+    }
+  }
+
+  private async releaseSpaceInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceId: string,
+  ): Promise<void> {
+    await client.query(
+      `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      [orgId, spaceId],
+    );
+  }
+
+  private async syncRoomSpaceStatusInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    roomId: string,
+  ): Promise<void> {
+    const roomRes = await client.query<{
+      space_id: string | null;
+      operational_status: string;
+      housekeeping_status: string;
+    }>(
+      `SELECT space_id, operational_status, housekeeping_status
+       FROM dorm_rooms
+       WHERE organization_id = $1 AND id = $2;`,
+      [orgId, roomId],
+    );
+    const room = roomRes.rows[0];
+    if (!room?.space_id) return;
+
+    const activeRes = await client.query(
+      `SELECT 1
+       FROM dorm_allocations da
+       JOIN dorm_beds db ON db.id = da.bed_id
+       WHERE db.organization_id = $1
+         AND db.dorm_room_id = $2
+         AND da.status = 'active'
+       LIMIT 1;`,
+      [orgId, roomId],
+    );
+    const nextStatus =
+      room.operational_status === 'maintenance' ||
+      room.housekeeping_status === 'out_of_order'
+        ? 'maintenance'
+        : room.operational_status === 'occupied' || activeRes.rows.length > 0
+          ? 'occupied'
+          : 'available';
+    await client.query(
+      `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $2 AND id = $3 AND status != 'inactive';`,
+      [nextStatus, orgId, room.space_id],
+    );
+  }
+
+  private async syncBedRoomSpaceStatusInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    bedId: string,
+  ): Promise<void> {
+    const bedRes = await client.query<{ dorm_room_id: string }>(
+      `SELECT dorm_room_id FROM dorm_beds
+       WHERE organization_id = $1 AND id = $2;`,
+      [orgId, bedId],
+    );
+    if (bedRes.rows[0]) {
+      await this.syncRoomSpaceStatusInTx(
+        client,
+        orgId,
+        bedRes.rows[0].dorm_room_id,
+      );
+    }
+  }
+
+  private readonly roomSelectSql = `
+    SELECT
+      dr.id,
+      dr.organization_id AS "organizationId",
+      dr.business_id AS "businessId",
+      dr.space_id AS "spaceId",
+      dr.room_number AS "roomNumber",
+      dr.room_name AS "roomName",
+      s.identifier AS "spaceIdentifier",
+      s.display_name AS "spaceDisplayName",
+      p.id AS "propertyId",
+      p.name AS "propertyName",
+      b.id AS "buildingId",
+      b.name AS "buildingName",
+      f.id AS "floorId",
+      f.name AS "floorName",
+      dr.gender_policy AS "genderPolicy",
+      dr.operational_status AS "operationalStatus",
+      dr.housekeeping_status AS "housekeepingStatus",
+      dr.notes,
+      (
+        SELECT COUNT(*)::int
+        FROM dorm_beds db
+        WHERE db.organization_id = dr.organization_id AND db.dorm_room_id = dr.id
+      ) AS "bedCount",
+      dr.created_at AS "createdAt",
+      dr.updated_at AS "updatedAt"
+    FROM dorm_rooms dr
+    LEFT JOIN spaces s ON s.id = dr.space_id
+    LEFT JOIN floors f ON f.id = s.floor_id
+    LEFT JOIN buildings b ON b.id = f.building_id
+    LEFT JOIN properties p ON p.id = b.property_id
+  `;
+
   async getUnconfiguredSpaces(orgId: string): Promise<Space[]> {
     const res = await this.db.tenantQuery(
       orgId,
@@ -403,15 +660,362 @@ export class DormitoryService {
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
       JOIN properties p ON p.id = b.property_id
-      LEFT JOIN dorm_beds db ON db.organization_id = s.organization_id AND db.space_id = s.id
       WHERE s.organization_id = $1
-        AND s.space_type = 'dorm_bed'
+        AND s.space_type IN ('accommodation', 'lodge_room', 'dorm_bed')
         AND s.status != 'inactive'
-        AND db.id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM dorm_rooms dr
+          WHERE dr.organization_id = s.organization_id AND dr.space_id = s.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM lodge_rooms lr
+          WHERE lr.organization_id = s.organization_id AND lr.space_id = s.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM business_space_assignments bsa
+          WHERE bsa.organization_id = s.organization_id
+            AND bsa.space_id = s.id
+            AND bsa.status = 'active'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM lease_spaces ls
+          JOIN leases l ON l.id = ls.lease_id
+          WHERE ls.organization_id = s.organization_id
+            AND ls.space_id = s.id
+            AND ls.status = 'active'
+            AND l.status = 'active'
+        )
       ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
       [orgId],
     );
     return res.rows as Space[];
+  }
+
+  async getRooms(
+    orgId: string,
+    filters?: {
+      propertyId?: string;
+      businessId?: string;
+      operationalStatus?: DormOperationalStatus;
+      housekeepingStatus?: DormHousekeepingStatus;
+      genderPolicy?: DormGenderPolicy;
+    },
+  ): Promise<DormRoom[]> {
+    const where: string[] = [
+      'dr.organization_id = $1',
+      "(s.id IS NULL OR s.status != 'inactive')",
+    ];
+    const params: unknown[] = [orgId];
+    let idx = 2;
+
+    if (filters?.propertyId) {
+      where.push(`p.id = $${idx++}`);
+      params.push(filters.propertyId);
+    }
+    if (filters?.businessId) {
+      where.push(`dr.business_id = $${idx++}`);
+      params.push(filters.businessId);
+    }
+    if (filters?.operationalStatus) {
+      where.push(`dr.operational_status = $${idx++}`);
+      params.push(filters.operationalStatus);
+    }
+    if (filters?.housekeepingStatus) {
+      where.push(`dr.housekeeping_status = $${idx++}`);
+      params.push(filters.housekeepingStatus);
+    }
+    if (filters?.genderPolicy) {
+      where.push(`dr.gender_policy = $${idx++}`);
+      params.push(filters.genderPolicy);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `${this.roomSelectSql}
+       WHERE ${where.join(' AND ')}
+       ORDER BY COALESCE(p.name, '') ASC, COALESCE(b.name, '') ASC, COALESCE(f.sort_order, 0) ASC,
+         COALESCE(s.identifier, dr.room_number, dr.room_name, dr.id) ASC;`,
+      params,
+    );
+    return res.rows.map((r) => this.mapRoomRow(r));
+  }
+
+  async getRoomById(orgId: string, id: string): Promise<DormRoom> {
+    const res = await this.db.tenantQuery(
+      orgId,
+      `${this.roomSelectSql}
+       WHERE dr.organization_id = $1 AND dr.id = $2
+       LIMIT 1;`,
+      [orgId, id],
+    );
+    if (res.rows.length === 0) {
+      throw new NotFoundException(`Dormitory room '${id}' not found.`);
+    }
+    return this.mapRoomRow(res.rows[0]);
+  }
+
+  async getRoomScope(
+    orgId: string,
+    roomId: string,
+  ): Promise<{ businessId?: string | null; propertyId?: string | null }> {
+    const res = await this.db.tenantQuery<{
+      business_id: string | null;
+      property_id: string | null;
+    }>(
+      orgId,
+      `SELECT dr.business_id, b.property_id
+       FROM dorm_rooms dr
+       LEFT JOIN spaces s ON s.id = dr.space_id
+       LEFT JOIN floors f ON f.id = s.floor_id
+       LEFT JOIN buildings b ON b.id = f.building_id
+       WHERE dr.organization_id = $1 AND dr.id = $2
+       LIMIT 1;`,
+      [orgId, roomId],
+    );
+    return {
+      businessId: res.rows[0]?.business_id ?? null,
+      propertyId: res.rows[0]?.property_id ?? null,
+    };
+  }
+
+  async configureRoom(
+    orgId: string,
+    dto: ConfigureDormRoomDto,
+  ): Promise<DormRoom> {
+    if (!dto.spaceId?.trim() && !dto.roomNumber?.trim()) {
+      throw new BadRequestException(
+        'Either spaceId or roomNumber is required.',
+      );
+    }
+
+    const roomId = await this.db.tenantTransaction(orgId, async (client) => {
+      const spaceId = dto.spaceId?.trim() || null;
+      const roomNumber = dto.roomNumber?.trim() || null;
+      const roomName = dto.roomName?.trim() || null;
+      const businessId = dto.businessId?.trim() || null;
+
+      if (businessId) {
+        await this.validateBusinessInTx(client, orgId, businessId);
+      }
+
+      if (spaceId) {
+        await this.assertSpaceLinkableInTx(client, orgId, spaceId);
+      } else if (roomNumber) {
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_rooms
+           WHERE organization_id = $1 AND space_id IS NULL AND room_number = $2;`,
+          [orgId, roomNumber],
+        );
+        if (dupRes.rows.length > 0) {
+          throw new ConflictException(
+            `Standalone dormitory room '${roomNumber}' already exists.`,
+          );
+        }
+      }
+
+      const id = `drm-${crypto.randomUUID().slice(0, 12)}`;
+      await client.query(
+        `INSERT INTO dorm_rooms (
+          id, organization_id, business_id, space_id, room_number, room_name,
+          gender_policy, operational_status, housekeeping_status, notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);`,
+        [
+          id,
+          orgId,
+          businessId,
+          spaceId,
+          roomNumber,
+          roomName,
+          dto.genderPolicy ?? 'mixed',
+          dto.operationalStatus ?? 'available',
+          dto.housekeepingStatus ?? 'clean',
+          dto.notes?.trim() || null,
+        ],
+      );
+
+      if (spaceId) {
+        await this.syncRoomSpaceStatusInTx(client, orgId, id);
+      }
+      return id;
+    });
+
+    return this.getRoomById(orgId, roomId);
+  }
+
+  async updateRoom(
+    orgId: string,
+    id: string,
+    dto: UpdateDormRoomDto,
+  ): Promise<DormRoom> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        business_id: string | null;
+        space_id: string | null;
+        room_number: string | null;
+        operational_status: DormOperationalStatus;
+        housekeeping_status: DormHousekeepingStatus;
+      }>(
+        `SELECT id, business_id, space_id, room_number,
+                operational_status, housekeeping_status
+         FROM dorm_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (existingRes.rows.length === 0) {
+        throw new NotFoundException(`Dormitory room '${id}' not found.`);
+      }
+      const existing = existingRes.rows[0];
+
+      const nextSpaceId =
+        dto.spaceId === undefined
+          ? existing.space_id
+          : dto.spaceId?.trim() || null;
+      const nextBusinessId =
+        dto.businessId === undefined
+          ? existing.business_id
+          : dto.businessId?.trim() || null;
+      const nextRoomNumber =
+        dto.roomNumber === undefined
+          ? existing.room_number
+          : dto.roomNumber?.trim() || null;
+      const spaceChanged = nextSpaceId !== existing.space_id;
+      const businessChanged = nextBusinessId !== existing.business_id;
+
+      if (spaceChanged) {
+        const activeAlloc = await client.query(
+          `SELECT 1
+           FROM dorm_allocations da
+           JOIN dorm_beds db ON db.id = da.bed_id
+           WHERE db.organization_id = $1
+             AND db.dorm_room_id = $2
+             AND da.status IN ('active', 'reserved')
+           LIMIT 1;`,
+          [orgId, id],
+        );
+        if (activeAlloc.rows.length > 0) {
+          throw new ConflictException(
+            'Cannot change or unlink the room space while it has active or reserved bed allocations.',
+          );
+        }
+        if (nextSpaceId) {
+          await this.assertSpaceLinkableInTx(client, orgId, nextSpaceId, id);
+        }
+      }
+      if (businessChanged && nextBusinessId) {
+        await this.validateBusinessInTx(client, orgId, nextBusinessId);
+      }
+
+      if (
+        nextSpaceId === null &&
+        nextRoomNumber &&
+        nextRoomNumber !== existing.room_number
+      ) {
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_rooms
+           WHERE organization_id = $1 AND space_id IS NULL
+             AND room_number = $2 AND id != $3;`,
+          [orgId, nextRoomNumber, id],
+        );
+        if (dupRes.rows.length > 0) {
+          throw new ConflictException(
+            `Standalone dormitory room '${nextRoomNumber}' already exists.`,
+          );
+        }
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+      let idx = 1;
+      if (dto.spaceId !== undefined) {
+        fields.push(`space_id = $${idx++}`);
+        values.push(nextSpaceId);
+      }
+      if (dto.businessId !== undefined) {
+        fields.push(`business_id = $${idx++}`);
+        values.push(nextBusinessId);
+      }
+      if (dto.roomNumber !== undefined) {
+        fields.push(`room_number = $${idx++}`);
+        values.push(nextRoomNumber);
+      }
+      if (dto.roomName !== undefined) {
+        fields.push(`room_name = $${idx++}`);
+        values.push(dto.roomName?.trim() || null);
+      }
+      if (dto.genderPolicy !== undefined) {
+        fields.push(`gender_policy = $${idx++}`);
+        values.push(dto.genderPolicy);
+      }
+      if (dto.operationalStatus !== undefined) {
+        fields.push(`operational_status = $${idx++}`);
+        values.push(dto.operationalStatus);
+      }
+      if (dto.housekeepingStatus !== undefined) {
+        fields.push(`housekeeping_status = $${idx++}`);
+        values.push(dto.housekeepingStatus);
+      }
+      if (dto.notes !== undefined) {
+        fields.push(`notes = $${idx++}`);
+        values.push(dto.notes?.trim() || null);
+      }
+
+      if (fields.length > 0) {
+        fields.push('updated_at = CURRENT_TIMESTAMP');
+        values.push(orgId, id);
+        await client.query(
+          `UPDATE dorm_rooms SET ${fields.join(', ')}
+           WHERE organization_id = $${idx++} AND id = $${idx++};`,
+          values,
+        );
+      }
+
+      if (spaceChanged && existing.space_id) {
+        await this.releaseSpaceInTx(client, orgId, existing.space_id);
+      }
+      if (nextSpaceId) {
+        await this.syncRoomSpaceStatusInTx(client, orgId, id);
+      }
+    });
+
+    return this.getRoomById(orgId, id);
+  }
+
+  async deleteRoom(orgId: string, id: string): Promise<void> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const roomRes = await client.query<{
+        id: string;
+        space_id: string | null;
+      }>(
+        `SELECT id, space_id FROM dorm_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (roomRes.rows.length === 0) {
+        throw new NotFoundException(`Dormitory room '${id}' not found.`);
+      }
+      const bedsRes = await client.query(
+        `SELECT 1 FROM dorm_beds
+         WHERE organization_id = $1 AND dorm_room_id = $2
+         LIMIT 1;`,
+        [orgId, id],
+      );
+      if (bedsRes.rows.length > 0) {
+        throw new ConflictException(
+          'Cannot delete this dormitory room because it still contains beds. Move or remove those beds first.',
+        );
+      }
+      const spaceId = roomRes.rows[0].space_id;
+      await client.query(
+        `DELETE FROM dorm_rooms WHERE organization_id = $1 AND id = $2;`,
+        [orgId, id],
+      );
+      if (spaceId) {
+        await this.releaseSpaceInTx(client, orgId, spaceId);
+      }
+    });
   }
 
   async getBeds(
@@ -436,7 +1040,7 @@ export class DormitoryService {
       params.push(filters.propertyId);
     }
     if (filters?.businessId) {
-      where.push(`db.business_id = $${idx++}`);
+      where.push(`dr.business_id = $${idx++}`);
       params.push(filters.businessId);
     }
     if (filters?.operationalStatus) {
@@ -457,8 +1061,9 @@ export class DormitoryService {
       `SELECT
         db.id,
         db.organization_id AS "organizationId",
-        db.business_id AS "businessId",
-        db.space_id AS "spaceId",
+        dr.business_id AS "businessId",
+        dr.space_id AS "spaceId",
+        db.dorm_room_id AS "dormRoomId",
         db.bed_identifier AS "bedIdentifier",
         db.bed_name AS "bedName",
         s.identifier AS "spaceIdentifier",
@@ -469,7 +1074,9 @@ export class DormitoryService {
         b.name AS "buildingName",
         f.id AS "floorId",
         f.name AS "floorName",
-        db.room_label AS "roomLabel",
+        dr.room_number AS "roomNumber",
+        dr.room_name AS "roomName",
+        COALESCE(NULLIF(dr.room_name, ''), NULLIF(dr.room_number, ''), NULLIF(s.identifier, ''), 'General Dorm') AS "roomLabel",
         db.bed_type AS "bedType",
         db.gender_policy AS "genderPolicy",
         db.monthly_fee_paise AS "monthlyFeePaise",
@@ -484,7 +1091,9 @@ export class DormitoryService {
         db.created_at AS "createdAt",
         db.updated_at AS "updatedAt"
       FROM dorm_beds db
-      LEFT JOIN spaces s ON s.id = db.space_id
+      JOIN dorm_rooms dr
+        ON dr.id = db.dorm_room_id AND dr.organization_id = db.organization_id
+      LEFT JOIN spaces s ON s.id = dr.space_id
       LEFT JOIN floors f ON f.id = s.floor_id
       LEFT JOIN buildings b ON b.id = f.building_id
       LEFT JOIN properties p ON p.id = b.property_id
@@ -493,7 +1102,8 @@ export class DormitoryService {
       LEFT JOIN dorm_residents active_res
         ON active_res.id = active_alloc.resident_id
       WHERE ${where.join(' AND ')}
-      ORDER BY COALESCE(p.name, '') ASC, db.room_label ASC, COALESCE(s.identifier, db.bed_identifier, db.id) ASC;`,
+      ORDER BY COALESCE(p.name, '') ASC, COALESCE(dr.room_name, dr.room_number, '') ASC,
+        COALESCE(s.identifier, db.bed_identifier, db.id) ASC;`,
       params,
     );
 
@@ -574,117 +1184,68 @@ export class DormitoryService {
     orgId: string,
     dto: ConfigureDormBedDto,
   ): Promise<DormBed> {
-    if (!dto.spaceId?.trim() && !dto.bedIdentifier?.trim()) {
+    if (!dto.bedIdentifier?.trim()) {
       throw new BadRequestException(
-        'Either spaceId or bedIdentifier is required.',
+        'bedIdentifier is required for a dormitory bed.',
       );
     }
 
     const bedId = await this.db.tenantTransaction(orgId, async (client) => {
-      const spaceId = dto.spaceId?.trim() || null;
-      const bedIdentifier = dto.bedIdentifier?.trim() || null;
-      const bedName = dto.bedName?.trim() || null;
-      const businessId = dto.businessId?.trim() || null;
-      const roomLabel = dto.roomLabel?.trim() || 'General Dorm';
-
-      if (businessId) {
-        const bizRes = await client.query<{ id: string }>(
-          `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
-          [orgId, businessId],
-        );
-        if (bizRes.rows.length === 0) {
-          throw new NotFoundException(`Business '${businessId}' not found.`);
-        }
+      const roomId = dto.dormRoomId.trim();
+      const roomRes = await client.query<{
+        id: string;
+        gender_policy: DormGenderPolicy;
+      }>(
+        `SELECT id, gender_policy FROM dorm_rooms
+         WHERE organization_id = $1 AND id = $2;`,
+        [orgId, roomId],
+      );
+      if (roomRes.rows.length === 0) {
+        throw new NotFoundException(`Dormitory room '${roomId}' not found.`);
       }
+      const room = roomRes.rows[0];
 
-      if (spaceId) {
-        const spaceRes = await client.query<{
-          id: string;
-          space_type: string;
-          status: string;
-        }>(
-          `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
-          [orgId, spaceId],
-        );
-        if (spaceRes.rows.length === 0) {
-          throw new NotFoundException(`Space '${spaceId}' not found.`);
-        }
-        const sp = spaceRes.rows[0];
-        if (sp.status === 'inactive') {
-          throw new ConflictException(
-            'Cannot configure an inactive space as a dormitory bed.',
-          );
-        }
-        if (sp.space_type !== 'dorm_bed') {
-          throw new BadRequestException(
-            `Space '${spaceId}' has type '${sp.space_type}'; expected 'dorm_bed'.`,
-          );
-        }
+      const bedIdentifier = dto.bedIdentifier!.trim();
+      const bedName = dto.bedName?.trim() || null;
 
-        const existingRes = await client.query<{ id: string }>(
-          `SELECT id FROM dorm_beds WHERE organization_id = $1 AND space_id = $2;`,
-          [orgId, spaceId],
+      const dupRes = await client.query<{ id: string }>(
+        `SELECT id FROM dorm_beds
+         WHERE organization_id = $1 AND dorm_room_id = $2 AND bed_identifier = $3;`,
+        [orgId, roomId, bedIdentifier],
+      );
+      if (dupRes.rows.length > 0) {
+        throw new ConflictException(
+          `Bed '${bedIdentifier}' already exists in this dormitory room.`,
         );
-        if (existingRes.rows.length > 0) {
-          throw new ConflictException(
-            'This space is already configured as a dormitory bed.',
-          );
-        }
-      } else if (bedIdentifier) {
-        const dupRes = await client.query<{ id: string }>(
-          `SELECT id FROM dorm_beds
-           WHERE organization_id = $1 AND space_id IS NULL AND room_label = $2 AND bed_identifier = $3;`,
-          [orgId, roomLabel, bedIdentifier],
-        );
-        if (dupRes.rows.length > 0) {
-          throw new ConflictException(
-            `Standalone dormitory bed '${bedIdentifier}' already exists in '${roomLabel}'.`,
-          );
-        }
       }
 
       const id = `dbed-${crypto.randomUUID().slice(0, 12)}`;
-      const opStatus = dto.operationalStatus ?? 'available';
-      const hkStatus = dto.housekeepingStatus ?? 'clean';
-
       await client.query(
         `INSERT INTO dorm_beds (
-          id, organization_id, business_id, space_id, bed_identifier, bed_name,
-          room_label, bed_type, gender_policy,
+          id, organization_id, dorm_room_id, bed_identifier, bed_name,
+          bed_type, gender_policy,
           monthly_fee_paise, daily_fee_paise, security_deposit_paise,
           is_sellable, operational_status, housekeeping_status, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);`,
         [
           id,
           orgId,
-          businessId,
-          spaceId,
+          roomId,
           bedIdentifier,
           bedName,
-          roomLabel,
           dto.bedType ?? 'single',
-          dto.genderPolicy ?? 'mixed',
+          dto.genderPolicy ?? room.gender_policy ?? 'mixed',
           dto.monthlyFeePaise,
           dto.dailyFeePaise ?? 0,
           dto.securityDepositPaise ?? 0,
           dto.isSellable ?? true,
-          opStatus,
-          hkStatus,
+          dto.operationalStatus ?? 'available',
+          dto.housekeepingStatus ?? 'clean',
           dto.notes?.trim() || null,
         ],
       );
 
-      if (
-        spaceId &&
-        (opStatus === 'maintenance' || hkStatus === 'out_of_order')
-      ) {
-        await client.query(
-          `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, spaceId],
-        );
-      }
-
+      await this.syncRoomSpaceStatusInTx(client, orgId, roomId);
       return id;
     });
 
@@ -699,11 +1260,12 @@ export class DormitoryService {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
-        space_id: string | null;
+        dorm_room_id: string;
+        bed_identifier: string | null;
         operational_status: DormOperationalStatus;
         housekeeping_status: DormHousekeepingStatus;
       }>(
-        `SELECT id, space_id, operational_status, housekeeping_status
+        `SELECT id, dorm_room_id, bed_identifier, operational_status, housekeeping_status
          FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, id],
       );
@@ -731,21 +1293,62 @@ export class DormitoryService {
         }
       }
 
+      const nextRoomId =
+        dto.dormRoomId === undefined
+          ? existing.dorm_room_id
+          : dto.dormRoomId.trim();
+      const nextBedIdentifier =
+        dto.bedIdentifier === undefined
+          ? existing.bed_identifier
+          : dto.bedIdentifier?.trim() || null;
+
+      if (nextRoomId !== existing.dorm_room_id) {
+        const roomRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_rooms WHERE organization_id = $1 AND id = $2;`,
+          [orgId, nextRoomId],
+        );
+        if (roomRes.rows.length === 0) {
+          throw new NotFoundException(
+            `Dormitory room '${nextRoomId}' not found.`,
+          );
+        }
+      }
+
+      if (
+        (nextRoomId !== existing.dorm_room_id ||
+          nextBedIdentifier !== existing.bed_identifier) &&
+        nextBedIdentifier
+      ) {
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM dorm_beds
+           WHERE organization_id = $1
+             AND dorm_room_id = $2
+             AND bed_identifier = $3
+             AND id != $4;`,
+          [orgId, nextRoomId, nextBedIdentifier, id],
+        );
+        if (dupRes.rows.length > 0) {
+          throw new ConflictException(
+            `Bed '${nextBedIdentifier}' already exists in this dormitory room.`,
+          );
+        }
+      }
+
       const fields: string[] = [];
       const values: unknown[] = [];
       let idx = 1;
 
+      if (dto.dormRoomId !== undefined) {
+        fields.push(`dorm_room_id = $${idx++}`);
+        values.push(nextRoomId);
+      }
       if (dto.bedIdentifier !== undefined) {
         fields.push(`bed_identifier = $${idx++}`);
-        values.push(dto.bedIdentifier?.trim() || null);
+        values.push(nextBedIdentifier);
       }
       if (dto.bedName !== undefined) {
         fields.push(`bed_name = $${idx++}`);
         values.push(dto.bedName?.trim() || null);
-      }
-      if (dto.roomLabel !== undefined) {
-        fields.push(`room_label = $${idx++}`);
-        values.push(dto.roomLabel.trim() || 'General Dorm');
       }
       if (dto.bedType !== undefined) {
         fields.push(`bed_type = $${idx++}`);
@@ -794,22 +1397,48 @@ export class DormitoryService {
         );
       }
 
-      const nextOp = dto.operationalStatus ?? existing.operational_status;
-      const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
-      if (existing.space_id && nextOp !== 'occupied') {
-        const nextSpaceStatus =
-          nextOp === 'maintenance' || nextHk === 'out_of_order'
-            ? 'maintenance'
-            : 'available';
-        await client.query(
-          `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $2 AND id = $3;`,
-          [nextSpaceStatus, orgId, existing.space_id],
+      await this.syncRoomSpaceStatusInTx(client, orgId, nextRoomId);
+      if (nextRoomId !== existing.dorm_room_id) {
+        await this.syncRoomSpaceStatusInTx(
+          client,
+          orgId,
+          existing.dorm_room_id,
         );
       }
     });
 
     return this.getBedById(orgId, id);
+  }
+
+  async deleteBed(orgId: string, id: string): Promise<void> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const bedRes = await client.query<{ id: string; dorm_room_id: string }>(
+        `SELECT id, dorm_room_id FROM dorm_beds
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (bedRes.rows.length === 0) {
+        throw new NotFoundException(`Dormitory bed '${id}' not found.`);
+      }
+      const allocRes = await client.query(
+        `SELECT 1 FROM dorm_allocations
+         WHERE organization_id = $1 AND bed_id = $2
+         LIMIT 1;`,
+        [orgId, id],
+      );
+      if (allocRes.rows.length > 0) {
+        throw new ConflictException(
+          'Cannot delete this bed because it has allocation records that must be preserved.',
+        );
+      }
+      const roomId = bedRes.rows[0].dorm_room_id;
+      await client.query(
+        `DELETE FROM dorm_beds WHERE organization_id = $1 AND id = $2;`,
+        [orgId, id],
+      );
+      await this.syncRoomSpaceStatusInTx(client, orgId, roomId);
+    });
   }
 
   async getResidents(
@@ -829,10 +1458,10 @@ export class DormitoryService {
     if (scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all')) {
       const parts: string[] = [];
       if (scope.businessIds === 'all') {
-        parts.push('scoped_bed.business_id IS NOT NULL');
+        parts.push('scoped_room.business_id IS NOT NULL');
       } else if (scope.businessIds.length > 0) {
         parts.push(
-          `scoped_bed.business_id = ANY($${params.length + 1}::text[])`,
+          `scoped_room.business_id = ANY($${params.length + 1}::text[])`,
         );
         params.push(scope.businessIds);
       }
@@ -847,7 +1476,8 @@ export class DormitoryService {
         SELECT 1
         FROM dorm_allocations scoped_alloc
         JOIN dorm_beds scoped_bed ON scoped_bed.id = scoped_alloc.bed_id
-        LEFT JOIN spaces sp2 ON sp2.id = scoped_bed.space_id
+        JOIN dorm_rooms scoped_room ON scoped_room.id = scoped_bed.dorm_room_id
+        LEFT JOIN spaces sp2 ON sp2.id = scoped_room.space_id
         LEFT JOIN floors fl2 ON fl2.id = sp2.floor_id
         LEFT JOIN buildings b2 ON b2.id = fl2.building_id
         WHERE scoped_alloc.resident_id = r.id
@@ -882,8 +1512,10 @@ export class DormitoryService {
         ON active_alloc.resident_id = r.id AND active_alloc.status = 'active'
       LEFT JOIN dorm_beds active_bed
         ON active_bed.id = active_alloc.bed_id
+      LEFT JOIN dorm_rooms active_room
+        ON active_room.id = active_bed.dorm_room_id
       LEFT JOIN spaces active_sp
-        ON active_sp.id = active_bed.space_id
+        ON active_sp.id = active_room.space_id
       LEFT JOIN dorm_allocations all_alloc
         ON all_alloc.resident_id = r.id
       WHERE ${where.join(' AND ')}
@@ -1034,9 +1666,9 @@ export class DormitoryService {
       if (businessIds !== 'all' || propertyIds !== 'all') {
         const parts: string[] = [];
         if (businessIds === 'all') {
-          parts.push('db.business_id IS NOT NULL');
+          parts.push('dr.business_id IS NOT NULL');
         } else if (businessIds.length > 0) {
-          parts.push(`db.business_id = ANY($${idx++}::text[])`);
+          parts.push(`dr.business_id = ANY($${idx++}::text[])`);
           params.push(businessIds);
         }
         if (propertyIds === 'all') {
@@ -1072,9 +1704,9 @@ export class DormitoryService {
         a.organization_id AS "organizationId",
         a.allocation_number AS "allocationNumber",
         a.bed_id AS "bedId",
-        db.space_id AS "spaceId",
+        dr.space_id AS "spaceId",
         COALESCE(sp.identifier, db.bed_identifier, db.id) AS "bedIdentifier",
-        db.room_label AS "roomLabel",
+        COALESCE(NULLIF(dr.room_name, ''), NULLIF(dr.room_number, ''), NULLIF(sp.identifier, ''), 'General Dorm') AS "roomLabel",
         p.name AS "propertyName",
         a.resident_id AS "residentId",
         r.name AS "residentName",
@@ -1110,7 +1742,8 @@ export class DormitoryService {
         ), 0)::bigint AS "totalPaymentsPaise"
       FROM dorm_allocations a
       JOIN dorm_beds db ON db.id = a.bed_id
-      LEFT JOIN spaces sp ON sp.id = db.space_id
+      JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+      LEFT JOIN spaces sp ON sp.id = dr.space_id
       LEFT JOIN floors f ON f.id = sp.floor_id
       LEFT JOIN buildings b ON b.id = f.building_id
       LEFT JOIN properties p ON p.id = b.property_id
@@ -1135,9 +1768,9 @@ export class DormitoryService {
                 a.organization_id AS "organizationId",
                 a.allocation_number AS "allocationNumber",
                 a.bed_id AS "bedId",
-                db.space_id AS "spaceId",
+                dr.space_id AS "spaceId",
                 COALESCE(sp.identifier, db.bed_identifier, db.id) AS "bedIdentifier",
-                db.room_label AS "roomLabel",
+                COALESCE(NULLIF(dr.room_name, ''), NULLIF(dr.room_number, ''), NULLIF(sp.identifier, ''), 'General Dorm') AS "roomLabel",
                 p.name AS "propertyName",
                 a.resident_id AS "residentId",
                 r.name AS "residentName",
@@ -1163,7 +1796,8 @@ export class DormitoryService {
                 a.updated_at AS "updatedAt"
               FROM dorm_allocations a
               JOIN dorm_beds db ON db.id = a.bed_id
-              LEFT JOIN spaces sp ON sp.id = db.space_id
+              JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+              LEFT JOIN spaces sp ON sp.id = dr.space_id
               LEFT JOIN floors f ON f.id = sp.floor_id
               LEFT JOIN buildings b ON b.id = f.building_id
               LEFT JOIN properties p ON p.id = b.property_id
@@ -1449,13 +2083,7 @@ export class DormitoryService {
            WHERE organization_id = $1 AND id = $2;`,
             [orgId, dto.bedId],
           );
-          if (bedInfo.spaceId) {
-            await client.query(
-              `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-             WHERE organization_id = $1 AND id = $2;`,
-              [orgId, bedInfo.spaceId],
-            );
-          }
+          await this.syncBedRoomSpaceStatusInTx(client, orgId, dto.bedId);
         }
 
         if (depositPaidPaise > 0) {
@@ -1533,7 +2161,7 @@ export class DormitoryService {
         );
       }
 
-      const bedInfo = await this.ensureBedAvailableForWindowInTx(
+      await this.ensureBedAvailableForWindowInTx(
         client,
         orgId,
         alloc.bed_id,
@@ -1554,13 +2182,7 @@ export class DormitoryService {
          WHERE organization_id = $1 AND id = $2;`,
         [orgId, alloc.bed_id],
       );
-      if (bedInfo.spaceId) {
-        await client.query(
-          `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, bedInfo.spaceId],
-        );
-      }
+      await this.syncBedRoomSpaceStatusInTx(client, orgId, alloc.bed_id);
     });
 
     return this.getAllocationById(orgId, id);
@@ -1604,9 +2226,9 @@ export class DormitoryService {
 
       const bedRes = await client.query<{
         id: string;
-        space_id: string | null;
+        dorm_room_id: string;
       }>(
-        `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        `SELECT id, dorm_room_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
         [orgId, alloc.bed_id],
       );
       const nextNotes = dto.notes?.trim()
@@ -1637,13 +2259,11 @@ export class DormitoryService {
             bedRes.rows[0].id,
           ],
         );
-        if (bedRes.rows[0].space_id) {
-          await client.query(
-            `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-             WHERE organization_id = $1 AND id = $2;`,
-            [orgId, bedRes.rows[0].space_id],
-          );
-        }
+        await this.syncRoomSpaceStatusInTx(
+          client,
+          orgId,
+          bedRes.rows[0].dorm_room_id,
+        );
       }
     });
 
@@ -1704,14 +2324,14 @@ export class DormitoryService {
 
         const oldBedRes = await client.query<{
           id: string;
-          space_id: string | null;
+          dorm_room_id: string;
         }>(
-          `SELECT id, space_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+          `SELECT id, dorm_room_id FROM dorm_beds WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
           [orgId, oldAlloc.bed_id],
         );
 
         const oldEnd = toYmdString(oldAlloc.end_date);
-        const targetBedInfo = await this.ensureBedAvailableForWindowInTx(
+        await this.ensureBedAvailableForWindowInTx(
           client,
           orgId,
           dto.targetBedId,
@@ -1741,13 +2361,11 @@ export class DormitoryService {
            WHERE organization_id = $1 AND id = $2;`,
             [orgId, oldBedRes.rows[0].id],
           );
-          if (oldBedRes.rows[0].space_id) {
-            await client.query(
-              `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
-             WHERE organization_id = $1 AND id = $2;`,
-              [orgId, oldBedRes.rows[0].space_id],
-            );
-          }
+          await this.syncRoomSpaceStatusInTx(
+            client,
+            orgId,
+            oldBedRes.rows[0].dorm_room_id,
+          );
         }
 
         const countRes = await client.query<{ cnt: number }>(
@@ -1790,13 +2408,7 @@ export class DormitoryService {
          WHERE organization_id = $1 AND id = $2;`,
           [orgId, dto.targetBedId],
         );
-        if (targetBedInfo.spaceId) {
-          await client.query(
-            `UPDATE spaces SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-            [orgId, targetBedInfo.spaceId],
-          );
-        }
+        await this.syncBedRoomSpaceStatusInTx(client, orgId, dto.targetBedId);
 
         return newId;
       },
@@ -1945,11 +2557,12 @@ export class DormitoryService {
         business_id: string | null;
       }>(
         `SELECT a.id, a.allocation_number, a.resident_id, r.name AS resident_name,
-                p.id AS property_id, db.business_id
+                p.id AS property_id, dr.business_id
          FROM dorm_allocations a
          JOIN dorm_residents r ON r.id = a.resident_id
          JOIN dorm_beds db ON db.id = a.bed_id
-         LEFT JOIN spaces sp ON sp.id = db.space_id
+         JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+         LEFT JOIN spaces sp ON sp.id = dr.space_id
          LEFT JOIN floors f ON f.id = sp.floor_id
          LEFT JOIN buildings b ON b.id = f.building_id
          LEFT JOIN properties p ON p.id = b.property_id
@@ -2297,9 +2910,9 @@ export class DormitoryService {
       let pIdx = next.length + 1;
       const conds: string[] = [];
       if (scope.businessIds === 'all') {
-        conds.push('db.business_id IS NOT NULL');
+        conds.push('dr.business_id IS NOT NULL');
       } else if (scope.businessIds.length > 0) {
-        conds.push(`db.business_id = ANY($${pIdx++}::text[])`);
+        conds.push(`dr.business_id = ANY($${pIdx++}::text[])`);
         next.push(scope.businessIds);
       }
       if (scope.propertyIds === 'all') {
@@ -2337,7 +2950,8 @@ export class DormitoryService {
               )::int AS "maintenanceBeds",
               COUNT(*) FILTER (WHERE db.housekeeping_status = 'dirty')::int AS "dirtyBeds"
             FROM dorm_beds db
-            LEFT JOIN spaces s ON s.id = db.space_id
+            JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+            LEFT JOIN spaces s ON s.id = dr.space_id
             LEFT JOIN floors f ON f.id = s.floor_id
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE db.organization_id = $1 AND (s.id IS NULL OR s.status != 'inactive')
@@ -2351,7 +2965,8 @@ export class DormitoryService {
               COUNT(*) FILTER (WHERE a.status = 'reserved')::int AS "reservedAllocationsCount"
             FROM dorm_allocations a
             JOIN dorm_beds db ON db.id = a.bed_id
-            LEFT JOIN spaces s ON s.id = db.space_id
+            JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+            LEFT JOIN spaces s ON s.id = dr.space_id
             LEFT JOIN floors f ON f.id = s.floor_id
             LEFT JOIN buildings b ON b.id = f.building_id
             WHERE a.organization_id = $1
@@ -2366,7 +2981,8 @@ export class DormitoryService {
                 FROM dorm_fee_charges dc
                 JOIN dorm_allocations a ON a.id = dc.allocation_id
                 JOIN dorm_beds db ON db.id = a.bed_id
-                LEFT JOIN spaces s ON s.id = db.space_id
+                JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+                LEFT JOIN spaces s ON s.id = dr.space_id
                 LEFT JOIN floors f ON f.id = s.floor_id
                 LEFT JOIN buildings b ON b.id = f.building_id
                 WHERE dc.organization_id = $1
@@ -2378,7 +2994,8 @@ export class DormitoryService {
                 FROM dorm_fee_charges dc
                 JOIN dorm_allocations a ON a.id = dc.allocation_id
                 JOIN dorm_beds db ON db.id = a.bed_id
-                LEFT JOIN spaces s ON s.id = db.space_id
+                JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+                LEFT JOIN spaces s ON s.id = dr.space_id
                 LEFT JOIN floors f ON f.id = s.floor_id
                 LEFT JOIN buildings b ON b.id = f.building_id
                 WHERE dc.organization_id = $1
@@ -2391,7 +3008,8 @@ export class DormitoryService {
                 FROM dorm_payments dp
                 JOIN dorm_allocations a ON a.id = dp.allocation_id
                 JOIN dorm_beds db ON db.id = a.bed_id
-                LEFT JOIN spaces s ON s.id = db.space_id
+                JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+                LEFT JOIN spaces s ON s.id = dr.space_id
                 LEFT JOIN floors f ON f.id = s.floor_id
                 LEFT JOIN buildings b ON b.id = f.building_id
                 WHERE dp.organization_id = $1
@@ -2406,7 +3024,8 @@ export class DormitoryService {
                 FROM dorm_deposit_transactions ddt
                 JOIN dorm_allocations a ON a.id = ddt.allocation_id
                 JOIN dorm_beds db ON db.id = a.bed_id
-                LEFT JOIN spaces s ON s.id = db.space_id
+                JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+                LEFT JOIN spaces s ON s.id = dr.space_id
                 LEFT JOIN floors f ON f.id = s.floor_id
                 LEFT JOIN buildings b ON b.id = f.building_id
                 WHERE ddt.organization_id = $1
@@ -2473,10 +3092,11 @@ export class DormitoryService {
       property_id: string | null;
     }>(
       orgId,
-      `SELECT DISTINCT db.business_id, b.property_id
+      `SELECT DISTINCT dr.business_id, b.property_id
        FROM dorm_allocations da
        JOIN dorm_beds db ON db.id = da.bed_id
-       LEFT JOIN spaces sp ON sp.id = db.space_id
+       JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+       LEFT JOIN spaces sp ON sp.id = dr.space_id
        LEFT JOIN floors f ON f.id = sp.floor_id
        LEFT JOIN buildings b ON b.id = f.building_id
        WHERE da.organization_id = $1 AND da.resident_id = $2;`,
@@ -2497,9 +3117,10 @@ export class DormitoryService {
       property_id: string | null;
     }>(
       orgId,
-      `SELECT db.business_id, b.property_id
+      `SELECT dr.business_id, b.property_id
        FROM dorm_beds db
-       LEFT JOIN spaces s ON s.id = db.space_id
+       JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+       LEFT JOIN spaces s ON s.id = dr.space_id
        LEFT JOIN floors f ON f.id = s.floor_id
        LEFT JOIN buildings b ON b.id = f.building_id
        WHERE db.organization_id = $1 AND db.id = $2
@@ -2521,10 +3142,11 @@ export class DormitoryService {
       property_id: string | null;
     }>(
       orgId,
-      `SELECT db.business_id, b.property_id
+      `SELECT dr.business_id, b.property_id
        FROM dorm_allocations da
        JOIN dorm_beds db ON db.id = da.bed_id
-       LEFT JOIN spaces s ON s.id = db.space_id
+       JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+       LEFT JOIN spaces s ON s.id = dr.space_id
        LEFT JOIN floors f ON f.id = s.floor_id
        LEFT JOIN buildings b ON b.id = f.building_id
        WHERE da.organization_id = $1 AND da.id = $2
@@ -2546,11 +3168,12 @@ export class DormitoryService {
       property_id: string | null;
     }>(
       orgId,
-      `SELECT db.business_id, b.property_id
+      `SELECT dr.business_id, b.property_id
        FROM dorm_payments dp
        JOIN dorm_allocations da ON da.id = dp.allocation_id
        JOIN dorm_beds db ON db.id = da.bed_id
-       LEFT JOIN spaces s ON s.id = db.space_id
+       JOIN dorm_rooms dr ON dr.id = db.dorm_room_id
+       LEFT JOIN spaces s ON s.id = dr.space_id
        LEFT JOIN floors f ON f.id = s.floor_id
        LEFT JOIN buildings b ON b.id = f.building_id
        WHERE dp.organization_id = $1 AND dp.id = $2

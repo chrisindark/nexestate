@@ -178,7 +178,8 @@ export class UtilitiesService {
     LEFT JOIN public.lodge_rooms lr ON lr.id = m.lodge_room_id
     LEFT JOIN public.spaces rsp ON rsp.id = lr.space_id
     LEFT JOIN public.dorm_beds db ON db.id = m.dorm_bed_id
-    LEFT JOIN public.spaces dsp ON dsp.id = db.space_id
+    LEFT JOIN public.dorm_rooms dr ON dr.id = db.dorm_room_id
+    LEFT JOIN public.spaces dsp ON dsp.id = dr.space_id
   `;
 
   private readonly readingSelectSql = `
@@ -214,7 +215,8 @@ export class UtilitiesService {
     LEFT JOIN public.lodge_rooms lr ON lr.id = m.lodge_room_id
     LEFT JOIN public.spaces rsp ON rsp.id = lr.space_id
     LEFT JOIN public.dorm_beds db ON db.id = m.dorm_bed_id
-    LEFT JOIN public.spaces dsp ON dsp.id = db.space_id
+    LEFT JOIN public.dorm_rooms dr ON dr.id = db.dorm_room_id
+    LEFT JOIN public.spaces dsp ON dsp.id = dr.space_id
   `;
 
   async listMeters(

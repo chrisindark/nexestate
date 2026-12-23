@@ -484,11 +484,12 @@ export class BusinessesService {
     // Verify space exists and is not inactive/maintenance
     const spaceCheck = await this.db.tenantQuery<{
       id: string;
+      identifier: string;
       status: string;
       space_type: string;
     }>(
       orgId,
-      `SELECT id, status, space_type FROM spaces WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      `SELECT id, identifier, status, space_type FROM spaces WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
       [orgId, dto.spaceId],
     );
     if (spaceCheck.rows.length === 0) {
@@ -513,25 +514,31 @@ export class BusinessesService {
       );
     }
 
-    // Lodge/dormitory operational spaces cannot coexist with a tenancy lease
-    if (
-      spaceCheck.rows[0].space_type === 'lodge_room' ||
-      spaceCheck.rows[0].space_type === 'dorm_bed'
-    ) {
-      const activeLeaseOverlap = await this.db.tenantQuery(
-        orgId,
-        `SELECT ls.id
-         FROM lease_spaces ls
-         JOIN leases l ON l.id = ls.lease_id
-         WHERE ls.organization_id = $1 AND ls.space_id = $2 AND ls.status = 'active' AND l.status = 'active'
-         LIMIT 1;`,
-        [orgId, dto.spaceId],
+    // Accommodation spaces are operated through Lodge/Dormitory rooms, never
+    // through business space assignments (avoids conflicting business links).
+    const accommodationCheck = await this.db.tenantQuery(
+      orgId,
+      `SELECT 1
+       FROM spaces sp
+       WHERE sp.organization_id = $1 AND sp.id = $2
+         AND (
+           sp.space_type IN ('accommodation', 'lodge_room', 'dorm_bed')
+           OR EXISTS (
+             SELECT 1 FROM lodge_rooms lr
+             WHERE lr.organization_id = sp.organization_id AND lr.space_id = sp.id
+           )
+           OR EXISTS (
+             SELECT 1 FROM dorm_rooms dr
+             WHERE dr.organization_id = sp.organization_id AND dr.space_id = sp.id
+           )
+         )
+       LIMIT 1;`,
+      [orgId, dto.spaceId],
+    );
+    if (accommodationCheck.rows.length > 0) {
+      throw new ConflictException(
+        `Space '${spaceCheck.rows[0].identifier}' is an accommodation space managed through Lodge/Dormitory rooms and cannot be assigned to a business.`,
       );
-      if (activeLeaseOverlap.rows.length > 0) {
-        throw new ConflictException(
-          `Lodge or dormitory space is currently occupied by an active lease`,
-        );
-      }
     }
 
     const assignmentId = `bsa-${Date.now()}-${Math.floor(Math.random() * 1000)}`;

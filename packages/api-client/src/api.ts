@@ -84,6 +84,7 @@ import {
   DormAllocationStatus,
   DormBed,
   DormBedType,
+  DormRoom,
   DormBillingCycle,
   DormFeeChargeType,
   DormGenderPolicy,
@@ -2781,8 +2782,10 @@ export async function configureLodgeRoom(data: {
 export async function updateLodgeRoom(
   id: string,
   data: {
-    roomNumber?: string;
-    roomName?: string;
+    spaceId?: string | null;
+    businessId?: string | null;
+    roomNumber?: string | null;
+    roomName?: string | null;
     roomCategory?: LodgeRoomCategory;
     bedCount?: number;
     maxOccupancy?: number;
@@ -2800,6 +2803,13 @@ export async function updateLodgeRoom(
     body: JSON.stringify(data),
   });
   return handleResponse<LodgeRoom>(res);
+}
+
+export async function deleteLodgeRoom(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse<void>(res);
 }
 
 export async function fetchLodgeGuests(search?: string): Promise<LodgeGuest[]> {
@@ -2998,11 +3008,75 @@ export async function fetchDormitorySummary(): Promise<DormitorySummary> {
   return handleResponse<DormitorySummary>(res);
 }
 
-export async function fetchUnconfiguredDormBeds(): Promise<Space[]> {
-  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/unconfigured`, {
+export async function fetchUnconfiguredDormRooms(): Promise<Space[]> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms/unconfigured`, {
     cache: 'no-store',
   });
   return handleResponse<Space[]>(res);
+}
+
+export async function fetchDormRooms(query?: {
+  propertyId?: string;
+  businessId?: string;
+  operationalStatus?: DormOperationalStatus;
+  housekeepingStatus?: DormHousekeepingStatus;
+  genderPolicy?: DormGenderPolicy;
+}): Promise<DormRoom[]> {
+  const params = new URLSearchParams();
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
+  if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
+  if (query?.genderPolicy) params.set('genderPolicy', query.genderPolicy);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms${qs}`, { cache: 'no-store' });
+  return handleResponse<DormRoom[]>(res);
+}
+
+export async function configureDormRoom(data: {
+  spaceId?: string | null;
+  businessId?: string | null;
+  roomNumber?: string | null;
+  roomName?: string | null;
+  genderPolicy?: DormGenderPolicy;
+  operationalStatus?: DormOperationalStatus;
+  housekeepingStatus?: DormHousekeepingStatus;
+  notes?: string | null;
+}): Promise<DormRoom> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormRoom>(res);
+}
+
+export async function updateDormRoom(
+  id: string,
+  data: {
+    spaceId?: string | null;
+    businessId?: string | null;
+    roomNumber?: string | null;
+    roomName?: string | null;
+    genderPolicy?: DormGenderPolicy;
+    operationalStatus?: DormOperationalStatus;
+    housekeepingStatus?: DormHousekeepingStatus;
+    notes?: string | null;
+  },
+): Promise<DormRoom> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormRoom>(res);
+}
+
+export async function deleteDormRoom(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse<void>(res);
 }
 
 export async function fetchDormBeds(query?: {
@@ -3036,11 +3110,9 @@ export async function fetchAvailableDormBeds(
 }
 
 export async function configureDormBed(data: {
-  spaceId?: string;
-  businessId?: string;
-  bedIdentifier?: string;
+  dormRoomId: string;
+  bedIdentifier: string;
   bedName?: string;
-  roomLabel?: string;
   bedType?: DormBedType;
   genderPolicy?: DormGenderPolicy;
   monthlyFeePaise: number;
@@ -3062,9 +3134,9 @@ export async function configureDormBed(data: {
 export async function updateDormBed(
   id: string,
   data: {
-    bedIdentifier?: string;
-    bedName?: string;
-    roomLabel?: string;
+    dormRoomId?: string;
+    bedIdentifier?: string | null;
+    bedName?: string | null;
     bedType?: DormBedType;
     genderPolicy?: DormGenderPolicy;
     monthlyFeePaise?: number;
@@ -3082,6 +3154,13 @@ export async function updateDormBed(
     body: JSON.stringify(data),
   });
   return handleResponse<DormBed>(res);
+}
+
+export async function deleteDormBed(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse<void>(res);
 }
 
 export async function fetchDormResidents(search?: string): Promise<DormResident[]> {

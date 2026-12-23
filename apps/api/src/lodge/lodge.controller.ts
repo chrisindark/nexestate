@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -195,12 +198,42 @@ export class LodgeController {
     @Body() dto: UpdateLodgeRoomDto,
   ) {
     const scope = await this.lodgeService.getRoomScope(orgId, id);
+    const nextBusinessId =
+      dto.businessId === undefined
+        ? (scope.businessId ?? null)
+        : dto.businessId;
+    const nextPropertyId =
+      dto.spaceId === undefined
+        ? (scope.propertyId ?? null)
+        : dto.spaceId
+          ? await this.lodgeService.getSpacePropertyId(orgId, dto.spaceId)
+          : null;
+    if (nextBusinessId || nextPropertyId) {
+      this.assertTargetScope(user, 'manage', {
+        businessId: nextBusinessId,
+        propertyId: nextPropertyId,
+      });
+    } else {
+      assertOrgScope(user, 'lodge', 'manage');
+    }
+    return this.lodgeService.updateRoom(orgId, id, dto);
+  }
+
+  @Delete('rooms/:id')
+  @RequireAccess('lodge', 'manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteRoom(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+  ) {
+    const scope = await this.lodgeService.getRoomScope(orgId, id);
     if (scope.businessId || scope.propertyId) {
       this.assertTargetScope(user, 'manage', scope);
     } else {
       assertOrgScope(user, 'lodge', 'manage');
     }
-    return this.lodgeService.updateRoom(orgId, id, dto);
+    await this.lodgeService.deleteRoom(orgId, id);
   }
 
   @Get('guests')

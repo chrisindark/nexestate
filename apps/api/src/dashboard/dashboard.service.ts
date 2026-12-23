@@ -289,6 +289,7 @@ export class DashboardService {
         commercial_retail: Number(rawType.commercial_retail ?? 0),
         commercial_food: Number(rawType.commercial_food ?? 0),
         residential: Number(rawType.residential ?? 0),
+        accommodation: Number(rawType.accommodation ?? 0),
         lodge_room: Number(rawType.lodge_room ?? 0),
         dorm_bed: Number(rawType.dorm_bed ?? 0),
         common_area: Number(rawType.common_area ?? 0),

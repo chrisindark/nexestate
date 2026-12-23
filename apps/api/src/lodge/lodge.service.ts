@@ -380,11 +380,31 @@ export class LodgeService {
       JOIN floors f ON f.id = s.floor_id
       JOIN buildings b ON b.id = f.building_id
       JOIN properties p ON p.id = b.property_id
-      LEFT JOIN lodge_rooms lr ON lr.organization_id = s.organization_id AND lr.space_id = s.id
       WHERE s.organization_id = $1
-        AND s.space_type = 'lodge_room'
+        AND s.space_type IN ('accommodation', 'lodge_room', 'dorm_bed')
         AND s.status != 'inactive'
-        AND lr.id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM lodge_rooms lr
+          WHERE lr.organization_id = s.organization_id AND lr.space_id = s.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM dorm_rooms dr
+          WHERE dr.organization_id = s.organization_id AND dr.space_id = s.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM business_space_assignments bsa
+          WHERE bsa.organization_id = s.organization_id
+            AND bsa.space_id = s.id
+            AND bsa.status = 'active'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM lease_spaces ls
+          JOIN leases l ON l.id = ls.lease_id
+          WHERE ls.organization_id = s.organization_id
+            AND ls.space_id = s.id
+            AND ls.status = 'active'
+            AND l.status = 'active'
+        )
       ORDER BY p.name ASC, b.name ASC, f.sort_order ASC, s.identifier ASC;`,
       [orgId],
     );
@@ -542,6 +562,134 @@ export class LodgeService {
     return res.rows.map((r) => this.mapRoomRow(r));
   }
 
+  private async validateBusinessInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    businessId: string,
+  ): Promise<void> {
+    const bizRes = await client.query<{ id: string }>(
+      `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      [orgId, businessId],
+    );
+    if (bizRes.rows.length === 0) {
+      throw new NotFoundException(`Business '${businessId}' not found.`);
+    }
+  }
+
+  private async assertSpaceLinkableInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceId: string,
+    excludeRoomId?: string,
+  ): Promise<void> {
+    const spaceRes = await client.query<{
+      id: string;
+      space_type: string;
+      status: string;
+    }>(
+      `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+      [orgId, spaceId],
+    );
+    if (spaceRes.rows.length === 0) {
+      throw new NotFoundException(`Space '${spaceId}' not found.`);
+    }
+    const sp = spaceRes.rows[0];
+    if (sp.status === 'inactive') {
+      throw new ConflictException(
+        'Cannot link an inactive space to a lodge room.',
+      );
+    }
+    if (!['accommodation', 'lodge_room', 'dorm_bed'].includes(sp.space_type)) {
+      throw new BadRequestException(
+        `Space '${spaceId}' has type '${sp.space_type}'; expected 'accommodation'.`,
+      );
+    }
+
+    const lodgeExisting = await client.query<{ id: string }>(
+      `SELECT id FROM lodge_rooms
+       WHERE organization_id = $1
+         AND space_id = $2
+         AND ($3::varchar IS NULL OR id != $3)
+       LIMIT 1;`,
+      [orgId, spaceId, excludeRoomId ?? null],
+    );
+    if (lodgeExisting.rows.length > 0) {
+      throw new ConflictException(
+        'This space is already configured as a lodge room.',
+      );
+    }
+
+    const dormExisting = await client.query<{ id: string }>(
+      `SELECT id FROM dorm_rooms
+       WHERE organization_id = $1 AND space_id = $2
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (dormExisting.rows.length > 0) {
+      throw new ConflictException(
+        'This space is already configured as a dormitory room.',
+      );
+    }
+
+    const bizAssign = await client.query(
+      `SELECT 1 FROM business_space_assignments
+       WHERE organization_id = $1 AND space_id = $2 AND status = 'active'
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (bizAssign.rows.length > 0) {
+      throw new ConflictException(
+        'This space is actively assigned to a business. Release that assignment first.',
+      );
+    }
+
+    const leaseRes = await client.query(
+      `SELECT 1 FROM lease_spaces ls
+       JOIN leases l ON l.id = ls.lease_id
+       WHERE ls.organization_id = $1
+         AND ls.space_id = $2
+         AND ls.status = 'active'
+         AND l.status = 'active'
+       LIMIT 1;`,
+      [orgId, spaceId],
+    );
+    if (leaseRes.rows.length > 0) {
+      throw new ConflictException(
+        'This space is allocated to an active lease. End the lease first.',
+      );
+    }
+  }
+
+  private async releaseSpaceInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceId: string,
+  ): Promise<void> {
+    await client.query(
+      `UPDATE spaces SET status = 'available', updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
+      [orgId, spaceId],
+    );
+  }
+
+  private async syncSpaceStatusInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    spaceId: string,
+    opStatus: LodgeOperationalStatus,
+    hkStatus: LodgeHousekeepingStatus,
+  ): Promise<void> {
+    const nextStatus =
+      opStatus === 'maintenance' || hkStatus === 'out_of_order'
+        ? 'maintenance'
+        : 'available';
+    await client.query(
+      `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $2 AND id = $3 AND status != 'inactive';`,
+      [nextStatus, orgId, spaceId],
+    );
+  }
+
   async configureRoom(
     orgId: string,
     dto: ConfigureLodgeRoomDto,
@@ -559,48 +707,11 @@ export class LodgeService {
       const businessId = dto.businessId?.trim() || null;
 
       if (businessId) {
-        const bizRes = await client.query<{ id: string }>(
-          `SELECT id FROM businesses WHERE organization_id = $1 AND id = $2 AND status != 'inactive';`,
-          [orgId, businessId],
-        );
-        if (bizRes.rows.length === 0) {
-          throw new NotFoundException(`Business '${businessId}' not found.`);
-        }
+        await this.validateBusinessInTx(client, orgId, businessId);
       }
 
       if (spaceId) {
-        const spaceRes = await client.query<{
-          id: string;
-          space_type: string;
-          status: string;
-        }>(
-          `SELECT id, space_type, status FROM spaces WHERE organization_id = $1 AND id = $2;`,
-          [orgId, spaceId],
-        );
-        if (spaceRes.rows.length === 0) {
-          throw new NotFoundException(`Space '${spaceId}' not found.`);
-        }
-        const sp = spaceRes.rows[0];
-        if (sp.status === 'inactive') {
-          throw new ConflictException(
-            'Cannot configure an inactive space as a lodge room.',
-          );
-        }
-        if (sp.space_type !== 'lodge_room') {
-          throw new BadRequestException(
-            `Space '${spaceId}' has type '${sp.space_type}'; expected 'lodge_room'.`,
-          );
-        }
-
-        const existingRes = await client.query<{ id: string }>(
-          `SELECT id FROM lodge_rooms WHERE organization_id = $1 AND space_id = $2;`,
-          [orgId, spaceId],
-        );
-        if (existingRes.rows.length > 0) {
-          throw new ConflictException(
-            'This space is already configured as a lodge room.',
-          );
-        }
+        await this.assertSpaceLinkableInTx(client, orgId, spaceId);
       } else if (roomNumber) {
         const dupRes = await client.query<{ id: string }>(
           `SELECT id FROM lodge_rooms
@@ -644,14 +755,13 @@ export class LodgeService {
         ],
       );
 
-      if (
-        spaceId &&
-        (opStatus === 'maintenance' || hkStatus === 'out_of_order')
-      ) {
-        await client.query(
-          `UPDATE spaces SET status = 'maintenance', updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $1 AND id = $2;`,
-          [orgId, spaceId],
+      if (spaceId) {
+        await this.syncSpaceStatusInTx(
+          client,
+          orgId,
+          spaceId,
+          opStatus,
+          hkStatus,
         );
       }
 
@@ -669,11 +779,12 @@ export class LodgeService {
     await this.db.tenantTransaction(orgId, async (client) => {
       const existingRes = await client.query<{
         id: string;
+        business_id: string | null;
         space_id: string | null;
         operational_status: LodgeOperationalStatus;
         housekeeping_status: LodgeHousekeepingStatus;
       }>(
-        `SELECT id, space_id, operational_status, housekeeping_status
+        `SELECT id, business_id, space_id, operational_status, housekeeping_status
          FROM lodge_rooms
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
@@ -704,10 +815,51 @@ export class LodgeService {
         }
       }
 
+      const nextSpaceId =
+        dto.spaceId === undefined
+          ? existing.space_id
+          : dto.spaceId?.trim() || null;
+      const nextBusinessId =
+        dto.businessId === undefined
+          ? existing.business_id
+          : dto.businessId?.trim() || null;
+      const spaceChanged = nextSpaceId !== existing.space_id;
+      const businessChanged = nextBusinessId !== existing.business_id;
+
+      if (spaceChanged) {
+        const activeRes = await client.query(
+          `SELECT id FROM lodge_reservations
+           WHERE organization_id = $1
+             AND room_id = $2
+             AND status IN ('confirmed', 'checked_in')
+           LIMIT 1;`,
+          [orgId, id],
+        );
+        if (activeRes.rows.length > 0) {
+          throw new ConflictException(
+            'Cannot change or unlink the room space while it has confirmed or in-house reservations.',
+          );
+        }
+        if (nextSpaceId) {
+          await this.assertSpaceLinkableInTx(client, orgId, nextSpaceId, id);
+        }
+      }
+      if (businessChanged && nextBusinessId) {
+        await this.validateBusinessInTx(client, orgId, nextBusinessId);
+      }
+
       const fields: string[] = [];
       const values: unknown[] = [];
       let idx = 1;
 
+      if (dto.spaceId !== undefined) {
+        fields.push(`space_id = $${idx++}`);
+        values.push(nextSpaceId);
+      }
+      if (dto.businessId !== undefined) {
+        fields.push(`business_id = $${idx++}`);
+        values.push(nextBusinessId);
+      }
       if (dto.roomNumber !== undefined) {
         fields.push(`room_number = $${idx++}`);
         values.push(dto.roomNumber?.trim() || null);
@@ -766,20 +918,57 @@ export class LodgeService {
 
       const nextOp = dto.operationalStatus ?? existing.operational_status;
       const nextHk = dto.housekeepingStatus ?? existing.housekeeping_status;
-      if (existing.space_id && nextOp !== 'occupied') {
-        const nextSpaceStatus =
-          nextOp === 'maintenance' || nextHk === 'out_of_order'
-            ? 'maintenance'
-            : 'available';
-        await client.query(
-          `UPDATE spaces SET status = $1, updated_at = CURRENT_TIMESTAMP
-           WHERE organization_id = $2 AND id = $3;`,
-          [nextSpaceStatus, orgId, existing.space_id],
+      if (spaceChanged && existing.space_id) {
+        await this.releaseSpaceInTx(client, orgId, existing.space_id);
+      }
+      if (nextSpaceId && nextOp !== 'occupied') {
+        await this.syncSpaceStatusInTx(
+          client,
+          orgId,
+          nextSpaceId,
+          nextOp,
+          nextHk,
         );
       }
     });
 
     return this.getRoomById(orgId, id);
+  }
+
+  async deleteRoom(orgId: string, id: string): Promise<void> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const roomRes = await client.query<{
+        id: string;
+        space_id: string | null;
+      }>(
+        `SELECT id, space_id FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (roomRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge room '${id}' not found.`);
+      }
+      const reservationRes = await client.query(
+        `SELECT 1 FROM lodge_reservations
+         WHERE organization_id = $1 AND room_id = $2
+         LIMIT 1;`,
+        [orgId, id],
+      );
+      if (reservationRes.rows.length > 0) {
+        throw new ConflictException(
+          'Cannot delete this room because it has reservation records that must be preserved.',
+        );
+      }
+      const spaceId = roomRes.rows[0].space_id;
+      await client.query(
+        `DELETE FROM lodge_rooms WHERE organization_id = $1 AND id = $2;`,
+        [orgId, id],
+      );
+      if (spaceId) {
+        await this.releaseSpaceInTx(client, orgId, spaceId);
+      }
+    });
   }
 
   async getGuests(
