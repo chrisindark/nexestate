@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 
 export interface TabItem<T extends string> {
   id: T;
-  label: string;
+  label: React.ReactNode;
   icon?: LucideIcon;
   title?: string;
 }
@@ -43,13 +43,15 @@ export function TabBar<T extends string>({
             aria-selected={active}
             title={tab.title}
             onClick={() => onChange(tab.id)}
-            className={`flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer active:translate-y-px sm:min-h-9 ${
+            className={`flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition-colors cursor-pointer active:translate-y-px sm:min-h-9 sm:px-3 ${
               active
                 ? 'bg-emerald-600 text-white'
                 : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
             }`}
           >
-            {Icon && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+            {Icon && (
+              <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
+            )}
             <span>{tab.label}</span>
           </button>
         );

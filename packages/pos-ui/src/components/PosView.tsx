@@ -2184,7 +2184,7 @@ export function PosView({
                   placeholder="Scan or type barcode (auto-selects)..."
                   value={manualBarcodeInput}
                   onChange={(e) => handleBarcodeInputChange(e.target.value)}
-                  className="font-mono text-xs min-h-10 flex-1 min-w-[140px]"
+                  className="min-w-0 basis-full font-mono text-xs min-h-10 sm:min-w-[140px] sm:flex-1"
                 />
                 <div className="flex items-center gap-1 shrink-0" title="Quantity to add on next scan">
                   <span className="text-[11px] font-medium text-zinc-400">Qty</span>
@@ -2464,7 +2464,7 @@ export function PosView({
           {hasSearchQuery && (
             <Card padding="sm" className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <p aria-live="polite" className="text-xs font-medium text-zinc-300">
+                <p aria-live="polite" className="min-w-0 break-words text-xs font-medium text-zinc-300">
                   {filteredProducts.length === 0
                     ? `No catalog matches for "${trimmedSearchQuery}"`
                     : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'match' : 'matches'} for "${trimmedSearchQuery}"`}
@@ -2474,7 +2474,7 @@ export function PosView({
                   variant="ghost"
                   size="sm"
                   onClick={() => setSearchQuery('')}
-                  className="text-xs"
+                  className="shrink-0 text-xs"
                 >
                   Clear
                 </Button>
@@ -2645,12 +2645,12 @@ export function PosView({
           className="lg:col-span-6 lg:sticky lg:top-20 flex flex-col justify-between gap-4"
         >
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+              <div className="min-w-0">
                 <h2 className="text-base font-semibold text-zinc-100">Current bill</h2>
-                <p className="text-xs text-zinc-400">{business.name}</p>
+                <p className="truncate text-xs text-zinc-400">{business.name}</p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                 {heldOrders.length > 0 && (
                   <Button
                     type="button"
@@ -2727,7 +2727,7 @@ export function PosView({
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="font-semibold text-zinc-100 truncate">{item.name}</p>
+                        <p className="min-w-0 flex-1 font-semibold text-zinc-100 truncate">{item.name}</p>
                         {item.itemType === 'custom_otc' && (
                           <Badge variant="warning">OTC</Badge>
                         )}
@@ -2737,7 +2737,7 @@ export function PosView({
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:shrink-0">
                       <div className="flex items-center gap-1 shrink-0">
                         <IconButton
                           aria-label={`Decrease quantity for ${item.name}`}
@@ -2788,7 +2788,7 @@ export function PosView({
           <div className="pt-3 border-t border-zinc-800 space-y-3">
             {cart.length > 0 && (
               <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <Field label="Customer (Credit / Adv)">
                     <Select
                       value={selectedCustomerId}
@@ -2976,14 +2976,14 @@ export function PosView({
                     {formatPaise(totalPaise)}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
                   <Button
                     type="button"
                     variant="primary"
-                    size="lg"
+                    size="md"
                     loading={isSubmitting}
                     onClick={() => void submitDirectCheckout('CASH')}
-                    className="w-full px-2"
+                    className="w-full min-h-11"
                     title="Instant Cash checkout (F9) — saves to ledger without print dialog"
                   >
                     <Banknote className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -2992,10 +2992,10 @@ export function PosView({
                   <Button
                     type="button"
                     variant="primary"
-                    size="lg"
+                    size="md"
                     loading={isSubmitting}
                     onClick={() => void submitDirectCheckout('UPI')}
-                    className="w-full bg-sky-600 hover:bg-sky-500 border-sky-500/40 px-2"
+                    className="w-full min-h-11 bg-sky-600 hover:bg-sky-500 border-sky-500/40"
                     title="Instant UPI checkout (F10) — saves to ledger without print dialog"
                   >
                     <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -3004,10 +3004,10 @@ export function PosView({
                   <Button
                     type="button"
                     variant="secondary"
-                    size="lg"
+                    size="md"
                     disabled={isSubmitting}
                     onClick={openPaymentModal}
-                    className="w-full px-2"
+                    className="w-full min-h-11"
                     title="Card, credit, change calculation, and receipt printing"
                   >
                     <CreditCard className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -3084,7 +3084,7 @@ export function PosView({
         size="md"
         footer={
           <div className="w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div className="flex items-center justify-between sm:justify-start gap-2">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
               <Button
                 type="button"
                 variant="ghost"
@@ -3214,9 +3214,9 @@ export function PosView({
                 {splitLegs.map((leg, idx) => (
                   <div
                     key={leg.id}
-                    className="grid grid-cols-12 gap-2 items-center border-b border-zinc-800/70 pb-2 last:border-b-0 last:pb-0"
+                    className="grid grid-cols-2 gap-2 items-center border-b border-zinc-800/70 pb-2 last:border-b-0 last:pb-0 sm:grid-cols-12"
                   >
-                    <div className="col-span-4">
+                    <div className="col-span-1 sm:col-span-4">
                       <Select
                         value={leg.paymentMethod}
                         onChange={(e) => {
@@ -3243,7 +3243,7 @@ export function PosView({
                         )}
                       </Select>
                     </div>
-                    <div className="col-span-4">
+                    <div className="col-span-1 sm:col-span-4">
                       <Input
                         type="number"
                         step="0.01"
@@ -3260,7 +3260,7 @@ export function PosView({
                         className="font-mono tabular-nums"
                       />
                     </div>
-                    <div className="col-span-4 flex items-center justify-end gap-1.5">
+                    <div className="col-span-2 flex flex-wrap items-center justify-end gap-1.5 sm:col-span-4">
                       {leg.paymentMethod === 'CASH' && (
                         <Input
                           type="number"
@@ -3862,7 +3862,7 @@ export function PosView({
                     <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                       {isEditing ? (
                         <>
-                          <div className="flex-1 grid grid-cols-12 gap-1.5 min-w-0">
+                          <div className="grid flex-1 basis-full grid-cols-12 gap-1.5 min-w-0 sm:basis-0">
                             <Input
                               type="text"
                               value={editOtcName}
@@ -3926,7 +3926,7 @@ export function PosView({
                         </>
                       ) : (
                         <>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 basis-full sm:basis-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-semibold text-zinc-100 truncate">
                                 {item.name}
