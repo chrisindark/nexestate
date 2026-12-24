@@ -1,10 +1,11 @@
 import { Global, Module } from '@nestjs/common';
+import { CacheModule } from '../cache/cache.module.js';
 import { AppConfigModule } from '../config/config.module.js';
 import { DatabaseService } from './database.service.js';
 
 @Global()
 @Module({
-  imports: [AppConfigModule],
+  imports: [AppConfigModule, CacheModule],
   providers: [DatabaseService],
   exports: [DatabaseService],
 })

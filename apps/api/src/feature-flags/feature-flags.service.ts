@@ -1,5 +1,15 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import crypto from 'node:crypto';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { CacheService } from '../cache/cache.service.js';
 import type {
   FeatureFlagAdminView,
   FeatureFlagDefinition,
@@ -78,7 +88,10 @@ function toIso(value: Date | string): string {
 export class FeatureFlagsService {
   private readonly logger = new Logger(FeatureFlagsService.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
 
   private mapFlag(row: FlagRow): FeatureFlagDefinition {
     return {
@@ -106,98 +119,88 @@ export class FeatureFlagsService {
   }
 
   async resolveForOrganization(orgId: string): Promise<ResolvedFeatureFlags> {
-    const [flagRes, overrideRes] = await Promise.all([
-      this.db.tenantQuery<FlagRow>(
-        orgId,
-        `SELECT
-           key,
-           name,
-           description,
-           default_enabled AS "defaultEnabled",
-           kill_switch AS "killSwitch",
-           rollout_percent AS "rolloutPercent",
-           updated_by AS "updatedBy",
-           created_at AS "createdAt",
-           updated_at AS "updatedAt"
-         FROM public.feature_flags
-         ORDER BY key ASC;`,
-      ),
-      this.db.tenantQuery<OverrideRow>(
-        orgId,
-        `SELECT
-           organization_id AS "organizationId",
-           flag_key AS "flagKey",
-           enabled,
-           reason,
-           updated_by AS "updatedBy",
-           updated_at AS "updatedAt"
-         FROM public.organization_feature_flags
-         WHERE organization_id = $1;`,
-        [orgId],
-      ),
-    ]);
+    const load = async (): Promise<ResolvedFeatureFlags> => {
+      const [flagRes, overrideRes] = await Promise.all([
+        this.db.tenantQuery<FlagRow>(
+          orgId,
+          `SELECT
+             key,
+             name,
+             description,
+             default_enabled AS "defaultEnabled",
+             kill_switch AS "killSwitch",
+             rollout_percent AS "rolloutPercent",
+             updated_by AS "updatedBy",
+             created_at AS "createdAt",
+             updated_at AS "updatedAt"
+           FROM public.feature_flags
+           ORDER BY key ASC;`,
+        ),
+        this.db.tenantQuery<OverrideRow>(
+          orgId,
+          `SELECT
+             organization_id AS "organizationId",
+             flag_key AS "flagKey",
+             enabled,
+             reason,
+             updated_by AS "updatedBy",
+             updated_at AS "updatedAt"
+           FROM public.organization_feature_flags
+           WHERE organization_id = $1;`,
+          [orgId],
+        ),
+      ]);
 
-    const overrides = new Map<string, boolean>();
-    for (const ov of overrideRes.rows) {
-      overrides.set(ov.flagKey, Boolean(ov.enabled));
+      const overrides = new Map<string, boolean>();
+      for (const ov of overrideRes.rows) {
+        overrides.set(ov.flagKey, Boolean(ov.enabled));
+      }
+
+      const flags: Record<string, boolean> = {};
+      const details: ResolvedFeatureFlags['details'] = [];
+
+      for (const row of flagRes.rows) {
+        const evaluated = evaluateFeatureFlag(
+          row,
+          orgId,
+          overrides.get(row.key),
+        );
+        flags[row.key] = evaluated.enabled;
+        details.push({
+          key: row.key,
+          name: row.name,
+          enabled: evaluated.enabled,
+          source: evaluated.source,
+        });
+      }
+
+      return { flags, details };
+    };
+
+    if (!this.cache) {
+      return load();
     }
-
-    const flags: Record<string, boolean> = {};
-    const details: ResolvedFeatureFlags['details'] = [];
-
-    for (const row of flagRes.rows) {
-      const evaluated = evaluateFeatureFlag(row, orgId, overrides.get(row.key));
-      flags[row.key] = evaluated.enabled;
-      details.push({
-        key: row.key,
-        name: row.name,
-        enabled: evaluated.enabled,
-        source: evaluated.source,
-      });
-    }
-
-    return { flags, details };
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.FEATURE_FLAGS,
+        key: 'resolved',
+        ttlSeconds: CACHE_TTL_SECONDS.FIVE_MINUTES,
+      },
+      load,
+    );
   }
 
   async isEnabled(orgId: string, flagKey: string): Promise<boolean> {
-    const res = await this.db.tenantQuery<{
-      key: string;
-      defaultEnabled: boolean;
-      killSwitch: boolean;
-      rolloutPercent: number;
-      overrideEnabled: boolean | null;
-    }>(
-      orgId,
-      `SELECT
-         f.key,
-         f.default_enabled AS "defaultEnabled",
-         f.kill_switch AS "killSwitch",
-         f.rollout_percent AS "rolloutPercent",
-         o.enabled AS "overrideEnabled"
-       FROM public.feature_flags f
-       LEFT JOIN public.organization_feature_flags o
-         ON o.flag_key = f.key AND o.organization_id = $1
-       WHERE f.key = $2
-       LIMIT 1;`,
-      [orgId, flagKey],
-    );
-    const row = res.rows[0];
-    // Fail closed when a flag row hasn't been seeded yet. Migrations seed
-    // flags (050) and releases run migrations first; an unknown key usually
-    // means a typo'd decorator, which must not silently pass the guard.
-    if (!row) {
+    const resolved = await this.resolveForOrganization(orgId);
+    const enabled = resolved.flags[flagKey];
+    if (enabled === undefined) {
       this.logger.warn(
         `Unknown feature flag '${flagKey}' for org ${orgId}; treating as disabled.`,
       );
       return false;
     }
-    return evaluateFeatureFlag(
-      row,
-      orgId,
-      row.overrideEnabled === null || row.overrideEnabled === undefined
-        ? undefined
-        : Boolean(row.overrideEnabled),
-    ).enabled;
+    return enabled;
   }
 
   async listAllForAdmin(adminUserId: string): Promise<FeatureFlagAdminView[]> {
@@ -307,6 +310,7 @@ export class FeatureFlagsService {
     if (!row) {
       throw new NotFoundException(`Feature flag '${key}' not found.`);
     }
+    await this.cache?.invalidateGlobalNamespace(CACHE_NAMESPACES.FEATURE_FLAGS);
     return this.mapFlag(row);
   }
 
@@ -347,6 +351,7 @@ export class FeatureFlagsService {
       [orgId, key, enabled, reason?.trim() || null, adminUserId],
     );
 
+    await this.cache?.invalidateOrg(orgId);
     return this.mapOverride(res.rows[0]);
   }
 
@@ -361,6 +366,7 @@ export class FeatureFlagsService {
        WHERE flag_key = $1 AND organization_id = $2;`,
       [key, orgId],
     );
+    await this.cache?.invalidateOrg(orgId);
     return { deleted: (res.rowCount ?? 0) > 0 };
   }
 }

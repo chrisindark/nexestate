@@ -82,6 +82,14 @@ export interface AppConfiguration {
     systemRetentionDays: number;
     retentionBatchSize: number;
   };
+  cache: {
+    enabled: boolean;
+    url: string;
+    keyPrefix: string;
+    defaultTtlSeconds: number;
+    connectTimeoutMs: number;
+    commandTimeoutMs: number;
+  };
 }
 
 export type SignupGateMode =
@@ -121,6 +129,14 @@ function readBoolean(key: string, fallback: boolean): boolean {
   if (raw === 'true' || raw === '1' || raw === 'yes') return true;
   if (raw === 'false' || raw === '0' || raw === 'no') return false;
   return fallback;
+}
+
+function readOptionalBoolean(key: string): boolean | undefined {
+  const raw = process.env[key]?.trim().toLowerCase();
+  if (raw === undefined || raw === '') return undefined;
+  if (raw === 'true' || raw === '1' || raw === 'yes') return true;
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  return undefined;
 }
 
 function readInteger(
@@ -259,6 +275,11 @@ export default function configuration(): AppConfiguration {
   const authFlag = process.env.SUPABASE_AUTH_ENABLED?.trim().toLowerCase();
   const authExplicitlyDisabled =
     authFlag === 'false' || authFlag === '0' || authFlag === 'no';
+  const redisUrl = readOptionalString('REDIS_URL') ?? '';
+  const redisEnabledOverride = readOptionalBoolean('REDIS_ENABLED');
+  const cacheKeyPrefix =
+    readString('CACHE_KEY_PREFIX', 'nexestate').replace(/\s+/g, '') ||
+    'nexestate';
 
   return {
     app: {
@@ -387,6 +408,24 @@ export default function configuration(): AppConfiguration {
         100,
         25000,
       ),
+    },
+    cache: {
+      enabled: redisUrl.length > 0 && (redisEnabledOverride ?? true),
+      url: redisUrl,
+      keyPrefix: cacheKeyPrefix,
+      defaultTtlSeconds: readInteger(
+        'CACHE_DEFAULT_TTL_SECONDS',
+        60,
+        1,
+        7 * 24 * 60 * 60,
+      ),
+      connectTimeoutMs: readInteger(
+        'REDIS_CONNECT_TIMEOUT_MS',
+        1500,
+        100,
+        30000,
+      ),
+      commandTimeoutMs: readInteger('REDIS_COMMAND_TIMEOUT_MS', 200, 10, 5000),
     },
   };
 }

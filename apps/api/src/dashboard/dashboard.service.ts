@@ -1,4 +1,15 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey, stableSerialize } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import {
   assertCanReadBusinesses,
   assertModuleReadAccess,
@@ -46,6 +57,7 @@ export class DashboardService {
     private readonly financeService: FinanceService,
     private readonly lodgeService: LodgeService,
     private readonly dormitoryService: DormitoryService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
   async getSummary(
@@ -65,6 +77,27 @@ export class DashboardService {
       ? getAnyBusinessAllowedIds(user)
       : ([] as string[]);
 
+    const scopeKey = hashCacheKey({
+      properties:
+        allowedPropertyIds === 'all'
+          ? 'all'
+          : [...new Set(allowedPropertyIds)].sort(),
+      businesses:
+        allowedBusinessIds === 'all'
+          ? 'all'
+          : [...new Set(allowedBusinessIds)].sort(),
+    });
+
+    return this.cached(orgId, `summary:${scopeKey}`, () =>
+      this.loadSummary(orgId, allowedPropertyIds, allowedBusinessIds),
+    );
+  }
+
+  private async loadSummary(
+    orgId: string,
+    allowedPropertyIds: 'all' | string[],
+    allowedBusinessIds: 'all' | string[],
+  ): Promise<DashboardSummary> {
     if (allowedPropertyIds === 'all' && allowedBusinessIds === 'all') {
       const res = await this.db.tenantQuery<any>(
         orgId,
@@ -166,29 +199,62 @@ export class DashboardService {
     sections: DashboardSection[],
   ): Promise<DashboardOverview> {
     const requested = [...new Set(sections)];
-    const values = await Promise.all(
-      requested.map(async (section) => {
-        try {
-          return await this.loadSection(orgId, user, section);
-        } catch (err) {
-          if (section === 'summary' || err instanceof ForbiddenException) {
-            throw err;
-          }
-          captureServiceError(err, {
-            service: 'DashboardService',
-            operation: 'getOverview',
-            tags: { section },
-          });
-          this.logger.warn(
-            `Dashboard section '${section}' failed for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          return SECTION_FALLBACKS[section];
-        }
-      }),
+    const key = hashCacheKey({
+      sections: requested,
+      scope: describeUserScope(user),
+    });
+    let partial = false;
+
+    return this.cached(
+      orgId,
+      `overview:${key}`,
+      async () => {
+        const values = await Promise.all(
+          requested.map(async (section) => {
+            try {
+              return await this.loadSection(orgId, user, section);
+            } catch (err) {
+              if (section === 'summary' || err instanceof ForbiddenException) {
+                throw err;
+              }
+              partial = true;
+              captureServiceError(err, {
+                service: 'DashboardService',
+                operation: 'getOverview',
+                tags: { section },
+              });
+              this.logger.warn(
+                `Dashboard section '${section}' failed for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+              return SECTION_FALLBACKS[section];
+            }
+          }),
+        );
+        return Object.fromEntries(
+          requested.map((section, index) => [section, values[index]]),
+        ) as DashboardOverview;
+      },
+      () => !partial,
     );
-    return Object.fromEntries(
-      requested.map((section, index) => [section, values[index]]),
-    ) as DashboardOverview;
+  }
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+    shouldCache?: (value: T) => boolean,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.DASHBOARD,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+        shouldCache,
+      },
+      loader,
+    );
   }
 
   private async loadSection(
@@ -296,4 +362,31 @@ export class DashboardService {
       },
     };
   }
+}
+
+function describeUserScope(user: AuthenticatedUser | undefined) {
+  const enabledModules = user?.enabledModules
+    ? [...user.enabledModules].sort()
+    : null;
+  if (!user || !user.memberRole) {
+    return { legacy: true, enabledModules };
+  }
+  const scopes = (user.scopes ?? [])
+    .map((scope) => ({
+      module: scope.module,
+      scopeType: scope.scopeType,
+      scopeId: scope.scopeId ?? null,
+      accessLevel: scope.accessLevel,
+    }))
+    .map((scope) => ({ scope, key: stableSerialize(scope) }))
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((entry) => entry.scope);
+
+  return {
+    legacy: false,
+    role: user.memberRole,
+    enabledModules,
+    hideCostProfit: Boolean(user.hideCostProfit),
+    scopes,
+  };
 }

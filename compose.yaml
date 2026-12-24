@@ -27,7 +27,18 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # volatile-lru keeps the non-TTL cache version/epoch counters alive while
+    # still evicting cached entries (all entries carry a TTL) under pressure.
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "volatile-lru",
+      ]
     expose:
       - "6379"
     volumes:
@@ -91,6 +102,11 @@ services:
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Nexestate}
       MAIL_REPLY_TO_EMAIL: ${MAIL_REPLY_TO_EMAIL:-}
       CRON_SECRET: ${CRON_SECRET:-}
+      # Optional read cache. Unset REDIS_URL (or set REDIS_ENABLED=false) to
+      # serve every read from PostgreSQL; Redis failures fail open regardless.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-nexestate}
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules
