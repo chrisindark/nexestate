@@ -1,10 +1,19 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import { LodgeService } from './lodge.service.js';
 
 function makeService() {
-  const client = { query: vi.fn(async () => ({ rows: [] })) };
+  const client = {
+    query: vi.fn(
+      async (
+        _sql: string,
+        _params?: unknown[],
+      ): Promise<{ rows: unknown[] }> => ({
+        rows: [],
+      }),
+    ),
+  };
   const db = {
     tenantTransaction: vi.fn(
       async (_orgId: string, fn: (c: typeof client) => Promise<unknown>) =>
@@ -119,6 +128,7 @@ describe('LodgeService stay lifecycle', () => {
             {
               id: 'lres-1',
               status: 'checked_in',
+              check_in_date: '2026-12-18',
               check_out_date: '2026-12-20',
               nightly_rate_paise: 150000,
             },
@@ -180,5 +190,29 @@ describe('LodgeService stay lifecycle', () => {
         asOfDate: '2026-12-05',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects settlement dates before the guest check-in date', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('FROM lodge_reservations')) {
+        return {
+          rows: [
+            {
+              id: 'lres-1',
+              status: 'checked_in',
+              check_in_date: '2026-12-18',
+              check_out_date: '2026-12-20',
+              nightly_rate_paise: 150000,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.getReservationSettlementPreview('org-1', 'lres-1', '2026-12-17'),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

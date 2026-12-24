@@ -12380,7 +12380,7 @@ export interface operations {
     NotificationsController_listLogs_v1: {
         parameters: {
             query?: {
-                triggerType?: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+                triggerType?: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "lodge_checkout_reminder" | "dorm_fee_due" | "dorm_stay_end_reminder" | "credit_reminder";
                 channel?: "email" | "whatsapp_link";
                 status?: "pending" | "sent" | "prepared" | "skipped" | "failed";
                 search?: string;
