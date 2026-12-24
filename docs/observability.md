@@ -107,6 +107,7 @@ process and no Redis queue. Scheduled and async jobs execute through
   - `export-jobs` (async workspace export sweeper)
   - `audit-log-retention` (retention pruning job)
   - `notifications-sweep` (tenant/guest reminder sweep)
+  - `dorm-recurring-billing` (daily dormitory cycle charge generation)
   - `owner-digest` (weekly/monthly automated owner digest emails via `MailService`; opt-in per organization, kill switch `JOB_OWNER_DIGEST_DISABLED=true`)
 - **Retry semantics:** the run endpoint always returns HTTP 200 — judge by
   `results[].status` and the `public.jobs` audit rows. Re-running with the
@@ -134,14 +135,16 @@ env var is set in the Vercel project, Vercel attaches it automatically as
 the job then executes inside that single short-lived invocation (subject to
 the function's max duration) and records its run in `public.jobs`.
 
-`apps/api/vercel.json` has **no `crons` entry yet — by design.** Add entries only
-for server-side jobs (`export-jobs`, `audit-log-retention`, `notifications-sweep`), e.g.:
+`apps/api/vercel.json` schedules daily `notifications-sweep` and
+`dorm-recurring-billing` jobs. Other server-side jobs (`export-jobs`,
+`audit-log-retention`) can be added the same way:
 
 ```json
 "crons": [
   { "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" },
   { "path": "/api/v1/internal/jobs/run?jobName=audit-log-retention", "schedule": "30 20 * * *" },
-  { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" }
+  { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" },
+  { "path": "/api/v1/internal/jobs/run?jobName=dorm-recurring-billing", "schedule": "15 3 * * *" }
 ]
 ```
 

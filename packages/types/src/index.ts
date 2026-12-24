@@ -1619,6 +1619,7 @@ export interface DormBed {
   bedType: DormBedType;
   genderPolicy: DormGenderPolicy;
   monthlyFeePaise: number;
+  weeklyFeePaise: number;
   dailyFeePaise: number;
   securityDepositPaise: number;
   isSellable: boolean;
@@ -2407,7 +2408,9 @@ export const NOTIFICATION_TRIGGER_TYPES = [
   'rent_receipt',
   'lease_expiry',
   'lodge_confirmation',
+  'lodge_checkout_reminder',
   'dorm_fee_due',
+  'dorm_stay_end_reminder',
   'credit_reminder',
 ] as const;
 
@@ -2446,9 +2449,35 @@ export interface NotificationSettings {
   leaseExpiryAlertEnabled: boolean;
   leaseExpiryDaysBefore: number;
   lodgeConfirmationEnabled: boolean;
+  lodgeCheckoutReminderEnabled: boolean;
+  lodgeCheckoutDaysBefore: number;
   dormFeeReminderEnabled: boolean;
+  dormStayEndReminderEnabled: boolean;
+  dormStayEndDaysBefore: number;
   creditReminderEnabled: boolean;
   updatedAt: string | null;
+}
+
+export interface LodgeSettlementPreview {
+  reservationId: string;
+  asOfDate: string;
+  bookedCheckOutDate: string;
+  overstayNights: number;
+  additionalChargePaise: number;
+  totalChargesPaise: number;
+  totalPaymentsPaise: number;
+  balanceDuePaise: number;
+}
+
+export interface DormSettlementPreview {
+  allocationId: string;
+  moveOutDate: string;
+  coveredThroughDate: string | null;
+  uncoveredDays: number;
+  additionalChargePaise: number;
+  totalChargesPaise: number;
+  totalPaymentsPaise: number;
+  balanceDuePaise: number;
 }
 
 export interface NotificationLogEntry {

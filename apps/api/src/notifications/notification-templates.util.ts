@@ -230,6 +230,83 @@ export function renderDormFeeReminderMessage(input: {
   return { subject, text };
 }
 
+export function renderLodgeCheckoutReminderMessage(input: {
+  orgName: string;
+  guestName: string;
+  reservationNumber: string;
+  roomLabel: string;
+  checkOutDate: string;
+  isOverdue: boolean;
+  overdueDays?: number;
+}): RenderedMessage {
+  const checkout = formatDateForMessage(input.checkOutDate);
+  if (input.isOverdue) {
+    const overdueDays =
+      input.overdueDays && input.overdueDays > 0 ? input.overdueDays : 1;
+    const subject = `Overdue Check-out: ${input.reservationNumber} — ${input.orgName}`;
+    const text = [
+      `Hi ${input.guestName},`,
+      '',
+      `Your stay at ${input.orgName} (${input.reservationNumber}, room ${input.roomLabel}) was scheduled to check out on ${checkout} and is now ${overdueDays} day${overdueDays === 1 ? '' : 's'} overdue.`,
+      '',
+      'Please check out or contact us to extend your stay.',
+      '',
+      `— ${input.orgName}`,
+    ].join('\n');
+    return { subject, text };
+  }
+  const subject = `Check-out Reminder: ${input.reservationNumber} — ${input.orgName}`;
+  const text = [
+    `Hi ${input.guestName},`,
+    '',
+    `This is a reminder that your stay at ${input.orgName} (${input.reservationNumber}, room ${input.roomLabel}) is scheduled to check out on ${checkout}.`,
+    '',
+    'Please check out on time or contact us to extend your stay.',
+    '',
+    `— ${input.orgName}`,
+  ].join('\n');
+  return { subject, text };
+}
+
+export function renderDormStayEndReminderMessage(input: {
+  orgName: string;
+  residentName: string;
+  allocationNumber: string;
+  bedLabel?: string | null;
+  endDate: string;
+  isOverdue: boolean;
+  overdueDays?: number;
+}): RenderedMessage {
+  const end = formatDateForMessage(input.endDate);
+  const bedText = input.bedLabel ? ` (bed ${input.bedLabel})` : '';
+  if (input.isOverdue) {
+    const overdueDays =
+      input.overdueDays && input.overdueDays > 0 ? input.overdueDays : 1;
+    const subject = `Dormitory Stay Overdue: ${input.allocationNumber} — ${input.orgName}`;
+    const text = [
+      `Hi ${input.residentName},`,
+      '',
+      `Your dormitory stay ${input.allocationNumber}${bedText} at ${input.orgName} was scheduled to end on ${end} and is now ${overdueDays} day${overdueDays === 1 ? '' : 's'} overdue.`,
+      '',
+      'Please move out or contact us to extend your stay.',
+      '',
+      `— ${input.orgName}`,
+    ].join('\n');
+    return { subject, text };
+  }
+  const subject = `Dormitory Stay End Reminder: ${input.allocationNumber} — ${input.orgName}`;
+  const text = [
+    `Hi ${input.residentName},`,
+    '',
+    `This is a reminder that your dormitory stay ${input.allocationNumber}${bedText} at ${input.orgName} is scheduled to end on ${end}.`,
+    '',
+    'Please move out on time or contact us to extend your stay.',
+    '',
+    `— ${input.orgName}`,
+  ].join('\n');
+  return { subject, text };
+}
+
 export function renderCreditReminderMessage(input: {
   orgName: string;
   businessName: string;

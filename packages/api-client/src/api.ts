@@ -77,11 +77,13 @@ import {
   LodgeOperationalStatus,
   LodgeReservation,
   LodgeReservationStatus,
+  LodgeSettlementPreview,
   LodgeRoom,
   LodgeRoomCategory,
   LodgeSummary,
   DormAllocation,
   DormAllocationStatus,
+  DormSettlementPreview,
   DormBed,
   DormBedType,
   DormRoom,
@@ -2901,9 +2903,38 @@ export async function checkInLodgeReservation(
   return handleResponse<LodgeReservation>(res);
 }
 
+export async function getLodgeSettlementPreview(
+  id: string,
+  asOfDate?: string,
+): Promise<LodgeSettlementPreview> {
+  const qs = asOfDate ? `?asOfDate=${encodeURIComponent(asOfDate)}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/lodge/reservations/${id}/settlement${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<LodgeSettlementPreview>(res);
+}
+
+export async function extendLodgeReservation(
+  id: string,
+  data: { checkOutDate: string; nightlyRatePaise?: number; notes?: string },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
 export async function checkOutLodgeReservation(
   id: string,
-  data?: { markDirty?: boolean; notes?: string },
+  data?: {
+    asOfDate?: string;
+    allowOutstandingBalance?: boolean;
+    markDirty?: boolean;
+    notes?: string;
+  },
 ): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/check-out`, {
     method: 'POST',
@@ -3115,7 +3146,8 @@ export async function configureDormBed(data: {
   bedName?: string;
   bedType?: DormBedType;
   genderPolicy?: DormGenderPolicy;
-  monthlyFeePaise: number;
+  monthlyFeePaise?: number;
+  weeklyFeePaise?: number;
   dailyFeePaise?: number;
   securityDepositPaise?: number;
   isSellable?: boolean;
@@ -3140,6 +3172,7 @@ export async function updateDormBed(
     bedType?: DormBedType;
     genderPolicy?: DormGenderPolicy;
     monthlyFeePaise?: number;
+    weeklyFeePaise?: number;
     dailyFeePaise?: number;
     securityDepositPaise?: number;
     isSellable?: boolean;
@@ -3249,9 +3282,45 @@ export async function moveInDormAllocation(id: string): Promise<DormAllocation> 
   return handleResponse<DormAllocation>(res);
 }
 
+export async function getDormSettlementPreview(
+  id: string,
+  moveOutDate?: string,
+): Promise<DormSettlementPreview> {
+  const qs = moveOutDate
+    ? `?moveOutDate=${encodeURIComponent(moveOutDate)}`
+    : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/dormitory/allocations/${id}/settlement${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<DormSettlementPreview>(res);
+}
+
+export async function extendDormAllocation(
+  id: string,
+  data: {
+    endDate?: string;
+    openEnded?: boolean;
+    feeAmountPaise?: number;
+    notes?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
 export async function moveOutDormAllocation(
   id: string,
-  data?: { moveOutDate?: string; markDirty?: boolean; notes?: string },
+  data?: {
+    moveOutDate?: string;
+    allowOutstandingBalance?: boolean;
+    markDirty?: boolean;
+    notes?: string;
+  },
 ): Promise<DormAllocation> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/move-out`, {
     method: 'POST',

@@ -9,6 +9,7 @@ import type pg from 'pg';
 import { runSequentially } from '../common/async.util.js';
 import {
   daysInMonth,
+  diffDaysBetween,
   formatYmd,
   getTodayKolkata,
   parseYmd,
@@ -48,6 +49,7 @@ import {
   CheckInReservationDto,
   CheckOutReservationDto,
   CreateLodgeReservationDto,
+  ExtendLodgeReservationDto,
 } from './dto/reservation.dto.js';
 import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
 
@@ -271,6 +273,7 @@ export class LodgeService {
       nights: number;
       nightlyRatePaise: number;
       reservationNumber: string;
+      description?: string;
       sacCode?: string | null;
       gstRateBps?: number;
       taxInclusive?: boolean;
@@ -339,7 +342,8 @@ export class LodgeService {
         params.reservationId,
         params.guestId,
         params.chargeDate,
-        `Room tariff (${params.nights} night${params.nights === 1 ? '' : 's'}) — ${params.reservationNumber}`,
+        params.description ??
+          `Room tariff (${params.nights} night${params.nights === 1 ? '' : 's'}) — ${params.reservationNumber}`,
         params.nights,
         params.nightlyRatePaise,
         totalPaise,
@@ -1649,10 +1653,207 @@ export class LodgeService {
     return this.getReservationById(orgId, id);
   }
 
+  private async getFolioTotalsInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    reservationId: string,
+  ): Promise<{ totalChargesPaise: number; totalPaymentsPaise: number }> {
+    const res = await client.query<{
+      totalChargesPaise: string | number;
+      totalPaymentsPaise: string | number;
+    }>(
+      `SELECT
+         COALESCE((
+           SELECT SUM(total_paise)
+           FROM lodge_charges
+           WHERE organization_id = $1 AND reservation_id = $2 AND status = 'posted'
+         ), 0)::bigint AS "totalChargesPaise",
+         COALESCE((
+           SELECT SUM(amount_paise)
+           FROM lodge_payments
+           WHERE organization_id = $1 AND reservation_id = $2 AND status = 'posted'
+         ), 0)::bigint AS "totalPaymentsPaise";`,
+      [orgId, reservationId],
+    );
+    return {
+      totalChargesPaise: Number(res.rows[0]?.totalChargesPaise ?? 0),
+      totalPaymentsPaise: Number(res.rows[0]?.totalPaymentsPaise ?? 0),
+    };
+  }
+
+  async getReservationSettlementPreview(
+    orgId: string,
+    id: string,
+    asOfDateInput?: string,
+  ): Promise<{
+    reservationId: string;
+    asOfDate: string;
+    bookedCheckOutDate: string;
+    overstayNights: number;
+    additionalChargePaise: number;
+    totalChargesPaise: number;
+    totalPaymentsPaise: number;
+    balanceDuePaise: number;
+  }> {
+    const asOfDate = asOfDateInput ?? getTodayKolkata();
+    parseYmd(asOfDate);
+    return this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query(
+        `SELECT id, status, check_out_date, nightly_rate_paise
+         FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const row = resRow.rows[0];
+      if (row.status !== 'checked_in') {
+        throw new ConflictException(
+          `Only checked-in reservations can be settled (current status: '${row.status}').`,
+        );
+      }
+      const bookedCheckOutDate =
+        toYmdString(row.check_out_date as string | Date) ?? asOfDate;
+      const overstayNights =
+        asOfDate > bookedCheckOutDate
+          ? diffDaysBetween(bookedCheckOutDate, asOfDate)
+          : 0;
+      const additionalChargePaise =
+        overstayNights > 0
+          ? overstayNights * Number(row.nightly_rate_paise ?? 0)
+          : 0;
+      const totals = await this.getFolioTotalsInTx(client, orgId, id);
+      const totalChargesPaise =
+        totals.totalChargesPaise + additionalChargePaise;
+      return {
+        reservationId: id,
+        asOfDate,
+        bookedCheckOutDate,
+        overstayNights,
+        additionalChargePaise,
+        totalChargesPaise,
+        totalPaymentsPaise: totals.totalPaymentsPaise,
+        balanceDuePaise: totalChargesPaise - totals.totalPaymentsPaise,
+      };
+    });
+  }
+
+  async extendReservation(
+    orgId: string,
+    id: string,
+    dto: ExtendLodgeReservationDto,
+    actorId?: string,
+  ): Promise<LodgeReservation> {
+    parseYmd(dto.checkOutDate);
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query(
+        `SELECT * FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0] as Record<string, unknown>;
+      if (res.status !== 'confirmed' && res.status !== 'checked_in') {
+        throw new ConflictException(
+          `Only confirmed or checked-in reservations can be extended (current status: '${String(res.status)}').`,
+        );
+      }
+      const oldCheckOut =
+        toYmdString(res.check_out_date as string | Date) ?? '';
+      const checkIn = toYmdString(res.check_in_date as string | Date) ?? '';
+      if (dto.checkOutDate <= oldCheckOut) {
+        throw new BadRequestException(
+          'New checkOutDate must be later than the current checkOutDate.',
+        );
+      }
+      try {
+        computeStayNights(checkIn, dto.checkOutDate);
+      } catch (err) {
+        throw new BadRequestException(
+          err instanceof Error ? err.message : 'Invalid stay dates.',
+        );
+      }
+      const roomId = String(res.room_id);
+      const existing = await client.query<{
+        reservation_number: string;
+        check_in_date: string | Date;
+        check_out_date: string | Date;
+      }>(
+        `SELECT reservation_number, check_in_date, check_out_date
+         FROM lodge_reservations
+         WHERE organization_id = $1
+           AND room_id = $2
+           AND id <> $3
+           AND status IN ('confirmed', 'checked_in');`,
+        [orgId, roomId, id],
+      );
+      for (const ex of existing.rows) {
+        const exStart = toYmdString(ex.check_in_date) ?? '';
+        const exEnd = toYmdString(ex.check_out_date) ?? '';
+        if (
+          halfOpenStaysOverlap(oldCheckOut, dto.checkOutDate, exStart, exEnd)
+        ) {
+          throw new ConflictException(
+            `Room is already booked (${ex.reservation_number}: ${exStart} to ${exEnd}).`,
+          );
+        }
+      }
+      const extraNights = diffDaysBetween(oldCheckOut, dto.checkOutDate);
+      const nightlyRatePaise =
+        dto.nightlyRatePaise ?? Number(res.nightly_rate_paise ?? 0);
+      const reservationNumber = String(res.reservation_number);
+      const oldNotes = (res.notes as string | null) ?? null;
+      const nextNotes = dto.notes?.trim()
+        ? [oldNotes, dto.notes.trim()].filter(Boolean).join('\n')
+        : oldNotes;
+      await client.query(
+        `UPDATE lodge_reservations
+         SET check_out_date = $1,
+             nightly_rate_paise = $2,
+             notes = $3,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $4 AND id = $5;`,
+        [dto.checkOutDate, nightlyRatePaise, nextNotes, orgId, id],
+      );
+      const postedRes = await client.query<{ id: string }>(
+        `SELECT id FROM lodge_charges
+         WHERE organization_id = $1 AND reservation_id = $2
+           AND charge_type = 'room_tariff' AND status = 'posted'
+         LIMIT 1;`,
+        [orgId, id],
+      );
+      if (
+        postedRes.rows.length > 0 &&
+        extraNights > 0 &&
+        nightlyRatePaise > 0
+      ) {
+        await this.insertRoomTariffChargeInTx(client, orgId, {
+          reservationId: id,
+          guestId: String(res.guest_id),
+          chargeDate: oldCheckOut,
+          nights: extraNights,
+          nightlyRatePaise,
+          reservationNumber,
+          description: `Room tariff extension (${extraNights} night${extraNights === 1 ? '' : 's'}) — ${reservationNumber}`,
+          sacCode: (res.sac_code as string | null) ?? null,
+          gstRateBps: Number(res.gst_rate_bps ?? 0),
+          taxInclusive: Boolean(res.tax_inclusive),
+          actorId,
+        });
+      }
+    });
+    return this.getReservationById(orgId, id);
+  }
+
   async checkOutReservation(
     orgId: string,
     id: string,
     dto: CheckOutReservationDto,
+    actorId?: string,
   ): Promise<LodgeReservation> {
     await this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
@@ -1666,6 +1867,38 @@ export class LodgeService {
       if (res.status !== 'checked_in') {
         throw new ConflictException(
           `Only checked-in reservations can be checked out (current status: '${res.status}').`,
+        );
+      }
+      const asOfDate = dto.asOfDate ?? getTodayKolkata();
+      parseYmd(asOfDate);
+      const bookedCheckOut =
+        toYmdString(res.check_out_date as string | Date) ?? asOfDate;
+      const overstayNights =
+        asOfDate > bookedCheckOut
+          ? diffDaysBetween(bookedCheckOut, asOfDate)
+          : 0;
+      const nightlyRate = Number(res.nightly_rate_paise ?? 0);
+      if (overstayNights > 0 && nightlyRate > 0) {
+        await this.insertRoomTariffChargeInTx(client, orgId, {
+          reservationId: id,
+          guestId: String(res.guest_id),
+          chargeDate: bookedCheckOut,
+          nights: overstayNights,
+          nightlyRatePaise: nightlyRate,
+          reservationNumber: String(res.reservation_number),
+          description: `Overstay room tariff (${overstayNights} night${overstayNights === 1 ? '' : 's'}) — ${String(res.reservation_number)}`,
+          sacCode: (res.sac_code as string | null) ?? null,
+          gstRateBps: Number(res.gst_rate_bps ?? 0),
+          taxInclusive: Boolean(res.tax_inclusive),
+          actorId,
+        });
+      }
+      const folioTotals = await this.getFolioTotalsInTx(client, orgId, id);
+      const balanceDue =
+        folioTotals.totalChargesPaise - folioTotals.totalPaymentsPaise;
+      if (balanceDue > 0 && !dto.allowOutstandingBalance) {
+        throw new ConflictException(
+          `Reservation has an outstanding balance of ₹${(balanceDue / 100).toFixed(2)}. Confirm with allowOutstandingBalance=true to check out.`,
         );
       }
 
@@ -1685,11 +1918,17 @@ export class LodgeService {
       await client.query(
         `UPDATE lodge_reservations
          SET status = 'checked_out',
+             check_out_date = $1,
              checked_out_at = CURRENT_TIMESTAMP,
-             notes = $1,
+             notes = $2,
              updated_at = CURRENT_TIMESTAMP
-         WHERE organization_id = $2 AND id = $3;`,
-        [nextNotes ?? null, orgId, id],
+         WHERE organization_id = $3 AND id = $4;`,
+        [
+          asOfDate > bookedCheckOut ? asOfDate : bookedCheckOut,
+          nextNotes ?? null,
+          orgId,
+          id,
+        ],
       );
 
       if (room) {
