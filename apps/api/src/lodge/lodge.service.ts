@@ -1699,10 +1699,9 @@ export class LodgeService {
     parseYmd(asOfDate);
     return this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
-        `SELECT id, status, check_out_date, nightly_rate_paise
+        `SELECT id, status, check_in_date, check_out_date, nightly_rate_paise
          FROM lodge_reservations
-         WHERE organization_id = $1 AND id = $2
-         FOR UPDATE;`,
+         WHERE organization_id = $1 AND id = $2;`,
         [orgId, id],
       );
       if (resRow.rows.length === 0) {
@@ -1712,6 +1711,12 @@ export class LodgeService {
       if (row.status !== 'checked_in') {
         throw new ConflictException(
           `Only checked-in reservations can be settled (current status: '${row.status}').`,
+        );
+      }
+      const checkInDate = toYmdString(row.check_in_date as string | Date) ?? '';
+      if (checkInDate && asOfDate < checkInDate) {
+        throw new BadRequestException(
+          'asOfDate cannot be earlier than checkInDate.',
         );
       }
       const bookedCheckOutDate =
@@ -1871,6 +1876,12 @@ export class LodgeService {
       }
       const asOfDate = dto.asOfDate ?? getTodayKolkata();
       parseYmd(asOfDate);
+      const checkInDate = toYmdString(res.check_in_date as string | Date) ?? '';
+      if (checkInDate && asOfDate < checkInDate) {
+        throw new BadRequestException(
+          'asOfDate cannot be earlier than checkInDate.',
+        );
+      }
       const bookedCheckOut =
         toYmdString(res.check_out_date as string | Date) ?? asOfDate;
       const overstayNights =

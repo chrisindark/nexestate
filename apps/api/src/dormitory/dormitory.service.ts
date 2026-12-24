@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -12,6 +13,7 @@ import {
   addDaysYmd,
   clampDueDate,
   daysInMonth,
+  diffDaysBetween,
   diffDaysInclusive,
   formatYmd,
   getTodayKolkata,
@@ -88,8 +90,19 @@ interface DormCycleChargePlanItem {
   chargeType: 'bed_fee' | 'prorated_fee';
 }
 
+interface DormCoverageInterval {
+  start: string;
+  end: string;
+}
+
+interface DormDateSegment {
+  start: string;
+  end: string;
+}
+
 @Injectable()
 export class DormitoryService implements OnModuleInit {
+  private readonly logger = new Logger(DormitoryService.name);
   private billingJobRegistered = false;
 
   constructor(
@@ -128,12 +141,11 @@ export class DormitoryService implements OnModuleInit {
   ): string {
     if (cycle === 'daily') return endDate ?? startDate;
     if (cycle === 'weekly') {
-      const weekEnd = addDaysYmd(startDate, 6);
-      return endDate ?? weekEnd;
+      const units = this.initialChargeUnits(startDate, endDate, cycle);
+      return addDaysYmd(startDate, units * 7 - 1);
     }
     const { year, month } = parseYmd(startDate);
-    const monthEnd = formatYmd(year, month, daysInMonth(year, month));
-    return endDate && endDate < monthEnd ? endDate : monthEnd;
+    return formatYmd(year, month, daysInMonth(year, month));
   }
 
   private initialChargeUnits(
@@ -155,12 +167,17 @@ export class DormitoryService implements OnModuleInit {
     },
   ): number {
     if (cycle === 'daily') {
-      return bed.dailyFeePaise > 0 ? bed.dailyFeePaise : bed.monthlyFeePaise;
+      if (bed.dailyFeePaise > 0) return bed.dailyFeePaise;
+      return bed.monthlyFeePaise > 0
+        ? Math.max(1, Math.round(bed.monthlyFeePaise / 30))
+        : 0;
     }
     if (cycle === 'weekly') {
       if (bed.weeklyFeePaise > 0) return bed.weeklyFeePaise;
       if (bed.dailyFeePaise > 0) return bed.dailyFeePaise * 7;
-      return bed.monthlyFeePaise;
+      return bed.monthlyFeePaise > 0
+        ? Math.max(1, Math.round((bed.monthlyFeePaise * 7) / 30))
+        : 0;
     }
     return bed.monthlyFeePaise;
   }
@@ -217,24 +234,28 @@ export class DormitoryService implements OnModuleInit {
       return items;
     }
     if (alloc.billingCycle === 'weekly') {
+      const anchor = alloc.startDate || gapStart;
       let cursor = gapStart;
       let guard = 0;
       while (cursor <= throughDate && guard < 240) {
         guard += 1;
-        let periodEnd = addDaysYmd(cursor, 6);
-        if (
-          alloc.endDate &&
-          alloc.endDate >= cursor &&
-          alloc.endDate < periodEnd
-        ) {
-          periodEnd = alloc.endDate;
-        }
+        const daysFromAnchor = Math.max(0, diffDaysBetween(anchor, cursor));
+        const cycleStart = addDaysYmd(
+          anchor,
+          Math.floor(daysFromAnchor / 7) * 7,
+        );
+        const periodEnd = addDaysYmd(cycleStart, 6);
+        const isStub = cursor > cycleStart;
+        const remainingDays = diffDaysInclusive(cursor, periodEnd);
+        const baseAmountPaise = isStub
+          ? Math.max(0, Math.round((fee * remainingDays) / 7))
+          : fee;
         items.push({
           periodStart: cursor,
           periodEnd,
           dueDate: cursor,
-          baseAmountPaise: fee,
-          chargeType: 'bed_fee',
+          baseAmountPaise,
+          chargeType: isStub ? 'prorated_fee' : 'bed_fee',
         });
         cursor = addDaysYmd(periodEnd, 1);
       }
@@ -269,21 +290,107 @@ export class DormitoryService implements OnModuleInit {
     return items;
   }
 
-  private async getCoveredThroughDateInTx(
+  private mergeCoveredIntervals(
+    intervals: DormCoverageInterval[],
+  ): DormCoverageInterval[] {
+    const sorted = [...intervals].sort((a, b) =>
+      a.start === b.start
+        ? a.end.localeCompare(b.end)
+        : a.start.localeCompare(b.start),
+    );
+    const merged: DormCoverageInterval[] = [];
+    for (const interval of sorted) {
+      const previous = merged[merged.length - 1];
+      if (!previous) {
+        merged.push(interval);
+        continue;
+      }
+      if (interval.start <= addDaysYmd(previous.end, 1)) {
+        if (interval.end > previous.end) previous.end = interval.end;
+      } else {
+        merged.push(interval);
+      }
+    }
+    return merged;
+  }
+
+  private async getCoveredIntervalsInTx(
     client: pg.PoolClient,
     orgId: string,
     allocationId: string,
-  ): Promise<string | null> {
-    const res = await client.query<{ coveredThrough: string | Date | null }>(
-      `SELECT MAX(period_end) AS "coveredThrough"
-       FROM dorm_fee_charges
+  ): Promise<DormCoverageInterval[]> {
+    const res = await client.query<{
+      periodStart: string | Date;
+      periodEnd: string | Date;
+    }>(
+      `WITH RECURSIVE allocation_chain AS (
+         SELECT id, previous_allocation_id
+         FROM public.dorm_allocations
+         WHERE organization_id = $1 AND id = $2
+         UNION ALL
+         SELECT da.id, da.previous_allocation_id
+         FROM public.dorm_allocations da
+         JOIN allocation_chain ac ON da.id = ac.previous_allocation_id
+         WHERE da.organization_id = $1
+       )
+       SELECT period_start AS "periodStart", period_end AS "periodEnd"
+       FROM public.dorm_fee_charges
        WHERE organization_id = $1
-         AND allocation_id = $2
+         AND allocation_id IN (SELECT id FROM allocation_chain)
          AND status <> 'void'
-         AND charge_type IN ('bed_fee', 'prorated_fee');`,
+         AND charge_type IN ('bed_fee', 'prorated_fee')
+       ORDER BY period_start ASC, period_end ASC;`,
       [orgId, allocationId],
     );
-    return toYmdString(res.rows[0]?.coveredThrough ?? null);
+    const intervals: DormCoverageInterval[] = [];
+    for (const row of res.rows) {
+      const start = toYmdString(row.periodStart);
+      const end = toYmdString(row.periodEnd);
+      if (start && end && end >= start) intervals.push({ start, end });
+    }
+    return this.mergeCoveredIntervals(intervals);
+  }
+
+  private maxCoveredThrough(intervals: DormCoverageInterval[]): string | null {
+    let max: string | null = null;
+    for (const interval of intervals) {
+      if (!max || interval.end > max) max = interval.end;
+    }
+    return max;
+  }
+
+  private findUncoveredSegments(
+    startDate: string,
+    throughDate: string,
+    intervals: DormCoverageInterval[],
+    minStartDate?: string,
+  ): DormDateSegment[] {
+    const effectiveStart =
+      minStartDate && minStartDate > startDate ? minStartDate : startDate;
+    if (effectiveStart > throughDate) return [];
+    const segments: DormDateSegment[] = [];
+    let cursor = startDate;
+    for (const interval of intervals) {
+      if (interval.end < cursor) continue;
+      if (interval.start > throughDate) break;
+      if (interval.start > cursor) {
+        segments.push({
+          start: cursor,
+          end: addDaysYmd(interval.start, -1),
+        });
+      }
+      if (interval.end >= cursor) cursor = addDaysYmd(interval.end, 1);
+      if (cursor > throughDate) break;
+    }
+    if (cursor <= throughDate) {
+      segments.push({ start: cursor, end: throughDate });
+    }
+    return segments
+      .map((segment) => ({
+        start: segment.start < effectiveStart ? effectiveStart : segment.start,
+        end: segment.end,
+      }))
+      .filter((segment) => segment.start <= segment.end);
   }
 
   private async getAllocationBillingContextInTx(
@@ -322,38 +429,41 @@ export class DormitoryService implements OnModuleInit {
     additionalChargePaise: number;
     coveredThroughDate: string | null;
   }> {
-    const coveredThrough = await this.getCoveredThroughDateInTx(
+    const intervals = await this.getCoveredIntervalsInTx(
       client,
       orgId,
       alloc.id,
     );
-    let gapStart = alloc.startDate;
-    if (coveredThrough && coveredThrough >= alloc.startDate) {
-      gapStart = addDaysYmd(coveredThrough, 1);
-    }
-    if (options?.minStartDate && gapStart < options.minStartDate) {
-      gapStart = options.minStartDate;
-    }
-    const plan = this.buildCycleChargePlan(alloc, gapStart, throughDate);
+    const coveredThrough = this.maxCoveredThrough(intervals);
+    const segments = this.findUncoveredSegments(
+      alloc.startDate,
+      throughDate,
+      intervals,
+      options?.minStartDate,
+    );
     let total = 0;
-    for (const item of plan) {
-      if (item.baseAmountPaise <= 0) continue;
-      const notePrefix = options?.notePrefix ?? 'Recurring bed fee';
-      await this.insertFeeChargeInTx(client, orgId, {
-        allocationId: alloc.id,
-        residentId: alloc.residentId,
-        chargeType: item.chargeType,
-        periodStart: item.periodStart,
-        periodEnd: item.periodEnd,
-        dueDate: item.dueDate,
-        baseAmountPaise: item.baseAmountPaise,
-        sacCode: alloc.sacCode,
-        gstRateBps: alloc.gstRateBps,
-        taxInclusive: alloc.taxInclusive,
-        notes: `${notePrefix} (${alloc.allocationNumber})`,
-        actorId,
-      });
-      total += item.baseAmountPaise;
+    const notePrefix = options?.notePrefix ?? 'Recurring bed fee';
+    for (const segment of segments) {
+      const plan = this.buildCycleChargePlan(alloc, segment.start, segment.end);
+      for (const item of plan) {
+        if (item.baseAmountPaise <= 0) continue;
+        await this.insertFeeChargeInTx(client, orgId, {
+          allocationId: alloc.id,
+          residentId: alloc.residentId,
+          chargeType: item.chargeType,
+          cycleKey: item.periodStart,
+          periodStart: item.periodStart,
+          periodEnd: item.periodEnd,
+          dueDate: item.dueDate,
+          baseAmountPaise: item.baseAmountPaise,
+          sacCode: alloc.sacCode,
+          gstRateBps: alloc.gstRateBps,
+          taxInclusive: alloc.taxInclusive,
+          notes: `${notePrefix} (${alloc.allocationNumber})`,
+          actorId,
+        });
+        total += item.baseAmountPaise;
+      }
     }
     return { additionalChargePaise: total, coveredThroughDate: coveredThrough };
   }
@@ -370,19 +480,19 @@ export class DormitoryService implements OnModuleInit {
     additionalChargePaise: number;
     uncoveredDays: number;
   }> {
-    const coveredThrough = await this.getCoveredThroughDateInTx(
+    const intervals = await this.getCoveredIntervalsInTx(
       client,
       orgId,
       alloc.id,
     );
-    let gapStart = alloc.startDate;
-    if (coveredThrough && coveredThrough >= alloc.startDate) {
-      gapStart = addDaysYmd(coveredThrough, 1);
-    }
-    if (options?.minStartDate && gapStart < options.minStartDate) {
-      gapStart = options.minStartDate;
-    }
-    if (gapStart > throughDate) {
+    const coveredThrough = this.maxCoveredThrough(intervals);
+    const segments = this.findUncoveredSegments(
+      alloc.startDate,
+      throughDate,
+      intervals,
+      options?.minStartDate,
+    );
+    if (segments.length === 0) {
       return {
         coveredThroughDate: coveredThrough,
         items: [],
@@ -390,7 +500,9 @@ export class DormitoryService implements OnModuleInit {
         uncoveredDays: 0,
       };
     }
-    const items = this.buildCycleChargePlan(alloc, gapStart, throughDate);
+    const items = segments.flatMap((segment) =>
+      this.buildCycleChargePlan(alloc, segment.start, segment.end),
+    );
     const additionalChargePaise = items.reduce(
       (sum, item) => sum + item.baseAmountPaise,
       0,
@@ -399,7 +511,10 @@ export class DormitoryService implements OnModuleInit {
       coveredThroughDate: coveredThrough,
       items,
       additionalChargePaise,
-      uncoveredDays: diffDaysInclusive(gapStart, throughDate),
+      uncoveredDays: segments.reduce(
+        (sum, segment) => sum + diffDaysInclusive(segment.start, segment.end),
+        0,
+      ),
     };
   }
 
@@ -2243,6 +2358,7 @@ export class DormitoryService implements OnModuleInit {
       allocationId: string;
       residentId: string;
       chargeType: DormFeeChargeType;
+      cycleKey?: string | null;
       periodStart: string;
       periodEnd: string;
       dueDate: string;
@@ -2304,8 +2420,8 @@ export class DormitoryService implements OnModuleInit {
         period_start, period_end, due_date, base_amount_paise, adjustment_paise,
         net_amount_paise, sac_code, gst_rate_bps, tax_inclusive,
         taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
-        paid_amount_paise, status, notes, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17, $18, $19, 0, 'pending', $20, $21);`,
+        paid_amount_paise, status, notes, created_by, cycle_key
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17, $18, $19, 0, 'pending', $20, $21, $22);`,
       [
         `dchg-${crypto.randomUUID().slice(0, 12)}`,
         orgId,
@@ -2328,6 +2444,7 @@ export class DormitoryService implements OnModuleInit {
         taxPaise,
         params.notes ?? null,
         params.actorId ?? null,
+        params.cycleKey ?? null,
       ],
     );
   }
@@ -2483,6 +2600,7 @@ export class DormitoryService implements OnModuleInit {
             allocationId: id,
             residentId: dto.residentId,
             chargeType: 'bed_fee',
+            cycleKey: dto.startDate,
             periodStart: dto.startDate,
             periodEnd,
             dueDate,
@@ -2571,7 +2689,7 @@ export class DormitoryService implements OnModuleInit {
 
     return this.db.tenantTransaction(orgId, async (client) => {
       const allocRes = await client.query(
-        `SELECT * FROM dorm_allocations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        `SELECT * FROM dorm_allocations WHERE organization_id = $1 AND id = $2;`,
         [orgId, id],
       );
       if (allocRes.rows.length === 0) {
@@ -2814,6 +2932,7 @@ export class DormitoryService implements OnModuleInit {
   async runRecurringBilling(): Promise<{
     allocationsScanned: number;
     chargesCreated: number;
+    allocationsFailed: number;
   }> {
     const today = getTodayKolkata();
     const allocs = await this.db.userContextQuery<{
@@ -2829,50 +2948,61 @@ export class DormitoryService implements OnModuleInit {
        LIMIT 2000;`,
     );
     let chargesCreated = 0;
+    let allocationsFailed = 0;
     for (const row of allocs.rows) {
-      const created = await this.db.tenantTransaction(
-        row.organizationId,
-        async (client) => {
-          const res = await client.query(
-            `SELECT * FROM dorm_allocations
-             WHERE organization_id = $1 AND id = $2 AND status = 'active'
-             FOR UPDATE;`,
-            [row.organizationId, row.id],
-          );
-          if (res.rows.length === 0) return 0;
-          const ctx = this.toBillingContext(
-            res.rows[0] as Record<string, unknown>,
-          );
-          let throughDate = today;
-          if (!ctx.endDate) {
-            if (ctx.billingCycle === 'monthly') {
+      try {
+        const created = await this.db.tenantTransaction(
+          row.organizationId,
+          async (client) => {
+            const res = await client.query(
+              `SELECT * FROM dorm_allocations
+               WHERE organization_id = $1 AND id = $2 AND status = 'active'
+               FOR UPDATE;`,
+              [row.organizationId, row.id],
+            );
+            if (res.rows.length === 0) return 0;
+            const ctx = this.toBillingContext(
+              res.rows[0] as Record<string, unknown>,
+            );
+            let throughDate = today;
+            if (!ctx.endDate) {
+              if (ctx.billingCycle === 'monthly') {
+                const { year, month } = parseYmd(today);
+                throughDate = formatYmd(year, month, daysInMonth(year, month));
+              }
+            } else if (ctx.endDate < today) {
+              throughDate = ctx.endDate;
+            } else if (ctx.billingCycle === 'monthly') {
               const { year, month } = parseYmd(today);
-              throughDate = formatYmd(year, month, daysInMonth(year, month));
+              const monthEnd = formatYmd(year, month, daysInMonth(year, month));
+              throughDate = ctx.endDate < monthEnd ? ctx.endDate : monthEnd;
             }
-          } else if (ctx.endDate < today) {
-            throughDate = ctx.endDate;
-          } else if (ctx.billingCycle === 'monthly') {
-            const { year, month } = parseYmd(today);
-            const monthEnd = formatYmd(year, month, daysInMonth(year, month));
-            throughDate = ctx.endDate < monthEnd ? ctx.endDate : monthEnd;
-          }
-          if (throughDate < ctx.startDate) return 0;
-          const out = await this.ensureCycleChargesThrough(
-            client,
-            row.organizationId,
-            ctx,
-            throughDate,
-            undefined,
-            { notePrefix: 'Recurring bed fee' },
-          );
-          return out.additionalChargePaise > 0 ? 1 : 0;
-        },
-      );
-      chargesCreated += created;
+            if (throughDate < ctx.startDate) return 0;
+            const out = await this.ensureCycleChargesThrough(
+              client,
+              row.organizationId,
+              ctx,
+              throughDate,
+              undefined,
+              { notePrefix: 'Recurring bed fee' },
+            );
+            return out.additionalChargePaise > 0 ? 1 : 0;
+          },
+        );
+        chargesCreated += created;
+      } catch (error) {
+        allocationsFailed += 1;
+        this.logger.error(
+          `Recurring dorm billing failed for allocation ${row.id} (org ${row.organizationId}): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
     }
     return {
       allocationsScanned: allocs.rows.length,
       chargesCreated,
+      allocationsFailed,
     };
   }
 
@@ -2899,6 +3029,9 @@ export class DormitoryService implements OnModuleInit {
           security_deposit_paise: string | number;
           deposit_paid_paise: string | number;
           due_day: number;
+          sac_code: string | null;
+          gst_rate_bps: number | null;
+          tax_inclusive: boolean | null;
           status: string;
           allocation_number: string;
         }>(
@@ -2946,6 +3079,18 @@ export class DormitoryService implements OnModuleInit {
           'active',
         );
 
+        const oldSettlementThrough = addDaysYmd(transferDate, -1);
+        if (oldSettlementThrough >= oldStart) {
+          await this.ensureCycleChargesThrough(
+            client,
+            orgId,
+            this.toBillingContext(oldAlloc as Record<string, unknown>),
+            oldSettlementThrough,
+            actorId,
+            { notePrefix: 'Transfer settlement' },
+          );
+        }
+
         // Mark old allocation as transferred (preserving its charges, payments, and deposit records)
         await client.query(
           `UPDATE dorm_allocations
@@ -2988,8 +3133,9 @@ export class DormitoryService implements OnModuleInit {
           id, organization_id, allocation_number, bed_id, resident_id,
           previous_allocation_id, start_date, end_date, billing_cycle,
           fee_amount_paise, security_deposit_paise, deposit_paid_paise,
-          due_day, status, checked_in_at, notes, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'active', CURRENT_TIMESTAMP, $14, $15);`,
+          due_day, sac_code, gst_rate_bps, tax_inclusive,
+          status, checked_in_at, notes, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active', CURRENT_TIMESTAMP, $17, $18);`,
           [
             newId,
             orgId,
@@ -3004,10 +3150,44 @@ export class DormitoryService implements OnModuleInit {
             Number(oldAlloc.security_deposit_paise),
             Number(oldAlloc.deposit_paid_paise),
             oldAlloc.due_day,
+            (oldAlloc.sac_code as string | null) ?? null,
+            Number(oldAlloc.gst_rate_bps ?? 0),
+            Boolean(oldAlloc.tax_inclusive),
             `Transferred from ${oldAlloc.allocation_number}: ${dto.reason.trim()}`,
             actorId ?? null,
           ],
         );
+
+        if (nextFee > 0) {
+          const newContext: DormBillingContext = {
+            id: newId,
+            allocationNumber: newNumber,
+            residentId: String(oldAlloc.resident_id),
+            startDate: transferDate,
+            endDate: oldEnd,
+            billingCycle: oldAlloc.billing_cycle,
+            feeAmountPaise: nextFee,
+            dueDay: oldAlloc.due_day,
+            sacCode: (oldAlloc.sac_code as string | null) ?? null,
+            gstRateBps: Number(oldAlloc.gst_rate_bps ?? 0),
+            taxInclusive: Boolean(oldAlloc.tax_inclusive),
+          };
+          const initialThrough = this.deriveInitialPeriodEnd(
+            transferDate,
+            oldEnd,
+            oldAlloc.billing_cycle,
+          );
+          if (initialThrough >= transferDate) {
+            await this.ensureCycleChargesThrough(
+              client,
+              orgId,
+              newContext,
+              initialThrough,
+              actorId,
+              { notePrefix: 'Transfer initial bed fee' },
+            );
+          }
+        }
 
         await client.query(
           `UPDATE dorm_beds SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP

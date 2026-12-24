@@ -143,12 +143,17 @@ function allocationOverdueDays(
 
 function defaultBedRateForCycle(bed: DormBed, cycle: DormBillingCycle): number {
   if (cycle === 'daily') {
-    return bed.dailyFeePaise > 0 ? bed.dailyFeePaise : bed.monthlyFeePaise;
+    if (bed.dailyFeePaise > 0) return bed.dailyFeePaise;
+    return bed.monthlyFeePaise > 0
+      ? Math.max(1, Math.round(bed.monthlyFeePaise / 30))
+      : 0;
   }
   if (cycle === 'weekly') {
     if (bed.weeklyFeePaise > 0) return bed.weeklyFeePaise;
     if (bed.dailyFeePaise > 0) return bed.dailyFeePaise * 7;
-    return bed.monthlyFeePaise;
+    return bed.monthlyFeePaise > 0
+      ? Math.max(1, Math.round((bed.monthlyFeePaise * 7) / 30))
+      : 0;
   }
   return bed.monthlyFeePaise;
 }
