@@ -6,6 +6,10 @@ const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000")
   .trim()
   .replace(/\/+$/, "");
 const proxyApi = process.env.NEXT_PUBLIC_API_PROXY !== "false";
+const posAppOrigin = (
+  process.env.NEXT_PUBLIC_POS_URL?.trim() ||
+  (process.env.NODE_ENV === "production" ? "" : "http://localhost:3001")
+).replace(/\/+$/, "");
 
 const contentSecurityPolicy = buildContentSecurityPolicy({
   apiUrl: apiOrigin,
@@ -52,6 +56,26 @@ const nextConfig: NextConfig = {
     proxyApi
       ? [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }]
       : [],
+  async redirects() {
+    if (!posAppOrigin) return [];
+    return [
+      {
+        source: "/pos/checkout",
+        destination: `${posAppOrigin}/checkout`,
+        permanent: false,
+      },
+      {
+        source: "/pos",
+        destination: `${posAppOrigin}/pos`,
+        permanent: false,
+      },
+      {
+        source: "/pos/:path*",
+        destination: `${posAppOrigin}/pos/:path*`,
+        permanent: false,
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

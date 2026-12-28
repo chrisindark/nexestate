@@ -2,7 +2,7 @@ FROM node:26-alpine
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
+RUN npm install -g pnpm@11.22.0 --no-audit --no-fund
 
 # Copy workspace manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

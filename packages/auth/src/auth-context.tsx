@@ -28,8 +28,14 @@ import {
 import {
   TWO_FACTOR_GRANT_STORAGE_KEY,
   clearTwoFactorGrant,
+  getTwoFactorGrant,
   setTwoFactorGrant,
 } from '@nexestate/api-client';
+import {
+  TWO_FACTOR_CHALLENGE_PATH,
+  shouldRedirectOnTwoFactorRequired,
+  shouldRedirectToTwoFactor,
+} from './two-factor-routing';
 
 const ACTIVE_ORG_STORAGE_KEY = 'nexestate.active-org-id';
 
@@ -124,24 +130,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [twoFactor, setTwoFactor] = useState<TwoFactorStatus | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => isSupabaseConfigured);
   const handlingUnauthorizedRef = useRef(false);
+  const signingOutRef = useRef(false);
+  const authGenerationRef = useRef(0);
+  const sessionRef = useRef<Session | null>(null);
 
   const supabase = getSupabaseClient();
 
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
   const refreshTwoFactor = useCallback(async () => {
+    if (signingOutRef.current || !sessionRef.current) return null;
+    const generation = authGenerationRef.current;
     try {
       const status = await getTwoFactorStatus();
+      if (generation !== authGenerationRef.current || signingOutRef.current) {
+        return null;
+      }
       setTwoFactor(status);
       return status;
     } catch {
-      setTwoFactor(null);
+      if (generation === authGenerationRef.current && !signingOutRef.current) {
+        setTwoFactor(null);
+      }
       return null;
     }
   }, []);
 
   const fetchProfile = useCallback(async (token: string, requestedOrgId?: string | null) => {
+    const generation = authGenerationRef.current;
+    const isCurrent = () =>
+      generation === authGenerationRef.current && !signingOutRef.current;
     const targetOrg = requestedOrgId !== undefined ? requestedOrgId : readStoredOrgId();
     try {
       const p = await getUserProfile(token, targetOrg);
+      if (!isCurrent()) return;
       setProfile(p);
       setSelectedOrgId(p.organizationId);
       writeStoredOrgId(p.organizationId);
@@ -149,6 +173,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAccountStatus(null);
       void refreshTwoFactor();
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       const code = err instanceof ApiError ? err.message : '';
       if (code === ACCOUNT_PENDING_APPROVAL || code === ACCOUNT_REVOKED) {
         setProfile(null);
@@ -168,12 +193,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSelectedOrgId(null);
         try {
           const fallback = await getUserProfile(token, null);
+          if (!isCurrent()) return;
           setProfile(fallback);
           setSelectedOrgId(fallback.organizationId);
           writeStoredOrgId(fallback.organizationId);
           setProfileError(false);
           return;
         } catch {
+          if (!isCurrent()) return;
           // ignore
         }
       }
@@ -195,6 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const handleUnauthorized = async () => {
       if (handlingUnauthorizedRef.current) return;
       handlingUnauthorizedRef.current = true;
+      const wasSigningOut = signingOutRef.current;
+      authGenerationRef.current += 1;
+      sessionRef.current = null;
 
       try {
         const currentPathname =
@@ -208,11 +238,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setTwoFactor(null);
         clearTwoFactorGrant();
 
-        if (supabase) {
+        if (supabase && !wasSigningOut) {
           await supabase.auth.signOut().catch(() => {});
         }
 
-        if (!isPublicOrAuthPath(currentPathname)) {
+        if (!wasSigningOut && !isPublicOrAuthPath(currentPathname)) {
           const nextPath = `${currentPathname}${currentSearch}`;
           router.replace(
             `/login?next=${encodeURIComponent(nextPath)}&reason=session-expired`,
@@ -232,17 +262,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [router, supabase]);
 
   useEffect(() => {
-    if (!twoFactor?.enabled || twoFactor.verified) return;
     if (typeof window === 'undefined') return;
-    if (window.location.pathname === '/two-factor') return;
-    router.replace('/two-factor');
-  }, [twoFactor, router]);
+    if (
+      !shouldRedirectToTwoFactor({
+        pathname: window.location.pathname,
+        twoFactor,
+        hasSession: Boolean(user && session),
+        isSigningOut: signingOutRef.current,
+      })
+    ) {
+      return;
+    }
+    router.replace(TWO_FACTOR_CHALLENGE_PATH);
+  }, [twoFactor, user, session, router]);
 
   useEffect(() => {
     const handleRequired = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === TWO_FACTOR_REQUIRED) {
-        router.replace('/two-factor');
+      if ((event as CustomEvent<string>).detail !== TWO_FACTOR_REQUIRED) {
+        return;
       }
+      if (typeof window === 'undefined') return;
+      if (
+        !shouldRedirectOnTwoFactorRequired({
+          pathname: window.location.pathname,
+          hasSession: Boolean(sessionRef.current),
+          isSigningOut: signingOutRef.current,
+        })
+      ) {
+        return;
+      }
+      router.replace(TWO_FACTOR_CHALLENGE_PATH);
     };
     window.addEventListener('two-factor:required', handleRequired);
     return () =>
@@ -257,7 +306,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-      if (session?.access_token) {
+      if (!getTwoFactorGrant()) {
+        if (!sessionRef.current) setTwoFactor(null);
+        return;
+      }
+      if (sessionRef.current) {
         void refreshTwoFactor();
       } else {
         setTwoFactor(null);
@@ -265,7 +318,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [session?.access_token, refreshTwoFactor]);
+  }, [refreshTwoFactor]);
 
   useEffect(() => {
     if (!supabase) {
@@ -278,6 +331,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .getSession()
       .then(({ data: { session: initialSession } }) => {
         if (!isMounted) return;
+        sessionRef.current = initialSession;
         setSession(initialSession);
         setUser(initialSession?.user ?? null);
         if (initialSession?.access_token) {
@@ -309,6 +363,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           hasSession: Boolean(currentSession),
         },
       });
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+        authGenerationRef.current += 1;
+      }
+      sessionRef.current = currentSession;
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
       if (event === 'SIGNED_OUT') {
@@ -565,18 +623,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    signingOutRef.current = true;
+    authGenerationRef.current += 1;
     clearApiCache();
-    clearTwoFactorGrant();
     setTwoFactor(null);
-    if (supabase) {
-      await supabase.auth.signOut();
+    sessionRef.current = null;
+    try {
+      if (supabase) {
+        await supabase.auth.signOut().catch(() => {});
+      }
+    } finally {
+      clearTwoFactorGrant();
+      writeStoredOrgId(null);
+      setSelectedOrgId(null);
+      setUser(null);
+      setSession(null);
+      setProfile(null);
+      setAccountStatus(null);
+      signingOutRef.current = false;
     }
-    writeStoredOrgId(null);
-    setSelectedOrgId(null);
-    setUser(null);
-    setSession(null);
-    setProfile(null);
-    setAccountStatus(null);
   };
 
   const refreshProfile = async (overrideOrgId?: string | null) => {

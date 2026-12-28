@@ -57,6 +57,9 @@ jobs:
       - name: Build (nest build)
         run: pnpm --filter api run build
 
+      - name: OpenAPI artifact & client types (drift check)
+        run: pnpm run check:openapi
+
   web:
     name: Web UI (eslint + vitest + next build)
     runs-on: ubuntu-latest

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  Building2,
   ExternalLink,
   FileSpreadsheet,
   Search,
@@ -12,6 +13,7 @@ import {
   Store,
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
+import { getPropertyUrl } from '@/lib/cross-app';
 import { isPosRouteEnabled } from '@/lib/workspace-access';
 import { CommandPalette } from '@nexestate/pos-ui';
 import { PosUserMenu } from './PosUserMenu';
@@ -48,6 +50,7 @@ export function PosNavigation() {
   const visibleItems = POS_NAV_ITEMS.filter((item) =>
     isPosRouteEnabled(mounted ? profile : null, item.href),
   );
+  const propertyAppUrl = getPropertyUrl('/dashboard');
 
   return (
     <>
@@ -105,6 +108,19 @@ export function PosNavigation() {
                 ⌘K
               </kbd>
             </button>
+            {propertyAppUrl && (
+              <a
+                href={propertyAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 transition-colors"
+                title="Open Property App"
+              >
+                <Building2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Property App</span>
+                <ExternalLink className="w-3 h-3 shrink-0 opacity-70" aria-hidden="true" />
+              </a>
+            )}
             <Link
               href="/checkout"
               target="_blank"

@@ -42,4 +42,5 @@ export * from './components/settings/AccountantPackSection';
 export * from './components/settings/DigestSettingsSection';
 export * from './components/settings/LocalizationSettingsSection';
 export * from './components/settings/TwoFactorSection';
+export * from './components/settings/PasswordSettingsSection';
 export * from './components/settings/UsageQuotasSection';

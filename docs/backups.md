@@ -5,16 +5,28 @@ external dumps are the only recovery path until the project is on a paid plan.
 A dump stored on the database host (or only on one laptop) is not a backup:
 copy every dump off-site and keep a retention window.
 
-Targets to agree on before real customer data:
+## Free-beta RPO/RTO (confirmed 2026-12-24)
 
-- **RPO (acceptable data loss):** dumps every 6 hours on the developer Mac
-  (launchd, see below) mean up to ~6 hours while the machine is awake. Take an
-  extra dump before every migration or risky operation.
-- **RTO (time to recover):** how long a restore into a scratch project plus DNS
-  cut-over takes. Measure it in the drill, do not guess.
-- PITR is a **paid-launch decision gate**, not a pre-launch blocker: stay on
-  frequent local dumps while budget is ₹0, and revisit Supabase Pro PITR when
-  paying customers exist. Keep dumps as a second line either way.
+These targets apply while Nexestate is in free beta with no paying customers
+and a founder-operated, ₹0 backup setup:
+
+- **RPO: 6 hours.** The local launchd job dumps the database + Auth users every
+  6 hours while the backup host (developer Mac) is awake; take an extra manual
+  dump before every migration or risky operation. The nightly encrypted GitHub
+  artifact is the off-machine second line, so worst-case off-site loss is up to
+  ~24 hours if the Mac is offline or lost between nightly runs. This trade-off
+  is accepted for the free beta.
+- **RTO: best effort within 1 business day end-to-end; measured database
+  restore ~3s.** The 2026-12-11 drill measured `migrate` + data-only restore of
+  the dump into a disposable `postgres:17-alpine` at ~3s with row counts and
+  RLS intact. Full project-loss recovery also needs a replacement Supabase
+  project, Auth user recreation from the matching export, env update and API
+  redeploy; that end-to-end path has not been timed yet and remains a
+  founder-operated best-effort target for the free beta.
+- **PITR stays post-beta.** Supabase Free tier has no point-in-time recovery or
+  managed backups. Revisit Supabase Pro PITR as a **paid-launch gate** when
+  paying customers exist (or formally accept the documented 6h RPO / measured
+  restore RTO). Keep dumps as a second line either way.
 
 ## Take a backup
 
@@ -110,7 +122,7 @@ done
 ```
 
 Required GitHub configuration (Settings → Secrets and variables → Actions),
-founder action before the first run succeeds:
+configured 2026-12-12 and verified green through 2026-12-24:
 
 | Kind   | Name                          | Value |
 | ------ | ----------------------------- | ----- |
@@ -122,6 +134,19 @@ founder action before the first run succeeds:
 The workflow fails (`if-no-files-found: error`) rather than passing with no
 artifact. GitHub schedules can be delayed; the local launchd job remains the
 primary copy and this is the off-machine second line.
+
+**Local cadence check (2026-12-24):** launchd artifacts landed at 02:34, 08:35
+and 14:36 UTC (6-hour cadence), each verified with `pg_restore --list`; the
+latest dump was ~1.3 MiB with a matching 14-user Auth export.
+
+**Workflow green check (2026-12-24):** all 12 nightly scheduled runs since
+2026-12-13 succeeded (plus the 2026-12-12 manual dispatch; latest run
+`51484415709`, 1m23s, `master`). The latest artifact `nexestate-backup-51484415709` contains only `.enc` files plus
+`.sha256` sidecars (plaintext removed); downloaded locally, decrypted with the
+stored passphrase, both checksums verified `OK`, and `pg_restore --list` read
+the dump successfully. The workflow log confirms
+`Artifacts encrypted with AES-256 (PBKDF2). Plaintext removed.` and no
+unencrypted-artifact warning was emitted.
 
 Also run `pnpm db:backup` before `pnpm db:migrate` in any release process:
 

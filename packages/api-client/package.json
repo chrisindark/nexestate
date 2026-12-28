@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "pnpm --filter api run build && node ../../apps/api/scripts/generate-openapi.mjs && openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts && rm -f ../../apps/api/openapi.json"
+    "generate": "pnpm --filter api run openapi:export && openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts"
   },
   "dependencies": {
     "@nexestate/supabase": "workspace:*",
