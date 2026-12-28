@@ -202,6 +202,9 @@ describe('OrganizationsService (Slice 4D + P1.2 self-purge)', () => {
   it('validates timezone and currency in updateLocaleSettings', async () => {
     const { service } = setup();
     await expect(
+      service.updateLocaleSettings('org-1', { timezone: 'Asia/Kolkata' }),
+    ).resolves.toBeDefined();
+    await expect(
       service.updateLocaleSettings('org-1', { timezone: 'Mars/Olympus' }),
     ).rejects.toThrow(BadRequestException);
     await expect(

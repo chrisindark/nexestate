@@ -95,7 +95,6 @@ export function Modal({
         if (dialog.open && !dialog.matches(':modal')) {
           suppressCloseRef.current = true;
           dialog.close();
-          suppressCloseRef.current = false;
         }
         if (!dialog.open) {
           try {
@@ -107,7 +106,6 @@ export function Modal({
       } else if (dialog.open) {
         suppressCloseRef.current = true;
         dialog.close();
-        suppressCloseRef.current = false;
       }
     };
 
@@ -134,11 +132,10 @@ export function Modal({
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('popstate', handlePopState);
-      if (dialog.open) {
-        suppressCloseRef.current = true;
-        dialog.close();
-        suppressCloseRef.current = false;
-      }
+      // Do not call dialog.close() here: unmounting the dialog already removes
+      // it from the top layer, and closing it queues an async `close` event
+      // that would call onClose during StrictMode remounts and immediately
+      // dismiss a freshly opened (conditionally mounted) modal.
     };
   }, [open]);
 
@@ -155,7 +152,10 @@ export function Modal({
     if (!dialog) return;
 
     const handleClose = () => {
-      if (suppressCloseRef.current) return;
+      if (suppressCloseRef.current) {
+        suppressCloseRef.current = false;
+        return;
+      }
       onCloseRef.current();
     };
 

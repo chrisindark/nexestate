@@ -141,7 +141,7 @@ function setupMockAccounting(
 
 describe('AccountingService', () => {
   it('computes unified tax summary, ITC netting, and completeness checks cleanly', async () => {
-    const { service } = setupMockAccounting({
+    const { service, client } = setupMockAccounting({
       vendorBills: [
         {
           billNumber: 'VB-1',
@@ -179,6 +179,16 @@ describe('AccountingService', () => {
     expect(summary.itcNetting?.inputItc.totalPaise).toBe(18_000);
     expect(summary.itcNetting?.netCashPayable.totalPaise).toBe(900_000);
     expect(summary.completenessWarnings).toEqual([]);
+
+    const financeSql = (
+      client.query.mock.calls as Array<[string, ...unknown[]]>
+    )
+      .map(([sql]) => String(sql))
+      .find((sql) => sql.includes('FROM public.finance_transactions ft'));
+    expect(financeSql).toContain('ft.counterparty AS');
+    expect(financeSql).toContain('ft.transfer_account_id');
+    expect(financeSql).not.toContain('counterparty_name');
+    expect(financeSql).not.toContain('transfer_to_account_id');
   });
 
   it('uses POS customerState for B2C inter-state place-of-supply and emits completeness warnings', async () => {

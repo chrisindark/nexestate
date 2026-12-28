@@ -1,4 +1,10 @@
-import { IsIn, IsOptional, Matches } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 import { TrimOptionalString } from '../../common/dto/query.dto.js';
 
 export class AccountingQueryDto {
@@ -14,7 +20,10 @@ export class AccountingQueryDto {
   })
   toDate?: string;
 
+  @IsOptional()
   @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
   businessId?: string;
 }
 

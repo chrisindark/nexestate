@@ -91,6 +91,13 @@ export function PrintableReceiptModal({
     const effectiveConfig: PosPrinterConfig = overrideTransport
       ? { ...printerConfig, transport: overrideTransport }
       : printerConfig;
+    const isBrowserPrint = effectiveConfig.transport === 'browser';
+    // Browser print must be called synchronously inside the click gesture;
+    // awaiting the audit API first loses user activation in Safari/WebKit
+    // and some Chromium configurations, so the dialog silently never opens.
+    if (isBrowserPrint) {
+      window.print();
+    }
     setIsPrinting(true);
     setHardwareNotice(null);
     const attemptId = createPrintAttemptId();
@@ -132,11 +139,13 @@ export function PrintableReceiptModal({
         }
       }
 
-      const hw = await printReceiptWithHardware(receipt, effectiveConfig, {
-        printCount: effectiveCount || 1,
-        isDuplicate: effectiveDuplicate,
-        view,
-      });
+      const hw = isBrowserPrint
+        ? { ok: true }
+        : await printReceiptWithHardware(receipt, effectiveConfig, {
+            printCount: effectiveCount || 1,
+            isDuplicate: effectiveDuplicate,
+            view,
+          });
       if (!hw.ok) {
         if (receipt.orderId && reserved) {
           await recordPosOrderPrint(

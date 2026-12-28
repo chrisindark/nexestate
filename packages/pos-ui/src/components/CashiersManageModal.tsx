@@ -393,7 +393,7 @@ export function CashiersManageModal({
 
                 return (
                   <div key={c.id} className="p-3.5 space-y-2.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-col gap-2.5">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <span className="text-sm font-medium text-zinc-100 truncate">
                           {c.displayName}
@@ -411,7 +411,7 @@ export function CashiersManageModal({
                         {isLocked && <Badge variant="danger">PIN Locked</Badge>}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {isLocked && (
                           <Button
                             type="button"
