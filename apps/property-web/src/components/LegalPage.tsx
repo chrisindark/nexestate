@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { LEGAL } from '@/lib/legal';
 import { LegalLinks } from './LegalLinks';
 
@@ -8,21 +8,6 @@ export interface LegalSection {
   title: string;
   paragraphs?: readonly string[];
   bullets?: readonly string[];
-}
-
-function LegalText({ text }: { text: string }) {
-  const isDraft = text.includes('[TODO');
-  return (
-    <p
-      className={`text-sm leading-7 text-pretty ${
-        isDraft
-          ? 'border-l-2 border-amber-500/60 bg-amber-500/5 py-1 pl-3 text-amber-200/90'
-          : 'text-zinc-300'
-      }`}
-    >
-      {text}
-    </p>
-  );
 }
 
 export function LegalPage({
@@ -38,15 +23,10 @@ export function LegalPage({
     <article className="w-full max-w-3xl mx-auto px-6 py-10 sm:py-14">
       <div
         role="note"
-        className="mb-8 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-200"
+        className="mb-8 flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-200"
       >
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p className="text-xs leading-6">
-          Draft for review only. Text marked{' '}
-          <code className="font-mono text-[11px]">[TODO: ...]</code> must be
-          completed and this policy reviewed by qualified counsel before it is
-          published to customers.
-        </p>
+        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <p className="text-xs leading-6">{LEGAL.betaNotice}</p>
       </div>
 
       <header className="space-y-3 border-b border-zinc-800 pb-7">
@@ -84,7 +64,12 @@ export function LegalPage({
               {section.title}
             </h2>
             {section.paragraphs?.map((text, index) => (
-              <LegalText key={index} text={text} />
+              <p
+                key={index}
+                className="text-sm leading-7 text-pretty text-zinc-300"
+              >
+                {text}
+              </p>
             ))}
             {section.bullets && (
               <ul className="list-disc space-y-1.5 pl-5 text-sm leading-7 text-zinc-300 marker:text-emerald-500/70">

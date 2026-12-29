@@ -25,14 +25,15 @@
     "check:pins": "node scripts/check-pinned-deps.mjs",
     "check:boot": "node scripts/check-runtime-boot.mjs",
     "format": "pnpm --filter api run format",
-    "generate:openapi": "pnpm --filter api run build && node apps/api/scripts/generate-openapi.mjs && pnpm --filter @nexestate/api-client exec openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts && rm -f apps/api/openapi.json",
+    "generate:openapi": "pnpm --filter api run openapi:export && pnpm --filter @nexestate/api-client exec openapi-typescript ../../apps/api/openapi.json -o src/openapi.d.ts",
     "prepare": "node -e \"if (require('fs').existsSync('.git')) require('child_process').execSync('husky', { stdio: 'inherit' })\"",
     "db:migrate": "pnpm --filter api run db:migrate",
     "db:status": "pnpm --filter api run db:status",
     "db:create": "pnpm --filter api run db:create",
     "db:set-role-password": "pnpm --filter api run db:set-role-password",
     "db:backup": "pnpm --filter api run db:backup",
-    "db:restore": "pnpm --filter api run db:restore"
+    "db:restore": "pnpm --filter api run db:restore",
+    "check:openapi": "node scripts/check-openapi.mjs"
   },
   "workspaces": [
     "apps/*"

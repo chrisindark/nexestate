@@ -17,6 +17,8 @@ export class RequestExportDto {
 }
 
 export class GetExportQueryDto {
+  @IsOptional()
   @ToOptionalBoolean()
+  @IsBoolean()
   download?: boolean;
 }

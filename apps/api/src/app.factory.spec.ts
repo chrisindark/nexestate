@@ -31,7 +31,12 @@ import {
   userTenantContextMiddleware,
 } from './common/middlewares.js';
 import { getCorrelationId } from './common/request-context.js';
-import { resolveSwaggerUiAvailability } from './common/swagger.js';
+import {
+  OPENAPI_SCOPE_PREFIX,
+  OPENAPI_SERVER_DESCRIPTION,
+  OPENAPI_SERVER_URL,
+  resolveSwaggerUiAvailability,
+} from './common/swagger.js';
 
 @Controller('probe')
 class ProbeController {
@@ -280,8 +285,53 @@ describe('app.factory security & Fastify bootstrap', () => {
       const spec = swaggerRes.json() as {
         openapi: string;
         info: { title: string };
+        servers?: { url: string; description?: string }[];
+        paths: Record<
+          string,
+          Record<
+            string,
+            {
+              operationId?: string;
+              responses?: Record<string, { description?: string }>;
+            }
+          >
+        >;
       };
       expect(spec.info.title).toBe('Nexestate API');
+      expect(spec.servers).toEqual([
+        { url: OPENAPI_SERVER_URL, description: OPENAPI_SERVER_DESCRIPTION },
+      ]);
+      const paths = Object.keys(spec.paths);
+      expect(paths.length).toBeGreaterThan(0);
+      expect(paths.every((path) => path.startsWith(OPENAPI_SCOPE_PREFIX))).toBe(
+        true,
+      );
+      const operations = Object.values(spec.paths).flatMap((pathItem) =>
+        Object.entries(pathItem)
+          .filter(([method]) =>
+            [
+              'get',
+              'put',
+              'post',
+              'delete',
+              'options',
+              'head',
+              'patch',
+              'trace',
+            ].includes(method),
+          )
+          .map(([, operation]) => operation),
+      );
+      const operationIds = operations.map((operation) => operation.operationId);
+      expect(
+        operationIds.every((operationId) => typeof operationId === 'string'),
+      ).toBe(true);
+      expect(new Set(operationIds).size).toBe(operationIds.length);
+      for (const operation of operations) {
+        for (const response of Object.values(operation.responses ?? {})) {
+          expect(response.description?.trim()).toBeTruthy();
+        }
+      }
       expect(HttpException).toBeDefined();
     });
   });

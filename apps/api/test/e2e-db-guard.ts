@@ -166,7 +166,7 @@ export function assertE2eDatabaseIsSafe(env: EnvSource): void {
       'The e2e suites create and delete real records (organizations, properties,',
       'tenants, leases, rent payments, POS checkouts). Point DATABASE_URL at a',
       'local or dedicated test database, e.g.',
-      'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate',
+      'postgresql://nexestate_app:nexestate_app@localhost:5432/nexestate',
       `or set ${E2E_ALLOW_REMOTE_DB_ENV}=true to override for a dedicated staging database.`,
     ].join('\n'),
   );

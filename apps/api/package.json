@@ -8,6 +8,7 @@
   "type": "module",
   "scripts": {
     "build": "nest build && node ../../scripts/check-runtime-boot.mjs",
+    "openapi:export": "pnpm run build && node scripts/generate-openapi.mjs",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

@@ -1691,7 +1691,7 @@ export function PosView({
           paidPaise: documentType === 'ESTIMATE' ? 0 : totalPaise,
           amountDuePaise: 0,
           cashTendered: method === 'CASH' ? totalPaise : undefined,
-          openReceiptModal: false,
+          openReceiptModal: true,
         });
         return;
       }
@@ -1719,6 +1719,14 @@ export function PosView({
       void refreshQuickPickOrders();
       void refreshCustomersAndHolds();
       if (keepScannerFocused) focusBarcodeInput();
+      void fetchReceipt(order.id)
+        .then((receiptData) => setReceipt({ ...receiptData, propertyName }))
+        .catch(() =>
+          toast.error(
+            'Order charged — receipt did not load',
+            'Open it from Orders to print the receipt.',
+          ),
+        );
     } catch (err: unknown) {
       if (isNetworkSyncError(err)) {
         await queueCheckoutOfflineFromCart(directPayload, {
@@ -1726,7 +1734,7 @@ export function PosView({
           paidPaise: documentType === 'ESTIMATE' ? 0 : totalPaise,
           amountDuePaise: 0,
           cashTendered: method === 'CASH' ? totalPaise : undefined,
-          openReceiptModal: false,
+          openReceiptModal: true,
         });
         return;
       }
@@ -1880,7 +1888,7 @@ export function PosView({
     receipt,
   ]);
 
-  const submitCheckout = async (shouldPrintReceipt: boolean) => {
+  const submitCheckout = async () => {
     if (cart.length === 0 || checkoutInFlightRef.current) return;
 
     if (cashierSettings?.requireCashierPin && !activeCashier) {
@@ -2003,7 +2011,7 @@ export function PosView({
           amountDuePaise: computedDuePaise,
           cashTendered: offlineCashTendered,
           changeReturnedPaise: offlineCashChange,
-          openReceiptModal: shouldPrintReceipt,
+          openReceiptModal: true,
         });
         return;
       }
@@ -2019,13 +2027,11 @@ export function PosView({
 
       // Receipt fetch failure must not misreport a completed checkout.
       let receiptLoadFailed = false;
-      if (shouldPrintReceipt) {
-        try {
-          const receiptData = await fetchReceipt(order.id);
-          setReceipt({ ...receiptData, propertyName });
-        } catch {
-          receiptLoadFailed = true;
-        }
+      try {
+        const receiptData = await fetchReceipt(order.id);
+        setReceipt({ ...receiptData, propertyName });
+      } catch {
+        receiptLoadFailed = true;
       }
 
       // Single drawer-kick owner: checkout completion for captured cash.
@@ -2090,7 +2096,7 @@ export function PosView({
           amountDuePaise: computedDuePaise,
           cashTendered: offlineCashTendered,
           changeReturnedPaise: offlineCashChange,
-          openReceiptModal: shouldPrintReceipt,
+          openReceiptModal: true,
         });
         return;
       }
@@ -3107,7 +3113,7 @@ export function PosView({
                     loading={isSubmitting}
                     onClick={() => void submitDirectCheckout('CASH')}
                     className="w-full min-h-11"
-                    title="Instant Cash checkout (F9) — saves to ledger without print dialog"
+                    title="Instant Cash checkout (F9) — saves to ledger and opens the bill preview"
                   >
                     <Banknote className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Cash</span>
@@ -3119,7 +3125,7 @@ export function PosView({
                     loading={isSubmitting}
                     onClick={() => void submitDirectCheckout('UPI')}
                     className="w-full min-h-11 bg-sky-600 hover:bg-sky-500 border-sky-500/40"
-                    title="Instant UPI checkout (F10) — saves to ledger without print dialog"
+                    title="Instant UPI checkout (F10) — saves to ledger and opens the bill preview"
                   >
                     <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>UPI</span>
@@ -3222,7 +3228,7 @@ export function PosView({
                 variant="ghost"
                 size="sm"
                 loading={isSubmitting}
-                onClick={() => void submitCheckout(true)}
+                onClick={() => void submitCheckout()}
                 className="text-zinc-400 hover:text-zinc-100"
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3247,7 +3253,7 @@ export function PosView({
           id="pos-payment-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void submitCheckout(false);
+            void submitCheckout();
           }}
           className="space-y-4"
         >

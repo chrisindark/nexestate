@@ -27,6 +27,7 @@ import {
   isModuleEnabled,
   isOwnerProfile,
 } from '@/lib/workspace-access';
+import { getPosUrl } from '@/lib/cross-app';
 import { Badge, Button, Card, IconButton, useToast } from '@/components/ui';
 
 interface GettingStartedStep {
@@ -117,13 +118,14 @@ export function GettingStartedCard({
         });
       }
       if (posEnabled) {
+        const posHref = getPosUrl('/pos') ?? '/businesses';
         standaloneSteps.push(
           {
             id: 'pos-catalog',
             title: 'Add products or load sample POS catalog',
             description: 'Stock barcoded items or saved cafe/OTC menu items for billing.',
             completed: Boolean(checklist?.hasPosProduct),
-            href: '/pos',
+            href: posHref,
             ctaLabel: 'Open POS',
           },
           {
@@ -131,7 +133,7 @@ export function GettingStartedCard({
             title: 'Complete your first POS checkout',
             description: 'Scan or tap an item and issue your first GST receipt.',
             completed: Boolean(checklist?.hasPosCheckout),
-            href: '/pos',
+            href: posHref,
             ctaLabel: 'Start billing',
           },
         );
@@ -233,7 +235,7 @@ export function GettingStartedCard({
         title: 'Stock a POS item & complete a sale',
         description: 'Try barcode billing or the saved cafe/OTC counter.',
         completed: Boolean(checklist?.hasPosCheckout),
-        href: '/pos',
+        href: getPosUrl('/pos') ?? '/businesses',
         ctaLabel: 'Open POS',
       });
     }
@@ -408,7 +410,7 @@ export function GettingStartedCard({
     const suggestions = [
       posEnabled && {
         label: 'Open POS billing',
-        href: '/pos',
+        href: getPosUrl('/pos') ?? '/businesses',
         description: 'Scan items or tap saved cafe/OTC quick picks.',
       },
       tenancyEnabled && {

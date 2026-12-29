@@ -46,7 +46,7 @@ Set these four variables in **all three places** (never commit secret values):
 
 Where to set them:
 1. **Local API (`apps/api/.env`)** — used by `pnpm dev:api` and `mail:test`.
-2. **Local Docker stack (root `.env.local`)** — passed into the `api` container by `compose.yaml`.
+2. **Local Docker stack (root `.env.local` / `.env`)** — passed into the `api` container by `compose.yaml` via `env_file`.
 3. **Production API (Vercel → `api` project → Settings → Environment Variables)** — mark `BREVO_API_KEY` as sensitive, set for Production (and Preview if desired), then redeploy.
 
 ---
