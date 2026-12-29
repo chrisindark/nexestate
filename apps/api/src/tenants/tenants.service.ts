@@ -3,7 +3,14 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
@@ -21,7 +28,25 @@ export class TenantsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.TENANTS,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   private buildTenantsWhere(
     orgId: string,
@@ -113,6 +138,29 @@ export class TenantsService {
       allowedPropertyIds?: string[];
     },
   ): Promise<Tenant[]> {
+    const key = hashCacheKey({
+      status: filters?.status ?? null,
+      tenantType: filters?.tenantType ?? null,
+      search: filters?.search?.trim() || null,
+      allowedPropertyIds:
+        filters?.allowedPropertyIds === undefined
+          ? 'all'
+          : [...new Set(filters.allowedPropertyIds)].sort(),
+    });
+    return this.cached(orgId, `list:${key}`, () =>
+      this.loadAllTenants(orgId, filters),
+    );
+  }
+
+  private async loadAllTenants(
+    orgId: string,
+    filters?: {
+      status?: TenantStatus | 'all';
+      tenantType?: TenantType;
+      search?: string;
+      allowedPropertyIds?: string[];
+    },
+  ): Promise<Tenant[]> {
     const { whereSql, params } = this.buildTenantsWhere(orgId, filters);
 
     const res = await this.db.tenantQuery(
@@ -158,6 +206,33 @@ export class TenantsService {
   }
 
   async getTenantsPaginated(
+    orgId: string,
+    filters: {
+      status?: TenantStatus | 'all';
+      tenantType?: TenantType;
+      search?: string;
+      allowedPropertyIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Tenant>> {
+    const key = hashCacheKey({
+      status: filters.status ?? null,
+      tenantType: filters.tenantType ?? null,
+      search: filters.search?.trim() || null,
+      allowedPropertyIds:
+        filters.allowedPropertyIds === undefined
+          ? 'all'
+          : [...new Set(filters.allowedPropertyIds)].sort(),
+      page: filters.page,
+      limit: filters.limit,
+    });
+    return this.cached(orgId, `page:${key}`, () =>
+      this.loadTenantsPaginated(orgId, filters),
+    );
+  }
+
+  private async loadTenantsPaginated(
     orgId: string,
     filters: {
       status?: TenantStatus | 'all';
@@ -239,6 +314,12 @@ export class TenantsService {
   }
 
   async getTenantById(orgId: string, id: string): Promise<Tenant> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadTenantById(orgId, id),
+    );
+  }
+
+  private async loadTenantById(orgId: string, id: string): Promise<Tenant> {
     const res = await this.db.tenantQuery(
       orgId,
       `SELECT

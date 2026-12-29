@@ -1,7 +1,9 @@
 import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { makeCacheHarness } from '../../test/support/cache-test-doubles.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import type { CacheService } from '../cache/cache.service.js';
 import type { Lease } from '../common/types.js';
 import type { FunnelService } from '../funnel/funnel.service.js';
 import { LeasesService } from './leases.service.js';
@@ -58,7 +60,7 @@ function makeLease(overrides: Partial<Lease> = {}): Lease {
   };
 }
 
-function setup() {
+function setup(cache?: CacheService) {
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
   const client = {
     query: vi.fn(async (sql: string, params?: unknown[]) => {
@@ -79,8 +81,8 @@ function setup() {
   const audit = {
     record: vi.fn().mockResolvedValue(undefined),
   } as unknown as AuditService;
-  const service = new LeasesService(db as never, funnel, audit);
-  return { service, client, queries, funnel, audit };
+  const service = new LeasesService(db as never, funnel, audit, cache);
+  return { service, db, client, queries, funnel, audit };
 }
 
 describe('LeasesService edit, void, and audit ledger', () => {
@@ -251,5 +253,24 @@ describe('LeasesService edit, void, and audit ledger', () => {
         managerUser,
       ),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('LeasesService caching', () => {
+  it('caches lease lists per filter and reloads after invalidation', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setup(cache);
+    db.tenantQuery.mockResolvedValue({ rows: [] });
+
+    await service.getAllLeases('org-1', { status: 'active' });
+    await service.getAllLeases('org-1', { status: 'active' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+
+    await service.getAllLeases('org-1', { status: 'draft' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await cache.invalidateOrg('org-1');
+    await service.getAllLeases('org-1', { status: 'active' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(3);
   });
 });

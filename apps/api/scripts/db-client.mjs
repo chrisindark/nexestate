@@ -1,46 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { API_ROOT, loadApiEnv } from './env.mjs';
 
 const { Client } = pg;
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-export const API_ROOT = path.resolve(__dirname, '..');
+export { API_ROOT, loadApiEnv };
 export const MIGRATIONS_DIR = path.join(API_ROOT, 'migrations');
-
-/**
- * Loads variables from apps/api/.env into process.env without overwriting
- * variables already supplied by the shell, Docker, or platform runtime.
- */
-export function loadApiEnv() {
-  const envPath = path.join(API_ROOT, '.env');
-  if (!fs.existsSync(envPath)) return;
-
-  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-
-    const eqIdx = line.indexOf('=');
-    if (eqIdx <= 0) continue;
-
-    const key = line.slice(0, eqIdx).trim();
-    let value = line.slice(eqIdx + 1).trim();
-
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    if (process.env[key] === undefined) {
-      process.env[key] = value;
-    }
-  }
-}
 
 /**
  * Resolves the application role whose password is rotated after migrations.

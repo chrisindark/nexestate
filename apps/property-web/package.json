@@ -4,9 +4,9 @@
   "description": "Nexestate Property Management Frontend (Next.js)",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node ../../scripts/run-next-with-env.mjs dev",
+    "build": "node ../../scripts/run-next-with-env.mjs build",
+    "start": "node ../../scripts/run-next-with-env.mjs start",
     "lint": "eslint",
     "test": "vitest run"
   },

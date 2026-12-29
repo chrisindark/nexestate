@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { Building } from '../common/types.js';
 import { CreateBuildingDto } from './dto/create-building.dto.js';
@@ -6,9 +11,38 @@ import { UpdateBuildingDto } from './dto/update-building.dto.js';
 
 @Injectable()
 export class BuildingsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.BUILDINGS,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   async getBuildingsByProperty(
+    orgId: string,
+    propertyId: string,
+  ): Promise<Building[]> {
+    return this.cached(orgId, `by-property:${propertyId}`, () =>
+      this.loadBuildingsByProperty(orgId, propertyId),
+    );
+  }
+
+  private async loadBuildingsByProperty(
     orgId: string,
     propertyId: string,
   ): Promise<Building[]> {
@@ -36,6 +70,12 @@ export class BuildingsService {
   }
 
   async getBuildingById(orgId: string, id: string): Promise<Building> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadBuildingById(orgId, id),
+    );
+  }
+
+  private async loadBuildingById(orgId: string, id: string): Promise<Building> {
     const res = await this.db.tenantQuery<Building>(
       orgId,
       `SELECT

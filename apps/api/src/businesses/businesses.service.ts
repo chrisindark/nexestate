@@ -2,8 +2,15 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import { executePaginatedQuery } from '../common/pagination.util.js';
@@ -22,7 +29,25 @@ export class BusinessesService {
   constructor(
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.BUSINESSES,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   private buildBusinessesWhere(
     orgId: string,
@@ -79,6 +104,10 @@ export class BusinessesService {
   }
 
   async getAllBusinesses(orgId: string): Promise<Business[]> {
+    return this.cached(orgId, 'all', () => this.loadAllBusinesses(orgId));
+  }
+
+  private async loadAllBusinesses(orgId: string): Promise<Business[]> {
     const res = await this.db.tenantQuery<any>(
       orgId,
       `SELECT
@@ -139,6 +168,21 @@ export class BusinessesService {
       };
     }
 
+    const scopeKey = hashCacheKey({
+      allowedBusinessIds:
+        allowedBusinessIds === undefined
+          ? 'all'
+          : [...new Set(allowedBusinessIds)].sort(),
+    });
+    return this.cached(orgId, `summary:${scopeKey}`, () =>
+      this.loadBusinessesSummary(orgId, allowedBusinessIds),
+    );
+  }
+
+  private async loadBusinessesSummary(
+    orgId: string,
+    allowedBusinessIds?: string[],
+  ): Promise<BusinessesSummary> {
     const { whereSql, params } = this.buildBusinessesWhere(orgId, {
       allowedBusinessIds,
     });
@@ -192,6 +236,33 @@ export class BusinessesService {
   }
 
   async getBusinessesPaginated(
+    orgId: string,
+    filters: {
+      search?: string;
+      businessType?: BusinessType;
+      status?: 'active' | 'inactive' | 'all';
+      allowedBusinessIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Business>> {
+    const key = hashCacheKey({
+      search: filters.search?.trim() || null,
+      businessType: filters.businessType ?? null,
+      status: filters.status ?? null,
+      allowedBusinessIds:
+        filters.allowedBusinessIds === undefined
+          ? 'all'
+          : [...new Set(filters.allowedBusinessIds)].sort(),
+      page: filters.page,
+      limit: filters.limit,
+    });
+    return this.cached(orgId, `page:${key}`, () =>
+      this.loadBusinessesPaginated(orgId, filters),
+    );
+  }
+
+  private async loadBusinessesPaginated(
     orgId: string,
     filters: {
       search?: string;
@@ -258,6 +329,12 @@ export class BusinessesService {
   }
 
   async getBusinessById(orgId: string, id: string): Promise<Business> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadBusinessById(orgId, id),
+    );
+  }
+
+  private async loadBusinessById(orgId: string, id: string): Promise<Business> {
     const res = await this.db.tenantQuery<any>(
       orgId,
       `SELECT

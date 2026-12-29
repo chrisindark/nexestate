@@ -2,7 +2,13 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { Floor } from '../common/types.js';
 import { CreateFloorDto } from './dto/create-floor.dto.js';
@@ -10,9 +16,38 @@ import { UpdateFloorDto } from './dto/update-floor.dto.js';
 
 @Injectable()
 export class FloorsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.FLOORS,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   async getFloorsByBuilding(
+    orgId: string,
+    buildingId: string,
+  ): Promise<Floor[]> {
+    return this.cached(orgId, `by-building:${buildingId}`, () =>
+      this.loadFloorsByBuilding(orgId, buildingId),
+    );
+  }
+
+  private async loadFloorsByBuilding(
     orgId: string,
     buildingId: string,
   ): Promise<Floor[]> {
@@ -39,6 +74,12 @@ export class FloorsService {
   }
 
   async getFloorById(orgId: string, id: string): Promise<Floor> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadFloorById(orgId, id),
+    );
+  }
+
+  private async loadFloorById(orgId: string, id: string): Promise<Floor> {
     const res = await this.db.tenantQuery<Floor>(
       orgId,
       `SELECT

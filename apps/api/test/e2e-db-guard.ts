@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveEnvFileNames } from '../src/config/env-files.js';
 
 /**
  * Safety guard for the e2e suites.
@@ -13,11 +14,11 @@ import path from 'node:path';
  * `pnpm test:e2e` would create and delete records in production.
  *
  * This module resolves the database URL exactly the way the app will
- * (`DATABASE_URL`, then `DIRECT_URL`, then the local OrbStack fallback in
+ * (`DATABASE_URL`, then `DIRECT_URL`, then the local fallback in
  * `src/config/configuration.ts`) with the same env precedence Nest applies
- * (`ConfigModule` loads `.env.local` before `.env` without overriding values
- * already set, and shell env wins over both). If the effective host is not
- * local, the e2e run is refused before any spec can connect.
+ * (`ConfigModule` loads env files in NODE_ENV-aware order without overriding
+ * values already set, and shell env wins over all of them). If the effective
+ * host is not local, the e2e run is refused before any spec can connect.
  *
  * Set `TEST_E2E_ALLOW_REMOTE_DB=true` to deliberately override the guard for
  * a dedicated staging/test database on a remote host.
@@ -181,16 +182,16 @@ function readEnvFileIfPresent(filePath: string): Record<string, string> {
 }
 
 /**
- * Effective env for the guard: shell env first, then `.env.local`, then
- * `.env` — the precedence Nest's `ConfigModule` applies in this app
+ * Effective env for the guard: shell env first, then the same NODE_ENV-aware
+ * env file order Nest's `ConfigModule` applies in this app
  * (`src/config/config.module.ts`).
  */
 export function loadE2eGuardEnv(): Record<string, string> {
   const apiRoot = path.resolve(import.meta.dirname, '..');
+  const files = resolveEnvFileNames(process.env.NODE_ENV, process.env.ENV_FILE);
   return mergeEnvPrecedence(
     process.env,
-    readEnvFileIfPresent(path.join(apiRoot, '.env.local')),
-    readEnvFileIfPresent(path.join(apiRoot, '.env')),
+    ...files.map((file) => readEnvFileIfPresent(path.join(apiRoot, file))),
   );
 }
 
