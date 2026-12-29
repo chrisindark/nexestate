@@ -45,7 +45,7 @@ Set these four variables in **all three places** (never commit secret values):
 | `MAIL_REPLY_TO_EMAIL` | Reply-To address (also used as support ticket inbox fallback) | `nexestate.alerts@gmail.com` |
 
 Where to set them:
-1. **Local API (`apps/api/.env`)** — used by `pnpm dev:api` and `mail:test`.
+1. **Local API (`apps/api/.env.development` or `.env.local` / `.env`)** — used by `pnpm dev:api` and `mail:test`.
 2. **Local Docker stack (root `.env.local` / `.env`)** — passed into the `api` container by `compose.yaml` via `env_file`.
 3. **Production API (Vercel → `api` project → Settings → Environment Variables)** — mark `BREVO_API_KEY` as sensitive, set for Production (and Preview if desired), then redeploy.
 
@@ -53,7 +53,7 @@ Where to set them:
 
 ## 4. Smoke-Test Transactional Delivery
 
-With `BREVO_API_KEY` and `MAIL_FROM_EMAIL` set in `apps/api/.env`, run:
+With `BREVO_API_KEY` and `MAIL_FROM_EMAIL` set in the API env files, run:
 
 ```bash
 pnpm --filter api run mail:test -- you@example.com

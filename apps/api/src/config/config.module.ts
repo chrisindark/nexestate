@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import configuration, { AppConfigService } from './configuration.js';
+import { resolveEnvFiles } from './env-files.js';
 import { validateEnv } from './env.validation.js';
 
 /**
@@ -13,7 +14,7 @@ import { validateEnv } from './env.validation.js';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env.local', '.env'],
+      envFilePath: resolveEnvFiles(),
       load: [configuration],
       validate: validateEnv,
       cache: true,

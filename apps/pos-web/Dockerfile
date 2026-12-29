@@ -9,6 +9,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/pos-web/package.json ./apps/pos-web/
 # POS web re-exports shared code from the workspace packages.
 COPY packages ./packages
+# Build scripts resolve app env files before invoking Next.js.
+COPY scripts ./scripts
 
 RUN pnpm install --filter pos-web... --frozen-lockfile
 
