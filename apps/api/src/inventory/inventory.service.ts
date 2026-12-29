@@ -4,9 +4,16 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { PosCashiersService } from '../pos/pos-cashiers.service.js';
 import {
   firstPresentValue,
@@ -301,13 +308,47 @@ export class InventoryService {
     private readonly funnel: FunnelService,
     private readonly cashiers: PosCashiersService,
     private readonly audit: AuditService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.INVENTORY,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   getImportTemplateCsv(): string {
     return CSV_TEMPLATE_HEADER;
   }
 
   async getProducts(
+    orgId: string,
+    businessId: string,
+    query?: { search?: string; category?: string; barcode?: string },
+  ): Promise<Product[]> {
+    const key = hashCacheKey({
+      businessId,
+      search: query?.search?.trim() || null,
+      category: query?.category?.trim() || null,
+      barcode: query?.barcode?.trim() || null,
+    });
+    return this.cached(orgId, `products:${key}`, () =>
+      this.loadProducts(orgId, businessId, query),
+    );
+  }
+
+  private async loadProducts(
     orgId: string,
     businessId: string,
     query?: { search?: string; category?: string; barcode?: string },
@@ -350,6 +391,12 @@ export class InventoryService {
   }
 
   async getProductById(orgId: string, id: string): Promise<Product> {
+    return this.cached(orgId, `product:by-id:${id}`, () =>
+      this.loadProductById(orgId, id),
+    );
+  }
+
+  private async loadProductById(orgId: string, id: string): Promise<Product> {
     const result = await this.db.tenantQuery(
       orgId,
       `SELECT ${PRODUCT_SELECT_COLS}
@@ -366,6 +413,17 @@ export class InventoryService {
   }
 
   async getProductByBarcode(
+    orgId: string,
+    businessId: string,
+    barcode: string,
+  ): Promise<Product> {
+    const key = hashCacheKey({ businessId, barcode });
+    return this.cached(orgId, `product:by-barcode:${key}`, () =>
+      this.loadProductByBarcode(orgId, businessId, barcode),
+    );
+  }
+
+  private async loadProductByBarcode(
     orgId: string,
     businessId: string,
     barcode: string,
@@ -2062,6 +2120,15 @@ export class InventoryService {
   }
 
   async getLowStockProducts(
+    orgId: string,
+    businessId: string,
+  ): Promise<Product[]> {
+    return this.cached(orgId, `products:low-stock:${businessId}`, () =>
+      this.loadLowStockProducts(orgId, businessId),
+    );
+  }
+
+  private async loadLowStockProducts(
     orgId: string,
     businessId: string,
   ): Promise<Product[]> {

@@ -9,10 +9,14 @@ const mocks = vi.hoisted(() => {
   const instances: any[] = [];
   class MockRedis {
     static instances = instances;
+    static failConnect = false;
     status = 'wait';
     private handlers = new Map<string, Array<(...args: any[]) => void>>();
 
     connect = vi.fn(async () => {
+      if (MockRedis.failConnect) {
+        throw new Error('ECONNREFUSED');
+      }
       this.status = 'ready';
       this.emit('ready');
     });
@@ -193,6 +197,26 @@ describe('RedisCacheService enabled mode', () => {
     await service.onModuleDestroy();
     expect(client.quit).toHaveBeenCalledTimes(1);
     expect(service.isEnabled()).toBe(false);
+  });
+
+  it('stays fail-open when the initial connection is refused', async () => {
+    mocks.instances.length = 0;
+    mocks.MockRedis.failConnect = true;
+    try {
+      const service = new RedisCacheService(makeConfig());
+      service.onModuleInit();
+      const client = mocks.instances[0];
+      client.emit('error', new Error('ECONNREFUSED'));
+      await Promise.resolve();
+
+      expect(service.isReady()).toBe(false);
+      await expect(service.get('entry')).resolves.toBeNull();
+      await expect(service.set('entry', 'value', 60)).resolves.toBe(false);
+      await expect(service.mget(['a'])).resolves.toBeNull();
+      expect((await service.getHealth()).status).toBe('degraded');
+    } finally {
+      mocks.MockRedis.failConnect = false;
+    }
   });
 
   it('disconnects without quitting when not ready', async () => {

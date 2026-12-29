@@ -9,6 +9,19 @@ export const CACHE_NAMESPACES = {
   DASHBOARD: 'dashboard',
   PROPERTIES: 'properties',
   FEATURE_FLAGS: 'feature-flags',
+  BUSINESSES: 'businesses',
+  SPACES: 'spaces',
+  TENANTS: 'tenants',
+  LEASES: 'leases',
+  MEMBERS: 'members',
+  BUILDINGS: 'buildings',
+  FLOORS: 'floors',
+  INVENTORY: 'inventory',
+  POS: 'pos',
+  RENT: 'rent',
+  FINANCE: 'finance',
+  LODGE: 'lodge',
+  DORMITORY: 'dormitory',
 } as const;
 
 export type CacheNamespace =

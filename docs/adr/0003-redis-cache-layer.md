@@ -69,9 +69,15 @@ there). This record adapts that pattern to a NestJS + PostgreSQL tenant API.
 - Cached values are JSON-normalized (`Date` becomes ISO string, `undefined`
   fields drop), matching what the HTTP JSON layer already returns.
 - Initial cached namespaces: `dashboard` (`getSummary`, `getOverview`),
-  `properties` (list, summary, paginated, by id), and `feature-flags`
-  (`resolveForOrganization`, `isEnabled`). Auth tokens, sessions, 2FA data,
-  and payment secrets are never cached.
+  `properties` (list, summary, paginated, by id), `feature-flags`
+  (`resolveForOrganization`, `isEnabled`), `businesses` (list, summary,
+  paginated, by id), `spaces` (list, by id), `tenants` (list, paginated, by
+  id), `members` (directory list), `leases` (list, by id), `buildings` and
+  `floors` (list by parent, by id), `inventory` (product list, search,
+  barcode lookup, low-stock, by id), `pos` (OTC items, recent orders), and the
+  `rent`, `finance`, `lodge`, and `dormitory` summaries. Scope-sensitive reads
+  include the normalized filter/scope in the key. Auth tokens, sessions, 2FA
+  data, and payment secrets are never cached.
 - Tests cover disabled mode, command failures/recovery, tenant isolation,
   invalidation, TTLs, and uncached partial dashboard fallbacks; existing e2e
   suites run without Redis configured to prove the DB-only path is unchanged.

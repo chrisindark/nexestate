@@ -4,8 +4,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { runSequentially } from '../common/async.util.js';
 import {
   addDaysYmd,
@@ -46,7 +53,25 @@ export class LeasesService {
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
     private readonly audit: AuditService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.LEASES,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   private asOptionalString(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -369,6 +394,35 @@ export class LeasesService {
       includeVoid?: boolean;
     },
   ): Promise<Lease[]> {
+    const expiringWithinDays =
+      filters?.expiringWithinDays !== undefined &&
+      Number.isFinite(filters.expiringWithinDays) &&
+      filters.expiringWithinDays >= 0
+        ? filters.expiringWithinDays
+        : null;
+    const key = hashCacheKey({
+      status: filters?.status ?? null,
+      tenantId: filters?.tenantId ?? null,
+      spaceId: filters?.spaceId ?? null,
+      expiringWithinDays,
+      includeVoid: Boolean(filters?.includeVoid),
+      today: getTodayKolkata(),
+    });
+    return this.cached(orgId, `list:${key}`, () =>
+      this.loadAllLeases(orgId, filters),
+    );
+  }
+
+  private async loadAllLeases(
+    orgId: string,
+    filters?: {
+      status?: LeaseStatus;
+      tenantId?: string;
+      spaceId?: string;
+      expiringWithinDays?: number;
+      includeVoid?: boolean;
+    },
+  ): Promise<Lease[]> {
     const where: string[] = ['l.organization_id = $1'];
     const params: unknown[] = [orgId];
     let idx = 2;
@@ -494,6 +548,12 @@ export class LeasesService {
   }
 
   async getLeaseById(orgId: string, id: string): Promise<Lease> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadLeaseById(orgId, id),
+    );
+  }
+
+  private async loadLeaseById(orgId: string, id: string): Promise<Lease> {
     const res = await this.db.tenantQuery(
       orgId,
       `SELECT

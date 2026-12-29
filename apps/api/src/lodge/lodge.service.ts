@@ -4,8 +4,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { runSequentially } from '../common/async.util.js';
 import {
   daysInMonth,
@@ -55,7 +62,10 @@ import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
 
 @Injectable()
 export class LodgeService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
 
   private asOptionalTimestamp(value: unknown): string | null {
     if (value === null || value === undefined) return null;
@@ -2410,6 +2420,41 @@ export class LodgeService {
   }
 
   async getSummary(
+    orgId: string,
+    scope?: {
+      businessIds: 'all' | string[];
+      propertyIds: 'all' | string[];
+    },
+  ): Promise<LodgeSummary> {
+    const key = hashCacheKey({
+      businessIds:
+        scope === undefined
+          ? 'all'
+          : scope.businessIds === 'all'
+            ? 'all'
+            : [...new Set(scope.businessIds)].sort(),
+      propertyIds:
+        scope === undefined
+          ? 'all'
+          : scope.propertyIds === 'all'
+            ? 'all'
+            : [...new Set(scope.propertyIds)].sort(),
+      today: getTodayKolkata(),
+    });
+    const loader = () => this.loadSummary(orgId, scope);
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.LODGE,
+        key: `summary:${key}`,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
+
+  private async loadSummary(
     orgId: string,
     scope?: {
       businessIds: 'all' | string[];

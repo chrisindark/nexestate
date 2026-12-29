@@ -1,14 +1,16 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { makeCacheHarness } from '../../test/support/cache-test-doubles.js';
 import {
   assertCanManageBusinesses,
   assertCanReadBusinesses,
 } from '../auth/access-control.util.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import type { CacheService } from '../cache/cache.service.js';
 import type { FunnelService } from '../funnel/funnel.service.js';
 import { BusinessesService } from './businesses.service.js';
 
-function setup() {
+function setup(cache?: CacheService) {
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
   const client = {
     query: vi.fn(async (sql: string, params?: unknown[]) => {
@@ -32,7 +34,7 @@ function setup() {
   const funnel = {
     recordMilestone,
   } as unknown as FunnelService;
-  const service = new BusinessesService(db as never, funnel);
+  const service = new BusinessesService(db as never, funnel, cache);
   return { service, db, client, queries, funnel, recordMilestone };
 }
 
@@ -410,5 +412,53 @@ describe('BusinessesService space assignment & lease coexistence', () => {
     expect(() =>
       assertCanManageBusinesses(financeManager, { businessId: 'biz-1' }),
     ).toThrow(ForbiddenException);
+  });
+});
+
+describe('BusinessesService caching', () => {
+  it('caches list reads per organization and reloads after invalidation', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setup(cache);
+    db.tenantQuery.mockResolvedValue({ rows: [] });
+
+    await service.getAllBusinesses('org-1');
+    await service.getAllBusinesses('org-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+
+    await cache.invalidateOrg('org-1');
+    await service.getAllBusinesses('org-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps paginated entries separate per scope and filter', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setup(cache);
+    db.tenantQuery.mockResolvedValue({ rows: [] });
+
+    const filters = { page: 1, limit: 25 };
+    await service.getBusinessesPaginated('org-1', {
+      ...filters,
+      allowedBusinessIds: ['biz-1'],
+    });
+    await service.getBusinessesPaginated('org-1', {
+      ...filters,
+      allowedBusinessIds: ['biz-1'],
+    });
+    await service.getBusinessesPaginated('org-1', {
+      ...filters,
+      allowedBusinessIds: ['biz-2'],
+    });
+    await service.getBusinessesPaginated('org-1', {
+      ...filters,
+      allowedBusinessIds: ['biz-2'],
+      search: 'cafe',
+    });
+
+    expect(db.tenantQuery).toHaveBeenCalledTimes(6);
+    await service.getBusinessesPaginated('org-1', {
+      ...filters,
+      allowedBusinessIds: ['biz-2'],
+    });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(6);
   });
 });
