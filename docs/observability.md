@@ -4,6 +4,22 @@ Zero-budget setup (decisions 2026-12-12; Vercel envs, alerts, and all three
 app monitors completed 2026-12-24): Sentry SaaS free tier for errors,
 email-only alerts, web-only source maps for now, UptimeRobot free for uptime.
 
+## Structured logging (API)
+
+The NestJS API writes one JSON object per log line via `JsonLogger`
+(`apps/api/src/common/json-logger.ts`), wired in `createConfiguredApp()` with
+Nest log buffering enabled so startup logs are structured too. Each line
+includes `timestamp`, `level`, `service`, `environment`, `context`, `message`,
+request `correlationId`, `method`, `path`, `userId`, `organizationId`,
+`actorUserId`/impersonation fields when present, plus sanitized structured
+metadata (HTTP requests include `event=http_request`, `statusCode`, and
+`durationMs`). Sensitive metadata keys (`authorization`, `cookie`, `password`,
+`secret`, `token`, `apiKey`, etc.) are replaced with `[REDACTED]`; errors keep
+their stack separately. `LOG_LEVEL` (default `info`; set `debug` for verbose
+output) controls the threshold. Info/warn writes to stdout; error/fatal writes
+to stderr. Sentry remains the error/APM sink; JSON logs are for Vercel/container
+log collection.
+
 ## Sentry projects
 
 Three projects in the same Sentry org (`christopher-paul`; DSNs already

@@ -661,6 +661,15 @@ A dashboard presents mock data as live data.
 
 ## 8. Practical delivery workflow
 
+### Cross-Repo CI Gates & Hygiene *(2026-12-29)*
+
+- [x] **Capability evidence drift guard** (`scripts/check-doc-capabilities.mjs` + `docs/capability-evidence.json`, wired into `pnpm check:docs` and `.github/workflows/ci.yml` `docs` job).
+- [x] **Markdown link & conflict-marker guard** (`scripts/check-doc-links.mjs`) and **strict dependency pinning guard** (`scripts/check-pinned-deps.mjs`) in `docs` job.
+- [x] **POS Web CI parity**: Added `pos-web` lint, Vitest unit tests, and Next.js production build alongside `property-web` in `.github/workflows/ci.yml` `web` job.
+- [x] **API coverage ratchet gate**: Added `scripts/coverage-thresholds.mjs` + `scripts/check-coverage.mjs` (`lines: 53`, `statements: 52`, `functions: 50`, `branches: 40`, calibrated below 2026-12-29 baseline `55.00% / 54.37% / 52.24% / 42.67%`), `pnpm coverage:check`, artifact upload, and sticky PR comment in `.github/workflows/ci.yml` `coverage` job.
+- [x] **Dependabot coverage & label sync**: Added `/apps/pos-web` Docker updates to `.github/dependabot.yml`, kept `.github/workflows/sync-labels.yml` active, and added `issues: write` to `.github/workflows/dependabot-automation.yml`.
+- [ ] **Dependabot Auto-Merge (intentionally disabled/commented out)**: Kept commented out in `.github/workflows/dependabot-automation.yml` because CI checks alone cannot guarantee dependency upgrades will not introduce subtle behavioral regressions.
+
 For each feature:
 
 1.  **Inspect:** Check existing code and schema before editing.

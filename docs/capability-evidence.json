@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "description": "Canonical registry of documented Nexestate capabilities and their evidence. Verified by scripts/check-doc-capabilities.mjs.",
+  "capabilities": [
+    {
+      "id": "correlation-and-tenant-context",
+      "doc": "docs/observability.md",
+      "claim": "correlationId",
+      "source": "apps/api/src/common/middlewares.ts",
+      "export": "correlationIdMiddleware",
+      "test": "apps/api/src/common/middlewares.spec.ts",
+      "testNeedle": "sets X-Correlation-ID header and seeds user/tenant AsyncLocalStorage context"
+    },
+    {
+      "id": "structured-json-logging",
+      "doc": "docs/observability.md",
+      "claim": "JsonLogger",
+      "source": "apps/api/src/common/json-logger.ts",
+      "export": "JsonLogger",
+      "test": "apps/api/src/common/json-logger.spec.ts",
+      "testNeedle": "JsonLogger"
+    },
+    {
+      "id": "fail-open-redis-cache",
+      "doc": "README.md",
+      "claim": "redis:7-alpine",
+      "source": "apps/api/src/cache/redis-cache.service.ts",
+      "export": "RedisCacheService",
+      "test": "apps/api/src/cache/redis-cache.service.spec.ts",
+      "testNeedle": "stays fail-open when the initial connection is refused"
+    },
+    {
+      "id": "openapi-contract-export",
+      "doc": "docs/openapi.md",
+      "claim": "apps/api/openapi.json",
+      "source": "scripts/check-openapi.mjs",
+      "export": "operationId",
+      "test": "apps/property-web/src/tests/openapi-client.spec.ts",
+      "testNeedle": "interpolates path params, serializes query params, and sends typed JSON bodies"
+    },
+    {
+      "id": "money-invariants",
+      "doc": "README.md",
+      "claim": "apps/api",
+      "source": "apps/api/src/common/money-invariants.util.ts",
+      "export": "evaluateMoneyInvariants",
+      "test": "apps/api/src/common/money-invariants.util.spec.ts",
+      "testNeedle": "flags total drift, duplicate finance posting, and stock mismatch"
+    },
+    {
+      "id": "pos-web-route-protection",
+      "doc": "README.md",
+      "claim": "apps/pos-web",
+      "source": "scripts/check-pinned-deps.mjs",
+      "export": "MANIFESTS",
+      "test": "apps/pos-web/src/tests/pos-web.spec.tsx",
+      "testNeedle": "protects all POS app routes via Next 16 proxy.ts"
+    }
+  ]
+}

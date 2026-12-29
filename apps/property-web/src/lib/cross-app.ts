@@ -1,5 +1,7 @@
+import { publicEnv } from './env';
+
 const rawPosUrl =
-  process.env.NEXT_PUBLIC_POS_URL?.trim() ||
+  publicEnv.NEXT_PUBLIC_POS_URL?.trim() ||
   (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3001');
 
 export const POS_APP_URL = rawPosUrl.replace(/\/+$/, '');
