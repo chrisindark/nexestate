@@ -1,5 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
+import { ExternalAppLink } from '@/components/ExternalAppLink';
+import { getPosUrl } from '@/lib/cross-app';
 import {
   ArrowRight,
   BookOpen,
@@ -63,9 +65,9 @@ const GLOSSARY = [
   {
     icon: ShoppingBag,
     term: 'Bill',
-    plain: 'A sale recorded at the shop counter. It is also called a receipt when printed.',
+    plain: 'A sale recorded at the shop counter in the POS app. It is also called a receipt when printed.',
     example: 'Example: 2 packets of chips sold for ₹50.',
-    href: '/pos',
+    href: '/businesses',
   },
   {
     icon: Landmark,
@@ -106,7 +108,7 @@ export default function HelpPage() {
             { label: 'Add a property', href: '/properties' },
             { label: 'Add buildings, floors, spaces', href: '/properties' },
             { label: 'Add businesses or tenants', href: '/businesses' },
-            { label: 'Create leases or bills', href: '/pos' },
+            { label: 'Create leases', href: '/leases' },
             { label: 'Track money in Finance', href: '/finance' },
           ]}
         />
@@ -133,13 +135,14 @@ export default function HelpPage() {
                 </div>
                 <p className="text-sm leading-relaxed text-zinc-300">{item.plain}</p>
                 <p className="text-xs leading-relaxed text-zinc-500">{item.example}</p>
-                <Link
-                  href={item.href}
+                <ExternalAppLink
+                  href={item.term === 'Bill' ? getPosUrl('/pos') : null}
+                  fallbackHref={item.href}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
                 >
                   Open {item.term.toLowerCase()}
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
+                </ExternalAppLink>
               </Card>
             );
           })}

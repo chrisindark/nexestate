@@ -127,8 +127,8 @@ export function PosToolbar({
       className="border-b border-zinc-800/80 bg-zinc-900/40 print:hidden"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 space-y-2.5">
-        {/* Row 1: business selector, space/status badges, and checkout link */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
+        {/* Row 1: business selector and space/status badges */}
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
               <label
@@ -181,7 +181,11 @@ export function PosToolbar({
             )}
           </div>
 
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+        </div>
+
+        {/* Row 2: scrollable action strip */}
+        <div className="-mx-4 sm:-mx-6 lg:-mx-8 overflow-x-auto overscroll-x-contain px-4 sm:px-6 lg:px-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex w-max items-center gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
             {onOpenCashierPin &&
               (activeCashier ? (
                 <div className="inline-flex items-center rounded-lg border border-emerald-500/35 bg-emerald-500/10 overflow-hidden">
@@ -366,7 +370,7 @@ export function PosToolbar({
           </div>
         </div>
 
-        {/* Row 2: workspace tabs */}
+        {/* Row 3: workspace tabs */}
         <TabBar
           tabs={WORKSPACE_TABS}
           value={activeTab}

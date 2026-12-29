@@ -1,23 +1,25 @@
 # Observability: Sentry + uptime monitoring
 
-Zero-budget setup (decisions 2026-12-12): Sentry SaaS free tier for errors,
+Zero-budget setup (decisions 2026-12-12; Vercel envs, alerts, and all three
+app monitors completed 2026-12-24): Sentry SaaS free tier for errors,
 email-only alerts, web-only source maps for now, UptimeRobot free for uptime.
 
 ## Sentry projects
 
-Two projects in the same Sentry org (DSNs already configured in `apps/api/.env`
-and `apps/property-web/.env`):
+Three projects in the same Sentry org (`christopher-paul`; DSNs already
+configured in `apps/api/.env`, `apps/property-web/.env`, and Vercel):
 
 | Project | DSN env | Captures |
 | --- | --- | --- |
 | API (`nexestate-api`) | `SENTRY_DSN` in `apps/api` | NestJS API 5xx + handled service failures |
-| Web (`nexestate-web`) | `NEXT_PUBLIC_SENTRY_DSN` (+ server `SENTRY_DSN`) in `apps/property-web` | Browser, Server Components, edge, `proxy.ts`, error boundaries |
+| Web (`nexestate-property-web`) | `NEXT_PUBLIC_SENTRY_DSN` (+ server `SENTRY_DSN`) in `apps/property-web` | Browser, Server Components, edge, `proxy.ts`, error boundaries |
+| POS (`nexestate-pos-web`) | `NEXT_PUBLIC_SENTRY_DSN` (+ server `SENTRY_DSN`) in `apps/pos-web` | Browser, Server Components, edge, `proxy.ts`, error boundaries |
 
 PII collection is disabled in every SDK init (no user info, cookies, headers,
 bodies, query params, or DB query data; `scrubSentryEvent` redacts further).
-Session Replay stays off. Environments: `production` in Vercel,
-`development` from local machines/docker (set `SENTRY_ENVIRONMENT` explicitly
-in Vercel Production envs for both projects).
+Session Replay stays off. Environments: `production` in Vercel Production,
+`preview` in Vercel Preview, `development` from local machines/docker
+(`SENTRY_ENVIRONMENT` set explicitly in Vercel envs for all three projects).
 
 Quota watch: free tier is ~5k errors/mo. `SENTRY_TRACES_SAMPLE_RATE=0.1` also
 consumes performance quota — review usage in Sentry after a week of real
@@ -28,64 +30,63 @@ Smoke test (2026-12-12): a manually captured exception from the local docker
 stack (`P0.1 observability smoke test`, event `bf9b30ead38649edb5f203a155f3bd6e`)
 landed in the API project tagged `development` — flow verified end-to-end.
 
-## Alert rules (dashboard — founder action, email only)
+## Alert rules (live, email only)
 
-**Deferred by founder decision (2026-12-12):** no auth token and no alert
-rules for now — founder monitors new signups (admin dashboard) and the Sentry
-issue dashboard manually. Re-enable this section (token + rules below) before
-external users onboard. Source-map upload stays inert until the token exists.
+Configured 2026-12-24 in **each** of the three Sentry projects as issue-stream
+workflows (Monitors → Alerts in the current Sentry UI):
 
-Create in **each** project (Settings → Alerts → Issues → Create Alert):
+1. **New issue (instant email)** — trigger *A new issue is created*
+   (`first_seen_event`) → email to `chrisindark.notafraid@gmail.com`
+2. **Regression (instant email)** — trigger *A resolved issue regresses*
+   (`regression_event`) → email to `chrisindark.notafraid@gmail.com`
 
-1. **New issue (instant email)**
-   - Condition: *An issue is first seen*
-   - Action: *Send an email notification* → your email
-2. **Regression (instant email)**
-   - Condition: *A resolved issue regresses*
-   - Action: *Send an email notification* → your email
-3. Optional later: spike rule (*issue frequency* > 10 events / 10 min) once
-   traffic exists; skip until then to keep the free-tier inbox quiet.
-
+The default *Send a notification for high priority issues* workflow stays
+enabled in each project. Optional later: a spike rule (*issue frequency* >
+10 events / 10 min) once traffic exists; skip for now to keep the inbox quiet.
 No Slack/Discord by decision (2026-12-12): email only, instant per new issue.
 
-## Source maps (web only for now)
+## Source maps (web apps)
 
-`apps/property-web/next.config.ts` wraps the config in
-`withSentryConfig` from `@sentry/nextjs/config` (the `./config` subpath is
-required in v11 — the main entry does not export it at runtime).
+`apps/property-web/next.config.ts` and `apps/pos-web/next.config.ts` wrap the
+config in `withSentryConfig` from `@sentry/nextjs/config` (the `./config`
+subpath is required in v11 — the main entry does not export it at runtime).
 Upload runs at build time and is **skipped gracefully** when the three env
 vars are absent, so local/CI builds without them still pass (verified
 2026-12-12).
 
-Enable per deployment:
+Vercel envs (Production + Preview) are configured on both web projects:
 
-1. Sentry → Settings → Account → Auth Tokens → Create token with scopes:
-   `project:releases`, `project:write` (org read is included by default
-   templates). Copy once; it is not shown again.
-2. Vercel project `property-web` → Settings → Environment Variables
-   (Production + Preview, Sensitive):
-   - `SENTRY_ORG` = org slug (from the DSN/settings URL)
-   - `SENTRY_PROJECT` = web project slug
-   - `SENTRY_AUTH_TOKEN` = token above
-3. Redeploy; the build log should show source maps uploaded to a release
-   named after the commit. Stack traces in Sentry then resolve to
-   TypeScript sources.
+| Vercel project | `SENTRY_ORG` | `SENTRY_PROJECT` | `SENTRY_ENVIRONMENT` |
+| --- | --- | --- | --- |
+| `nexestate-web` | `christopher-paul` | `nexestate-property-web` | `production` / `preview` |
+| `nexestate-pos-web` | `christopher-paul` | `nexestate-pos-web` | `production` / `preview` |
 
-API source maps are deferred (Nest output is unminified and readable;
-revisit when `apps/pos-web` ships and do both server apps together).
+`SENTRY_AUTH_TOKEN` (Sensitive) is set on both web projects plus
+`nexestate-api` from the personal token `nexestate-vercel-sourcemaps`
+(scopes `org:read`, `project:read`, `project:releases`, `project:write`).
+Redeploys on 2026-12-24 logged *Successfully uploaded source maps to Sentry*
+for both `nexestate-web` and `nexestate-pos-web`; stack traces resolve to
+TypeScript sources.
+
+API source maps are deferred (Nest output is unminified and readable); the API
+Vercel project still carries `SENTRY_ORG`/`SENTRY_PROJECT`/`SENTRY_AUTH_TOKEN`
+for release metadata if that changes later.
 
 ## Uptime monitoring (UptimeRobot, free)
 
-Two monitors configured by founder (2026-12-12), 5-minute interval,
-email alert contact:
+Three monitors with 5-minute interval and email alert contact
+`chrisindark.notafraid@gmail.com`:
 
-| Monitor | URL | Expect |
-| --- | --- | --- |
-| Web app | production web origin `/` | HTTP 200 |
-| API health | production API origin `/api/v1/health` | HTTP 200, `database: up` |
+| Monitor | URL | Expect | Monitor ID |
+| --- | --- | --- | --- |
+| Web app | `https://nexestate-web.vercel.app/` | HTTP 200 | `805000215` |
+| POS web | `https://nexestate-pos-web.vercel.app/` | HTTP 200 | `805151117` |
+| API health | `https://nexestate-eta.vercel.app/api/v1/health` | HTTP 200, `database: up` | `805000206` |
 
-Notes: when `apps/pos-web` ships, add a third monitor for it (separate
-project, separate page). Alert routing stays email-only by decision.
+Notes: each app (property web, POS web) and the shared API have independent
+monitors, so a POS outage does not page as a property outage and vice versa.
+Alert routing stays email-only by decision; status-page decision is deferred
+until paying customers exist.
 
 ## Scheduled / Background Jobs (P1.6)
 
@@ -107,6 +108,7 @@ process and no Redis queue. Scheduled and async jobs execute through
   - `export-jobs` (async workspace export sweeper)
   - `audit-log-retention` (retention pruning job)
   - `notifications-sweep` (tenant/guest reminder sweep)
+  - `dorm-recurring-billing` (daily dormitory cycle charge generation)
   - `owner-digest` (weekly/monthly automated owner digest emails via `MailService`; opt-in per organization, kill switch `JOB_OWNER_DIGEST_DISABLED=true`)
 - **Retry semantics:** the run endpoint always returns HTTP 200 — judge by
   `results[].status` and the `public.jobs` audit rows. Re-running with the
@@ -134,14 +136,16 @@ env var is set in the Vercel project, Vercel attaches it automatically as
 the job then executes inside that single short-lived invocation (subject to
 the function's max duration) and records its run in `public.jobs`.
 
-`apps/api/vercel.json` has **no `crons` entry yet — by design.** Add entries only
-for server-side jobs (`export-jobs`, `audit-log-retention`, `notifications-sweep`), e.g.:
+`apps/api/vercel.json` schedules daily `notifications-sweep` and
+`dorm-recurring-billing` jobs. Other server-side jobs (`export-jobs`,
+`audit-log-retention`) can be added the same way:
 
 ```json
 "crons": [
   { "path": "/api/v1/internal/jobs/run?jobName=export-jobs", "schedule": "0 19 * * *" },
   { "path": "/api/v1/internal/jobs/run?jobName=audit-log-retention", "schedule": "30 20 * * *" },
-  { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" }
+  { "path": "/api/v1/internal/jobs/run?jobName=notifications-sweep", "schedule": "0 3 * * *" },
+  { "path": "/api/v1/internal/jobs/run?jobName=dorm-recurring-billing", "schedule": "15 3 * * *" }
 ]
 ```
 

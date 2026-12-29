@@ -103,7 +103,7 @@ export type SignupGateMode =
 export class AppConfigService extends ConfigService<AppConfiguration, true> {}
 
 export const LOCAL_DATABASE_URL =
-  'postgresql://nexestate_app:nexestate_app@postgres.nexestate.orb.local:5432/nexestate';
+  'postgresql://nexestate_app:nexestate_app@localhost:5432/nexestate';
 
 /**
  * Public fallbacks committed to this repository. They are convenient in

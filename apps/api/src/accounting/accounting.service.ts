@@ -470,7 +470,7 @@ export class AccountingService {
                AND sr.status = 'COMPLETED'
                AND (sr.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
                ${businessId ? 'AND sr.business_id = $4' : ''}
-             GROUP BY sr.id, so.invoice_number, b.id, c.id, soi.hsn_sac_code, soi.gst_rate_bps
+             GROUP BY sr.id, so.id, b.id, c.id, soi.hsn_sac_code, soi.gst_rate_bps
              ORDER BY sr.created_at ASC, sr.id ASC;`,
             businessId
               ? [orgId, fromDate, toDate, businessId]
@@ -603,7 +603,7 @@ export class AccountingService {
               ta.name AS "transferAccountName",
               ft.amount_paise AS "amountPaise",
               ft.payment_method AS "paymentMethod",
-              ft.counterparty_name AS "counterpartyName",
+              ft.counterparty AS "counterpartyName",
               ft.reference_number AS "referenceNumber",
               p.name AS "propertyName",
               b.name AS "businessName",
@@ -612,7 +612,7 @@ export class AccountingService {
              FROM public.finance_transactions ft
              LEFT JOIN public.finance_categories fc ON fc.id = ft.category_id
              LEFT JOIN public.finance_accounts fa ON fa.id = ft.account_id
-             LEFT JOIN public.finance_accounts ta ON ta.id = ft.transfer_to_account_id
+             LEFT JOIN public.finance_accounts ta ON ta.id = ft.transfer_account_id
              LEFT JOIN public.properties p ON p.id = ft.property_id
              LEFT JOIN public.businesses b ON b.id = ft.business_id
              LEFT JOIN public.leases l ON l.id = ft.lease_id

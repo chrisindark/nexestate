@@ -456,19 +456,9 @@ export class OrganizationsService implements OnModuleInit {
     if (!trimmed) {
       throw new BadRequestException('Timezone cannot be empty.');
     }
-    if (typeof Intl.supportedValuesOf === 'function') {
-      const supported = Intl.supportedValuesOf('timeZone');
-      if (supported.includes(trimmed)) {
-        return trimmed;
-      }
-      // Allow UTC / Etc/UTC explicitly even if omitted in some ICU tables
-      if (trimmed === 'UTC' || trimmed === 'Etc/UTC') {
-        return trimmed;
-      }
-      throw new BadRequestException(
-        `Unsupported IANA timezone identifier: ${trimmed}`,
-      );
-    }
+    // Validate with Intl.DateTimeFormat rather than supportedValuesOf: some
+    // ICU builds list legacy aliases (e.g. Asia/Calcutta) and omit widely used
+    // identifiers like Asia/Kolkata even though DateTimeFormat accepts them.
     try {
       new Intl.DateTimeFormat('en-US', { timeZone: trimmed });
       return trimmed;

@@ -2,14 +2,17 @@ FROM node:26-alpine
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
+RUN npm install -g pnpm@11.22.0 --no-audit --no-fund
 
 # Copy workspace manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/package.json
+COPY packages/types/package.json ./packages/types/package.json
+COPY scripts ./scripts
 
 RUN pnpm install --filter api... --frozen-lockfile
 
+COPY packages/types ./packages/types
 COPY apps/api ./apps/api
 
 WORKDIR /app/apps/api

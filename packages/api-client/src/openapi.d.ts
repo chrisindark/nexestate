@@ -4,22 +4,6 @@
  */
 
 export interface paths {
-    "/api/v1": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["AppController_getProjectName_v1"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/audit-logs": {
         parameters: {
             query?: never;
@@ -1493,6 +1477,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lodge/reservations/{id}/settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LodgeController_getReservationSettlementPreview_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lodge/reservations/{id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["LodgeController_extendReservation_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lodge/reservations/{id}/check-out": {
         parameters: {
             query?: never;
@@ -1797,6 +1813,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dormitory/allocations/{id}/settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DormitoryController_getAllocationSettlementPreview_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dormitory/allocations/{id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DormitoryController_extendAllocation_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dormitory/allocations/{id}/move-out": {
         parameters: {
             query?: never;
@@ -1903,6 +1951,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["DormitoryController_recordDeposit_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/internal/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InternalJobsController_listRuns_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/internal/jobs/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["InternalJobsController_runGet_v1"];
+        put?: never;
+        post: operations["InternalJobsController_runPost_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3317,38 +3397,6 @@ export interface paths {
         patch: operations["SupportController_updateStatus_v1"];
         trace?: never;
     };
-    "/api/v1/internal/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["InternalJobsController_listRuns_v1"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/internal/jobs/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["InternalJobsController_runGet_v1"];
-        put?: never;
-        post: operations["InternalJobsController_runPost_v1"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/organizations/current/export": {
         parameters: {
             query?: never;
@@ -4597,7 +4645,14 @@ export interface components {
             taxInclusive?: boolean;
             notes?: string;
         };
+        ExtendLodgeReservationDto: {
+            checkOutDate: string;
+            nightlyRatePaise?: number;
+            notes?: string;
+        };
         CheckOutReservationDto: {
+            asOfDate?: string;
+            allowOutstandingBalance?: boolean;
             markDirty?: boolean;
             notes?: string;
         };
@@ -4664,7 +4719,8 @@ export interface components {
             bedType?: "single" | "lower_bunk" | "upper_bunk";
             /** @enum {string} */
             genderPolicy?: "mixed" | "male" | "female";
-            monthlyFeePaise: number;
+            monthlyFeePaise?: number;
+            weeklyFeePaise?: number;
             dailyFeePaise?: number;
             securityDepositPaise?: number;
             isSellable?: boolean;
@@ -4683,6 +4739,7 @@ export interface components {
             /** @enum {string} */
             genderPolicy?: "mixed" | "male" | "female";
             monthlyFeePaise?: number;
+            weeklyFeePaise?: number;
             dailyFeePaise?: number;
             securityDepositPaise?: number;
             isSellable?: boolean;
@@ -4739,8 +4796,15 @@ export interface components {
             taxInclusive?: boolean;
             notes?: string;
         };
+        ExtendDormAllocationDto: {
+            endDate?: string;
+            openEnded?: boolean;
+            feeAmountPaise?: number;
+            notes?: string;
+        };
         MoveOutDormAllocationDto: {
             moveOutDate?: string;
+            allowOutstandingBalance?: boolean;
             markDirty?: boolean;
             notes?: string;
         };
@@ -4786,6 +4850,13 @@ export interface components {
             paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE" | "CARD" | "OTHER";
             referenceNumber?: string;
             notes?: string;
+        };
+        RunJobDto: {
+            jobName?: string;
+            idempotencyKey?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
         };
         CreateTenantDto: {
             /** @enum {string} */
@@ -5462,13 +5533,6 @@ export interface components {
             /** @enum {string} */
             status: "open" | "in_progress" | "resolved" | "closed";
         };
-        RunJobDto: {
-            jobName?: string;
-            idempotencyKey?: string;
-            payload?: {
-                [key: string]: unknown;
-            };
-        };
         SeedDemoDto: {
             /** @enum {string} */
             mode?: "full" | "property" | "pos";
@@ -5513,12 +5577,16 @@ export interface components {
             leaseExpiryAlertEnabled?: boolean;
             leaseExpiryDaysBefore?: number;
             lodgeConfirmationEnabled?: boolean;
+            lodgeCheckoutReminderEnabled?: boolean;
+            lodgeCheckoutDaysBefore?: number;
             dormFeeReminderEnabled?: boolean;
+            dormStayEndReminderEnabled?: boolean;
+            dormStayEndDaysBefore?: number;
             creditReminderEnabled?: boolean;
         };
         SendNotificationDto: {
             /** @enum {string} */
-            triggerType: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+            triggerType: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "lodge_checkout_reminder" | "dorm_fee_due" | "dorm_stay_end_reminder" | "credit_reminder";
             /** @enum {string} */
             channel: "email" | "whatsapp_link";
             entityId: string;
@@ -5681,25 +5749,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    AppController_getProjectName_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string;
-                };
-            };
-        };
-    };
     AuditController_list_v1: {
         parameters: {
             query?: {
@@ -5720,6 +5769,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5739,6 +5789,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5762,6 +5813,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5792,6 +5844,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5809,6 +5862,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5828,6 +5882,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5849,6 +5904,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5868,6 +5924,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5889,6 +5946,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5910,6 +5968,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -5927,6 +5986,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5950,6 +6010,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5969,6 +6030,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5992,6 +6054,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6015,6 +6078,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6034,6 +6098,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6053,6 +6118,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6074,6 +6140,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6095,6 +6162,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6112,6 +6180,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6133,6 +6202,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6152,6 +6222,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6177,6 +6248,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6202,6 +6274,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6225,6 +6298,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6248,6 +6322,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6273,6 +6348,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6292,6 +6368,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6314,6 +6391,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6337,6 +6415,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6358,6 +6437,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6375,6 +6455,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6394,6 +6475,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6419,6 +6501,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6440,6 +6523,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6457,6 +6541,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6478,6 +6563,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6495,6 +6581,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6518,6 +6605,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6535,6 +6623,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6558,6 +6647,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6577,6 +6667,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6670,6 +6761,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6693,6 +6785,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6716,6 +6809,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6735,6 +6829,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6756,6 +6851,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6781,6 +6877,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6802,6 +6899,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6821,6 +6919,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6846,6 +6945,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6867,6 +6967,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6892,6 +6993,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6913,6 +7015,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6932,6 +7035,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6957,6 +7061,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6978,6 +7083,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7003,6 +7109,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7024,6 +7131,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7047,6 +7155,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7068,6 +7177,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7093,6 +7203,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7114,6 +7225,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7139,6 +7251,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7160,6 +7273,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7183,6 +7297,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7206,6 +7321,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7225,6 +7341,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7246,6 +7363,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7271,6 +7389,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7292,6 +7411,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -7315,6 +7435,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7337,6 +7458,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7356,6 +7478,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7377,6 +7500,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7398,6 +7522,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7426,6 +7551,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7447,6 +7573,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7468,6 +7595,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7491,6 +7619,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7514,6 +7643,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7537,6 +7667,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7562,6 +7693,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7587,6 +7719,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7608,6 +7741,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7629,6 +7763,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7654,6 +7789,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7679,6 +7815,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7698,6 +7835,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7721,6 +7859,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7742,6 +7881,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7765,6 +7905,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7789,6 +7930,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7813,6 +7955,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7838,6 +7981,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7863,6 +8007,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7888,6 +8033,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7913,6 +8059,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7938,6 +8085,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7968,6 +8116,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7991,6 +8140,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8018,6 +8168,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8039,6 +8190,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8064,6 +8216,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8089,6 +8242,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8114,6 +8268,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8133,6 +8288,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8152,6 +8308,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8174,6 +8331,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8198,6 +8356,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8221,6 +8380,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8242,6 +8402,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -8265,6 +8426,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8286,6 +8448,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8309,6 +8472,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8334,6 +8498,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8360,6 +8525,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8383,6 +8549,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8404,6 +8571,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8429,6 +8597,55 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    LodgeController_getReservationSettlementPreview_v1: {
+        parameters: {
+            query?: {
+                asOfDate?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LodgeController_extendReservation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendLodgeReservationDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8454,6 +8671,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8479,6 +8697,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8504,6 +8723,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8529,6 +8749,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8554,6 +8775,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8579,6 +8801,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8604,6 +8827,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8623,6 +8847,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8642,6 +8867,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8667,6 +8893,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8690,6 +8917,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8711,6 +8939,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -8734,6 +8963,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8756,6 +8986,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8781,6 +9012,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8804,6 +9036,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8825,6 +9058,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -8848,6 +9082,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8869,6 +9104,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8892,6 +9128,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8917,6 +9154,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8940,6 +9178,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8963,6 +9202,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8984,6 +9224,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9005,6 +9246,55 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    DormitoryController_getAllocationSettlementPreview_v1: {
+        parameters: {
+            query?: {
+                moveOutDate?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DormitoryController_extendAllocation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendDormAllocationDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9030,6 +9320,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9055,6 +9346,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9080,6 +9372,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9105,6 +9398,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9130,6 +9424,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9155,6 +9450,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9180,6 +9476,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9187,6 +9484,67 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
+            };
+        };
+    };
+    InternalJobsController_listRuns_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InternalJobsController_runGet_v1: {
+        parameters: {
+            query?: {
+                jobName?: string;
+                idempotencyKey?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    InternalJobsController_runPost_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunJobDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -9205,6 +9563,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9228,6 +9587,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9249,6 +9609,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9274,6 +9635,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9295,6 +9657,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 204 response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -9318,6 +9681,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9341,6 +9705,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9362,6 +9727,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9387,6 +9753,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9412,6 +9779,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9433,6 +9801,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9454,6 +9823,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9479,6 +9849,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9504,6 +9875,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9529,6 +9901,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9548,6 +9921,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9567,6 +9941,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9588,6 +9963,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9609,6 +9985,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9636,6 +10013,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9663,6 +10041,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9686,6 +10065,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9713,6 +10093,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9737,6 +10118,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9761,6 +10143,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9784,6 +10167,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9811,6 +10195,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9836,6 +10221,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9861,6 +10247,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9884,6 +10271,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9911,6 +10299,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9930,6 +10319,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9953,6 +10343,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9978,6 +10369,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10001,6 +10393,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10022,6 +10415,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10049,6 +10443,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10071,6 +10466,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10097,6 +10493,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10119,6 +10516,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10139,6 +10537,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10165,6 +10564,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10188,6 +10588,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10215,6 +10616,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10239,6 +10641,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10267,6 +10670,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10291,6 +10695,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10312,6 +10717,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10337,6 +10743,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10358,6 +10765,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10383,6 +10791,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10408,6 +10817,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10434,6 +10844,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10459,6 +10870,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10482,6 +10894,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10503,6 +10916,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10528,6 +10942,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10550,6 +10965,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10574,6 +10990,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10600,6 +11017,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10623,6 +11041,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10650,6 +11069,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10673,6 +11093,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10694,6 +11115,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10715,6 +11137,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10742,6 +11165,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10769,6 +11193,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10797,6 +11222,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10824,6 +11250,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10845,6 +11272,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10872,6 +11300,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10894,6 +11323,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10916,6 +11346,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10939,6 +11370,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10964,6 +11396,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10990,6 +11423,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11012,6 +11446,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11040,6 +11475,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11069,6 +11505,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11093,6 +11530,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11120,6 +11558,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11148,6 +11587,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11175,6 +11615,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11196,6 +11637,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11216,6 +11658,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11242,6 +11685,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11268,6 +11712,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11287,6 +11732,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11312,6 +11758,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11334,6 +11781,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11358,6 +11806,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11385,6 +11834,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11406,6 +11856,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11431,6 +11882,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11457,6 +11909,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11480,6 +11933,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11505,6 +11959,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11531,6 +11986,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11554,6 +12010,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11580,6 +12037,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11604,6 +12062,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11623,6 +12082,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11644,6 +12104,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11667,6 +12128,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11688,6 +12150,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11713,6 +12176,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11737,6 +12201,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11758,6 +12223,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11783,6 +12249,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11808,6 +12275,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11834,6 +12302,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11853,6 +12322,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11876,6 +12346,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -11897,6 +12368,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11922,6 +12394,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11929,64 +12402,6 @@ export interface operations {
                 content: {
                     "application/json": Record<string, never>;
                 };
-            };
-        };
-    };
-    InternalJobsController_listRuns_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    InternalJobsController_runGet_v1: {
-        parameters: {
-            query?: {
-                jobName?: string;
-                idempotencyKey?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    InternalJobsController_runPost_v1: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RunJobDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -11999,6 +12414,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12018,6 +12434,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12039,6 +12456,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12062,6 +12480,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12081,6 +12500,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12104,6 +12524,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12123,6 +12544,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12147,6 +12569,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12170,6 +12593,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12195,6 +12619,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12216,6 +12641,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12237,6 +12663,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12256,6 +12683,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12275,6 +12703,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12298,6 +12727,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12319,6 +12749,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12338,6 +12769,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12361,6 +12793,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12374,7 +12807,7 @@ export interface operations {
     NotificationsController_listLogs_v1: {
         parameters: {
             query?: {
-                triggerType?: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "dorm_fee_due" | "credit_reminder";
+                triggerType?: "rent_due" | "rent_overdue" | "rent_receipt" | "lease_expiry" | "lodge_confirmation" | "lodge_checkout_reminder" | "dorm_fee_due" | "dorm_stay_end_reminder" | "credit_reminder";
                 channel?: "email" | "whatsapp_link";
                 status?: "pending" | "sent" | "prepared" | "skipped" | "failed";
                 search?: string;
@@ -12387,6 +12820,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12408,6 +12842,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12429,6 +12864,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12453,6 +12889,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12477,6 +12914,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12499,6 +12937,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12516,6 +12955,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12535,6 +12975,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12560,6 +13001,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12586,6 +13028,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12608,6 +13051,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12632,6 +13076,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12655,6 +13100,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12676,6 +13122,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12701,6 +13148,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12726,6 +13174,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12748,6 +13197,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12771,6 +13221,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12796,6 +13247,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12818,6 +13270,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12841,6 +13294,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12866,6 +13320,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12887,6 +13342,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12908,6 +13364,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12929,6 +13386,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12946,6 +13404,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12969,6 +13428,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12992,6 +13452,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13015,6 +13476,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13038,6 +13500,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13059,6 +13522,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13080,6 +13544,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13103,6 +13568,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13125,6 +13591,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13148,6 +13615,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13167,6 +13635,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13184,6 +13653,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13207,6 +13677,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13229,6 +13700,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13248,6 +13720,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13271,6 +13744,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description HTTP 201 response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -13293,6 +13767,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description HTTP 200 response */
             200: {
                 headers: {
                     [name: string]: unknown;

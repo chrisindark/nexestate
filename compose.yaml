@@ -1,5 +1,31 @@
 name: nexestate
 
+# Local development stack for Nexestate.
+#
+# Core infrastructure (Postgres 17.12 + Redis 7) starts with plain:
+#   docker compose up -d
+#
+# The full containerised stack (migrate + API + property web + POS web) uses
+# the `full` profile:
+#   docker compose --env-file .env.local --profile full up -d --build
+#
+# Every service publishes its port on the host loopback interface (127.0.0.1)
+# so host tools and local dev processes can connect via localhost:
+#   API:          http://localhost:4000/api/v1
+#   property-web: http://localhost:3000
+#   pos-web:      http://localhost:3001
+#   Postgres:     localhost:5432
+#   Redis:        localhost:6379
+#
+# Override host-side ports with POSTGRES_PORT / REDIS_PORT / API_PORT /
+# WEB_PORT / POS_WEB_PORT (defaults match the local dev ports).
+# Containers still reach each other over the compose network by service name
+# (postgres:5432, redis:6379, api:4000); the Next.js /api rewrite uses the
+# internal WEB_API_PROXY_URL so browser-facing URLs can stay on localhost.
+#
+# Secrets come from root `.env.local` (git-ignored, loaded with --env-file or
+# per-service env_file below). Copy `.env.docker.example` to get started.
+
 services:
   postgres:
     image: postgres:17.12-alpine
@@ -10,8 +36,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-nexestate}
       TZ: Asia/Kolkata
       PGTZ: Asia/Kolkata
-    expose:
-      - "5432"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -27,20 +53,9 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    # volatile-lru keeps the non-TTL cache version/epoch counters alive while
-    # still evicting cached entries (all entries carry a TTL) under pressure.
-    command:
-      [
-        "redis-server",
-        "--appendonly",
-        "yes",
-        "--maxmemory",
-        "256mb",
-        "--maxmemory-policy",
-        "volatile-lru",
-      ]
-    expose:
-      - "6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -59,6 +74,9 @@ services:
     command: []
     environment:
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
+      DATABASE_URL: postgresql://${APP_DB_ROLE:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
+      DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
+      DATABASE_SSL: "false"
       MIGRATION_LOCK_TIMEOUT: ${MIGRATION_LOCK_TIMEOUT:-5s}
       APP_DB_ROLE: ${APP_DB_ROLE:-nexestate_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-nexestate_app}
@@ -73,40 +91,31 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile.dev
     working_dir: /app/apps/api
-    expose:
-      - "4000"
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    # Root .env.local wins over apps/api/.env; explicit environment below wins
+    # over both and points database/Redis at the Compose network.
+    env_file:
+      - path: apps/api/.env
+        required: false
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
     environment:
       NODE_ENV: development
       PORT: 4000
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://web.nexestate.orb.local:3000,http://localhost:3000,http://web:3000}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,http://web:3000,http://pos-web:3001}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
-      DATABASE_URL: postgresql://${APP_DB_USER:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
+      DATABASE_URL: postgresql://${APP_DB_ROLE:-nexestate_app}:${APP_DB_PASSWORD:-nexestate_app}@postgres:5432/${POSTGRES_DB:-nexestate}
       DATABASE_SSL: "false"
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
       APP_DB_ROLE: ${APP_DB_ROLE:-nexestate_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-nexestate_app}
-      # Secrets/config pass-through (e.g. from --env-file .env.local) so a
-      # restored production-copy database behaves like production: TOTP
-      # secrets stay decryptable, Supabase Auth stays the cloud project.
-      TWO_FACTOR_SECRET: ${TWO_FACTOR_SECRET:-}
-      COOKIE_SECRET: ${COOKIE_SECRET:-}
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
-      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
-      SIGNUP_GATE_MODE: ${SIGNUP_GATE_MODE:-approval_required}
-      PLATFORM_ADMIN_USER_IDS: ${PLATFORM_ADMIN_USER_IDS:-}
-      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
-      BREVO_API_KEY: ${BREVO_API_KEY:-}
-      MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:-}
-      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Nexestate}
-      MAIL_REPLY_TO_EMAIL: ${MAIL_REPLY_TO_EMAIL:-}
-      CRON_SECRET: ${CRON_SECRET:-}
-      # Optional read cache. Unset REDIS_URL (or set REDIS_ENABLED=false) to
-      # serve every read from PostgreSQL; Redis failures fail open regardless.
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      REDIS_ENABLED: ${REDIS_ENABLED:-true}
-      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-nexestate}
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - ./apps/api:/app/apps/api
       - /app/node_modules
@@ -118,6 +127,18 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   web:
     profiles: ["full"]
@@ -125,16 +146,63 @@ services:
       context: .
       dockerfile: apps/property-web/Dockerfile.dev
     working_dir: /app/apps/property-web
-    expose:
-      - "3000"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    env_file:
+      - path: apps/property-web/.env
+        required: false
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
     environment:
       NODE_ENV: development
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.nexestate.orb.local:4000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_POS_URL: ${NEXT_PUBLIC_POS_URL:-http://localhost:3001}
+      NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
     volumes:
       - ./apps/property-web:/app/apps/property-web
       - /app/node_modules
       - /app/apps/property-web/node_modules
       - /app/apps/property-web/.next
+    depends_on:
+      api:
+        condition: service_started
+
+  pos-web:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: apps/pos-web/Dockerfile.dev
+    working_dir: /app/apps/pos-web
+    ports:
+      - "127.0.0.1:${POS_WEB_PORT:-3001}:3001"
+    # POS shares the public Supabase/Sentry browser config with property-web;
+    # apps/pos-web/.env, when present, overrides it.
+    env_file:
+      - path: apps/property-web/.env
+        required: false
+      - path: apps/pos-web/.env
+        required: false
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3001}
+      NEXT_PUBLIC_PROPERTY_URL: ${NEXT_PUBLIC_PROPERTY_URL:-http://localhost:3000}
+      NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
+    volumes:
+      - ./apps/pos-web:/app/apps/pos-web
+      - /app/node_modules
+      - /app/apps/pos-web/node_modules
+      - /app/apps/pos-web/.next
     depends_on:
       api:
         condition: service_started

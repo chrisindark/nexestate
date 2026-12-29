@@ -43,9 +43,15 @@ export class ConfigureDormBedDto {
   @IsIn(DORM_GENDER_POLICIES)
   genderPolicy?: DormGenderPolicy;
 
+  @IsOptional()
   @IsInt()
   @Min(0)
-  monthlyFeePaise: number;
+  monthlyFeePaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  weeklyFeePaise?: number;
 
   @IsOptional()
   @IsInt()

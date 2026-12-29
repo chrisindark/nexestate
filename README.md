@@ -11,8 +11,9 @@
 Nexestate is structured as a monorepo containing:
 
 - **`apps/api`**: NestJS v12 backend modular monolith (ESM, Vitest, API scoped to `/api/v1`, running on port `4000`).
-- **`apps/property-web`**: Next.js frontend application (App Router, React 19, Tailwind CSS 4, running on port `3000`).
-- **`docs/`**: Architecture Decision Records (ADRs) and technical notes.
+- **`apps/property-web`**: Next.js property-management frontend (App Router, React 19, Tailwind CSS 4, port `3000`).
+- **`apps/pos-web`**: Standalone Next.js POS frontend (billing, inventory, GST; port `3001`).
+- **`docs/`**: Architecture Decision Records (ADRs) and technical notes (including the [`OpenAPI export`](./docs/openapi.md) contract for chain-mcp).
 - **`roadmap.md`**: Complete product and engineering roadmap from Phase 0 baseline through operational modules.
 
 ### Strict Version Pinning Policy
@@ -27,7 +28,7 @@ In accordance with project standards, all packages in all `package.json` files a
 
 - **Node.js**: `>= 22.0.0`
 - **pnpm**: `>= 11.0.0`
-- **Docker / OrbStack** (for local PostgreSQL 17.12 Alpine — matches production Supabase — Redis 7 Alpine, and optional full-container dev)
+- **Docker / OrbStack** (for local PostgreSQL 17.12 Alpine — matches production Supabase — Redis 7 Alpine, API, and both web apps; see [`docs/docker.md`](./docs/docker.md))
 
 ### 1. Installation
 
@@ -51,7 +52,7 @@ cp apps/property-web/.env.example apps/property-web/.env
 
 ### 3. Running Development Servers
 
-`compose.yaml` uses `expose:` instead of host `ports:` so no ports are allocated on your machine. Access services via their Docker/OrbStack hostnames (e.g. `postgres.nexestate.orb.local`, `redis.nexestate.orb.local`, `api.nexestate.orb.local`, `web.nexestate.orb.local`).
+`compose.yaml` publishes Postgres, Redis, API, property-web, and pos-web on host loopback (`127.0.0.1`) ports so host tools and local processes can connect via `localhost`: Postgres `5432`, Redis `6379`, API `4000`, property-web `3000`, pos-web `3001`. Override them with `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `WEB_PORT`, and `POS_WEB_PORT` when sibling local stacks need different ports. Containers still reach each other over the Compose network by service name.
 
 #### Option A: Hybrid Local Development (Recommended Daily Workflow)
 
@@ -78,15 +79,26 @@ pnpm dev:api
 pnpm dev:property-web
 ```
 
-#### Option B: Full Containerized Development (All 4 Services)
+#### Option B: Full Containerized Development (All 6 Services)
 
-Spin up separate `postgres`, `redis`, `migrate`, `api` (`apps/api/Dockerfile.dev`), and `web` (`apps/property-web/Dockerfile.dev`) containers:
+Spin up `postgres` (`postgres:17.12-alpine`), `redis` (`redis:7-alpine`), one-shot `migrate`, `api` (`apps/api/Dockerfile.dev`), `web` (`apps/property-web/Dockerfile.dev`), and `pos-web` (`apps/pos-web/Dockerfile.dev`):
 
 ```bash
-docker compose --profile full up --build
+# one-time: copy the local stack env template and fill required values
+cp .env.docker.example .env
+
+docker compose --profile full up -d --build
+docker compose --profile full ps
+docker compose --profile full logs -f api web pos-web
 ```
 
-Then open `http://web.nexestate.orb.local:3000` (pointing to `http://api.nexestate.orb.local:4000/api/v1`).
+Open:
+- Property web: `http://localhost:3000`
+- POS web: `http://localhost:3001`
+- API health: `http://localhost:4000/api/v1/health`
+- Swagger UI: `http://localhost:4000/api/docs`
+
+See [`docs/docker.md`](./docs/docker.md) for env precedence, verification commands, production-image build checks, and reset/troubleshooting steps.
 
 ---
 
@@ -120,7 +132,7 @@ For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-trans
 ## Production Deployment
 
 - **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/property-web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
-- **Containers (Render / Railway)** → Deploy `apps/api/Dockerfile` and `apps/property-web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
+- **Containers (Render / Railway)** → Build `apps/api/Dockerfile`, `apps/property-web/Dockerfile`, and `apps/pos-web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
 - **PostgreSQL** → Managed on **Supabase**.
 
 ---
@@ -138,6 +150,9 @@ pnpm lint
 
 # Run unit tests
 pnpm test
+
+# Check the committed OpenAPI artifact and client types are current
+pnpm check:openapi
 
 # Run e2e tests
 pnpm test:e2e

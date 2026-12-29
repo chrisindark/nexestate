@@ -77,11 +77,13 @@ import {
   LodgeOperationalStatus,
   LodgeReservation,
   LodgeReservationStatus,
+  LodgeSettlementPreview,
   LodgeRoom,
   LodgeRoomCategory,
   LodgeSummary,
   DormAllocation,
   DormAllocationStatus,
+  DormSettlementPreview,
   DormBed,
   DormBedType,
   DormRoom,
@@ -218,9 +220,38 @@ import {
 import { captureApiError } from './sentry';
 import { clearTwoFactorGrant, getTwoFactorGrant } from './two-factor-grant';
 
+const CORRELATION_ID_HEADER = 'X-Correlation-ID';
+const REQUEST_ID_HEADER = 'X-Request-ID';
+const SAFE_CORRELATION_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
 function normalizeApiBase(rawUrl: string | undefined): string {
   const trimmed = (rawUrl || 'http://localhost:4000').trim().replace(/\/+$/, '');
   return trimmed;
+}
+
+export function withCorrelationHeaders(headersInit?: HeadersInit): Headers {
+  const headers = new Headers(headersInit);
+  const suppliedCorrelation = headers.get(CORRELATION_ID_HEADER)?.trim();
+  const correlationId =
+    suppliedCorrelation && SAFE_CORRELATION_ID_RE.test(suppliedCorrelation)
+      ? suppliedCorrelation
+      : createCorrelationId();
+  headers.set(CORRELATION_ID_HEADER, correlationId);
+  const suppliedRequest = headers.get(REQUEST_ID_HEADER)?.trim();
+  if (!suppliedRequest || !SAFE_CORRELATION_ID_RE.test(suppliedRequest)) {
+    headers.set(REQUEST_ID_HEADER, correlationId);
+  }
+  return headers;
+}
+
+export function fetchWithCorrelation(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  return fetch(input, {
+    ...init,
+    headers: withCorrelationHeaders(init?.headers),
+  });
 }
 
 // Same-origin `/api/*` rewrite in next.config.ts keeps browser calls free of
@@ -295,10 +326,14 @@ export async function apiFetch(
       headers.set('x-impersonation-id', impersonationId);
     }
   }
+  const suppliedCorrelationId = headers.get('X-Correlation-ID')?.trim();
   const correlationId =
-    headers.get('X-Correlation-ID') ?? createCorrelationId();
-  if (!headers.has('X-Correlation-ID')) {
-    headers.set('X-Correlation-ID', correlationId);
+    suppliedCorrelationId && SAFE_CORRELATION_ID_RE.test(suppliedCorrelationId)
+      ? suppliedCorrelationId
+      : createCorrelationId();
+  headers.set('X-Correlation-ID', correlationId);
+  if (!headers.has(REQUEST_ID_HEADER)) {
+    headers.set(REQUEST_ID_HEADER, correlationId);
   }
 
   const method = (fetchInit.method ?? 'GET').toUpperCase();
@@ -2901,9 +2936,38 @@ export async function checkInLodgeReservation(
   return handleResponse<LodgeReservation>(res);
 }
 
+export async function getLodgeSettlementPreview(
+  id: string,
+  asOfDate?: string,
+): Promise<LodgeSettlementPreview> {
+  const qs = asOfDate ? `?asOfDate=${encodeURIComponent(asOfDate)}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/lodge/reservations/${id}/settlement${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<LodgeSettlementPreview>(res);
+}
+
+export async function extendLodgeReservation(
+  id: string,
+  data: { checkOutDate: string; nightlyRatePaise?: number; notes?: string },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
 export async function checkOutLodgeReservation(
   id: string,
-  data?: { markDirty?: boolean; notes?: string },
+  data?: {
+    asOfDate?: string;
+    allowOutstandingBalance?: boolean;
+    markDirty?: boolean;
+    notes?: string;
+  },
 ): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/check-out`, {
     method: 'POST',
@@ -3115,7 +3179,8 @@ export async function configureDormBed(data: {
   bedName?: string;
   bedType?: DormBedType;
   genderPolicy?: DormGenderPolicy;
-  monthlyFeePaise: number;
+  monthlyFeePaise?: number;
+  weeklyFeePaise?: number;
   dailyFeePaise?: number;
   securityDepositPaise?: number;
   isSellable?: boolean;
@@ -3140,6 +3205,7 @@ export async function updateDormBed(
     bedType?: DormBedType;
     genderPolicy?: DormGenderPolicy;
     monthlyFeePaise?: number;
+    weeklyFeePaise?: number;
     dailyFeePaise?: number;
     securityDepositPaise?: number;
     isSellable?: boolean;
@@ -3249,9 +3315,45 @@ export async function moveInDormAllocation(id: string): Promise<DormAllocation> 
   return handleResponse<DormAllocation>(res);
 }
 
+export async function getDormSettlementPreview(
+  id: string,
+  moveOutDate?: string,
+): Promise<DormSettlementPreview> {
+  const qs = moveOutDate
+    ? `?moveOutDate=${encodeURIComponent(moveOutDate)}`
+    : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/dormitory/allocations/${id}/settlement${qs}`,
+    { cache: 'no-store' },
+  );
+  return handleResponse<DormSettlementPreview>(res);
+}
+
+export async function extendDormAllocation(
+  id: string,
+  data: {
+    endDate?: string;
+    openEnded?: boolean;
+    feeAmountPaise?: number;
+    notes?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
 export async function moveOutDormAllocation(
   id: string,
-  data?: { moveOutDate?: string; markDirty?: boolean; notes?: string },
+  data?: {
+    moveOutDate?: string;
+    allowOutstandingBalance?: boolean;
+    markDirty?: boolean;
+    notes?: string;
+  },
 ): Promise<DormAllocation> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/move-out`, {
     method: 'POST',
@@ -3504,7 +3606,7 @@ export async function revokeInvitation(invitationId: string): Promise<void> {
 
 export async function previewInvitation(token: string): Promise<InvitationPreview> {
   const qs = new URLSearchParams({ token });
-  const res = await fetch(`${API_BASE}/api/v1/invitations/preview?${qs.toString()}`, {
+  const res = await fetchWithCorrelation(`${API_BASE}/api/v1/invitations/preview?${qs.toString()}`, {
     cache: 'no-store',
   });
   return handleResponse<InvitationPreview>(res);
@@ -4497,7 +4599,7 @@ export async function updateMenuItemMetadata(
 export async function fetchPublicCafeMenu(
   businessId: string,
 ): Promise<PublicCafeMenuResponse> {
-  const res = await fetch(
+  const res = await fetchWithCorrelation(
     `${API_BASE}/api/v1/pos/public-menu/${encodeURIComponent(businessId)}`,
     { cache: 'no-store' },
   );
@@ -4908,7 +5010,7 @@ export async function cancelPaymentLink(id: string): Promise<PaymentLink> {
 export async function fetchPublicPaymentLink(
   token: string,
 ): Promise<PublicPaymentLinkView> {
-  const res = await fetch(
+  const res = await fetchWithCorrelation(
     `${API_BASE}/api/v1/payment-links/public/${encodeURIComponent(token)}`,
     { cache: 'no-store' },
   );
@@ -4957,7 +5059,7 @@ export async function revokePortalToken(
 export async function fetchPublicPortal(
   token: string,
 ): Promise<PublicPortalSummary> {
-  const res = await fetch(
+  const res = await fetchWithCorrelation(
     `${API_BASE}/api/v1/portal/public/${encodeURIComponent(token)}`,
     { cache: 'no-store' },
   );
@@ -4973,7 +5075,7 @@ export async function submitPublicPortalTicket(
     priority?: MaintenancePriority;
   },
 ): Promise<MaintenanceTicket> {
-  const res = await fetch(
+  const res = await fetchWithCorrelation(
     `${API_BASE}/api/v1/portal/public/${encodeURIComponent(token)}/tickets`,
     {
       method: 'POST',

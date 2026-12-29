@@ -360,4 +360,61 @@ describe('NotificationsService', () => {
     });
     expect(mail.sendTransactional).toHaveBeenCalledTimes(1);
   });
+
+  it('persists all notification settings columns with the new reminder fields', async () => {
+    const { service, client } = setup();
+    client.query.mockResolvedValue({
+      rows: [
+        {
+          organizationId: 'org-1',
+          emailEnabled: true,
+          whatsappLinksEnabled: true,
+          rentDueReminderEnabled: true,
+          rentDueDaysBefore: 3,
+          rentOverdueReminderEnabled: true,
+          rentReceiptEmailEnabled: true,
+          leaseExpiryAlertEnabled: true,
+          leaseExpiryDaysBefore: 30,
+          lodgeConfirmationEnabled: true,
+          lodgeCheckoutReminderEnabled: true,
+          lodgeCheckoutDaysBefore: 2,
+          dormFeeReminderEnabled: true,
+          dormStayEndReminderEnabled: true,
+          dormStayEndDaysBefore: 4,
+          creditReminderEnabled: true,
+          updatedAt: null,
+        },
+      ],
+    });
+
+    await service.updateSettings(
+      'org-1',
+      { lodgeCheckoutDaysBefore: 2, dormStayEndDaysBefore: 4 },
+      ownerUser,
+    );
+
+    const updateCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO public.notification_settings'),
+    );
+    expect(updateCall).toBeTruthy();
+    expect(updateCall?.[1]).toEqual([
+      'org-1',
+      true,
+      true,
+      true,
+      3,
+      true,
+      true,
+      true,
+      30,
+      true,
+      true,
+      2,
+      true,
+      true,
+      4,
+      true,
+      'user-owner',
+    ]);
+  });
 });

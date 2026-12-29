@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { getPosUrl } from '@/lib/cross-app';
+import { ExternalAppLink } from '@/components/ExternalAppLink';
 import {
   AlertCircle,
   ArrowRight,
@@ -11,6 +13,7 @@ import {
   Building2,
   CircleHelp,
   DoorOpen,
+  ExternalLink,
   Landmark,
   Layers,
   LayoutGrid,
@@ -205,14 +208,21 @@ export default function DashboardPage() {
               </LinkButton>
             )}
             {canReadPos && (
-              <LinkButton
-                href={businesses.length === 1 ? `/pos/${businesses[0].id}` : '/pos'}
-                variant={hasModuleAccess(profile, 'properties', 'manage') ? 'secondary' : 'primary'}
-                size="sm"
+              <ExternalAppLink
+                href={getPosUrl(
+                  businesses.length === 1 ? `/pos/${encodeURIComponent(businesses[0].id)}` : '/pos',
+                )}
+                fallbackHref="/businesses"
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                  hasModuleAccess(profile, 'properties', 'manage')
+                    ? 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                }`}
               >
                 <ShoppingBag className="w-4 h-4" aria-hidden="true" />
                 <span>Open POS</span>
-              </LinkButton>
+                <ExternalLink className="w-3.5 h-3.5 opacity-75" aria-hidden="true" />
+              </ExternalAppLink>
             )}
             {canReadLodge && !canReadPos && (
               <LinkButton href="/lodge" variant="primary" size="sm">
@@ -445,10 +455,15 @@ export default function DashboardPage() {
                       </div>
                     </div>
                     {canReadPos && (
-                      <LinkButton href={`/pos/${biz.id}`} variant="secondary" size="sm">
+                      <ExternalAppLink
+                        href={getPosUrl(`/pos/${encodeURIComponent(biz.id)}`)}
+                        fallbackHref="/businesses"
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                      >
                         <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>POS</span>
-                      </LinkButton>
+                        <ExternalLink className="w-3 h-3 opacity-75" aria-hidden="true" />
+                      </ExternalAppLink>
                     )}
                   </div>
                 ))}

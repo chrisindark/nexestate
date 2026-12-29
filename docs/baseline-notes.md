@@ -167,9 +167,9 @@ pnpm dev
 ```bash
 docker compose --profile full up --build
 ```
-Access via OrbStack/Docker hosts:
-- Frontend: `http://web.nexestate.orb.local:3000`
-- Backend API: `http://api.nexestate.orb.local:4000/api/v1`
+Access via host loopback ports:
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:4000/api/v1`
 
 ---
 

@@ -2,16 +2,18 @@
 
 FROM node:26-alpine AS base
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
+RUN npm install -g pnpm@11.22.0 --no-audit --no-fund
 
 FROM base AS builder
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json ./apps/api/package.json
+COPY packages/types/package.json ./packages/types/package.json
 # The API build script invokes the repo-root runtime boot check.
 COPY scripts ./scripts
 
 RUN pnpm install --filter api... --frozen-lockfile
 
+COPY packages/types ./packages/types
 COPY apps/api ./apps/api
 RUN pnpm --filter api run build \
   && pnpm --filter api deploy --prod --legacy /prod/api

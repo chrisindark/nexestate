@@ -5,45 +5,46 @@ import { LEGAL } from '@/lib/legal';
 
 export const metadata: Metadata = {
   title: { absolute: 'Refund & Cancellation Policy — Nexestate' },
-  description: 'Draft refund and cancellation policy for Nexestate subscriptions.',
+  description: 'Refund and cancellation policy for the Nexestate free beta.',
 };
 
 const sections: readonly LegalSection[] = [
   {
     id: 'current-status',
-    title: '1. Current status',
+    title: '1. Current status: free beta',
     paragraphs: [
-      'Nexestate does not currently collect subscription payments. This draft exists so the policy is ready before paid plans launch; it must not be treated as a promise of a refund or cancellation right until the placeholders are completed and the policy is reviewed.',
+      'Nexestate does not currently collect subscription payments. The service is offered as a free beta, no paid plans are active, and we do not store payment card or bank details.',
+      'Because no charges are made during the beta, no refund is due and no cancellation fee applies. If paid plans are introduced later, this policy will be updated before any charge is made.',
     ],
   },
   {
     id: 'paid-plans',
     title: '2. Paid plans when introduced',
     paragraphs: [
-      `The plan, price, billing cycle, renewal terms and refund conditions will be shown in the product before any charge is made. The applicable refund window is: ${LEGAL.refundWindow}.`,
-      `Payments, when enabled, will be handled by ${LEGAL.paymentProvider}. Nexestate does not store full card details.`,
+      'If we introduce paid plans, the applicable plan, price, billing cycle, renewal terms, cancellation procedure and refund conditions will be shown in the product before you agree to be charged.',
+      'Any paid-plan terms, including the applicable refund window, will be published on this page and in the product before billing starts. Nothing in this free-beta policy creates a right to a refund for a paid plan that has not yet launched.',
     ],
   },
   {
     id: 'cancellation',
-    title: '3. Cancellation',
+    title: '3. Ending use during the beta',
     paragraphs: [
-      'Cancellation mechanics, whether access continues until the end of a billing period, and any read-only export period: [TODO: define cancellation flow and effect on data access].',
-      'You remain responsible for exporting records you need before access ends. Data retention after cancellation is described in the Data Retention & Security summary.',
+      'You can stop using Nexestate at any time during the beta. A primary workspace owner can also export workspace data and permanently delete the workspace from the settings area; permanent deletion removes workspace data and private files from the active database and storage after the required confirmations.',
+      'If you do not have access to the workspace settings or need help closing your account, contact us at the address below. You remain responsible for exporting records you need before access ends. Data retention after deletion is described in the Data Retention & Security summary.',
     ],
   },
   {
     id: 'exceptions',
-    title: '4. Duplicates, fraud and chargebacks',
+    title: '4. Future billing disputes',
     paragraphs: [
-      `Duplicate charges, suspected fraud and payment disputes will be reviewed case by case. Contact us before opening a chargeback where possible so we can resolve the issue directly: ${LEGAL.supportEmail}.`,
+      'The free beta does not collect payments, so billing disputes and chargebacks do not arise during the beta. For any future paid plan, duplicate charges, suspected fraud and payment disputes will be reviewed case by case, and you should contact us before opening a chargeback where possible.',
     ],
   },
   {
     id: 'contact',
     title: '5. Contact',
     paragraphs: [
-      `Refund and cancellation requests can be sent to ${LEGAL.grievanceEmail}, ${LEGAL.grievanceOfficer}, ${LEGAL.entityName}, ${LEGAL.registeredAddress}.`,
+      `Questions about this policy or a future billing matter can be sent to ${LEGAL.grievanceEmail}, ${LEGAL.grievanceOfficer}, ${LEGAL.entityName}, ${LEGAL.registeredAddress}.`,
     ],
   },
 ];
@@ -52,7 +53,7 @@ export default function RefundsPage() {
   return (
     <LegalPage
       title="Refund & Cancellation Policy"
-      summary={`Draft policy for ${LEGAL.entityName} subscriptions, published ahead of paid plans.`}
+      summary={`This policy explains billing, refunds and cancellation for ${LEGAL.entityName} during the free beta.`}
       sections={sections}
     />
   );

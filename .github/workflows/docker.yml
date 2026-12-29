@@ -29,6 +29,9 @@ jobs:
           - service: web
             dockerfile: apps/property-web/Dockerfile
             image: ghcr.io/chrisindark/nexestate-web
+          - service: pos-web
+            dockerfile: apps/pos-web/Dockerfile
+            image: ghcr.io/chrisindark/nexestate-pos-web
     permissions:
       contents: read
       packages: write
@@ -45,7 +48,7 @@ jobs:
 
       - name: Log in to GHCR (publish only on push)
         if: github.event_name == 'push'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}

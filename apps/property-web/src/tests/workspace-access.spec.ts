@@ -26,12 +26,12 @@ function makeProfile(
 }
 
 describe('Workspace module access (UX layer)', () => {
-  it('lands pos_only workspaces on POS and hides property routes', () => {
+  it('lands pos_only workspaces on local businesses and hides removed /pos routes', () => {
     const profile = makeProfile(['pos']);
-    expect(getDefaultLandingRoute(profile)).toBe('/pos');
+    expect(getDefaultLandingRoute(profile)).toBe('/businesses');
 
-    expect(isRouteEnabled(profile, '/pos')).toBe(true);
-    expect(isRouteEnabled(profile, '/pos/checkout')).toBe(true);
+    expect(isRouteEnabled(profile, '/pos')).toBe(false);
+    expect(isRouteEnabled(profile, '/pos/checkout')).toBe(false);
     expect(isRouteEnabled(profile, '/businesses')).toBe(true);
     expect(isRouteEnabled(profile, '/dashboard')).toBe(false);
     expect(isRouteEnabled(profile, '/properties')).toBe(false);
@@ -89,7 +89,7 @@ describe('Workspace module access (UX layer)', () => {
     const profile = makeProfile([]);
     expect(getDefaultLandingRoute(profile)).toBe('/dashboard');
     expect(isRouteEnabled(profile, '/properties')).toBe(true);
-    expect(isRouteEnabled(profile, '/pos')).toBe(true);
+    expect(isRouteEnabled(profile, '/pos')).toBe(false);
     expect(isRouteEnabled(profile, '/dormitory')).toBe(true);
   });
 
@@ -107,7 +107,7 @@ describe('Workspace module access (UX layer)', () => {
       role: 'staff',
       scopes,
     });
-    expect(isRouteEnabled(staff, '/pos')).toBe(true);
+    expect(isRouteEnabled(staff, '/pos')).toBe(false);
     expect(isRouteEnabled(staff, '/lodge')).toBe(false);
   });
 });

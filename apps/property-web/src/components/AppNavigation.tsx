@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  ExternalLink,
   FileText,
   FolderLock,
   Gauge,
@@ -34,6 +35,7 @@ import {
   hasModuleAccess,
   isRouteEnabled,
 } from '@/lib/workspace-access';
+import { getPosUrl } from '@/lib/cross-app';
 import { CommandPalette } from '@nexestate/pos-ui';
 import { CreateMenu, QUICK_CREATE_ACTIONS } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
@@ -57,7 +59,6 @@ const NAV_ITEMS: NavEntry[] = [
   { label: 'Finance', href: '/finance', icon: Landmark, description: 'Income, expenses, and accounts' },
   { label: 'Lodge', href: '/lodge', icon: BedDouble, description: 'Room stays, guests, and folios' },
   { label: 'Dormitory', href: '/dormitory', icon: Bed, description: 'Bed allocations, residents, and fees' },
-  { label: 'POS', href: '/pos', icon: ShoppingBag, description: 'Shop billing and inventory' },
 ];
 
 const STATIC_MORE_ITEMS = [
@@ -108,6 +109,8 @@ export function AppNavigation() {
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     isRouteEnabled(activeProfile, item.href),
   );
+  const posAppUrl =
+    hasModuleAccess(activeProfile, 'pos', 'read') ? getPosUrl('/pos') : null;
   const quickCreateLinks = QUICK_CREATE_ACTIONS.filter((action) =>
     hasModuleAccess(activeProfile, action.module, action.level),
   ).map((action) => ({
@@ -295,6 +298,18 @@ export function AppNavigation() {
                   ⌘K
                 </kbd>
               </button>
+              {posAppUrl && (
+                <a
+                  href={posAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>POS App</span>
+                  <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                </a>
+              )}
               <ThemeToggle />
               <CreateMenu />
               <UserMenu />
@@ -379,6 +394,24 @@ export function AppNavigation() {
             onClick={() => setMoreOpen(false)}
           />
         ))}
+        {posAppUrl && (
+          <a
+            href={posAppUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMoreOpen(false)}
+            className="flex items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-zinc-800/80"
+          >
+            <ShoppingBag className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
+                <span>Open POS App</span>
+                <ExternalLink className="h-3 w-3 text-zinc-400" aria-hidden="true" />
+              </div>
+              <div className="text-xs text-zinc-400">Shop billing and inventory</div>
+            </div>
+          </a>
+        )}
       </Menu>
       <CommandPalette
         open={searchOpen}

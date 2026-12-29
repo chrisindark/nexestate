@@ -65,7 +65,27 @@ export class UpdateNotificationSettingsDto {
 
   @IsOptional()
   @IsBoolean()
+  lodgeCheckoutReminderEnabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  lodgeCheckoutDaysBefore?: number;
+
+  @IsOptional()
+  @IsBoolean()
   dormFeeReminderEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  dormStayEndReminderEnabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  dormStayEndDaysBefore?: number;
 
   @IsOptional()
   @IsBoolean()

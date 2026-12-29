@@ -2,7 +2,11 @@ import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 import { buildContentSecurityPolicy } from "./src/lib/csp";
 
-const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000")
+const apiOrigin = (
+  process.env.WEB_API_PROXY_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:4000"
+)
   .trim()
   .replace(/\/+$/, "");
 const proxyApi = process.env.NEXT_PUBLIC_API_PROXY !== "false";

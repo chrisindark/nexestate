@@ -5,6 +5,8 @@ import {
   formatMoneyFromPaise,
   normalizeWhatsAppDigits,
   renderCreditReminderMessage,
+  renderDormStayEndReminderMessage,
+  renderLodgeCheckoutReminderMessage,
   renderRentDueMessage,
   renderRentReceiptMessage,
 } from './notification-templates.util.js';
@@ -66,5 +68,42 @@ describe('notification-templates.util', () => {
     });
     expect(credit.subject).toContain('Corner Mart');
     expect(credit.text).toContain('450.00');
+  });
+
+  it('renders lodge checkout and dorm stay-end reminders including overstay copy', () => {
+    const lodge = renderLodgeCheckoutReminderMessage({
+      orgName: 'Greenview',
+      guestName: 'Arjun',
+      reservationNumber: 'RES-1',
+      roomLabel: '101',
+      checkOutDate: '2026-12-20',
+      isOverdue: false,
+    });
+    expect(lodge.subject).toContain('Check-out Reminder');
+    expect(lodge.text).toContain('extend your stay');
+
+    const lodgeOverdue = renderLodgeCheckoutReminderMessage({
+      orgName: 'Greenview',
+      guestName: 'Arjun',
+      reservationNumber: 'RES-1',
+      roomLabel: '101',
+      checkOutDate: '2026-12-20',
+      isOverdue: true,
+      overdueDays: 3,
+    });
+    expect(lodgeOverdue.subject).toContain('Overdue Check-out');
+    expect(lodgeOverdue.text).toContain('3 days overdue');
+
+    const dorm = renderDormStayEndReminderMessage({
+      orgName: 'Greenview',
+      residentName: 'Meera',
+      allocationNumber: 'DALL-1',
+      bedLabel: 'B-01',
+      endDate: '2026-12-20',
+      isOverdue: true,
+      overdueDays: 2,
+    });
+    expect(dorm.subject).toContain('Dormitory Stay Overdue');
+    expect(dorm.text).toContain('2 days overdue');
   });
 });

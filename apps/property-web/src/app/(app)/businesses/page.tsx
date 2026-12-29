@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { hasBusinessManageAccess, isModuleEnabled } from '@/lib/workspace-access';
+import { getPosUrl } from '@/lib/cross-app';
+import { ExternalAppLink } from '@/components/ExternalAppLink';
 import type { Business, BusinessesSummary, BusinessType, Space } from '@/types';
 import {
   assignSpaceToBusiness,
@@ -919,9 +921,13 @@ function BusinessesPageContent() {
                         <Store className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                         <span>Standalone shop (no property space linked)</span>
                       </span>
-                      <LinkButton href={`/pos/${encodeURIComponent(biz.id)}`} variant="secondary" size="sm">
-                        Open POS
-                      </LinkButton>
+                      <ExternalAppLink
+                        href={getPosUrl(`/pos/${encodeURIComponent(biz.id)}`)}
+                        fallbackHref="/businesses"
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-100 transition-colors hover:bg-zinc-800"
+                      >
+                        <span>Open POS</span>
+                      </ExternalAppLink>
                     </div>
                   )}
                 </div>

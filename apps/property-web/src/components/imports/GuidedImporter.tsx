@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { ExternalAppLink } from '@/components/ExternalAppLink';
+import { getPosUrl } from '@/lib/cross-app';
 import {
   AlertTriangle,
   ArrowRight,
@@ -622,10 +623,11 @@ export function GuidedImporter({
             </Button>
           </div>
 
-          <Link
-            href={
+          <ExternalAppLink
+            href={selectedEntity === 'products' ? getPosUrl('/pos') : null}
+            fallbackHref={
               selectedEntity === 'products'
-                ? '/pos'
+                ? '/businesses'
                 : selectedEntity === 'tenants' || selectedEntity === 'leases'
                   ? `/${selectedEntity}`
                   : '/properties'
@@ -633,7 +635,7 @@ export function GuidedImporter({
             className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
           >
             View {activeTemplate.label} &rarr;
-          </Link>
+          </ExternalAppLink>
         </div>
       </Card>
 

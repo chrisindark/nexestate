@@ -1,6 +1,6 @@
 # Deploying Nexestate to Vercel + Supabase (Free tier)
 
-Two Vercel projects (`apps/api`, `apps/property-web`) backed by one Supabase project.
+Three Vercel projects (`apps/api`, `apps/property-web`, `apps/pos-web`) backed by one Supabase project.
 
 ## 1. Supabase Free tier settings
 
@@ -142,6 +142,7 @@ Step" option must stay enabled so the `packages/*` workspace dependencies are av
 | --------------------------------------- | -------------------------------------------------------------- |
 | `NEXT_PUBLIC_API_URL`                   | `https://<api-domain>` (no trailing slash)                     |
 | `NEXT_PUBLIC_APP_URL`                   | `https://<web-domain>`                                         |
+| `NEXT_PUBLIC_POS_URL`                   | `https://<pos-web-domain>` (no trailing slash)                 |
 | `NEXT_PUBLIC_SUPABASE_URL`              | `https://<REF>.supabase.co`                                    |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`  | publishable/anon key (never `sb_secret_...` or `service_role`) |
 | `NEXT_PUBLIC_SENTRY_DSN`                | empty                                                          | optional browser SDK DSN; empty disables browser reporting                    |
@@ -161,6 +162,27 @@ Web source maps upload during the Vercel build when `SENTRY_ORG` +
 `SENTRY_PROJECT` + `SENTRY_AUTH_TOKEN` are set (see `docs/observability.md`);
 deployment does not require them. Set `SENTRY_ENVIRONMENT=production` in both
 Vercel projects so events are not labelled `development`.
+
+### POS web project (`apps/pos-web`)
+
+Vercel project `nexestate-pos-web` uses root directory `apps/pos-web` with
+**Include source files outside of the Root Directory** enabled (same pnpm
+workspace requirement). Copy the property-web public values for
+`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and use:
+
+| Variable | Value |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | `https://nexestate-eta.vercel.app` |
+| `NEXT_PUBLIC_APP_URL` | `https://nexestate-pos-web.vercel.app` |
+| `NEXT_PUBLIC_SITE_URL` | `https://nexestate-pos-web.vercel.app` |
+| `NEXT_PUBLIC_PROPERTY_URL` | `https://<web-domain>` (property-web domain, no trailing slash) |
+| `NEXT_PUBLIC_SENTRY_DSN` / `SENTRY_DSN` | Sentry project `nexestate-pos-web` DSN |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_AUTH_TOKEN` | `christopher-paul` / `nexestate-pos-web` / Sensitive release token |
+| `SENTRY_ENVIRONMENT` | `production` (Production), `preview` (Preview) |
+
+Also add `https://nexestate-pos-web.vercel.app` to the API `CORS_ORIGINS` and
+register `https://nexestate-pos-web.vercel.app/auth/callback` in Supabase Auth
+→ URL Configuration → Redirect URLs.
 
 ## 6. Post-deploy
 

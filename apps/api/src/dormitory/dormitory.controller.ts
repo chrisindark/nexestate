@@ -30,6 +30,7 @@ import type { AccessLevel } from '../common/types.js';
 import {
   CancelDormAllocationDto,
   CreateDormAllocationDto,
+  ExtendDormAllocationDto,
   MoveOutDormAllocationDto,
   TransferDormBedDto,
 } from './dto/allocation.dto.js';
@@ -426,6 +427,36 @@ export class DormitoryController {
     return this.dormitoryService.moveInAllocation(orgId, id);
   }
 
+  @Get('allocations/:id/settlement')
+  @RequireAccess('dormitory', 'operate')
+  async getAllocationSettlementPreview(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Query('moveOutDate') moveOutDate?: string,
+  ) {
+    const scope = await this.dormitoryService.getAllocationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    return this.dormitoryService.getAllocationSettlementPreview(
+      orgId,
+      id,
+      moveOutDate || undefined,
+    );
+  }
+
+  @Post('allocations/:id/extend')
+  @RequireAccess('dormitory', 'operate')
+  async extendAllocation(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: ExtendDormAllocationDto,
+  ) {
+    const scope = await this.dormitoryService.getAllocationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    return this.dormitoryService.extendAllocation(orgId, id, dto, user?.userId);
+  }
+
   @Post('allocations/:id/move-out')
   @RequireAccess('dormitory', 'operate')
   async moveOutAllocation(
@@ -436,7 +467,12 @@ export class DormitoryController {
   ) {
     const scope = await this.dormitoryService.getAllocationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.dormitoryService.moveOutAllocation(orgId, id, dto);
+    return this.dormitoryService.moveOutAllocation(
+      orgId,
+      id,
+      dto,
+      user?.userId,
+    );
   }
 
   @Post('allocations/:id/transfer')
