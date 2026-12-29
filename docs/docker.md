@@ -2,20 +2,25 @@
 
 Nexestate runs locally with Postgres 17.12 Alpine, Redis 7 Alpine, and the
 NestJS API + both Next.js apps (`property-web` and `pos-web`) in containers.
-`compose.yaml` uses `expose:` (no host `ports:`) so services do not collide
-with host processes or the other local coalition stacks; on OrbStack they are
-reachable through their project hostnames.
+`compose.yaml` publishes every service port on the host loopback interface
+(`127.0.0.1`) using host-port mapping (`localhost:5432`, `localhost:6379`,
+`localhost:4000`, `localhost:3000`, `localhost:3001`). Change the host ports
+with `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `WEB_PORT`, and `POS_WEB_PORT`
+if sibling local stacks need different ports. Containers still reach each other
+over the Compose network by service name (`postgres:5432`, `redis:6379`,
+`api:4000`); the Next.js `/api` rewrite targets the internal
+`WEB_API_PROXY_URL=http://api:4000`.
 
 ## Services
 
-| Service | Image / Dockerfile | Exposed | Local URL |
+| Service | Image / Dockerfile | Host port (loopback) | Local URL |
 | --- | --- | --- | --- |
-| `postgres` | `postgres:17.12-alpine` | `5432` | `postgres.nexestate.orb.local:5432` |
-| `redis` | `redis:7-alpine` | `6379` | `redis.nexestate.orb.local:6379` |
+| `postgres` | `postgres:17.12-alpine` | `POSTGRES_PORT` (`5432`) | `localhost:5432` |
+| `redis` | `redis:7-alpine` | `REDIS_PORT` (`6379`) | `localhost:6379` |
 | `migrate` (one-shot) | `apps/api/Dockerfile.dev` | — | runs `node scripts/migrate.mjs` before API starts |
-| `api` | `apps/api/Dockerfile.dev` | `4000` | `http://api.nexestate.orb.local:4000/api/v1` · Swagger `http://api.nexestate.orb.local:4000/api/docs` |
-| `web` | `apps/property-web/Dockerfile.dev` | `3000` | `http://web.nexestate.orb.local:3000` |
-| `pos-web` | `apps/pos-web/Dockerfile.dev` | `3001` | `http://pos-web.nexestate.orb.local:3001` |
+| `api` | `apps/api/Dockerfile.dev` | `API_PORT` (`4000`) | `http://localhost:4000/api/v1` · Swagger `http://localhost:4000/api/docs` |
+| `web` | `apps/property-web/Dockerfile.dev` | `WEB_PORT` (`3000`) | `http://localhost:3000` |
+| `pos-web` | `apps/pos-web/Dockerfile.dev` | `POS_WEB_PORT` (`3001`) | `http://localhost:3001` |
 
 Production images (non-root, standalone Next output, healthcheck) live in
 `apps/api/Dockerfile`, `apps/property-web/Dockerfile`, and
@@ -56,16 +61,16 @@ the Compose network.
 
 ```bash
 # API health (database up)
-curl -sf http://api.nexestate.orb.local:4000/api/v1/health | jq
+curl -sf http://localhost:4000/api/v1/health | jq
 
 # Both Next apps and their /api rewrite to the API container
-curl -s -o /dev/null -w 'web %{http_code}\n' http://web.nexestate.orb.local:3000/
-curl -s -o /dev/null -w 'pos %{http_code}\n' http://pos-web.nexestate.orb.local:3001/
-curl -s -o /dev/null -w 'web proxy %{http_code}\n' http://web.nexestate.orb.local:3000/api/v1/health
-curl -s -o /dev/null -w 'pos proxy %{http_code}\n' http://pos-web.nexestate.orb.local:3001/api/v1/health
+curl -s -o /dev/null -w 'web %{http_code}\n' http://localhost:3000/
+curl -s -o /dev/null -w 'pos %{http_code}\n' http://localhost:3001/
+curl -s -o /dev/null -w 'web proxy %{http_code}\n' http://localhost:3000/api/v1/health
+curl -s -o /dev/null -w 'pos proxy %{http_code}\n' http://localhost:3001/api/v1/health
 
 # Swagger UI + exported spec
-curl -s -o /dev/null -w 'swagger %{http_code}\n' http://api.nexestate.orb.local:4000/api/docs
+curl -s -o /dev/null -w 'swagger %{http_code}\n' http://localhost:4000/api/docs
 
 # Postgres / Redis / containers
 docker compose --profile full exec postgres psql -U postgres -d nexestate -c 'select version();'
@@ -108,15 +113,15 @@ keeps the original `POSTGRES_PASSWORD`.
 ```bash
 docker build -f apps/api/Dockerfile -t nexestate-api:local .
 docker build -f apps/property-web/Dockerfile -t nexestate-web:local \
-  --build-arg NEXT_PUBLIC_API_URL=http://api.nexestate.orb.local:4000 \
-  --build-arg NEXT_PUBLIC_APP_URL=http://web.nexestate.orb.local:3000 \
-  --build-arg NEXT_PUBLIC_POS_URL=http://pos-web.nexestate.orb.local:3001 \
+  --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 \
+  --build-arg NEXT_PUBLIC_APP_URL=http://localhost:3000 \
+  --build-arg NEXT_PUBLIC_POS_URL=http://localhost:3001 \
   --build-arg NEXT_PUBLIC_API_PROXY=true .
 docker build -f apps/pos-web/Dockerfile -t nexestate-pos-web:local \
-  --build-arg NEXT_PUBLIC_API_URL=http://api.nexestate.orb.local:4000 \
-  --build-arg NEXT_PUBLIC_APP_URL=http://pos-web.nexestate.orb.local:3001 \
-  --build-arg NEXT_PUBLIC_SITE_URL=http://pos-web.nexestate.orb.local:3001 \
-  --build-arg NEXT_PUBLIC_PROPERTY_URL=http://web.nexestate.orb.local:3000 \
+  --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 \
+  --build-arg NEXT_PUBLIC_APP_URL=http://localhost:3001 \
+  --build-arg NEXT_PUBLIC_SITE_URL=http://localhost:3001 \
+  --build-arg NEXT_PUBLIC_PROPERTY_URL=http://localhost:3000 \
   --build-arg NEXT_PUBLIC_API_PROXY=true .
 ```
 

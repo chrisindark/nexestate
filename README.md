@@ -52,7 +52,7 @@ cp apps/property-web/.env.example apps/property-web/.env
 
 ### 3. Running Development Servers
 
-`compose.yaml` uses `expose:` instead of host `ports:` so no ports are allocated on your machine. Access services via their Docker/OrbStack hostnames: `postgres.nexestate.orb.local`, `redis.nexestate.orb.local`, `api.nexestate.orb.local:4000`, `web.nexestate.orb.local:3000`, and `pos-web.nexestate.orb.local:3001`.
+`compose.yaml` publishes Postgres, Redis, API, property-web, and pos-web on host loopback (`127.0.0.1`) ports so host tools and local processes can connect via `localhost`: Postgres `5432`, Redis `6379`, API `4000`, property-web `3000`, pos-web `3001`. Override them with `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `WEB_PORT`, and `POS_WEB_PORT` when sibling local stacks need different ports. Containers still reach each other over the Compose network by service name.
 
 #### Option A: Hybrid Local Development (Recommended Daily Workflow)
 
@@ -93,10 +93,10 @@ docker compose --profile full logs -f api web pos-web
 ```
 
 Open:
-- Property web: `http://web.nexestate.orb.local:3000`
-- POS web: `http://pos-web.nexestate.orb.local:3001`
-- API health: `http://api.nexestate.orb.local:4000/api/v1/health`
-- Swagger UI: `http://api.nexestate.orb.local:4000/api/docs`
+- Property web: `http://localhost:3000`
+- POS web: `http://localhost:3001`
+- API health: `http://localhost:4000/api/v1/health`
+- Swagger UI: `http://localhost:4000/api/docs`
 
 See [`docs/docker.md`](./docs/docker.md) for env precedence, verification commands, production-image build checks, and reset/troubleshooting steps.
 

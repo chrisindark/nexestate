@@ -9,13 +9,19 @@ name: nexestate
 # the `full` profile:
 #   docker compose --env-file .env.local --profile full up -d --build
 #
-# `expose:` is used instead of host `ports:` so nothing conflicts with local
-# host processes. On OrbStack, reach services at their project hostnames:
-#   API:          http://api.nexestate.orb.local:4000/api/v1
-#   property-web: http://web.nexestate.orb.local:3000
-#   pos-web:      http://pos-web.nexestate.orb.local:3001
-#   Postgres:     postgres.nexestate.orb.local:5432
-#   Redis:        redis.nexestate.orb.local:6379
+# Every service publishes its port on the host loopback interface (127.0.0.1)
+# so host tools and local dev processes can connect via localhost:
+#   API:          http://localhost:4000/api/v1
+#   property-web: http://localhost:3000
+#   pos-web:      http://localhost:3001
+#   Postgres:     localhost:5432
+#   Redis:        localhost:6379
+#
+# Override host-side ports with POSTGRES_PORT / REDIS_PORT / API_PORT /
+# WEB_PORT / POS_WEB_PORT (defaults match the local dev ports).
+# Containers still reach each other over the compose network by service name
+# (postgres:5432, redis:6379, api:4000); the Next.js /api rewrite uses the
+# internal WEB_API_PROXY_URL so browser-facing URLs can stay on localhost.
 #
 # Secrets come from root `.env.local` (git-ignored, loaded with --env-file or
 # per-service env_file below). Copy `.env.docker.example` to get started.
@@ -30,8 +36,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-nexestate}
       TZ: Asia/Kolkata
       PGTZ: Asia/Kolkata
-    expose:
-      - "5432"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -48,8 +54,8 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
-    expose:
-      - "6379"
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -85,8 +91,8 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile.dev
     working_dir: /app/apps/api
-    expose:
-      - "4000"
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
     # Root .env.local wins over apps/api/.env; explicit environment below wins
     # over both and points database/Redis at the Compose network.
     env_file:
@@ -99,8 +105,8 @@ services:
     environment:
       NODE_ENV: development
       PORT: 4000
-      APP_URL: ${APP_URL:-http://web.nexestate.orb.local:3000}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://web.nexestate.orb.local:3000,http://pos-web.nexestate.orb.local:3001,http://localhost:3000,http://localhost:3001,http://web:3000,http://pos-web:3001}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,http://web:3000,http://pos-web:3001}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
@@ -140,8 +146,8 @@ services:
       context: .
       dockerfile: apps/property-web/Dockerfile.dev
     working_dir: /app/apps/property-web
-    expose:
-      - "3000"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
     env_file:
       - path: apps/property-web/.env
         required: false
@@ -151,9 +157,10 @@ services:
         required: false
     environment:
       NODE_ENV: development
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.nexestate.orb.local:4000}
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://web.nexestate.orb.local:3000}
-      NEXT_PUBLIC_POS_URL: ${NEXT_PUBLIC_POS_URL:-http://pos-web.nexestate.orb.local:3001}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_POS_URL: ${NEXT_PUBLIC_POS_URL:-http://localhost:3001}
       NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
     volumes:
       - ./apps/property-web:/app/apps/property-web
@@ -170,8 +177,8 @@ services:
       context: .
       dockerfile: apps/pos-web/Dockerfile.dev
     working_dir: /app/apps/pos-web
-    expose:
-      - "3001"
+    ports:
+      - "127.0.0.1:${POS_WEB_PORT:-3001}:3001"
     # POS shares the public Supabase/Sentry browser config with property-web;
     # apps/pos-web/.env, when present, overrides it.
     env_file:
@@ -185,10 +192,11 @@ services:
         required: false
     environment:
       NODE_ENV: development
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.nexestate.orb.local:4000}
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://pos-web.nexestate.orb.local:3001}
-      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://pos-web.nexestate.orb.local:3001}
-      NEXT_PUBLIC_PROPERTY_URL: ${NEXT_PUBLIC_PROPERTY_URL:-http://web.nexestate.orb.local:3000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3001}
+      NEXT_PUBLIC_PROPERTY_URL: ${NEXT_PUBLIC_PROPERTY_URL:-http://localhost:3000}
       NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
     volumes:
       - ./apps/pos-web:/app/apps/pos-web
