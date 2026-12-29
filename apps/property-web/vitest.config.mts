@@ -5,6 +5,9 @@ const packageSrc = (name: string) =>
   path.resolve(import.meta.dirname, '../../packages', name, 'src/index.ts');
 
 export default defineConfig({
+  test: {
+    exclude: ['e2e/**', 'node_modules/**', '.next/**', 'dist/**'],
+  },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, 'src'),

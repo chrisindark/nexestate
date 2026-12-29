@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { publicEnv } from '../lib/env';
 import './globals.css';
 import { AuthProvider } from '../context/auth-context';
 import { ImpersonationProvider } from '@nexestate/auth';
@@ -7,8 +8,8 @@ import { THEME_BOOTSTRAP_SCRIPT } from '../lib/theme';
 
 export const metadata: Metadata = {
   metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL ??
-      process.env.NEXT_PUBLIC_APP_URL ??
+    publicEnv.NEXT_PUBLIC_SITE_URL ??
+      publicEnv.NEXT_PUBLIC_APP_URL ??
       'http://localhost:3001',
   ),
   title: {

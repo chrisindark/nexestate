@@ -128,14 +128,27 @@ export function requestLoggingMiddleware(
     }
 
     const line = `${method} ${path} (${contextParts.join(' ')})`;
+    const metadata = {
+      event: 'http_request',
+      method,
+      path,
+      statusCode,
+      durationMs,
+      ...(ctx?.userId ? { userId: ctx.userId } : {}),
+      ...(ctx?.actorUserId ? { actorUserId: ctx.actorUserId } : {}),
+      ...(ctx?.organizationId ? { organizationId: ctx.organizationId } : {}),
+      ...(ctx?.requestedOrganizationId
+        ? { requestedOrganizationId: ctx.requestedOrganizationId }
+        : {}),
+    };
     if (statusCode >= 500) {
-      httpLogger.error(line);
+      httpLogger.error(line, metadata);
     } else if (statusCode >= 400) {
-      httpLogger.warn(line);
+      httpLogger.warn(line, metadata);
     } else if (path.endsWith('/health')) {
-      httpLogger.debug(line);
+      httpLogger.debug(line, metadata);
     } else {
-      httpLogger.log(line);
+      httpLogger.log(line, metadata);
     }
   });
 
