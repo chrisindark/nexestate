@@ -4,8 +4,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import {
   addDaysYmd,
   daysInMonth,
@@ -58,7 +65,25 @@ export class RentService {
     private readonly db: DatabaseService,
     private readonly funnel: FunnelService,
     private readonly audit: AuditService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
+
+  private cachedSummary<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.RENT,
+        key: `summary:${key}`,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
 
   private asOptionalString(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -1914,6 +1939,24 @@ export class RentService {
   }
 
   async getSummary(
+    orgId: string,
+    upcomingDays = 7,
+    allowedPropertyIds?: string[],
+  ): Promise<RentSummary> {
+    const key = hashCacheKey({
+      upcomingDays: Math.max(1, upcomingDays),
+      allowedPropertyIds:
+        allowedPropertyIds === undefined
+          ? 'all'
+          : [...new Set(allowedPropertyIds)].sort(),
+      today: getTodayKolkata(),
+    });
+    return this.cachedSummary(orgId, key, () =>
+      this.loadSummary(orgId, upcomingDays, allowedPropertyIds),
+    );
+  }
+
+  private async loadSummary(
     orgId: string,
     upcomingDays = 7,
     allowedPropertyIds?: string[],

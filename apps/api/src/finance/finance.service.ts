@@ -4,8 +4,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { runSequentially } from '../common/async.util.js';
 import {
   daysInMonth,
@@ -64,7 +71,10 @@ const DEFAULT_CATEGORIES: Array<{ name: string; kind: FinanceCategoryKind }> = [
 
 @Injectable()
 export class FinanceService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
 
   private defaultDateRange(): {
     fromDate: string;
@@ -1475,6 +1485,57 @@ export class FinanceService {
   }
 
   async getSummary(
+    orgId: string,
+    fromDateInput?: string,
+    toDateInput?: string,
+    scope?: {
+      businessIds: 'all' | string[];
+      propertyIds: 'all' | string[];
+    },
+    domain: FinanceDomain = 'all',
+    propertyIdInput?: string,
+  ): Promise<FinanceSummary> {
+    const key = hashCacheKey({
+      fromDate: fromDateInput ?? null,
+      toDate: toDateInput ?? null,
+      domain,
+      propertyId: propertyIdInput?.trim() || null,
+      businessIds:
+        scope === undefined
+          ? null
+          : scope.businessIds === 'all'
+            ? 'all'
+            : [...new Set(scope.businessIds)].sort(),
+      propertyIds:
+        scope === undefined
+          ? null
+          : scope.propertyIds === 'all'
+            ? 'all'
+            : [...new Set(scope.propertyIds)].sort(),
+      today: getTodayKolkata(),
+    });
+    const loader = () =>
+      this.loadSummary(
+        orgId,
+        fromDateInput,
+        toDateInput,
+        scope,
+        domain,
+        propertyIdInput,
+      );
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.FINANCE,
+        key: `summary:${key}`,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
+
+  private async loadSummary(
     orgId: string,
     fromDateInput?: string,
     toDateInput?: string,

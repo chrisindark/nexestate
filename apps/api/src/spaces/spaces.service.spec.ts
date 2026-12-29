@@ -1,5 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { makeCacheHarness } from '../../test/support/cache-test-doubles.js';
+import type { CacheService } from '../cache/cache.service.js';
 import type { QuotasService } from '../quotas/quotas.service.js';
 import type { Space } from '../common/types.js';
 import { SpacesService } from './spaces.service.js';
@@ -23,7 +25,7 @@ const linkedSpace: Space = {
   updatedAt: '2026-12-01T00:00:00Z',
 };
 
-function setup() {
+function setup(cache?: CacheService) {
   const exec = vi.fn().mockResolvedValue({ rows: [] });
   const client = { query: exec };
   const db = {
@@ -39,7 +41,7 @@ function setup() {
     lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
     assertCanCreate: vi.fn().mockResolvedValue(undefined),
   } as unknown as QuotasService;
-  const service = new SpacesService(db as never, quotas);
+  const service = new SpacesService(db as never, quotas, cache);
   return { service, db, exec };
 }
 
@@ -117,4 +119,36 @@ describe('SpacesService accommodation lifecycle guards', () => {
       expect(updateCall?.[2]).toEqual(expect.arrayContaining([spaceType]));
     },
   );
+});
+
+describe('SpacesService caching', () => {
+  it('caches list and detail reads until the organization is invalidated', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setup(cache);
+    db.tenantQuery.mockResolvedValue({ rows: [] });
+
+    await service.getAllSpaces('org-1', { floorId: 'flr-1' });
+    await service.getAllSpaces('org-1', { floorId: 'flr-1' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+
+    await service.getAllSpaces('org-1', { floorId: 'flr-2' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await service.getSpacesByFloor('org-1', 'flr-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await cache.invalidateOrg('org-1');
+    await service.getAllSpaces('org-1', { floorId: 'flr-1' });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it('caches space details by id', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setup(cache);
+    db.tenantQuery.mockResolvedValue({ rows: [{ id: 'spc-1' }] });
+
+    await service.getSpaceById('org-1', 'spc-1');
+    await service.getSpaceById('org-1', 'spc-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+  });
 });

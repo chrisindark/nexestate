@@ -5,11 +5,18 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import type pg from 'pg';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { getTodayKolkata, parseYmd } from '../common/date.util.js';
 import {
   formatKolkataTimestamp,
@@ -441,9 +448,38 @@ export class PosService {
     private readonly funnel: FunnelService,
     private readonly cashiers: PosCashiersService,
     private readonly audit: AuditService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.POS,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
+
   async listOtcItems(
+    orgId: string,
+    businessId: string,
+    includeInactive = false,
+  ): Promise<OtcItem[]> {
+    const key = hashCacheKey({ businessId, includeInactive });
+    return this.cached(orgId, `otc-items:${key}`, () =>
+      this.loadOtcItems(orgId, businessId, includeInactive),
+    );
+  }
+
+  private async loadOtcItems(
     orgId: string,
     businessId: string,
     includeInactive = false,
@@ -2342,6 +2378,17 @@ export class PosService {
   }
 
   async getOrders(
+    orgId: string,
+    businessId: string,
+    limit = 50,
+  ): Promise<SalesOrder[]> {
+    const key = hashCacheKey({ businessId, limit });
+    return this.cached(orgId, `orders:${key}`, () =>
+      this.loadOrders(orgId, businessId, limit),
+    );
+  }
+
+  private async loadOrders(
     orgId: string,
     businessId: string,
     limit = 50,

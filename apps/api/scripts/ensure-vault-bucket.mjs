@@ -6,7 +6,9 @@
  *   pnpm --filter api exec node scripts/ensure-vault-bucket.mjs
  */
 
-import 'dotenv/config';
+import { loadApiEnv } from './db-client.mjs';
+
+loadApiEnv();
 
 const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
 const serviceKey =

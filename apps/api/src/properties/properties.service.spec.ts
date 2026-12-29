@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { CacheService } from '../cache/cache.service.js';
 import type { FunnelService } from '../funnel/funnel.service.js';
 import type { QuotasService } from '../quotas/quotas.service.js';
+import { makeCacheHarness } from '../../test/support/cache-test-doubles.js';
 import { PropertiesService } from './properties.service.js';
 
 function setup() {
@@ -100,5 +102,90 @@ describe('PropertiesService pagination and summary', () => {
       totalPages: 1,
     });
     expect(db.tenantQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe('PropertiesService caching', () => {
+  function setupCached(cache: CacheService) {
+    const db = {
+      tenantQuery: vi.fn(async (_orgId: string, sql: string) => {
+        if (sql.includes('COUNT(*)::int AS total')) {
+          return { rows: [{ total: 0 }] };
+        }
+        if (sql.includes('totalProperties')) {
+          return { rows: [{ totalProperties: 1 }] };
+        }
+        if (sql.includes('WHERE p.organization_id = $1 AND p.id = $2')) {
+          return { rows: [{ id: 'prop-1', name: 'Alpha' }] };
+        }
+        return { rows: [{ id: 'prop-1', name: 'Alpha' }] };
+      }),
+    };
+    const quotas = {
+      lockQuotaSlot: vi.fn(),
+      assertCanCreate: vi.fn(),
+    } as unknown as QuotasService;
+    const funnel = { recordMilestone: vi.fn() } as unknown as FunnelService;
+    const service = new PropertiesService(db as never, quotas, funnel, cache);
+    return { service, db };
+  }
+
+  it('caches list reads per organization and reloads after invalidation', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setupCached(cache);
+
+    await service.getAllProperties('org-1');
+    await service.getAllProperties('org-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+
+    await service.getAllProperties('org-2');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await cache.invalidateOrg('org-1');
+    await service.getAllProperties('org-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it('keys summary by allowed property scope regardless of ordering', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setupCached(cache);
+
+    await service.getPropertiesSummary('org-1');
+    await service.getPropertiesSummary('org-1', ['prop-b', 'prop-a']);
+    await service.getPropertiesSummary('org-1', ['prop-a', 'prop-b']);
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await service.getPropertiesSummary('org-1', ['prop-a']);
+    expect(db.tenantQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it('keys paginated reads by filters and page', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setupCached(cache);
+    const filters = {
+      page: 1,
+      limit: 25,
+      search: 'Alpha',
+      status: 'active' as const,
+    };
+
+    await service.getPropertiesPaginated('org-1', filters);
+    await service.getPropertiesPaginated('org-1', filters);
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
+
+    await service.getPropertiesPaginated('org-1', { ...filters, page: 2 });
+    expect(db.tenantQuery).toHaveBeenCalledTimes(4);
+  });
+
+  it('caches single property reads by id', async () => {
+    const { cache } = makeCacheHarness();
+    const { service, db } = setupCached(cache);
+
+    await service.getPropertyById('org-1', 'prop-1');
+    await service.getPropertyById('org-1', 'prop-1');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(1);
+
+    await service.getPropertyById('org-1', 'prop-2');
+    expect(db.tenantQuery).toHaveBeenCalledTimes(2);
   });
 });

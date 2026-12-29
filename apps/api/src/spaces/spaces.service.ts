@@ -2,7 +2,14 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { QuotasService } from '../quotas/quotas.service.js';
 import { Space, SpaceType, SpaceStatus } from '../common/types.js';
@@ -14,9 +21,49 @@ export class SpacesService {
   constructor(
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.SPACES,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
+  }
+
   async getAllSpaces(
+    orgId: string,
+    filters?: {
+      propertyId?: string;
+      buildingId?: string;
+      floorId?: string;
+      spaceType?: SpaceType;
+      status?: SpaceStatus;
+    },
+  ): Promise<Space[]> {
+    const key = hashCacheKey({
+      propertyId: filters?.propertyId ?? null,
+      buildingId: filters?.buildingId ?? null,
+      floorId: filters?.floorId ?? null,
+      spaceType: filters?.spaceType ?? null,
+      status: filters?.status ?? null,
+    });
+    return this.cached(orgId, `list:${key}`, () =>
+      this.loadAllSpaces(orgId, filters),
+    );
+  }
+
+  private async loadAllSpaces(
     orgId: string,
     filters?: {
       propertyId?: string;
@@ -174,6 +221,12 @@ export class SpacesService {
   }
 
   async getSpaceById(orgId: string, id: string): Promise<Space> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadSpaceById(orgId, id),
+    );
+  }
+
+  private async loadSpaceById(orgId: string, id: string): Promise<Space> {
     const res = await this.db.tenantQuery<any>(
       orgId,
       `SELECT

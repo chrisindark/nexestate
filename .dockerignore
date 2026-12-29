@@ -28,7 +28,9 @@ coverage
 # Environment files & logs (keep .env.example)
 .env
 **/.env
-.env*.local
-**/.env*.local
+.env.*
+**/.env.*
+!.env.example
+**/.env.example
 *.log
 **/*.log

@@ -4,9 +4,15 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import crypto from 'node:crypto';
 import { AuditService } from '../audit/audit.service.js';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { CacheService } from '../cache/cache.service.js';
 import type {
   AccessLevel,
   AppModuleKey,
@@ -62,9 +68,25 @@ export class MembersService {
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
     private readonly audit: AuditService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
   async listMembers(orgId: string): Promise<OrganizationMemberDetail[]> {
+    if (!this.cache) return this.loadMembers(orgId);
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.MEMBERS,
+        key: 'list',
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      () => this.loadMembers(orgId),
+    );
+  }
+
+  private async loadMembers(
+    orgId: string,
+  ): Promise<OrganizationMemberDetail[]> {
     const [membersRes, scopesRes] = await Promise.all([
       this.db.tenantQuery<MemberRow>(
         orgId,

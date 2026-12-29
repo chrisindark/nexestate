@@ -8,6 +8,7 @@ RUN npm install -g pnpm@11.22.0 --no-audit --no-fund
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/property-web/package.json ./apps/property-web/
 COPY packages ./packages
+COPY scripts ./scripts
 
 RUN pnpm install --filter property-web... --frozen-lockfile
 

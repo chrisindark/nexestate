@@ -40,14 +40,27 @@ pnpm install
 
 ### 2. Environment Setup
 
-Copy example environment files:
+Each app resolves env files per `NODE_ENV` (shell/platform variables always win;
+the first file that defines a key wins; missing files are skipped and in-code
+development defaults apply when none exist):
+
+- `development` (default): `.env.development.local` → `.env.development` → `.env.local` → `.env`
+- `production`: `.env.production.local` → `.env.production` → `.env`
+- `test`: `.env.test.local` → `.env.test`
+- `ENV_FILE=<path>` restricts loading to that single file.
+
+For local development, copy the examples into the dev/local files:
 
 ```bash
 # Backend configuration
-cp apps/api/.env.example apps/api/.env
+cp apps/api/.env.example apps/api/.env.development
+cp apps/api/.env.example apps/api/.env.local # local secrets/overrides
 
 # Frontend configuration
-cp apps/property-web/.env.example apps/property-web/.env
+cp apps/property-web/.env.example apps/property-web/.env.development
+cp apps/property-web/.env.example apps/property-web/.env.local
+cp apps/pos-web/.env.example apps/pos-web/.env.development
+cp apps/pos-web/.env.example apps/pos-web/.env.local
 ```
 
 ### 3. Running Development Servers

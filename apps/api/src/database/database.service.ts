@@ -3,9 +3,12 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import pg from 'pg';
+import { CacheService } from '../cache/cache.service.js';
 import { AppConfigService } from '../config/configuration.js';
+import { isMutatingSql } from './mutation.util.js';
 
 const { Pool, types } = pg;
 
@@ -27,7 +30,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
   private pool!: pg.Pool;
 
-  constructor(private readonly config: AppConfigService) {}
+  constructor(
+    private readonly config: AppConfigService,
+    @Optional() private readonly cache?: CacheService,
+  ) {}
 
   onModuleInit(): void {
     configurePgTypes();
@@ -125,14 +131,54 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         "SELECT set_config('app.current_organization_id', $1, true)",
         [orgId],
       );
-      const result = await fn(client);
+      let mutated = false;
+      const trackedClient = this.trackMutations(client, () => {
+        mutated = true;
+      });
+      const result = await fn(trackedClient);
       await client.query('COMMIT');
+      if (mutated) {
+        await this.invalidateOrgCache(orgId);
+      }
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
       client.release();
+    }
+  }
+
+  private trackMutations(
+    client: pg.PoolClient,
+    onMutation: () => void,
+  ): pg.PoolClient {
+    return new Proxy(client, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return async (...args: unknown[]) => {
+            const runQuery = target.query.bind(target) as (
+              ...queryArgs: unknown[]
+            ) => Promise<unknown>;
+            const result = await runQuery(...args);
+            if (isMutatingSql(args[0])) onMutation();
+            return result;
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }
+
+  private async invalidateOrgCache(orgId: string): Promise<void> {
+    if (!this.cache) return;
+    try {
+      await this.cache.invalidateOrg(orgId);
+    } catch (error) {
+      this.logger.warn(
+        `Cache invalidation failed for org ${orgId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 

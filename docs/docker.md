@@ -11,6 +11,19 @@ over the Compose network by service name (`postgres:5432`, `redis:6379`,
 `api:4000`); the Next.js `/api` rewrite targets the internal
 `WEB_API_PROXY_URL=http://api:4000`.
 
+## Redis read cache
+
+Compose sets `REDIS_URL=redis://redis:6379/0` on the API container and runs
+Redis 7 with `--maxmemory 256mb --maxmemory-policy volatile-lru` so the
+non-TTL cache version counters stay resident under memory pressure. Caching is
+optional and fail-open: leave `REDIS_URL` unset (or set `REDIS_ENABLED=false`)
+and every read goes to PostgreSQL as before; if Redis is configured but
+missing or unreachable, cache operations log a degraded-cache warning and the
+API still serves requests from PostgreSQL. `GET /api/v1/health/cache` reports
+`{ enabled, status, reachable }`; `GET /api/v1/health` remains the
+database-only readiness probe. Host-run API processes should use
+`REDIS_URL=redis://localhost:6379/0` instead of the Compose service name.
+
 ## Services
 
 | Service | Image / Dockerfile | Host port (loopback) | Local URL |

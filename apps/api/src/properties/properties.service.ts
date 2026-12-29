@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  CACHE_NAMESPACES,
+  CACHE_TTL_SECONDS,
+} from '../cache/cache.constants.js';
+import { hashCacheKey } from '../cache/cache-key.util.js';
+import { CacheService } from '../cache/cache.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { FunnelService } from '../funnel/funnel.service.js';
 import { QuotasService } from '../quotas/quotas.service.js';
@@ -20,6 +26,7 @@ export class PropertiesService {
     private readonly db: DatabaseService,
     private readonly quotas: QuotasService,
     private readonly funnel: FunnelService,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
   private buildPropertiesWhere(
@@ -60,6 +67,10 @@ export class PropertiesService {
   }
 
   async getAllProperties(orgId: string): Promise<Property[]> {
+    return this.cached(orgId, 'all', () => this.loadAllProperties(orgId));
+  }
+
+  private async loadAllProperties(orgId: string): Promise<Property[]> {
     const res = await this.db.tenantQuery<Property>(
       orgId,
       `SELECT
@@ -101,6 +112,21 @@ export class PropertiesService {
       };
     }
 
+    const scopeKey = hashCacheKey({
+      allowedPropertyIds:
+        allowedPropertyIds === undefined
+          ? 'all'
+          : [...new Set(allowedPropertyIds)].sort(),
+    });
+    return this.cached(orgId, `summary:${scopeKey}`, () =>
+      this.loadPropertiesSummary(orgId, allowedPropertyIds),
+    );
+  }
+
+  private async loadPropertiesSummary(
+    orgId: string,
+    allowedPropertyIds?: string[],
+  ): Promise<PropertiesSummary> {
     const { whereSql, params } = this.buildPropertiesWhere(orgId, {
       allowedPropertyIds,
     });
@@ -130,6 +156,33 @@ export class PropertiesService {
   }
 
   async getPropertiesPaginated(
+    orgId: string,
+    filters: {
+      search?: string;
+      status?: 'active' | 'inactive' | 'all';
+      sortBy?: PropertySortBy;
+      allowedPropertyIds?: string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<PaginatedResult<Property>> {
+    const key = hashCacheKey({
+      search: filters.search?.trim() || null,
+      status: filters.status ?? null,
+      sortBy: filters.sortBy ?? null,
+      allowedPropertyIds:
+        filters.allowedPropertyIds === undefined
+          ? 'all'
+          : [...new Set(filters.allowedPropertyIds)].sort(),
+      page: filters.page,
+      limit: filters.limit,
+    });
+    return this.cached(orgId, `page:${key}`, () =>
+      this.loadPropertiesPaginated(orgId, filters),
+    );
+  }
+
+  private async loadPropertiesPaginated(
     orgId: string,
     filters: {
       search?: string;
@@ -188,6 +241,12 @@ export class PropertiesService {
   }
 
   async getPropertyById(orgId: string, id: string): Promise<Property> {
+    return this.cached(orgId, `by-id:${id}`, () =>
+      this.loadPropertyById(orgId, id),
+    );
+  }
+
+  private async loadPropertyById(orgId: string, id: string): Promise<Property> {
     const res = await this.db.tenantQuery<Property>(
       orgId,
       `SELECT
@@ -217,6 +276,23 @@ export class PropertiesService {
       throw new NotFoundException(`Property with ID '${id}' not found`);
     }
     return res.rows[0];
+  }
+
+  private cached<T>(
+    orgId: string,
+    key: string,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.cache) return loader();
+    return this.cache.remember(
+      {
+        orgId,
+        namespace: CACHE_NAMESPACES.PROPERTIES,
+        key,
+        ttlSeconds: CACHE_TTL_SECONDS.ONE_MINUTE,
+      },
+      loader,
+    );
   }
 
   async createProperty(
