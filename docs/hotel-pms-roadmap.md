@@ -2,7 +2,7 @@
 
 > **Status:** Approved — Ready for Milestone `M0.1`  
 > **Created:** 30 December 2026  
-> **Scope:** Add full Hotel PMS capabilities to Nexestate (informed by clean-room review of `kamra-pms` and `QloApps`) and extract a standalone Hospitality PMS web app (`apps/pms-web`, port `3002`) + shared UI package (`packages/pms-ui`) covering **Hotel, Lodge, and Dormitory**, usable with **zero property/building/floor/space setup**.  
+> **Scope:** Add full Hotel PMS capabilities to Nexestate and extract a standalone Hospitality PMS web app (`apps/pms-web`, port `3002`) + shared UI package (`packages/pms-ui`) covering **Hotel, Lodge, and Dormitory**, usable with **zero property/building/floor/space setup**.  
 > **Precedent:** Standalone POS extraction (commit `b946f3f` — `apps/pos-web` on port `3001` + `packages/pos-ui`).
 
 ---
@@ -47,34 +47,30 @@ Update this table as each milestone is completed and verified.
 2. **Additive `hotel_*` Tables (Preserve `lodge_*`):** Keep existing `lodge_*` and `dorm_*` tables untouched and stable for current tenants. Build Hotel PMS on clean additive `hotel_*` tables sharing `businesses` (`business_type = 'hotel'`), nullable `space_id`, `documents`, `finance_transactions`, `payment_links`, `portal`, `jobs`, `notifications`, and `sales_orders`.
 3. **India-First Compliance from Day 1 (Phase 1):** Build tariff-slab GST (`<= ₹7,500 → 5%`, `> ₹7,500 → 18%`, configurable threshold/rates, plus fixed per-room-type mode), SAC `996311`, CGST+SGST vs IGST split, April–March FY invoice numbering, masked Aadhaar ID types, and Form C foreign national + visa/OCI fields into Phase 1.
 4. **Distribution Order:** Build commission-free **Direct Booking (`/book/[slug]`) + iCal sync** before investing in paid channel manager integrations (Channex.io, STAAH, AioSell).
-5. **Reference Repo Hygiene & Licensing:**
-   - `QloApps/` (**OSL-3.0** core / **AFL-3.0** modules — SaaS/network copyleft trigger) is strictly for clean-room functional requirements/inspiration. **Never copy code.**
-   - `kamra-pms/` (**Apache-2.0**) is the primary domain/operations blueprint, ported clean-room to Nexestate's NestJS + PostgreSQL (RLS) + Next.js 16 stack.
-   - Both `QloApps/` and `kamra-pms/` are listed in `.gitignore` so they are never committed or scanned by CI.
 
 ---
 
-## 3. Reference Review Summary
+## 3. Target Capabilities Summary
 
-### Adopt from `kamra-pms` (primary blueprint, Apache-2.0)
-- **Property kind presets** (`property_presets.py`): setup/presentation presets (`hotel`, `boutique`, `resort`, `str_villa`) without forking core pricing/availability logic.
+### Core Hotel Operations & Compliance
+- **Property kind presets**: setup/presentation presets (`hotel`, `boutique`, `resort`, `str_villa`) without forking core pricing/availability logic.
 - **Today Front-Desk Screen**: arrivals, departures, in-house, live room board, payment chips (`Paid`, `₹X due`, `Unpaid`), one-screen walk-in, copy pre-check-in link, guided check-in with ID & GRC.
 - **Calendar vs Tape Chart**: Calendar sells by *Room Type* (rate/availability grid); Tape Chart operates *physical rooms* (move, extend, overlap-checked).
-- **Deterministic Pricing Engine** (`pricing.py`): per-night resolution order `season/occupancy → long-stay/early-bird/last-minute → guardrail floor/ceiling → rate plan → meal plan → voucher → tax`. Snapshot every night's computed rate & tax.
+- **Deterministic Pricing Engine**: per-night resolution order `season/occupancy → long-stay/early-bird/last-minute → guardrail floor/ceiling → rate plan → meal plan → voucher → tax`. Snapshot every night's computed rate & tax.
 - **Split & Routed Folios**: `guest`, `company`, and `group` folios; company billing rules (room → company, F&B/alcohol → guest); line splitting by `%` or fixed amount; bulk move; proforma vs GST tax invoice; credit notes.
 - **Night Audit & Business Date**: read-only precheck with `block` / `warn` / `info` severities (open tills, open POS bills, departures due), idempotent close, automatic room-night posting, no-show fee posting, stored JSON audit pack + daily KPI snapshot (`occupancy`, `ADR`, `RevPAR`).
 - **Housekeeping Mobile (`/hk`)**: arrival-prioritized clean queue, claim/start/finish with photo proof, room discrepancies, laundry, minibar, lost & found, shift handover.
 - **Corporate / City Ledger & Group Bookings**: credit limits, AR aging/statements, TDS u/s `194C`/`194-I`, group room blocks, rooming lists, cutoff dates, travel agents.
-- **India Pack**: GST slab mode, SAC `996311`, F&B 5%, services 18%, CGST/SGST vs IGST, GSTR-1 export, Form C register + visa/OCI, April–March FY.
+- **India Compliance**: GST slab mode, SAC `996311`, F&B 5%, services 18%, CGST/SGST vs IGST, GSTR-1 export, Form C register + visa/OCI, April–March FY.
 - **Channel Manager ARI Outbox**: push only changed dates to Channex.io / STAAH / AioSell, plus direct `/book` engine and iCal feeds.
 
-### Adopt Functionally from `QloApps` (clean-room only — OSL-3.0)
-- **Connecting/Adjoining Rooms** (`htl_connected_room`): symmetric room-pair links for family bookings.
-- **Feature Pricing Rules** (`HotelRoomTypeFeaturePricing`): date-range or specific-date overrides with `increase | decrease | fixed_price` and `percentage | fixed_paise`.
-- **Tiered Cancellation/Refund Rules** (`htl_order_refund_rules`): days-before-check-in brackets mapping to refund `%` or fee formula.
-- **Stay Restrictions** (`htl_order_restrict_date`, `htl_room_type_restriction_date_range`): stop-sell, closed-to-arrival (CTA), closed-to-departure (CTD), min/max length of stay (LOS).
-- **Room-Type Service Add-ons** (`htl_room_type_service_product`): optional extras with per-stay/per-night/per-guest basis.
-- **Room Disable / OOO Windows** (`htl_room_disable_dates`): maintenance/renovation date blocks separate from reservations.
+### Merchandising, Rules & Room Controls
+- **Connecting/Adjoining Rooms**: symmetric room-pair links for family bookings.
+- **Dynamic Feature Pricing Rules**: date-range or specific-date overrides with `increase | decrease | fixed_price` and `percentage | fixed_paise`.
+- **Tiered Cancellation/Refund Rules**: days-before-check-in brackets mapping to refund `%` or fee formula.
+- **Stay Restrictions**: stop-sell, closed-to-arrival (CTA), closed-to-departure (CTD), min/max length of stay (LOS).
+- **Room-Type Service Add-ons**: optional extras with per-stay/per-night/per-guest basis.
+- **Room Disable / OOO Windows**: maintenance/renovation date blocks separate from reservations.
 
 ### Reuse Directly from Nexestate
 - Standalone multi-module foundation: [014_workspaces_standalone_and_access.sql](../apps/api/migrations/014_workspaces_standalone_and_access.sql), [064_accommodation_dorm_rooms_and_room_lifecycle.sql](../apps/api/migrations/064_accommodation_dorm_rooms_and_room_lifecycle.sql), [068_lodge_reservation_audit_and_guests.sql](../apps/api/migrations/068_lodge_reservation_audit_and_guests.sql).
@@ -82,8 +78,8 @@ Update this table as each milestone is completed and verified.
 - Shared web packages: `@nexestate/types`, `@nexestate/api-client`, `@nexestate/auth`, `@nexestate/supabase`, `@nexestate/ui`, and settings/vault/palette components from `@nexestate/pos-ui`.
 
 ### Explicitly Out of Scope (Skip)
-- QloApps e-commerce cart, CMS, blog, newsletter, Smarty theme engine.
-- Frappe Desk framework, PBX/Asterisk telephony, spa/recreation club memberships, banquet enterprise suite (separate epic later if needed).
+- Full e-commerce cart, CMS, blog, newsletter, and marketing theme engine.
+- PBX/Asterisk telephony, spa/recreation club memberships, and banquet enterprise suite (separate epic later if needed).
 
 ---
 
