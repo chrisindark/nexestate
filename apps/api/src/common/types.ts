@@ -114,6 +114,7 @@ export const BUSINESS_TYPES = [
   'food_beverage',
   'lodge',
   'dormitory',
+  'hotel',
   'service',
   'other',
 ] as const;
@@ -1942,7 +1943,8 @@ export type AppModuleKey =
   | 'finance'
   | 'lodge'
   | 'dormitory'
-  | 'pos';
+  | 'pos'
+  | 'hotel';
 
 export const ALL_APP_MODULES: AppModuleKey[] = [
   'properties',
@@ -1952,6 +1954,7 @@ export const ALL_APP_MODULES: AppModuleKey[] = [
   'lodge',
   'dormitory',
   'pos',
+  'hotel',
 ];
 
 export const ONBOARDING_PRESETS = [
@@ -1959,6 +1962,7 @@ export const ONBOARDING_PRESETS = [
   'rentals',
   'lodge',
   'dormitory',
+  'hotel',
   'full',
 ] as const;
 export type OnboardingPreset = (typeof ONBOARDING_PRESETS)[number];

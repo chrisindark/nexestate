@@ -14,6 +14,7 @@ export type BusinessType =
   | 'food_beverage'
   | 'lodge'
   | 'dormitory'
+  | 'hotel'
   | 'service'
   | 'other';
 
@@ -1895,7 +1896,8 @@ export type AppModuleKey =
   | 'pos'
   | 'lodge'
   | 'dormitory'
-  | 'finance';
+  | 'finance'
+  | 'hotel';
 
 export const ALL_APP_MODULES: AppModuleKey[] = [
   'properties',
@@ -1905,9 +1907,16 @@ export const ALL_APP_MODULES: AppModuleKey[] = [
   'lodge',
   'dormitory',
   'finance',
+  'hotel',
 ];
 
-export type OnboardingPreset = 'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+export type OnboardingPreset =
+  | 'pos_only'
+  | 'rentals'
+  | 'lodge'
+  | 'dormitory'
+  | 'hotel'
+  | 'full';
 export type MemberRole = 'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
 export type AccessLevel = 'read' | 'operate' | 'manage';
 export type ScopeType = 'organization' | 'business' | 'property';

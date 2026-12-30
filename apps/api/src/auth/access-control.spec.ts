@@ -52,6 +52,14 @@ describe('Access Control & ModuleAccessGuard (Milestone A)', () => {
       'pos',
       'finance',
     ]);
+    expect(normalizeEnabledModules(['hotel', 'finance'])).toEqual([
+      'hotel',
+      'finance',
+    ]);
+  });
+
+  it('includes hotel in ALL_APP_MODULES', () => {
+    expect(ALL_APP_MODULES).toContain('hotel');
   });
 
   it('enforces module enablement and scope levels accurately', () => {
@@ -62,17 +70,31 @@ describe('Access Control & ModuleAccessGuard (Milestone A)', () => {
     expect(isModuleEnabledForUser(ownerUser, 'lodge')).toBe(false);
 
     // Owner has full scope on enabled modules
-    expect(hasScopeAccess(ownerUser, 'pos', 'manage', { businessId: 'biz-other' })).toBe(true);
+    expect(
+      hasScopeAccess(ownerUser, 'pos', 'manage', { businessId: 'biz-other' }),
+    ).toBe(true);
 
     // Cafe cashier: allowed read/operate on biz-cafe POS, denied manage, denied other business & properties
-    expect(hasScopeAccess(cafeCashier, 'pos', 'read', { businessId: 'biz-cafe' })).toBe(true);
-    expect(hasScopeAccess(cafeCashier, 'pos', 'operate', { businessId: 'biz-cafe' })).toBe(true);
-    expect(hasScopeAccess(cafeCashier, 'pos', 'manage', { businessId: 'biz-cafe' })).toBe(false);
-    expect(hasScopeAccess(cafeCashier, 'pos', 'operate', { businessId: 'biz-other' })).toBe(false);
+    expect(
+      hasScopeAccess(cafeCashier, 'pos', 'read', { businessId: 'biz-cafe' }),
+    ).toBe(true);
+    expect(
+      hasScopeAccess(cafeCashier, 'pos', 'operate', { businessId: 'biz-cafe' }),
+    ).toBe(true);
+    expect(
+      hasScopeAccess(cafeCashier, 'pos', 'manage', { businessId: 'biz-cafe' }),
+    ).toBe(false);
+    expect(
+      hasScopeAccess(cafeCashier, 'pos', 'operate', {
+        businessId: 'biz-other',
+      }),
+    ).toBe(false);
     expect(hasScopeAccess(cafeCashier, 'properties', 'read')).toBe(false);
 
     expect(getAllowedScopeIds(ownerUser, 'pos', 'business')).toBe('all');
-    expect(getAllowedScopeIds(cafeCashier, 'pos', 'business')).toEqual(['biz-cafe']);
+    expect(getAllowedScopeIds(cafeCashier, 'pos', 'business')).toEqual([
+      'biz-cafe',
+    ]);
     expect(getAllowedScopeIds(cafeCashier, 'finance', 'business')).toEqual([]);
   });
 
@@ -115,7 +137,11 @@ describe('Access Control & ModuleAccessGuard (Milestone A)', () => {
 
     const runWithMeta = (
       user: AuthenticatedUser | undefined,
-      meta: { isPublic?: boolean; module?: string; access?: { module: string; level: string } },
+      meta: {
+        isPublic?: boolean;
+        module?: string;
+        access?: { module: string; level: string };
+      },
     ) => {
       vi.spyOn(reflector, 'getAllAndOverride').mockImplementation((key) => {
         if (key === 'isPublic') return Boolean(meta.isPublic);
@@ -132,12 +158,24 @@ describe('Access Control & ModuleAccessGuard (Milestone A)', () => {
     };
 
     expect(runWithMeta(ownerUser, { module: 'pos' })).toBe(true);
-    expect(() => runWithMeta(ownerUser, { module: 'lodge' })).toThrow(ForbiddenException);
+    expect(() => runWithMeta(ownerUser, { module: 'lodge' })).toThrow(
+      ForbiddenException,
+    );
     expect(
       runWithMeta(cafeCashier, { access: { module: 'pos', level: 'operate' } }),
     ).toBe(true);
     expect(() =>
       runWithMeta(cafeCashier, { access: { module: 'pos', level: 'manage' } }),
     ).toThrow(ForbiddenException);
+
+    // Hotel module: denied when omitted from enabledModules, allowed when enabled.
+    expect(() => runWithMeta(ownerUser, { module: 'hotel' })).toThrow(
+      ForbiddenException,
+    );
+    const hotelOwner: AuthenticatedUser = {
+      ...ownerUser,
+      enabledModules: ['hotel', 'finance'],
+    };
+    expect(runWithMeta(hotelOwner, { module: 'hotel' })).toBe(true);
   });
 });

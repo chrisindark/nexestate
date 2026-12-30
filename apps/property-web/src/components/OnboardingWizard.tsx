@@ -6,6 +6,7 @@ import {
   BedDouble,
   Building2,
   Check,
+  Hotel,
   Layers,
   ShoppingBag,
   Sparkles,
@@ -26,6 +27,7 @@ const PRESET_ICONS: Record<OnboardingPreset, LucideIcon> = {
   rentals: Building2,
   lodge: BedDouble,
   dormitory: Bed,
+  hotel: Hotel,
   full: Layers,
 };
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AppModuleKey, MemberScope } from '@/types';
 import type { UserProfile } from '@/lib/user-api';
-import { getDefaultLandingRoute, isRouteEnabled } from '@/lib/workspace-access';
+import {
+  getDefaultLandingRoute,
+  isRouteEnabled,
+  ONBOARDING_PRESETS,
+} from '@/lib/workspace-access';
 
 function makeProfile(
   enabledModules: AppModuleKey[],
@@ -91,6 +95,12 @@ describe('Workspace module access (UX layer)', () => {
     expect(isRouteEnabled(profile, '/properties')).toBe(true);
     expect(isRouteEnabled(profile, '/pos')).toBe(false);
     expect(isRouteEnabled(profile, '/dormitory')).toBe(true);
+  });
+
+  it('exposes a hotel onboarding preset with hotel and finance modules', () => {
+    const hotel = ONBOARDING_PRESETS.find((preset) => preset.preset === 'hotel');
+    expect(hotel).toBeDefined();
+    expect(hotel?.modules).toEqual(['hotel', 'finance']);
   });
 
   it('respects member scopes even when the module is enabled', () => {
