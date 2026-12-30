@@ -98,6 +98,15 @@ export class CreateLodgeReservationDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  checkInImmediately?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  clientIdempotencyKey?: string;
 }
 
 export class UpdateLodgeReservationDto {

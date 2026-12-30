@@ -537,6 +537,9 @@ describe('LodgeService amendment, revert check-in, and multi-guest', () => {
     expect(String(tariffLookup?.[0])).toContain(
       "COALESCE(source_event, '') <> 'manual'",
     );
+    expect(String(tariffLookup?.[0])).toContain(
+      'replaces_charge_id IS NOT NULL',
+    );
 
     const voidCall = client.query.mock.calls.find(
       ([sql]) =>

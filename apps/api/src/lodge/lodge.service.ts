@@ -18,6 +18,13 @@ import { hashCacheKey } from '../cache/cache-key.util.js';
 import { CacheService } from '../cache/cache.service.js';
 import { runSequentially } from '../common/async.util.js';
 import {
+  computePayloadHash,
+  maskIdProofValue,
+  normalizeIdValue,
+  PiiCryptoService,
+} from '../common/crypto/pii-crypto.service.js';
+import {
+  addDaysYmd,
   daysInMonth,
   diffDaysBetween,
   formatYmd,
@@ -78,6 +85,7 @@ export class LodgeService {
     private readonly db: DatabaseService,
     @Optional() private readonly cache?: CacheService,
     @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly piiCrypto?: PiiCryptoService,
   ) {}
 
   private normalizeActor(actor: ActorInput): {
@@ -226,14 +234,26 @@ export class LodgeService {
   }
 
   private mapGuestRow(row: Record<string, unknown>): LodgeGuest {
+    const rawMasked = (row.idProofMasked as string | null) ?? null;
+    const legacyRaw = (row.idProofNumber as string | null) ?? null;
+    const idProofType = (row.idProofType as string | null) ?? null;
+    const idProofMasked =
+      rawMasked ??
+      (legacyRaw ? maskIdProofValue(legacyRaw, idProofType) : null);
+    const idProofLast4 =
+      (row.idProofLast4 as string | null) ??
+      (legacyRaw ? normalizeIdValue(legacyRaw).slice(-4) || null : null);
     return {
       id: String(row.id),
       organizationId: String(row.organizationId),
       name: String(row.name),
       phone: (row.phone as string | null) ?? null,
       email: (row.email as string | null) ?? null,
-      idProofType: (row.idProofType as string | null) ?? null,
-      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      idProofType,
+      idProofNumber: idProofMasked,
+      idProofMasked,
+      idProofLast4,
+      hasIdProof: Boolean(idProofMasked || row.hasEncryptedId),
       address: (row.address as string | null) ?? null,
       nationality: (row.nationality as string | null) ?? null,
       taxId: (row.taxId as string | null) ?? null,
@@ -299,7 +319,30 @@ export class LodgeService {
       guestPhone: (row.guestPhone as string | null) ?? null,
       guestEmail: (row.guestEmail as string | null) ?? null,
       idProofType: (row.idProofType as string | null) ?? null,
-      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      idProofNumber:
+        (row.idProofMasked as string | null) ??
+        (typeof row.idProofNumber === 'string' && row.idProofNumber
+          ? maskIdProofValue(
+              row.idProofNumber,
+              (row.idProofType as string | null) ?? null,
+            )
+          : null),
+      idProofMasked:
+        (row.idProofMasked as string | null) ??
+        (typeof row.idProofNumber === 'string' && row.idProofNumber
+          ? maskIdProofValue(
+              row.idProofNumber,
+              (row.idProofType as string | null) ?? null,
+            )
+          : null),
+      idProofLast4:
+        (row.idProofLast4 as string | null) ??
+        (typeof row.idProofNumber === 'string' && row.idProofNumber
+          ? normalizeIdValue(row.idProofNumber).slice(-4) || null
+          : null),
+      hasIdProof: Boolean(
+        row.idProofMasked || row.idProofNumber || row.hasEncryptedId,
+      ),
       nationality: (row.nationality as string | null) ?? null,
       address: (row.address as string | null) ?? null,
       documentCount:
@@ -598,8 +641,13 @@ export class LodgeService {
     filters?: {
       propertyId?: string;
       businessId?: string;
+      buildingId?: string;
+      floorId?: string;
+      roomCategory?: LodgeRoomCategory;
       operationalStatus?: LodgeOperationalStatus;
       housekeepingStatus?: LodgeHousekeepingStatus;
+      search?: string;
+      updatedSince?: string;
     },
   ): Promise<LodgeRoom[]> {
     const where: string[] = [
@@ -617,6 +665,18 @@ export class LodgeService {
       where.push(`lr.business_id = $${idx++}`);
       params.push(filters.businessId);
     }
+    if (filters?.buildingId) {
+      where.push(`b.id = $${idx++}`);
+      params.push(filters.buildingId);
+    }
+    if (filters?.floorId) {
+      where.push(`f.id = $${idx++}`);
+      params.push(filters.floorId);
+    }
+    if (filters?.roomCategory) {
+      where.push(`lr.room_category = $${idx++}`);
+      params.push(filters.roomCategory);
+    }
     if (filters?.operationalStatus) {
       where.push(`lr.operational_status = $${idx++}`);
       params.push(filters.operationalStatus);
@@ -624,6 +684,21 @@ export class LodgeService {
     if (filters?.housekeepingStatus) {
       where.push(`lr.housekeeping_status = $${idx++}`);
       params.push(filters.housekeepingStatus);
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim()}%`;
+      where.push(
+        `(COALESCE(s.identifier, '') ILIKE $${idx} OR COALESCE(s.display_name, '') ILIKE $${idx} OR COALESCE(lr.room_number, '') ILIKE $${idx} OR COALESCE(lr.room_name, '') ILIKE $${idx} OR COALESCE(f.name, '') ILIKE $${idx} OR COALESCE(b.name, '') ILIKE $${idx})`,
+      );
+      params.push(q);
+      idx += 1;
+    }
+    if (filters?.updatedSince?.trim()) {
+      const dt = new Date(filters.updatedSince.trim());
+      if (!Number.isNaN(dt.getTime())) {
+        where.push(`lr.updated_at >= $${idx++}::timestamptz`);
+        params.push(dt.toISOString());
+      }
     }
 
     const res = await this.db.tenantQuery(
@@ -686,8 +761,68 @@ export class LodgeService {
     orgId: string,
     checkInDate: string,
     checkOutDate: string,
+    filters?: {
+      propertyId?: string;
+      buildingId?: string;
+      floorId?: string;
+      roomCategory?: LodgeRoomCategory;
+      minOccupancy?: number;
+      housekeepingStatus?: LodgeHousekeepingStatus;
+      search?: string;
+    },
   ): Promise<LodgeRoom[]> {
     computeStayNights(checkInDate, checkOutDate);
+    const where: string[] = [
+      'lr.organization_id = $1',
+      "(s.id IS NULL OR s.status != 'inactive')",
+      'lr.is_sellable = TRUE',
+      "lr.operational_status != 'maintenance'",
+      "lr.housekeeping_status != 'out_of_order'",
+      `NOT EXISTS (
+          SELECT 1
+          FROM lodge_reservations res
+          WHERE res.organization_id = lr.organization_id
+            AND res.room_id = lr.id
+            AND res.status IN ('confirmed', 'checked_in')
+            AND res.check_in_date < $3::date
+            AND res.check_out_date > $2::date
+        )`,
+    ];
+    const params: unknown[] = [orgId, checkInDate, checkOutDate];
+    let idx = 4;
+    if (filters?.propertyId) {
+      where.push(`p.id = $${idx++}`);
+      params.push(filters.propertyId);
+    }
+    if (filters?.buildingId) {
+      where.push(`b.id = $${idx++}`);
+      params.push(filters.buildingId);
+    }
+    if (filters?.floorId) {
+      where.push(`f.id = $${idx++}`);
+      params.push(filters.floorId);
+    }
+    if (filters?.roomCategory) {
+      where.push(`lr.room_category = $${idx++}`);
+      params.push(filters.roomCategory);
+    }
+    if (filters?.minOccupancy) {
+      where.push(`lr.max_occupancy >= $${idx++}`);
+      params.push(filters.minOccupancy);
+    }
+    if (filters?.housekeepingStatus) {
+      where.push(`lr.housekeeping_status = $${idx++}`);
+      params.push(filters.housekeepingStatus);
+    }
+    if (filters?.search?.trim()) {
+      const q = `%${filters.search.trim()}%`;
+      where.push(
+        `(COALESCE(s.identifier, '') ILIKE $${idx} OR COALESCE(s.display_name, '') ILIKE $${idx} OR COALESCE(lr.room_number, '') ILIKE $${idx} OR COALESCE(lr.room_name, '') ILIKE $${idx} OR COALESCE(f.name, '') ILIKE $${idx} OR COALESCE(b.name, '') ILIKE $${idx})`,
+      );
+      params.push(q);
+      idx += 1;
+    }
+
     const res = await this.db.tenantQuery(
       orgId,
       `SELECT
@@ -723,25 +858,109 @@ export class LodgeService {
       LEFT JOIN floors f ON f.id = s.floor_id
       LEFT JOIN buildings b ON b.id = f.building_id
       LEFT JOIN properties p ON p.id = b.property_id
-      WHERE lr.organization_id = $1
-        AND (s.id IS NULL OR s.status != 'inactive')
-        AND lr.is_sellable = TRUE
-        AND lr.operational_status != 'maintenance'
-        AND lr.housekeeping_status != 'out_of_order'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM lodge_reservations res
-          WHERE res.organization_id = lr.organization_id
-            AND res.room_id = lr.id
-            AND res.status IN ('confirmed', 'checked_in')
-            AND res.check_in_date < $3::date
-            AND res.check_out_date > $2::date
-        )
-      ORDER BY COALESCE(p.name, '') ASC, COALESCE(s.identifier, lr.room_number, lr.id) ASC;`,
-      [orgId, checkInDate, checkOutDate],
+      WHERE ${where.join(' AND ')}
+      ORDER BY COALESCE(p.name, '') ASC, COALESCE(b.name, '') ASC, COALESCE(f.sort_order, 0) ASC, COALESCE(s.identifier, lr.room_number, lr.id) ASC;`,
+      params,
     );
 
     return res.rows.map((r) => this.mapRoomRow(r));
+  }
+
+  async getFloorAvailability(
+    orgId: string,
+    query?: {
+      checkInDate?: string;
+      checkOutDate?: string;
+      propertyId?: string;
+      buildingId?: string;
+    },
+  ) {
+    const checkIn = query?.checkInDate ?? getTodayKolkata();
+    const checkOut = query?.checkOutDate ?? addDaysYmd(checkIn, 1);
+    computeStayNights(checkIn, checkOut);
+
+    const where: string[] = [
+      'lr.organization_id = $1',
+      "(s.id IS NULL OR s.status != 'inactive')",
+    ];
+    const params: unknown[] = [orgId, checkIn, checkOut];
+    let idx = 4;
+    if (query?.propertyId) {
+      where.push(`p.id = $${idx++}`);
+      params.push(query.propertyId);
+    }
+    if (query?.buildingId) {
+      where.push(`b.id = $${idx++}`);
+      params.push(query.buildingId);
+    }
+
+    const res = await this.db.tenantQuery(
+      orgId,
+      `SELECT
+        lr.business_id AS "businessId",
+        p.id AS "propertyId",
+        COALESCE(p.name, 'Standalone Lodge') AS "propertyName",
+        b.id AS "buildingId",
+        COALESCE(b.name, 'Standalone') AS "buildingName",
+        f.id AS "floorId",
+        COALESCE(f.name, 'Unassigned Floor') AS "floorName",
+        COALESCE(f.sort_order, 0) AS "sortOrder",
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (
+          WHERE lr.is_sellable = TRUE
+            AND lr.operational_status != 'maintenance'
+            AND lr.housekeeping_status != 'out_of_order'
+            AND NOT EXISTS (
+              SELECT 1 FROM lodge_reservations res
+              WHERE res.organization_id = lr.organization_id
+                AND res.room_id = lr.id
+                AND res.status IN ('confirmed', 'checked_in')
+                AND res.check_in_date < $3::date
+                AND res.check_out_date > $2::date
+            )
+        )::int AS available,
+        COUNT(*) FILTER (
+          WHERE lr.is_sellable = TRUE
+            AND lr.operational_status != 'maintenance'
+            AND lr.housekeeping_status = 'clean'
+            AND NOT EXISTS (
+              SELECT 1 FROM lodge_reservations res
+              WHERE res.organization_id = lr.organization_id
+                AND res.room_id = lr.id
+                AND res.status IN ('confirmed', 'checked_in')
+                AND res.check_in_date < $3::date
+                AND res.check_out_date > $2::date
+            )
+        )::int AS "cleanAvailable",
+        COUNT(*) FILTER (WHERE lr.operational_status = 'occupied')::int AS occupied,
+        COUNT(*) FILTER (WHERE lr.housekeeping_status = 'dirty')::int AS dirty,
+        COUNT(*) FILTER (WHERE lr.operational_status = 'maintenance' OR lr.housekeeping_status = 'out_of_order')::int AS maintenance
+      FROM lodge_rooms lr
+      LEFT JOIN spaces s ON s.id = lr.space_id
+      LEFT JOIN floors f ON f.id = s.floor_id
+      LEFT JOIN buildings b ON b.id = f.building_id
+      LEFT JOIN properties p ON p.id = b.property_id
+      WHERE ${where.join(' AND ')}
+      GROUP BY lr.business_id, p.id, p.name, b.id, b.name, f.id, f.name, f.sort_order
+      ORDER BY "propertyName" ASC, "buildingName" ASC, "sortOrder" ASC, "floorName" ASC;`,
+      params,
+    );
+
+    return res.rows.map((r) => ({
+      businessId: (r.businessId as string | null) ?? null,
+      propertyId: (r.propertyId as string | null) ?? null,
+      propertyName: String(r.propertyName),
+      buildingId: (r.buildingId as string | null) ?? null,
+      buildingName: String(r.buildingName),
+      floorId: (r.floorId as string | null) ?? null,
+      floorName: String(r.floorName),
+      total: Number(r.total ?? 0),
+      available: Number(r.available ?? 0),
+      cleanAvailable: Number(r.cleanAvailable ?? 0),
+      occupied: Number(r.occupied ?? 0),
+      dirty: Number(r.dirty ?? 0),
+      maintenance: Number(r.maintenance ?? 0),
+    }));
   }
 
   private async validateBusinessInTx(
@@ -1157,14 +1376,34 @@ export class LodgeService {
     orgId: string,
     search?: string,
     scope?: { businessIds: 'all' | string[]; propertyIds: 'all' | string[] },
+    updatedSince?: string,
   ): Promise<LodgeGuest[]> {
     const where: string[] = ['g.organization_id = $1'];
     const params: unknown[] = [orgId];
     if (search?.trim()) {
-      where.push(
-        `(g.name ILIKE $2 OR g.phone ILIKE $2 OR g.id_proof_number ILIKE $2)`,
-      );
-      params.push(`%${search.trim()}%`);
+      const trimmed = search.trim();
+      const norm = normalizeIdValue(trimmed);
+      const orClauses = [
+        `g.name ILIKE $${params.length + 1}`,
+        `COALESCE(g.phone, '') ILIKE $${params.length + 1}`,
+      ];
+      params.push(`%${trimmed}%`);
+      if (this.piiCrypto && norm.length >= 6) {
+        orClauses.push(`g.id_proof_hash = $${params.length + 1}`);
+        params.push(this.piiCrypto.hashForLookup(norm));
+      }
+      if (norm.length === 4 && /\d/.test(norm)) {
+        orClauses.push(`g.id_proof_last4 = $${params.length + 1}`);
+        params.push(norm);
+      }
+      where.push(`(${orClauses.join(' OR ')})`);
+    }
+    if (updatedSince?.trim()) {
+      const dt = new Date(updatedSince.trim());
+      if (!Number.isNaN(dt.getTime())) {
+        where.push(`g.updated_at >= $${params.length + 1}::timestamptz`);
+        params.push(dt.toISOString());
+      }
     }
 
     if (scope && (scope.businessIds !== 'all' || scope.propertyIds !== 'all')) {
@@ -1204,6 +1443,9 @@ export class LodgeService {
         g.phone,
         g.email,
         g.id_proof_type AS "idProofType",
+        g.id_proof_masked AS "idProofMasked",
+        g.id_proof_last4 AS "idProofLast4",
+        (g.id_proof_encrypted IS NOT NULL OR g.id_proof_number IS NOT NULL) AS "hasEncryptedId",
         g.id_proof_number AS "idProofNumber",
         g.address,
         g.nationality,
@@ -1229,15 +1471,68 @@ export class LodgeService {
     orgId: string,
     dto: CreateLodgeGuestDto,
   ): Promise<LodgeGuest> {
+    const idempotencyKey = dto.clientIdempotencyKey?.trim() || null;
+    const payloadHash = idempotencyKey
+      ? computePayloadHash({
+          name: dto.name.trim(),
+          phone: dto.phone?.trim() || null,
+          idProofType: dto.idProofType?.trim() || null,
+          idProofLast4: dto.idProofNumber
+            ? normalizeIdValue(dto.idProofNumber).slice(-4)
+            : null,
+        })
+      : null;
+
+    if (idempotencyKey) {
+      const existingRes = await this.db.tenantQuery(
+        orgId,
+        `SELECT id, organization_id AS "organizationId", name, phone, email,
+                id_proof_type AS "idProofType", id_proof_masked AS "idProofMasked",
+                id_proof_last4 AS "idProofLast4",
+                (id_proof_encrypted IS NOT NULL OR id_proof_number IS NOT NULL) AS "hasEncryptedId",
+                id_proof_number AS "idProofNumber",
+                address, nationality, tax_id AS "taxId", tax_state_name AS "taxStateName",
+                notes, status, client_idempotency_payload_hash AS "payloadHash",
+                created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM lodge_guests
+         WHERE organization_id = $1 AND client_idempotency_key = $2
+         LIMIT 1;`,
+        [orgId, idempotencyKey],
+      );
+      if (existingRes.rows[0]) {
+        if (
+          existingRes.rows[0].payloadHash &&
+          existingRes.rows[0].payloadHash !== payloadHash
+        ) {
+          throw new ConflictException(
+            'This idempotency key was already used for a different guest payload.',
+          );
+        }
+        return this.mapGuestRow({ ...existingRes.rows[0], totalStaysCount: 0 });
+      }
+    }
+
+    const rawId = dto.idProofNumber?.trim() || null;
+    const idProofType = dto.idProofType?.trim() || null;
+    const enc =
+      rawId && this.piiCrypto
+        ? this.piiCrypto.encryptId(rawId, idProofType)
+        : null;
+
     const id = `lgst-${crypto.randomUUID().slice(0, 12)}`;
     const res = await this.db.tenantQuery(
       orgId,
       `INSERT INTO lodge_guests (
         id, organization_id, name, phone, email, id_proof_type, id_proof_number,
-        address, nationality, tax_id, tax_state_name, notes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        id_proof_encrypted, id_proof_masked, id_proof_hash, id_proof_last4, id_key_version,
+        address, nationality, tax_id, tax_state_name, notes,
+        client_idempotency_key, client_idempotency_payload_hash
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
       RETURNING id, organization_id AS "organizationId", name, phone, email,
-                id_proof_type AS "idProofType", id_proof_number AS "idProofNumber",
+                id_proof_type AS "idProofType", id_proof_masked AS "idProofMasked",
+                id_proof_last4 AS "idProofLast4",
+                (id_proof_encrypted IS NOT NULL OR id_proof_number IS NOT NULL) AS "hasEncryptedId",
+                id_proof_number AS "idProofNumber",
                 address, nationality, tax_id AS "taxId", tax_state_name AS "taxStateName",
                 notes, status,
                 created_at AS "createdAt", updated_at AS "updatedAt";`,
@@ -1247,16 +1542,84 @@ export class LodgeService {
         dto.name.trim(),
         dto.phone?.trim() || null,
         dto.email?.trim() || null,
-        dto.idProofType?.trim() || null,
-        dto.idProofNumber?.trim() || null,
+        idProofType,
+        enc ? null : rawId,
+        enc?.encrypted ?? null,
+        enc?.masked ?? (rawId ? maskIdProofValue(rawId, idProofType) : null),
+        enc?.hash ?? null,
+        enc?.last4 ?? (rawId ? normalizeIdValue(rawId).slice(-4) : null),
+        enc?.keyVersion ?? 1,
         dto.address?.trim() || null,
         dto.nationality?.trim() || null,
         dto.taxId?.trim().toUpperCase() || null,
         dto.taxStateName?.trim() || null,
         dto.notes?.trim() || null,
+        idempotencyKey,
+        payloadHash,
       ],
     );
     return this.mapGuestRow({ ...res.rows[0], totalStaysCount: 0 });
+  }
+
+  async revealGuestId(
+    orgId: string,
+    id: string,
+    reason: string,
+    user?: AuthenticatedUser,
+  ): Promise<{
+    idProofType: string | null;
+    idProofNumber: string | null;
+    idProofMasked: string | null;
+    revealedAt: string;
+  }> {
+    const res = await this.db.tenantQuery<{
+      id_proof_type: string | null;
+      id_proof_encrypted: string | null;
+      id_proof_masked: string | null;
+      id_proof_last4: string | null;
+      id_proof_number: string | null;
+    }>(
+      orgId,
+      `SELECT id_proof_type, id_proof_encrypted, id_proof_masked, id_proof_last4, id_proof_number
+       FROM lodge_guests
+       WHERE organization_id = $1 AND id = $2
+       LIMIT 1;`,
+      [orgId, id],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new NotFoundException(`Lodge guest '${id}' not found.`);
+    }
+    const plaintext = row.id_proof_encrypted
+      ? this.piiCrypto
+        ? this.piiCrypto.decryptId(row.id_proof_encrypted)
+        : null
+      : (row.id_proof_number ?? null);
+
+    if (this.audit) {
+      await this.audit.record({
+        category: 'document',
+        action: 'pii.id_revealed',
+        organizationId: orgId,
+        user: user ?? null,
+        resourceType: 'lodge_guest',
+        resourceId: id,
+        metadata: {
+          reason: reason.trim(),
+          idProofType: row.id_proof_type,
+          last4: row.id_proof_last4,
+        },
+      });
+    }
+
+    return {
+      idProofType: row.id_proof_type,
+      idProofNumber: plaintext,
+      idProofMasked:
+        row.id_proof_masked ??
+        (plaintext ? maskIdProofValue(plaintext, row.id_proof_type) : null),
+      revealedAt: new Date().toISOString(),
+    };
   }
 
   async updateGuest(
@@ -1264,6 +1627,19 @@ export class LodgeService {
     id: string,
     dto: UpdateLodgeGuestDto,
   ): Promise<LodgeGuest> {
+    let effectiveIdProofType = dto.idProofType ?? null;
+    if (dto.idProofNumber !== undefined && dto.idProofType === undefined) {
+      const existingTypeRes = await this.db.tenantQuery<{
+        id_proof_type: string | null;
+      }>(
+        orgId,
+        `SELECT id_proof_type FROM lodge_guests
+         WHERE organization_id = $1 AND id = $2
+         LIMIT 1;`,
+        [orgId, id],
+      );
+      effectiveIdProofType = existingTypeRes.rows[0]?.id_proof_type ?? null;
+    }
     const fields: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
@@ -1285,8 +1661,36 @@ export class LodgeService {
       values.push(dto.idProofType?.trim() || null);
     }
     if (dto.idProofNumber !== undefined) {
-      fields.push(`id_proof_number = $${idx++}`);
-      values.push(dto.idProofNumber?.trim() || null);
+      const rawId = dto.idProofNumber?.trim() || null;
+      if (!rawId) {
+        fields.push(
+          `id_proof_number = NULL`,
+          `id_proof_encrypted = NULL`,
+          `id_proof_masked = NULL`,
+          `id_proof_hash = NULL`,
+          `id_proof_last4 = NULL`,
+        );
+      } else if (this.piiCrypto) {
+        const enc = this.piiCrypto.encryptId(rawId, effectiveIdProofType);
+        fields.push(`id_proof_number = NULL`);
+        fields.push(`id_proof_encrypted = $${idx++}`);
+        values.push(enc.encrypted);
+        fields.push(`id_proof_masked = $${idx++}`);
+        values.push(enc.masked);
+        fields.push(`id_proof_hash = $${idx++}`);
+        values.push(enc.hash);
+        fields.push(`id_proof_last4 = $${idx++}`);
+        values.push(enc.last4);
+        fields.push(`id_key_version = $${idx++}`);
+        values.push(enc.keyVersion);
+      } else {
+        fields.push(`id_proof_number = $${idx++}`);
+        values.push(rawId);
+        fields.push(`id_proof_masked = $${idx++}`);
+        values.push(maskIdProofValue(rawId, effectiveIdProofType));
+        fields.push(`id_proof_last4 = $${idx++}`);
+        values.push(normalizeIdValue(rawId).slice(-4));
+      }
     }
     if (dto.address !== undefined) {
       fields.push(`address = $${idx++}`);
@@ -1345,6 +1749,7 @@ export class LodgeService {
       fromDate?: string;
       toDate?: string;
       view?: 'arrivals' | 'departures' | 'in_house';
+      updatedSince?: string;
       scope?: {
         businessIds: 'all' | string[];
         propertyIds: 'all' | string[];
@@ -1414,6 +1819,13 @@ export class LodgeService {
     } else if (filters?.view === 'in_house') {
       where.push(`r.status = 'checked_in'`);
     }
+    if (filters?.updatedSince?.trim()) {
+      const dt = new Date(filters.updatedSince.trim());
+      if (!Number.isNaN(dt.getTime())) {
+        where.push(`r.updated_at >= $${idx++}::timestamptz`);
+        params.push(dt.toISOString());
+      }
+    }
 
     const res = await this.db.tenantQuery(
       orgId,
@@ -1469,7 +1881,7 @@ export class LodgeService {
              AND lg.organization_id = lrg.organization_id
             WHERE lrg.organization_id = r.organization_id
               AND lrg.reservation_id = r.id
-              AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR COALESCE(TRIM(lg.id_proof_number), '') = '')
+              AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR (COALESCE(TRIM(lg.id_proof_encrypted), '') = '' AND COALESCE(TRIM(lg.id_proof_number), '') = ''))
               AND NOT EXISTS (
                 SELECT 1 FROM documents d
                 WHERE d.organization_id = r.organization_id
@@ -1488,7 +1900,7 @@ export class LodgeService {
                 SELECT 1 FROM lodge_guests lg
                 WHERE lg.organization_id = r.organization_id
                   AND lg.id = r.guest_id
-                  AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR COALESCE(TRIM(lg.id_proof_number), '') = '')
+                  AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR (COALESCE(TRIM(lg.id_proof_encrypted), '') = '' AND COALESCE(TRIM(lg.id_proof_number), '') = ''))
                   AND NOT EXISTS (
                     SELECT 1 FROM documents d
                     WHERE d.organization_id = r.organization_id
@@ -1538,6 +1950,7 @@ export class LodgeService {
               g.name AS "guestName",
               g.phone AS "guestPhone",
               g.id_proof_type AS "primaryIdProofType",
+              (g.id_proof_encrypted IS NOT NULL OR g.id_proof_number IS NOT NULL) AS "primaryHasIdProof",
               g.id_proof_number AS "primaryIdProofNumber",
               COALESCE((
                 SELECT COUNT(*)::int
@@ -1589,7 +2002,7 @@ export class LodgeService {
               created_by AS "createdBy", created_at AS "createdAt"
             FROM lodge_charges
             WHERE organization_id = $1 AND reservation_id = $2
-            ORDER BY charge_date ASC, created_at ASC;`,
+            ORDER BY (status = 'void') ASC, created_at DESC, id DESC;`,
               [orgId, id],
             ),
           () =>
@@ -1623,6 +2036,9 @@ export class LodgeService {
               g.phone AS "guestPhone",
               g.email AS "guestEmail",
               g.id_proof_type AS "idProofType",
+              g.id_proof_masked AS "idProofMasked",
+              g.id_proof_last4 AS "idProofLast4",
+              (g.id_proof_encrypted IS NOT NULL OR g.id_proof_number IS NOT NULL) AS "hasEncryptedId",
               g.id_proof_number AS "idProofNumber",
               g.nationality,
               g.address,
@@ -1673,13 +2089,15 @@ export class LodgeService {
     );
     const missingGuestIdCount = guests.filter(
       (g) =>
-        (!g.idProofType?.trim() || !g.idProofNumber?.trim()) &&
+        (!g.idProofType?.trim() ||
+          (!g.hasIdProof && !g.idProofNumber?.trim())) &&
         (g.documentCount ?? 0) === 0,
     ).length;
     const primaryGuestMissingId =
       guests.length === 0 &&
       (!String(resRows.rows[0].primaryIdProofType ?? '').trim() ||
-        !String(resRows.rows[0].primaryIdProofNumber ?? '').trim()) &&
+        (!resRows.rows[0].primaryHasIdProof &&
+          !String(resRows.rows[0].primaryIdProofNumber ?? '').trim())) &&
       Number(resRows.rows[0].primaryDocumentCount ?? 0) === 0;
     const folio = computeFolioBalance(charges, payments);
     const reservation = this.mapReservationRow({
@@ -1724,19 +2142,56 @@ export class LodgeService {
     const adultsCount = dto.adultsCount ?? 1;
     const childrenCount = dto.childrenCount ?? 0;
     const totalRegisteredGuests = 1 + additionalGuestIds.length;
+    const idempotencyKey = dto.clientIdempotencyKey?.trim() || null;
+    const payloadHash = idempotencyKey
+      ? computePayloadHash({
+          roomId: dto.roomId,
+          guestId: primaryGuestId,
+          additionalGuestIds: [...additionalGuestIds].sort(),
+          checkInDate: dto.checkInDate,
+          checkOutDate: dto.checkOutDate,
+          nightlyRatePaise: dto.nightlyRatePaise ?? null,
+          checkInImmediately: Boolean(dto.checkInImmediately),
+        })
+      : null;
 
     const reservationId = await this.db.tenantTransaction(
       orgId,
       async (client) => {
+        if (idempotencyKey) {
+          const idemRes = await client.query<{
+            id: string;
+            client_idempotency_payload_hash: string | null;
+          }>(
+            `SELECT id, client_idempotency_payload_hash
+             FROM lodge_reservations
+             WHERE organization_id = $1 AND client_idempotency_key = $2
+             LIMIT 1;`,
+            [orgId, idempotencyKey],
+          );
+          if (idemRes.rows[0]) {
+            if (
+              idemRes.rows[0].client_idempotency_payload_hash &&
+              idemRes.rows[0].client_idempotency_payload_hash !== payloadHash
+            ) {
+              throw new ConflictException(
+                'This idempotency key was already used for a different reservation payload.',
+              );
+            }
+            return idemRes.rows[0].id;
+          }
+        }
+
         const roomRes = await client.query<{
           id: string;
+          space_id: string | null;
           base_nightly_rate_paise: string | number;
           is_sellable: boolean;
           operational_status: string;
           housekeeping_status: string;
           max_occupancy: number;
         }>(
-          `SELECT id, base_nightly_rate_paise, is_sellable, operational_status,
+          `SELECT id, space_id, base_nightly_rate_paise, is_sellable, operational_status,
                 housekeeping_status, max_occupancy
          FROM lodge_rooms
          WHERE organization_id = $1 AND id = $2
@@ -1817,13 +2272,21 @@ export class LodgeService {
         const gstRateBps = dto.gstRateBps ?? 0;
         const taxInclusive = dto.taxInclusive ?? false;
 
+        const checkInNow = Boolean(dto.checkInImmediately);
+        if (checkInNow && room.operational_status === 'occupied') {
+          throw new ConflictException(
+            'Room is currently occupied by another guest.',
+          );
+        }
+
         await client.query(
           `INSERT INTO lodge_reservations (
           id, organization_id, reservation_number, room_id, guest_id,
           check_in_date, check_out_date, adults_count, children_count,
           nightly_rate_paise, sac_code, gst_rate_bps, tax_inclusive,
-          status, notes, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'confirmed', $14, $15);`,
+          status, checked_in_at, notes, created_by,
+          client_idempotency_key, client_idempotency_payload_hash
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);`,
           [
             id,
             orgId,
@@ -1838,10 +2301,31 @@ export class LodgeService {
             sacCode,
             gstRateBps,
             taxInclusive,
+            checkInNow ? 'checked_in' : 'confirmed',
+            checkInNow ? new Date().toISOString() : null,
             dto.notes?.trim() || null,
             actorId ?? null,
+            idempotencyKey,
+            payloadHash,
           ],
         );
+
+        if (checkInNow) {
+          await client.query(
+            `UPDATE lodge_rooms
+             SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, room.id],
+          );
+          if (room.space_id) {
+            await client.query(
+              `UPDATE spaces
+               SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+               WHERE organization_id = $1 AND id = $2;`,
+              [orgId, room.space_id],
+            );
+          }
+        }
 
         await client.query(
           `INSERT INTO lodge_reservation_guests (
@@ -1912,8 +2396,21 @@ export class LodgeService {
             gstRateBps,
             taxInclusive,
             postedChargeId,
+            walkInCheckedIn: checkInNow,
           },
         );
+
+        if (checkInNow) {
+          await this.recordAuditLogInTx(
+            client,
+            orgId,
+            id,
+            'checked_in',
+            actor,
+            'Walk-in immediate check-in',
+            { roomId: room.id, postedChargeId },
+          );
+        }
 
         return id;
       },
@@ -2188,7 +2685,10 @@ export class LodgeService {
              AND reservation_id = $2
              AND charge_type = 'room_tariff'
              AND status = 'posted'
-             AND COALESCE(source_event, '') <> 'manual'
+             AND (
+               COALESCE(source_event, '') <> 'manual'
+               OR replaces_charge_id IS NOT NULL
+             )
            ORDER BY created_at ASC;`,
           [orgId, id],
         );
@@ -2613,9 +3113,10 @@ export class LodgeService {
         name: string;
         status: string;
         id_proof_type: string | null;
+        id_proof_encrypted: string | null;
         id_proof_number: string | null;
       }>(
-        `SELECT id, name, status, id_proof_type, id_proof_number
+        `SELECT id, name, status, id_proof_type, id_proof_encrypted, id_proof_number
          FROM lodge_guests
          WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
         [orgId, guestId],
@@ -2674,6 +3175,8 @@ export class LodgeService {
         ],
       );
 
+      await this.touchReservationInTx(client, orgId, reservationId);
+
       await this.recordAuditLogInTx(
         client,
         orgId,
@@ -2685,7 +3188,10 @@ export class LodgeService {
           guestId: guest.id,
           guestName: guest.name,
           guestRole,
-          hasIdProof: Boolean(guest.id_proof_type && guest.id_proof_number),
+          hasIdProof: Boolean(
+            guest.id_proof_type &&
+            (guest.id_proof_encrypted || guest.id_proof_number),
+          ),
         },
       );
     });
@@ -2751,6 +3257,8 @@ export class LodgeService {
         [orgId, link.id],
       );
 
+      await this.touchReservationInTx(client, orgId, reservationId);
+
       await this.recordAuditLogInTx(
         client,
         orgId,
@@ -2767,6 +3275,19 @@ export class LodgeService {
     });
 
     return this.getReservationById(orgId, reservationId);
+  }
+
+  private async touchReservationInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    reservationId: string,
+  ): Promise<void> {
+    await client.query(
+      `UPDATE lodge_reservations
+       SET updated_at = CURRENT_TIMESTAMP
+       WHERE organization_id = $1 AND id = $2;`,
+      [orgId, reservationId],
+    );
   }
 
   private async getFolioTotalsInTx(
@@ -3314,6 +3835,21 @@ export class LodgeService {
         finalTotalPaise = tax.totalPaise;
       }
 
+      const replacesChargeId = dto.replacesChargeId?.trim() || null;
+      if (replacesChargeId) {
+        const prevRes = await client.query<{ id: string }>(
+          `SELECT id FROM lodge_charges
+           WHERE organization_id = $1 AND reservation_id = $2 AND id = $3
+           LIMIT 1;`,
+          [orgId, reservationId, replacesChargeId],
+        );
+        if (prevRes.rows.length === 0) {
+          throw new BadRequestException(
+            `Referenced charge '${replacesChargeId}' was not found on this reservation.`,
+          );
+        }
+      }
+
       const chargeId = `lchg-${crypto.randomUUID().slice(0, 12)}`;
       await client.query(
         `INSERT INTO lodge_charges (
@@ -3321,8 +3857,8 @@ export class LodgeService {
           description, quantity, unit_amount_paise, total_paise,
           sac_code, gst_rate_bps, tax_inclusive,
           taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
-          source_event, status, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'manual', 'posted', $19);`,
+          replaces_charge_id, source_event, status, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'manual', 'posted', $20);`,
         [
           chargeId,
           orgId,
@@ -3342,9 +3878,12 @@ export class LodgeService {
           sgstPaise,
           igstPaise,
           taxPaise,
+          replacesChargeId,
           actorId ?? null,
         ],
       );
+
+      await this.touchReservationInTx(client, orgId, reservationId);
 
       await this.recordAuditLogInTx(
         client,
@@ -3358,6 +3897,7 @@ export class LodgeService {
           chargeType: dto.chargeType,
           totalPaise: finalTotalPaise,
           gstRateBps,
+          replacesChargeId,
         },
       );
     });
@@ -3401,6 +3941,12 @@ export class LodgeService {
                voided_by = $2
            WHERE organization_id = $3 AND id = $4;`,
           [dto.reason.trim(), actorInfo.userId, orgId, chargeId],
+        );
+
+        await this.touchReservationInTx(
+          client,
+          orgId,
+          chRes.rows[0].reservation_id,
         );
 
         await this.recordAuditLogInTx(
@@ -3554,6 +4100,8 @@ export class LodgeService {
         );
       }
 
+      await this.touchReservationInTx(client, orgId, reservationId);
+
       await this.recordAuditLogInTx(
         client,
         orgId,
@@ -3635,6 +4183,8 @@ export class LodgeService {
             paymentId,
           ],
         );
+
+        await this.touchReservationInTx(client, orgId, p.reservation_id);
 
         await this.recordAuditLogInTx(
           client,
