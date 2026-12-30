@@ -4,7 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import {
+  maskIdProofValue,
+  normalizeIdValue,
+  PiiCryptoService,
+} from '../common/crypto/pii-crypto.service.js';
 import {
   assertEntityScope,
   hasScopeAccess,
@@ -207,6 +213,7 @@ export class ImportsService {
     private readonly audit: AuditService,
     private readonly funnel: FunnelService,
     private readonly inventory: InventoryService,
+    @Optional() private readonly piiCrypto?: PiiCryptoService,
   ) {}
 
   listTemplates(user: AuthenticatedUser): ImportTemplateMetadata[] {
@@ -1627,6 +1634,60 @@ export class ImportsService {
             : existingTenant.status;
 
           if (!dryRun) {
+            const effectiveIdType = idProofTypeProvided
+              ? idProofType
+              : existingTenant.idProofType;
+            const rawNextId = idProofNumberProvided
+              ? idProofNumber
+              : existingTenant.idProofNumber;
+            const enc =
+              idProofNumberProvided && rawNextId && this.piiCrypto
+                ? this.piiCrypto.encryptId(rawNextId, effectiveIdType)
+                : null;
+            const updateParams: unknown[] = [
+              orgId,
+              existingId,
+              effectiveTenantType,
+              name,
+              contactPersonProvided
+                ? contactPerson
+                : existingTenant.contactPerson,
+              effectivePhone,
+              alternatePhoneProvided
+                ? alternatePhone
+                : existingTenant.alternatePhone,
+              emailProvided ? email : existingTenant.email,
+              effectiveIdType,
+              idProofNumberProvided
+                ? enc
+                  ? null
+                  : rawNextId
+                : existingTenant.idProofNumber,
+              permanentAddressProvided
+                ? permanentAddress
+                : existingTenant.permanentAddress,
+              emergencyContactNameProvided
+                ? emergencyContactName
+                : existingTenant.emergencyContactName,
+              emergencyContactPhoneProvided
+                ? emergencyContactPhone
+                : existingTenant.emergencyContactPhone,
+              notesProvided ? notes : existingTenant.notes,
+              effectiveStatus,
+            ];
+            if (idProofNumberProvided) {
+              updateParams.push(
+                enc?.encrypted ?? null,
+                enc?.masked ??
+                  (rawNextId
+                    ? maskIdProofValue(rawNextId, effectiveIdType)
+                    : null),
+                enc?.hash ?? null,
+                enc?.last4 ??
+                  (rawNextId ? normalizeIdValue(rawNextId).slice(-4) : null),
+                enc?.keyVersion ?? 1,
+              );
+            }
             await client.query(
               `UPDATE public.tenants
                SET tenant_type = $3, name = $4, contact_person = $5, phone = $6,
@@ -1634,36 +1695,9 @@ export class ImportsService {
                    id_proof_number = $10, permanent_address = $11,
                    emergency_contact_name = $12, emergency_contact_phone = $13,
                    notes = $14, status = $15, updated_at = CURRENT_TIMESTAMP
+                   ${idProofNumberProvided ? ', id_proof_encrypted = $16, id_proof_masked = $17, id_proof_hash = $18, id_proof_last4 = $19, id_key_version = $20' : ''}
                WHERE organization_id = $1 AND id = $2;`,
-              [
-                orgId,
-                existingId,
-                effectiveTenantType,
-                name,
-                contactPersonProvided
-                  ? contactPerson
-                  : existingTenant.contactPerson,
-                effectivePhone,
-                alternatePhoneProvided
-                  ? alternatePhone
-                  : existingTenant.alternatePhone,
-                emailProvided ? email : existingTenant.email,
-                idProofTypeProvided ? idProofType : existingTenant.idProofType,
-                idProofNumberProvided
-                  ? idProofNumber
-                  : existingTenant.idProofNumber,
-                permanentAddressProvided
-                  ? permanentAddress
-                  : existingTenant.permanentAddress,
-                emergencyContactNameProvided
-                  ? emergencyContactName
-                  : existingTenant.emergencyContactName,
-                emergencyContactPhoneProvided
-                  ? emergencyContactPhone
-                  : existingTenant.emergencyContactPhone,
-                notesProvided ? notes : existingTenant.notes,
-                effectiveStatus,
-              ],
+              updateParams,
             );
           }
           updatedCount += 1;
@@ -1678,13 +1712,18 @@ export class ImportsService {
 
         const tenantId = shortId('ten-');
         if (!dryRun) {
+          const enc =
+            idProofNumber && this.piiCrypto
+              ? this.piiCrypto.encryptId(idProofNumber, idProofType)
+              : null;
           await client.query(
             `INSERT INTO public.tenants (
                id, organization_id, tenant_type, name, contact_person, phone,
                alternate_phone, email, id_proof_type, id_proof_number,
+               id_proof_encrypted, id_proof_masked, id_proof_hash, id_proof_last4, id_key_version,
                permanent_address, emergency_contact_name, emergency_contact_phone,
                notes, status
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);`,
             [
               tenantId,
               orgId,
@@ -1695,7 +1734,18 @@ export class ImportsService {
               alternatePhone,
               email,
               idProofType,
-              idProofNumber,
+              enc ? null : idProofNumber,
+              enc?.encrypted ?? null,
+              enc?.masked ??
+                (idProofNumber
+                  ? maskIdProofValue(idProofNumber, idProofType)
+                  : null),
+              enc?.hash ?? null,
+              enc?.last4 ??
+                (idProofNumber
+                  ? normalizeIdValue(idProofNumber).slice(-4)
+                  : null),
+              enc?.keyVersion ?? 1,
               permanentAddress,
               emergencyContactName,
               emergencyContactPhone,

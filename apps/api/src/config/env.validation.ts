@@ -14,6 +14,7 @@ import {
 } from '../common/dto/query.dto.js';
 import {
   DEV_COOKIE_SECRET,
+  DEV_PII_ENCRYPTION_KEY,
   DEV_TWO_FACTOR_SECRET,
   LOCAL_DATABASE_URL,
 } from './configuration.js';
@@ -200,6 +201,7 @@ export function assertProductionSecrets(config: Record<string, unknown>): void {
   const requiredSecrets: Array<[key: string, devDefault: string]> = [
     ['COOKIE_SECRET', DEV_COOKIE_SECRET],
     ['TWO_FACTOR_SECRET', DEV_TWO_FACTOR_SECRET],
+    ['PII_ENCRYPTION_KEY', DEV_PII_ENCRYPTION_KEY],
   ];
 
   const problems: string[] = [];
