@@ -1156,9 +1156,9 @@ function LodgePageContent() {
                 <Card
                   key={res.id}
                   padding="md"
-                  className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="flex flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-6"
                 >
-                  <div className="space-y-1.5 min-w-0">
+                  <div className="min-w-0 flex-1 space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-zinc-400">
                         {res.reservationNumber}
@@ -1204,8 +1204,8 @@ function LodgePageContent() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 shrink-0">
-                    <div className="text-right tabular-nums">
+                  <div className="flex shrink-0 flex-col gap-3 border-t border-zinc-800/80 pt-3 lg:sticky lg:right-0 lg:top-4 lg:w-80 lg:self-start lg:justify-center lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 xl:w-[22rem]">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 tabular-nums lg:justify-end lg:text-right">
                       <div
                         className={`text-sm font-bold ${
                           res.balanceDuePaise > 0 ? 'text-amber-300' : 'text-emerald-400'
