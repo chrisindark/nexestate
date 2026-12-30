@@ -1453,6 +1453,57 @@ export interface LodgeGuest {
   updatedAt: string;
 }
 
+export type LodgeReservationGuestRole = 'primary' | 'co_guest' | 'child';
+
+export type LodgeReservationAuditAction =
+  | 'created'
+  | 'updated'
+  | 'checked_in'
+  | 'check_in_reverted'
+  | 'extended'
+  | 'checked_out'
+  | 'cancelled'
+  | 'no_show'
+  | 'guest_added'
+  | 'guest_removed'
+  | 'charge_added'
+  | 'charge_voided'
+  | 'payment_recorded'
+  | 'payment_reversed';
+
+export interface LodgeReservationGuest {
+  id: string;
+  organizationId: string;
+  reservationId: string;
+  guestId: string;
+  isPrimary: boolean;
+  guestRole: LodgeReservationGuestRole;
+  notes?: string | null;
+  addedBy?: string | null;
+  createdAt: string;
+  guestName: string;
+  guestPhone?: string | null;
+  guestEmail?: string | null;
+  idProofType?: string | null;
+  idProofNumber?: string | null;
+  nationality?: string | null;
+  address?: string | null;
+  documentCount?: number;
+}
+
+export interface LodgeReservationAuditLog {
+  id: string;
+  organizationId: string;
+  reservationId: string;
+  action: LodgeReservationAuditAction;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  reason?: string | null;
+  changes: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface LodgeCharge {
   id: string;
   organizationId: string;
@@ -1474,6 +1525,10 @@ export interface LodgeCharge {
   taxPaise?: number;
   status: 'posted' | 'void';
   voidReason?: string | null;
+  voidedAt?: string | null;
+  voidedBy?: string | null;
+  replacesChargeId?: string | null;
+  sourceEvent?: string | null;
   createdBy?: string | null;
   createdAt: string;
 }
@@ -1527,6 +1582,10 @@ export interface LodgeReservation {
   totalChargesPaise: number;
   totalPaymentsPaise: number;
   balanceDuePaise: number;
+  registeredGuestsCount?: number;
+  missingGuestIdCount?: number;
+  guests?: LodgeReservationGuest[];
+  auditLogs?: LodgeReservationAuditLog[];
   charges?: LodgeCharge[];
   payments?: LodgePayment[];
   createdAt: string;

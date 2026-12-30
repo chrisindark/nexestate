@@ -613,6 +613,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/health/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["HealthController_cache_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/me": {
         parameters: {
             query?: never;
@@ -1458,7 +1474,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["LodgeController_updateReservation_v1"];
         trace?: never;
     };
     "/api/v1/lodge/reservations/{id}/check-in": {
@@ -1472,6 +1488,54 @@ export interface paths {
         put?: never;
         post: operations["LodgeController_checkInReservation_v1"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lodge/reservations/{id}/revert-check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["LodgeController_revertCheckInReservation_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lodge/reservations/{id}/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["LodgeController_addReservationGuest_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lodge/reservations/{id}/guests/{guestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["LodgeController_removeReservationGuest_v1"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4627,6 +4691,7 @@ export interface components {
         CreateLodgeReservationDto: {
             roomId: string;
             guestId: string;
+            additionalGuestIds?: string[];
             checkInDate: string;
             checkOutDate: string;
             adultsCount?: number;
@@ -4638,11 +4703,33 @@ export interface components {
             taxInclusive?: boolean;
             notes?: string;
         };
+        UpdateLodgeReservationDto: {
+            roomId?: string;
+            checkInDate?: string;
+            checkOutDate?: string;
+            adultsCount?: number;
+            childrenCount?: number;
+            nightlyRatePaise?: number;
+            sacCode?: string | null;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            notes?: string | null;
+            reason?: string;
+        };
         CheckInReservationDto: {
             postRoomCharge?: boolean;
             sacCode?: string;
             gstRateBps?: number;
             taxInclusive?: boolean;
+            notes?: string;
+        };
+        RevertCheckInReservationDto: {
+            reason: string;
+        };
+        AddLodgeReservationGuestDto: {
+            guestId: string;
+            /** @enum {string} */
+            guestRole?: "co_guest" | "child";
             notes?: string;
         };
         ExtendLodgeReservationDto: {
@@ -6752,6 +6839,26 @@ export interface operations {
             };
         };
     };
+    HealthController_cache_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     UserController_getProfile_v1: {
         parameters: {
             query?: never;
@@ -8582,6 +8689,32 @@ export interface operations {
             };
         };
     };
+    LodgeController_updateReservation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLodgeReservationDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     LodgeController_checkInReservation_v1: {
         parameters: {
             query?: never;
@@ -8599,6 +8732,83 @@ export interface operations {
         responses: {
             /** @description HTTP 201 response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    LodgeController_revertCheckInReservation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertCheckInReservationDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    LodgeController_addReservationGuest_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddLodgeReservationGuestDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    LodgeController_removeReservationGuest_v1: {
+        parameters: {
+            query?: {
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                guestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

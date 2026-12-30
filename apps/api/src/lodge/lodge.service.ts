@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
 import type pg from 'pg';
+import { AuditService } from '../audit/audit.service.js';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import {
   CACHE_NAMESPACES,
   CACHE_TTL_SECONDS,
@@ -36,6 +39,10 @@ import type {
   LodgeOperationalStatus,
   LodgePayment,
   LodgeReservation,
+  LodgeReservationAuditAction,
+  LodgeReservationAuditLog,
+  LodgeReservationGuest,
+  LodgeReservationGuestRole,
   LodgeReservationStatus,
   LodgeRoom,
   LodgeRoomCategory,
@@ -52,20 +59,114 @@ import {
 } from './dto/folio.dto.js';
 import { CreateLodgeGuestDto, UpdateLodgeGuestDto } from './dto/guest.dto.js';
 import {
+  AddLodgeReservationGuestDto,
   CancelReservationDto,
   CheckInReservationDto,
   CheckOutReservationDto,
   CreateLodgeReservationDto,
   ExtendLodgeReservationDto,
+  RevertCheckInReservationDto,
+  UpdateLodgeReservationDto,
 } from './dto/reservation.dto.js';
 import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
+
+type ActorInput = AuthenticatedUser | string | undefined;
 
 @Injectable()
 export class LodgeService {
   constructor(
     private readonly db: DatabaseService,
     @Optional() private readonly cache?: CacheService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
+
+  private normalizeActor(actor: ActorInput): {
+    userId: string | null;
+    email: string | null;
+    user: AuthenticatedUser | null;
+  } {
+    if (!actor) {
+      return { userId: null, email: null, user: null };
+    }
+    if (typeof actor === 'string') {
+      return { userId: actor, email: null, user: null };
+    }
+    return {
+      userId: actor.userId ?? null,
+      email: actor.email ?? null,
+      user: actor,
+    };
+  }
+
+  private async recordAuditLogInTx(
+    client: pg.PoolClient,
+    orgId: string,
+    reservationId: string,
+    action: LodgeReservationAuditAction,
+    actor: ActorInput,
+    reason?: string | null,
+    changes: Record<string, unknown> = {},
+  ): Promise<void> {
+    const normalized = this.normalizeActor(actor);
+    let actorName: string | null = null;
+    let actorEmail = normalized.email;
+
+    if (normalized.userId) {
+      const memberRes = await client.query<{
+        full_name: string | null;
+        email: string | null;
+      }>(
+        `SELECT full_name, email
+         FROM organization_members
+         WHERE organization_id = $1 AND user_id = $2
+         LIMIT 1;`,
+        [orgId, normalized.userId],
+      );
+      if (memberRes.rows.length > 0) {
+        actorName = memberRes.rows[0].full_name ?? null;
+        actorEmail = actorEmail ?? memberRes.rows[0].email ?? null;
+      }
+    }
+
+    const cleanReason = reason?.trim() || null;
+
+    await client.query(
+      `INSERT INTO lodge_reservation_audit_logs (
+        id, organization_id, reservation_id, action,
+        actor_user_id, actor_name, actor_email, reason, changes
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb);`,
+      [
+        `lral-${crypto.randomUUID().slice(0, 12)}`,
+        orgId,
+        reservationId,
+        action,
+        normalized.userId,
+        actorName,
+        actorEmail,
+        cleanReason,
+        JSON.stringify(changes),
+      ],
+    );
+
+    if (this.audit) {
+      await this.audit.record({
+        client,
+        category: 'operations',
+        action: `lodge.reservation.${action}`,
+        organizationId: orgId,
+        user: normalized.user,
+        actorUserId: normalized.userId,
+        actorEmail,
+        resourceType: 'lodge_reservation',
+        resourceId: reservationId,
+        metadata: {
+          reason: cleanReason,
+          changes,
+        },
+      });
+    }
+  }
 
   private asOptionalTimestamp(value: unknown): string | null {
     if (value === null || value === undefined) return null;
@@ -172,8 +273,60 @@ export class LodgeService {
       taxPaise: Number(row.taxPaise ?? 0),
       status: row.status as LodgeCharge['status'],
       voidReason: (row.voidReason as string | null) ?? null,
+      voidedAt: this.asOptionalTimestamp(row.voidedAt),
+      voidedBy: (row.voidedBy as string | null) ?? null,
+      replacesChargeId: (row.replacesChargeId as string | null) ?? null,
+      sourceEvent: (row.sourceEvent as string | null) ?? null,
       createdBy: (row.createdBy as string | null) ?? null,
       createdAt: String(row.createdAt),
+    };
+  }
+
+  private mapReservationGuestRow(
+    row: Record<string, unknown>,
+  ): LodgeReservationGuest {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      reservationId: String(row.reservationId),
+      guestId: String(row.guestId),
+      isPrimary: Boolean(row.isPrimary),
+      guestRole: row.guestRole as LodgeReservationGuestRole,
+      notes: (row.notes as string | null) ?? null,
+      addedBy: (row.addedBy as string | null) ?? null,
+      createdAt: String(row.createdAt),
+      guestName: String(row.guestName),
+      guestPhone: (row.guestPhone as string | null) ?? null,
+      guestEmail: (row.guestEmail as string | null) ?? null,
+      idProofType: (row.idProofType as string | null) ?? null,
+      idProofNumber: (row.idProofNumber as string | null) ?? null,
+      nationality: (row.nationality as string | null) ?? null,
+      address: (row.address as string | null) ?? null,
+      documentCount:
+        row.documentCount !== undefined ? Number(row.documentCount) : 0,
+    };
+  }
+
+  private mapReservationAuditLogRow(
+    row: Record<string, unknown>,
+  ): LodgeReservationAuditLog {
+    return {
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      reservationId: String(row.reservationId),
+      action: row.action as LodgeReservationAuditAction,
+      actorUserId: (row.actorUserId as string | null) ?? null,
+      actorName: (row.actorName as string | null) ?? null,
+      actorEmail: (row.actorEmail as string | null) ?? null,
+      reason: (row.reason as string | null) ?? null,
+      changes:
+        row.changes && typeof row.changes === 'object'
+          ? (row.changes as Record<string, unknown>)
+          : {},
+      createdAt:
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : String(row.createdAt),
     };
   }
 
@@ -238,6 +391,14 @@ export class LodgeService {
       totalChargesPaise,
       totalPaymentsPaise,
       balanceDuePaise: totalChargesPaise - totalPaymentsPaise,
+      registeredGuestsCount:
+        row.registeredGuestsCount !== undefined
+          ? Number(row.registeredGuestsCount)
+          : undefined,
+      missingGuestIdCount:
+        row.missingGuestIdCount !== undefined
+          ? Number(row.missingGuestIdCount)
+          : undefined,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
     };
@@ -287,11 +448,13 @@ export class LodgeService {
       sacCode?: string | null;
       gstRateBps?: number;
       taxInclusive?: boolean;
-      actorId?: string;
+      replacesChargeId?: string | null;
+      sourceEvent?: string | null;
+      actorId?: string | null;
     },
-  ): Promise<void> {
+  ): Promise<string | null> {
     const baseTotalPaise = params.nights * params.nightlyRatePaise;
-    if (baseTotalPaise <= 0) return;
+    if (baseTotalPaise <= 0) return null;
 
     const sacCode = params.sacCode?.trim().toUpperCase() || null;
     const gstRateBps = Math.max(0, Math.round(params.gstRateBps ?? 0));
@@ -338,16 +501,18 @@ export class LodgeService {
       totalPaise = tax.totalPaise;
     }
 
+    const chargeId = `lchg-${crypto.randomUUID().slice(0, 12)}`;
     await client.query(
       `INSERT INTO lodge_charges (
         id, organization_id, reservation_id, guest_id, charge_date, charge_type,
         description, quantity, unit_amount_paise, total_paise,
         sac_code, gst_rate_bps, tax_inclusive,
         taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+        replaces_charge_id, source_event,
         status, created_by
-      ) VALUES ($1, $2, $3, $4, $5, 'room_tariff', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'posted', $18);`,
+      ) VALUES ($1, $2, $3, $4, $5, 'room_tariff', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'posted', $20);`,
       [
-        `lchg-${crypto.randomUUID().slice(0, 12)}`,
+        chargeId,
         orgId,
         params.reservationId,
         params.guestId,
@@ -365,9 +530,12 @@ export class LodgeService {
         sgstPaise,
         igstPaise,
         taxPaise,
+        params.replacesChargeId ?? null,
+        params.sourceEvent ?? null,
         params.actorId ?? null,
       ],
     );
+    return chargeId;
   }
 
   async getUnconfiguredSpaces(orgId: string): Promise<Space[]> {
@@ -1286,7 +1454,53 @@ export class LodgeService {
           SELECT SUM(lp.amount_paise)
           FROM lodge_payments lp
           WHERE lp.reservation_id = r.id AND lp.status = 'posted'
-        ), 0)::bigint AS "totalPaymentsPaise"
+        ), 0)::bigint AS "totalPaymentsPaise",
+        GREATEST((
+          SELECT COUNT(*)::int
+          FROM lodge_reservation_guests lrg
+          WHERE lrg.organization_id = r.organization_id AND lrg.reservation_id = r.id
+        ), 1)::int AS "registeredGuestsCount",
+        (
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM lodge_reservation_guests lrg
+            JOIN lodge_guests lg
+              ON lg.id = lrg.guest_id
+             AND lg.organization_id = lrg.organization_id
+            WHERE lrg.organization_id = r.organization_id
+              AND lrg.reservation_id = r.id
+              AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR COALESCE(TRIM(lg.id_proof_number), '') = '')
+              AND NOT EXISTS (
+                SELECT 1 FROM documents d
+                WHERE d.organization_id = r.organization_id
+                  AND d.entity_type = 'lodge_guest_id'
+                  AND d.entity_id = lg.id
+                  AND d.status = 'active'
+              )
+          ), 0)
+          + CASE
+              WHEN NOT EXISTS (
+                SELECT 1 FROM lodge_reservation_guests lrg2
+                WHERE lrg2.organization_id = r.organization_id
+                  AND lrg2.reservation_id = r.id
+              )
+              AND EXISTS (
+                SELECT 1 FROM lodge_guests lg
+                WHERE lg.organization_id = r.organization_id
+                  AND lg.id = r.guest_id
+                  AND (COALESCE(TRIM(lg.id_proof_type), '') = '' OR COALESCE(TRIM(lg.id_proof_number), '') = '')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM documents d
+                    WHERE d.organization_id = r.organization_id
+                      AND d.entity_type = 'lodge_guest_id'
+                      AND d.entity_id = lg.id
+                      AND d.status = 'active'
+                  )
+              )
+            THEN 1
+            ELSE 0
+            END
+        )::int AS "missingGuestIdCount"
       FROM lodge_reservations r
       JOIN lodge_rooms rm ON rm.id = r.room_id
       LEFT JOIN spaces sp ON sp.id = rm.space_id
@@ -1306,9 +1520,8 @@ export class LodgeService {
     orgId: string,
     id: string,
   ): Promise<LodgeReservation> {
-    const [resRows, chargeRows, paymentRows] = await this.db.tenantTransaction(
-      orgId,
-      (client) =>
+    const [resRows, chargeRows, paymentRows, guestRows, auditRows] =
+      await this.db.tenantTransaction(orgId, (client) =>
         runSequentially([
           () =>
             client.query(
@@ -1324,6 +1537,16 @@ export class LodgeService {
               r.guest_id AS "guestId",
               g.name AS "guestName",
               g.phone AS "guestPhone",
+              g.id_proof_type AS "primaryIdProofType",
+              g.id_proof_number AS "primaryIdProofNumber",
+              COALESCE((
+                SELECT COUNT(*)::int
+                FROM documents d
+                WHERE d.organization_id = r.organization_id
+                  AND d.entity_type = 'lodge_guest_id'
+                  AND d.entity_id = r.guest_id
+                  AND d.status = 'active'
+              ), 0)::int AS "primaryDocumentCount",
               r.check_in_date AS "checkInDate",
               r.check_out_date AS "checkOutDate",
               r.adults_count AS "adultsCount",
@@ -1361,6 +1584,8 @@ export class LodgeService {
               taxable_paise AS "taxablePaise", cgst_paise AS "cgstPaise",
               sgst_paise AS "sgstPaise", igst_paise AS "igstPaise",
               tax_paise AS "taxPaise", status, void_reason AS "voidReason",
+              voided_at AS "voidedAt", voided_by AS "voidedBy",
+              replaces_charge_id AS "replacesChargeId", source_event AS "sourceEvent",
               created_by AS "createdBy", created_at AS "createdAt"
             FROM lodge_charges
             WHERE organization_id = $1 AND reservation_id = $2
@@ -1382,8 +1607,59 @@ export class LodgeService {
             ORDER BY payment_date DESC, created_at DESC;`,
               [orgId, id],
             ),
+          () =>
+            client.query(
+              `SELECT
+              lrg.id,
+              lrg.organization_id AS "organizationId",
+              lrg.reservation_id AS "reservationId",
+              lrg.guest_id AS "guestId",
+              lrg.is_primary AS "isPrimary",
+              lrg.guest_role AS "guestRole",
+              lrg.notes,
+              lrg.added_by AS "addedBy",
+              lrg.created_at AS "createdAt",
+              g.name AS "guestName",
+              g.phone AS "guestPhone",
+              g.email AS "guestEmail",
+              g.id_proof_type AS "idProofType",
+              g.id_proof_number AS "idProofNumber",
+              g.nationality,
+              g.address,
+              COALESCE((
+                SELECT COUNT(*)::int
+                FROM documents d
+                WHERE d.organization_id = lrg.organization_id
+                  AND d.entity_type = 'lodge_guest_id'
+                  AND d.entity_id = lrg.guest_id
+                  AND d.status = 'active'
+              ), 0)::int AS "documentCount"
+            FROM lodge_reservation_guests lrg
+            JOIN lodge_guests g ON g.id = lrg.guest_id
+            WHERE lrg.organization_id = $1 AND lrg.reservation_id = $2
+            ORDER BY lrg.is_primary DESC, lrg.created_at ASC;`,
+              [orgId, id],
+            ),
+          () =>
+            client.query(
+              `SELECT
+              id,
+              organization_id AS "organizationId",
+              reservation_id AS "reservationId",
+              action,
+              actor_user_id AS "actorUserId",
+              actor_name AS "actorName",
+              actor_email AS "actorEmail",
+              reason,
+              changes,
+              created_at AS "createdAt"
+            FROM lodge_reservation_audit_logs
+            WHERE organization_id = $1 AND reservation_id = $2
+            ORDER BY created_at DESC, id DESC;`,
+              [orgId, id],
+            ),
         ]),
-    );
+      );
 
     if (resRows.rows.length === 0) {
       throw new NotFoundException(`Lodge reservation '${id}' not found.`);
@@ -1391,22 +1667,43 @@ export class LodgeService {
 
     const charges = chargeRows.rows.map((c) => this.mapChargeRow(c));
     const payments = paymentRows.rows.map((p) => this.mapPaymentRow(p));
+    const guests = guestRows.rows.map((g) => this.mapReservationGuestRow(g));
+    const auditLogs = auditRows.rows.map((a) =>
+      this.mapReservationAuditLogRow(a),
+    );
+    const missingGuestIdCount = guests.filter(
+      (g) =>
+        (!g.idProofType?.trim() || !g.idProofNumber?.trim()) &&
+        (g.documentCount ?? 0) === 0,
+    ).length;
+    const primaryGuestMissingId =
+      guests.length === 0 &&
+      (!String(resRows.rows[0].primaryIdProofType ?? '').trim() ||
+        !String(resRows.rows[0].primaryIdProofNumber ?? '').trim()) &&
+      Number(resRows.rows[0].primaryDocumentCount ?? 0) === 0;
     const folio = computeFolioBalance(charges, payments);
     const reservation = this.mapReservationRow({
       ...resRows.rows[0],
       totalChargesPaise: folio.totalChargesPaise,
       totalPaymentsPaise: folio.totalPaymentsPaise,
+      registeredGuestsCount: guests.length || 1,
+      missingGuestIdCount:
+        missingGuestIdCount + (primaryGuestMissingId ? 1 : 0),
     });
     reservation.charges = charges;
     reservation.payments = payments;
+    reservation.guests = guests;
+    reservation.auditLogs = auditLogs;
     return reservation;
   }
 
   async createReservation(
     orgId: string,
     dto: CreateLodgeReservationDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
+    const actorId = actorInfo.userId ?? undefined;
     let nights: number;
     try {
       nights = computeStayNights(dto.checkInDate, dto.checkOutDate);
@@ -1416,8 +1713,17 @@ export class LodgeService {
       );
     }
 
+    const primaryGuestId = dto.guestId.trim();
+    const additionalGuestIds = Array.from(
+      new Set(
+        (dto.additionalGuestIds ?? [])
+          .map((gid) => gid.trim())
+          .filter((gid) => gid.length > 0 && gid !== primaryGuestId),
+      ),
+    );
     const adultsCount = dto.adultsCount ?? 1;
     const childrenCount = dto.childrenCount ?? 0;
+    const totalRegisteredGuests = 1 + additionalGuestIds.length;
 
     const reservationId = await this.db.tenantTransaction(
       orgId,
@@ -1442,20 +1748,29 @@ export class LodgeService {
         }
         const room = roomRes.rows[0];
         await this.ensureRoomSellableForStay(room, adultsCount, childrenCount);
-
-        const guestRes = await client.query<{ id: string; status: string }>(
-          `SELECT id, status FROM lodge_guests WHERE organization_id = $1 AND id = $2;`,
-          [orgId, dto.guestId],
-        );
-        if (guestRes.rows.length === 0) {
-          throw new NotFoundException(
-            `Lodge guest '${dto.guestId}' not found.`,
+        if (totalRegisteredGuests > Number(room.max_occupancy)) {
+          throw new BadRequestException(
+            `Registered guests (${totalRegisteredGuests}) exceed room max occupancy (${room.max_occupancy}).`,
           );
         }
-        if (guestRes.rows[0].status !== 'active') {
-          throw new ConflictException(
-            'Cannot create a reservation for an inactive guest.',
-          );
+
+        const allGuestIds = [primaryGuestId, ...additionalGuestIds];
+        const guestRes = await client.query<{ id: string; status: string }>(
+          `SELECT id, status FROM lodge_guests
+           WHERE organization_id = $1 AND id = ANY($2::text[]);`,
+          [orgId, allGuestIds],
+        );
+        const guestMap = new Map(guestRes.rows.map((g) => [g.id, g.status]));
+        for (const gid of allGuestIds) {
+          const st = guestMap.get(gid);
+          if (!st) {
+            throw new NotFoundException(`Lodge guest '${gid}' not found.`);
+          }
+          if (st !== 'active') {
+            throw new ConflictException(
+              `Cannot create a reservation for inactive guest '${gid}'.`,
+            );
+          }
         }
 
         const existingRes = await client.query<{
@@ -1514,7 +1829,7 @@ export class LodgeService {
             orgId,
             resNumber,
             dto.roomId,
-            dto.guestId,
+            primaryGuestId,
             dto.checkInDate,
             dto.checkOutDate,
             adultsCount,
@@ -1528,20 +1843,77 @@ export class LodgeService {
           ],
         );
 
+        await client.query(
+          `INSERT INTO lodge_reservation_guests (
+            id, organization_id, reservation_id, guest_id, is_primary, guest_role, added_by
+          ) VALUES ($1, $2, $3, $4, TRUE, 'primary', $5);`,
+          [
+            `lrg-${crypto.randomUUID().slice(0, 12)}`,
+            orgId,
+            id,
+            primaryGuestId,
+            actorId ?? null,
+          ],
+        );
+
+        for (const coGuestId of additionalGuestIds) {
+          await client.query(
+            `INSERT INTO lodge_reservation_guests (
+              id, organization_id, reservation_id, guest_id, is_primary, guest_role, added_by
+            ) VALUES ($1, $2, $3, $4, FALSE, 'co_guest', $5);`,
+            [
+              `lrg-${crypto.randomUUID().slice(0, 12)}`,
+              orgId,
+              id,
+              coGuestId,
+              actorId ?? null,
+            ],
+          );
+        }
+
+        let postedChargeId: string | null = null;
         if (dto.postRoomCharge !== false && nightlyRatePaise > 0) {
-          await this.insertRoomTariffChargeInTx(client, orgId, {
-            reservationId: id,
-            guestId: dto.guestId,
-            chargeDate: dto.checkInDate,
-            nights,
-            nightlyRatePaise,
+          postedChargeId = await this.insertRoomTariffChargeInTx(
+            client,
+            orgId,
+            {
+              reservationId: id,
+              guestId: primaryGuestId,
+              chargeDate: dto.checkInDate,
+              nights,
+              nightlyRatePaise,
+              reservationNumber: resNumber,
+              sacCode,
+              gstRateBps,
+              taxInclusive,
+              sourceEvent: 'reservation_create',
+              actorId,
+            },
+          );
+        }
+
+        await this.recordAuditLogInTx(
+          client,
+          orgId,
+          id,
+          'created',
+          actor,
+          null,
+          {
             reservationNumber: resNumber,
+            roomId: dto.roomId,
+            guestIds: allGuestIds,
+            checkInDate: dto.checkInDate,
+            checkOutDate: dto.checkOutDate,
+            adultsCount,
+            childrenCount,
+            nightlyRatePaise,
             sacCode,
             gstRateBps,
             taxInclusive,
-            actorId,
-          });
-        }
+            postedChargeId,
+          },
+        );
 
         return id;
       },
@@ -1550,12 +1922,367 @@ export class LodgeService {
     return this.getReservationById(orgId, reservationId);
   }
 
+  async updateReservation(
+    orgId: string,
+    id: string,
+    dto: UpdateLodgeReservationDto,
+    actor?: ActorInput,
+    options?: { canManage?: boolean },
+  ): Promise<LodgeReservation> {
+    const canManage = options?.canManage ?? true;
+    const actorInfo = this.normalizeActor(actor);
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<Record<string, unknown>>(
+        `SELECT * FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0];
+      const status = String(res.status);
+      if (status !== 'confirmed' && status !== 'checked_in') {
+        throw new ConflictException(
+          `Only confirmed or checked-in reservations can be edited (current status: '${status}').`,
+        );
+      }
+
+      const oldRoomId = String(res.room_id);
+      const oldCheckIn = toYmdString(res.check_in_date as string | Date) ?? '';
+      const oldCheckOut =
+        toYmdString(res.check_out_date as string | Date) ?? '';
+      const oldAdults = Number(res.adults_count ?? 1);
+      const oldChildren = Number(res.children_count ?? 0);
+      const oldRate = Number(res.nightly_rate_paise ?? 0);
+      const oldSacCode = (res.sac_code as string | null) ?? null;
+      const oldGstRateBps = Number(res.gst_rate_bps ?? 0);
+      const oldTaxInclusive = Boolean(res.tax_inclusive);
+      const oldNotes = (res.notes as string | null) ?? null;
+
+      const nextRoomId = dto.roomId !== undefined ? dto.roomId : oldRoomId;
+      const nextCheckIn =
+        dto.checkInDate !== undefined ? dto.checkInDate : oldCheckIn;
+      const nextCheckOut =
+        dto.checkOutDate !== undefined ? dto.checkOutDate : oldCheckOut;
+      const nextAdults =
+        dto.adultsCount !== undefined ? dto.adultsCount : oldAdults;
+      const nextChildren =
+        dto.childrenCount !== undefined ? dto.childrenCount : oldChildren;
+      const nextRate =
+        dto.nightlyRatePaise !== undefined ? dto.nightlyRatePaise : oldRate;
+      const nextSacCode =
+        dto.sacCode !== undefined
+          ? dto.sacCode?.trim().toUpperCase() || null
+          : oldSacCode;
+      const nextGstRateBps =
+        dto.gstRateBps !== undefined ? dto.gstRateBps : oldGstRateBps;
+      const nextTaxInclusive =
+        dto.taxInclusive !== undefined ? dto.taxInclusive : oldTaxInclusive;
+      const nextNotes =
+        dto.notes !== undefined ? dto.notes?.trim() || null : oldNotes;
+
+      const roomChanged = nextRoomId !== oldRoomId;
+      const datesChanged =
+        nextCheckIn !== oldCheckIn || nextCheckOut !== oldCheckOut;
+      const financialChanged =
+        nextRate !== oldRate ||
+        nextSacCode !== oldSacCode ||
+        nextGstRateBps !== oldGstRateBps ||
+        nextTaxInclusive !== oldTaxInclusive;
+      const sensitiveChanged = roomChanged || datesChanged || financialChanged;
+
+      const changes: Record<string, { before: unknown; after: unknown }> = {};
+      if (roomChanged)
+        changes.roomId = { before: oldRoomId, after: nextRoomId };
+      if (nextCheckIn !== oldCheckIn)
+        changes.checkInDate = { before: oldCheckIn, after: nextCheckIn };
+      if (nextCheckOut !== oldCheckOut)
+        changes.checkOutDate = { before: oldCheckOut, after: nextCheckOut };
+      if (nextAdults !== oldAdults)
+        changes.adultsCount = { before: oldAdults, after: nextAdults };
+      if (nextChildren !== oldChildren)
+        changes.childrenCount = { before: oldChildren, after: nextChildren };
+      if (nextRate !== oldRate)
+        changes.nightlyRatePaise = { before: oldRate, after: nextRate };
+      if (nextSacCode !== oldSacCode)
+        changes.sacCode = { before: oldSacCode, after: nextSacCode };
+      if (nextGstRateBps !== oldGstRateBps)
+        changes.gstRateBps = { before: oldGstRateBps, after: nextGstRateBps };
+      if (nextTaxInclusive !== oldTaxInclusive)
+        changes.taxInclusive = {
+          before: oldTaxInclusive,
+          after: nextTaxInclusive,
+        };
+      if (nextNotes !== oldNotes)
+        changes.notes = { before: oldNotes, after: nextNotes };
+
+      if (Object.keys(changes).length === 0) {
+        return;
+      }
+
+      if (sensitiveChanged && !canManage) {
+        throw new ForbiddenException(
+          'Only managers or owners can edit room, stay dates, nightly rate, or GST settings on a saved reservation.',
+        );
+      }
+
+      const trimmedReason = dto.reason?.trim() ?? '';
+      if (sensitiveChanged && trimmedReason.length < 5) {
+        throw new BadRequestException(
+          'Please provide a reason (at least 5 characters) when modifying room, dates, rate, or GST details.',
+        );
+      }
+
+      let nextNights: number;
+      try {
+        nextNights = computeStayNights(nextCheckIn, nextCheckOut);
+      } catch (err) {
+        throw new BadRequestException(
+          err instanceof Error ? err.message : 'Invalid stay dates.',
+        );
+      }
+
+      const targetRoomRes = await client.query<{
+        id: string;
+        space_id: string | null;
+        is_sellable: boolean;
+        operational_status: string;
+        housekeeping_status: string;
+        max_occupancy: number;
+      }>(
+        `SELECT id, space_id, is_sellable, operational_status,
+                housekeeping_status, max_occupancy
+         FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2
+         FOR UPDATE;`,
+        [orgId, nextRoomId],
+      );
+      if (targetRoomRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge room '${nextRoomId}' not found.`);
+      }
+      const targetRoom = targetRoomRes.rows[0];
+      await this.ensureRoomSellableForStay(
+        targetRoom,
+        nextAdults,
+        nextChildren,
+      );
+
+      if (roomChanged && status === 'checked_in') {
+        if (targetRoom.operational_status === 'occupied') {
+          throw new ConflictException(
+            'Target room is currently occupied by another guest.',
+          );
+        }
+      }
+
+      if (roomChanged || datesChanged) {
+        const overlapping = await client.query<{
+          reservation_number: string;
+          check_in_date: string | Date;
+          check_out_date: string | Date;
+        }>(
+          `SELECT reservation_number, check_in_date, check_out_date
+           FROM lodge_reservations
+           WHERE organization_id = $1
+             AND room_id = $2
+             AND id <> $3
+             AND status IN ('confirmed', 'checked_in');`,
+          [orgId, nextRoomId, id],
+        );
+        for (const ex of overlapping.rows) {
+          const exStart = toYmdString(ex.check_in_date) ?? '';
+          const exEnd = toYmdString(ex.check_out_date) ?? '';
+          if (halfOpenStaysOverlap(nextCheckIn, nextCheckOut, exStart, exEnd)) {
+            throw new ConflictException(
+              `Room is already booked (${ex.reservation_number}: ${exStart} to ${exEnd}).`,
+            );
+          }
+        }
+      }
+
+      if (roomChanged && status === 'checked_in') {
+        const oldRoomRes = await client.query<{
+          id: string;
+          space_id: string | null;
+        }>(
+          `SELECT id, space_id FROM lodge_rooms
+           WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+          [orgId, oldRoomId],
+        );
+        const oldRoom = oldRoomRes.rows[0];
+        if (oldRoom) {
+          await client.query(
+            `UPDATE lodge_rooms
+             SET operational_status = 'available',
+                 housekeeping_status = 'dirty',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, oldRoom.id],
+          );
+          if (oldRoom.space_id) {
+            await client.query(
+              `UPDATE spaces
+               SET status = 'available', updated_at = CURRENT_TIMESTAMP
+               WHERE organization_id = $1 AND id = $2;`,
+              [orgId, oldRoom.space_id],
+            );
+          }
+        }
+        await client.query(
+          `UPDATE lodge_rooms
+           SET operational_status = 'occupied', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, targetRoom.id],
+        );
+        if (targetRoom.space_id) {
+          await client.query(
+            `UPDATE spaces
+             SET status = 'occupied', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, targetRoom.space_id],
+          );
+        }
+      }
+
+      await client.query(
+        `UPDATE lodge_reservations
+         SET room_id = $1,
+             check_in_date = $2,
+             check_out_date = $3,
+             adults_count = $4,
+             children_count = $5,
+             nightly_rate_paise = $6,
+             sac_code = $7,
+             gst_rate_bps = $8,
+             tax_inclusive = $9,
+             notes = $10,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $11 AND id = $12;`,
+        [
+          nextRoomId,
+          nextCheckIn,
+          nextCheckOut,
+          nextAdults,
+          nextChildren,
+          nextRate,
+          nextSacCode,
+          nextGstRateBps,
+          nextTaxInclusive,
+          nextNotes,
+          orgId,
+          id,
+        ],
+      );
+
+      let auditTariffMeta: Record<string, unknown> = {};
+      if (datesChanged || financialChanged) {
+        const postedTariffs = await client.query<{
+          id: string;
+          total_paise: string | number;
+        }>(
+          `SELECT id, total_paise
+           FROM lodge_charges
+           WHERE organization_id = $1
+             AND reservation_id = $2
+             AND charge_type = 'room_tariff'
+             AND status = 'posted'
+             AND COALESCE(source_event, '') <> 'manual'
+           ORDER BY created_at ASC;`,
+          [orgId, id],
+        );
+
+        const voidedIds = postedTariffs.rows.map((r) => r.id);
+        const oldTariffTotalPaise = postedTariffs.rows.reduce(
+          (sum, r) => sum + Number(r.total_paise ?? 0),
+          0,
+        );
+        if (voidedIds.length > 0) {
+          const voidReason = `Reservation amended: ${trimmedReason}`;
+          await client.query(
+            `UPDATE lodge_charges
+             SET status = 'void',
+                 void_reason = $1,
+                 voided_at = CURRENT_TIMESTAMP,
+                 voided_by = $2
+             WHERE organization_id = $3
+               AND id = ANY($4::text[]);`,
+            [voidReason, actorInfo.userId, orgId, voidedIds],
+          );
+        }
+
+        const resNumber = String(res.reservation_number);
+        let repostedChargeId: string | null = null;
+        let newTariffTotalPaise = 0;
+        if (nextNights > 0 && nextRate > 0) {
+          repostedChargeId = await this.insertRoomTariffChargeInTx(
+            client,
+            orgId,
+            {
+              reservationId: id,
+              guestId: String(res.guest_id),
+              chargeDate: nextCheckIn,
+              nights: nextNights,
+              nightlyRatePaise: nextRate,
+              reservationNumber: resNumber,
+              description: `Amended room tariff (${nextNights} night${nextNights === 1 ? '' : 's'}) — ${resNumber}`,
+              sacCode: nextSacCode,
+              gstRateBps: nextGstRateBps,
+              taxInclusive: nextTaxInclusive,
+              replacesChargeId: voidedIds[voidedIds.length - 1] ?? null,
+              sourceEvent: 'amendment',
+              actorId: actorInfo.userId,
+            },
+          );
+
+          if (repostedChargeId) {
+            const newChRes = await client.query<{
+              total_paise: string | number;
+            }>(
+              `SELECT total_paise FROM lodge_charges
+               WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+              [orgId, repostedChargeId],
+            );
+            newTariffTotalPaise = Number(newChRes.rows[0]?.total_paise ?? 0);
+          }
+        }
+
+        if (voidedIds.length > 0 || repostedChargeId) {
+          auditTariffMeta = {
+            tariffAdjustment: {
+              voidedChargeIds: voidedIds,
+              repostedChargeId,
+              oldTariffTotalPaise,
+              newTariffTotalPaise,
+              deltaPaise: newTariffTotalPaise - oldTariffTotalPaise,
+            },
+          };
+        }
+      }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'updated',
+        actor,
+        trimmedReason || null,
+        { ...changes, ...auditTariffMeta },
+      );
+    });
+
+    return this.getReservationById(orgId, id);
+  }
+
   async checkInReservation(
     orgId: string,
     id: string,
     dto: CheckInReservationDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
+    const actorId = actorInfo.userId ?? undefined;
     await this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
         `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
@@ -1630,6 +2357,7 @@ export class LodgeService {
         );
       }
 
+      let postedChargeId: string | null = null;
       if (dto.postRoomCharge) {
         const existingTariff = await client.query(
           `SELECT id FROM lodge_charges
@@ -1644,23 +2372,401 @@ export class LodgeService {
             getTodayKolkata();
           const checkOut =
             toYmdString(res.check_out_date as string | Date) ?? checkIn;
-          await this.insertRoomTariffChargeInTx(client, orgId, {
-            reservationId: id,
-            guestId: String(res.guest_id),
-            chargeDate: getTodayKolkata(),
-            nights: computeStayNights(checkIn, checkOut),
-            nightlyRatePaise: Number(res.nightly_rate_paise),
-            reservationNumber: String(res.reservation_number),
-            sacCode: (res.sac_code as string | null) ?? null,
-            gstRateBps: Number(res.gst_rate_bps ?? 0),
-            taxInclusive: Boolean(res.tax_inclusive),
-            actorId,
-          });
+          postedChargeId = await this.insertRoomTariffChargeInTx(
+            client,
+            orgId,
+            {
+              reservationId: id,
+              guestId: String(res.guest_id),
+              chargeDate: getTodayKolkata(),
+              nights: computeStayNights(checkIn, checkOut),
+              nightlyRatePaise: Number(res.nightly_rate_paise),
+              reservationNumber: String(res.reservation_number),
+              sacCode: (res.sac_code as string | null) ?? null,
+              gstRateBps: Number(res.gst_rate_bps ?? 0),
+              taxInclusive: Boolean(res.tax_inclusive),
+              sourceEvent: 'check_in',
+              actorId,
+            },
+          );
         }
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'checked_in',
+        actor,
+        dto.notes?.trim() || null,
+        {
+          roomId: room.id,
+          postedChargeId,
+        },
+      );
     });
 
     return this.getReservationById(orgId, id);
+  }
+
+  async revertCheckInReservation(
+    orgId: string,
+    id: string,
+    dto: RevertCheckInReservationDto,
+    actor?: ActorInput,
+  ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
+    const reason = dto.reason.trim();
+    if (reason.length < 5) {
+      throw new BadRequestException(
+        'Please provide a clear reason (at least 5 characters).',
+      );
+    }
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<Record<string, unknown>>(
+        `SELECT * FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, id],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(`Lodge reservation '${id}' not found.`);
+      }
+      const res = resRow.rows[0];
+      if (res.status !== 'checked_in') {
+        throw new ConflictException(
+          `Only checked-in reservations can have check-in reverted (current status: '${String(res.status)}').`,
+        );
+      }
+
+      const checkedInAt = res.checked_in_at as Date | string | null;
+
+      // Block if any non-tariff folio charges (room service, F&B, POS, laundry, etc.)
+      // are currently posted since check-in.
+      if (checkedInAt) {
+        const extraChargesRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM lodge_charges
+           WHERE organization_id = $1
+             AND reservation_id = $2
+             AND charge_type <> 'room_tariff'
+             AND status = 'posted'
+             AND created_at >= $3::timestamptz;`,
+          [orgId, id, checkedInAt],
+        );
+        if ((extraChargesRes.rows[0]?.cnt ?? 0) > 0) {
+          throw new ConflictException(
+            'Cannot revert check-in while extra/POS charges posted after check-in remain active. Void those charges first.',
+          );
+        }
+
+        const postCheckInPaymentsRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM lodge_payments
+           WHERE organization_id = $1
+             AND reservation_id = $2
+             AND status = 'posted'
+             AND created_at >= $3::timestamptz;`,
+          [orgId, id, checkedInAt],
+        );
+        if ((postCheckInPaymentsRes.rows[0]?.cnt ?? 0) > 0) {
+          throw new ConflictException(
+            'Cannot revert check-in while payments recorded after check-in remain posted. Reverse those payments first.',
+          );
+        }
+      }
+
+      // Void only room_tariff charges created by check-in itself; preserve any
+      // pre-existing booking tariff created when the reservation was made.
+      const checkInTariffsRes = await client.query<{ id: string }>(
+        `SELECT id FROM lodge_charges
+         WHERE organization_id = $1
+           AND reservation_id = $2
+           AND charge_type = 'room_tariff'
+           AND status = 'posted'
+           AND (
+             source_event = 'check_in'
+             OR (
+               source_event IS NULL
+               AND $3::timestamptz IS NOT NULL
+               AND created_at >= $3::timestamptz
+             )
+             OR id = COALESCE((
+               SELECT changes->>'postedChargeId'
+               FROM lodge_reservation_audit_logs
+               WHERE organization_id = $1
+                 AND reservation_id = $2
+                 AND action = 'checked_in'
+               ORDER BY created_at DESC, id DESC
+               LIMIT 1
+             ), '')
+           );`,
+        [orgId, id, checkedInAt],
+      );
+      const voidedChargeIds = checkInTariffsRes.rows.map((r) => r.id);
+      if (voidedChargeIds.length > 0) {
+        await client.query(
+          `UPDATE lodge_charges
+           SET status = 'void',
+               void_reason = $1,
+               voided_at = CURRENT_TIMESTAMP,
+               voided_by = $2
+           WHERE organization_id = $3
+             AND id = ANY($4::text[]);`,
+          [
+            `Reverted check-in: ${reason}`,
+            actorInfo.userId,
+            orgId,
+            voidedChargeIds,
+          ],
+        );
+      }
+
+      await client.query(
+        `UPDATE lodge_reservations
+         SET status = 'confirmed',
+             checked_in_at = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE organization_id = $1 AND id = $2;`,
+        [orgId, id],
+      );
+
+      const roomRes = await client.query<{
+        id: string;
+        space_id: string | null;
+      }>(
+        `SELECT id, space_id FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, res.room_id],
+      );
+      const room = roomRes.rows[0];
+      if (room) {
+        await client.query(
+          `UPDATE lodge_rooms
+           SET operational_status = 'available', updated_at = CURRENT_TIMESTAMP
+           WHERE organization_id = $1 AND id = $2;`,
+          [orgId, room.id],
+        );
+        if (room.space_id) {
+          await client.query(
+            `UPDATE spaces
+             SET status = 'available', updated_at = CURRENT_TIMESTAMP
+             WHERE organization_id = $1 AND id = $2;`,
+            [orgId, room.space_id],
+          );
+        }
+      }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'check_in_reverted',
+        actor,
+        reason,
+        {
+          previousStatus: 'checked_in',
+          nextStatus: 'confirmed',
+          previousCheckedInAt: this.asOptionalTimestamp(checkedInAt),
+          roomId: String(res.room_id),
+          voidedChargeIds,
+        },
+      );
+    });
+
+    return this.getReservationById(orgId, id);
+  }
+
+  async addReservationGuest(
+    orgId: string,
+    reservationId: string,
+    dto: AddLodgeReservationGuestDto,
+    actor?: ActorInput,
+  ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
+    const guestId = dto.guestId.trim();
+
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<{
+        id: string;
+        room_id: string;
+        status: string;
+      }>(
+        `SELECT id, room_id, status FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, reservationId],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(
+          `Lodge reservation '${reservationId}' not found.`,
+        );
+      }
+      const res = resRow.rows[0];
+      if (res.status !== 'confirmed' && res.status !== 'checked_in') {
+        throw new ConflictException(
+          `Cannot modify guests on a '${res.status}' reservation.`,
+        );
+      }
+
+      const guestRes = await client.query<{
+        id: string;
+        name: string;
+        status: string;
+        id_proof_type: string | null;
+        id_proof_number: string | null;
+      }>(
+        `SELECT id, name, status, id_proof_type, id_proof_number
+         FROM lodge_guests
+         WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, guestId],
+      );
+      if (guestRes.rows.length === 0) {
+        throw new NotFoundException(`Lodge guest '${guestId}' not found.`);
+      }
+      const guest = guestRes.rows[0];
+      if (guest.status !== 'active') {
+        throw new ConflictException('Cannot attach an inactive guest.');
+      }
+
+      const dupRes = await client.query<{ id: string }>(
+        `SELECT id FROM lodge_reservation_guests
+         WHERE organization_id = $1 AND reservation_id = $2 AND guest_id = $3
+         LIMIT 1;`,
+        [orgId, reservationId, guestId],
+      );
+      if (dupRes.rows.length > 0) {
+        throw new ConflictException(
+          'This guest is already registered on this reservation.',
+        );
+      }
+
+      const roomRes = await client.query<{ max_occupancy: number }>(
+        `SELECT max_occupancy FROM lodge_rooms
+         WHERE organization_id = $1 AND id = $2 LIMIT 1;`,
+        [orgId, res.room_id],
+      );
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM lodge_reservation_guests
+         WHERE organization_id = $1 AND reservation_id = $2;`,
+        [orgId, reservationId],
+      );
+      const currentGuests = countRes.rows[0]?.cnt ?? 1;
+      const maxOccupancy = Number(roomRes.rows[0]?.max_occupancy ?? 1);
+      if (currentGuests + 1 > maxOccupancy) {
+        throw new BadRequestException(
+          `Cannot add guest: total registered guests (${currentGuests + 1}) would exceed room max occupancy (${maxOccupancy}).`,
+        );
+      }
+
+      const guestRole = dto.guestRole ?? 'co_guest';
+      await client.query(
+        `INSERT INTO lodge_reservation_guests (
+          id, organization_id, reservation_id, guest_id, is_primary, guest_role, notes, added_by
+        ) VALUES ($1, $2, $3, $4, FALSE, $5, $6, $7);`,
+        [
+          `lrg-${crypto.randomUUID().slice(0, 12)}`,
+          orgId,
+          reservationId,
+          guestId,
+          guestRole,
+          dto.notes?.trim() || null,
+          actorInfo.userId,
+        ],
+      );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        reservationId,
+        'guest_added',
+        actor,
+        dto.notes?.trim() || null,
+        {
+          guestId: guest.id,
+          guestName: guest.name,
+          guestRole,
+          hasIdProof: Boolean(guest.id_proof_type && guest.id_proof_number),
+        },
+      );
+    });
+
+    return this.getReservationById(orgId, reservationId);
+  }
+
+  async removeReservationGuest(
+    orgId: string,
+    reservationId: string,
+    guestId: string,
+    reason?: string,
+    actor?: ActorInput,
+  ): Promise<LodgeReservation> {
+    await this.db.tenantTransaction(orgId, async (client) => {
+      const resRow = await client.query<{ status: string }>(
+        `SELECT status FROM lodge_reservations
+         WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
+        [orgId, reservationId],
+      );
+      if (resRow.rows.length === 0) {
+        throw new NotFoundException(
+          `Lodge reservation '${reservationId}' not found.`,
+        );
+      }
+      const status = resRow.rows[0].status;
+      if (status !== 'confirmed' && status !== 'checked_in') {
+        throw new ConflictException(
+          `Cannot modify guests on a '${status}' reservation.`,
+        );
+      }
+
+      const linkRes = await client.query<{
+        id: string;
+        is_primary: boolean;
+        guest_role: string;
+        guest_name: string;
+      }>(
+        `SELECT lrg.id, lrg.is_primary, lrg.guest_role, g.name AS guest_name
+         FROM lodge_reservation_guests lrg
+         JOIN lodge_guests g ON g.id = lrg.guest_id
+         WHERE lrg.organization_id = $1
+           AND lrg.reservation_id = $2
+           AND lrg.guest_id = $3
+         LIMIT 1;`,
+        [orgId, reservationId, guestId],
+      );
+      if (linkRes.rows.length === 0) {
+        throw new NotFoundException(
+          'Guest is not registered on this reservation.',
+        );
+      }
+      const link = linkRes.rows[0];
+      if (link.is_primary) {
+        throw new BadRequestException(
+          'Cannot remove the primary billing guest from a reservation.',
+        );
+      }
+
+      await client.query(
+        `DELETE FROM lodge_reservation_guests
+         WHERE organization_id = $1 AND id = $2;`,
+        [orgId, link.id],
+      );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        reservationId,
+        'guest_removed',
+        actor,
+        reason?.trim() || null,
+        {
+          guestId,
+          guestName: link.guest_name,
+          guestRole: link.guest_role,
+        },
+      );
+    });
+
+    return this.getReservationById(orgId, reservationId);
   }
 
   private async getFolioTotalsInTx(
@@ -1759,8 +2865,9 @@ export class LodgeService {
     orgId: string,
     id: string,
     dto: ExtendLodgeReservationDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorId = this.normalizeActor(actor).userId ?? undefined;
     parseYmd(dto.checkOutDate);
     await this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
@@ -1818,8 +2925,8 @@ export class LodgeService {
         }
       }
       const extraNights = diffDaysBetween(oldCheckOut, dto.checkOutDate);
-      const nightlyRatePaise =
-        dto.nightlyRatePaise ?? Number(res.nightly_rate_paise ?? 0);
+      const oldRate = Number(res.nightly_rate_paise ?? 0);
+      const nightlyRatePaise = dto.nightlyRatePaise ?? oldRate;
       const reservationNumber = String(res.reservation_number);
       const oldNotes = (res.notes as string | null) ?? null;
       const nextNotes = dto.notes?.trim()
@@ -1841,25 +2948,46 @@ export class LodgeService {
          LIMIT 1;`,
         [orgId, id],
       );
+      let extensionChargeId: string | null = null;
       if (
         postedRes.rows.length > 0 &&
         extraNights > 0 &&
         nightlyRatePaise > 0
       ) {
-        await this.insertRoomTariffChargeInTx(client, orgId, {
-          reservationId: id,
-          guestId: String(res.guest_id),
-          chargeDate: oldCheckOut,
-          nights: extraNights,
-          nightlyRatePaise,
-          reservationNumber,
-          description: `Room tariff extension (${extraNights} night${extraNights === 1 ? '' : 's'}) — ${reservationNumber}`,
-          sacCode: (res.sac_code as string | null) ?? null,
-          gstRateBps: Number(res.gst_rate_bps ?? 0),
-          taxInclusive: Boolean(res.tax_inclusive),
-          actorId,
-        });
+        extensionChargeId = await this.insertRoomTariffChargeInTx(
+          client,
+          orgId,
+          {
+            reservationId: id,
+            guestId: String(res.guest_id),
+            chargeDate: oldCheckOut,
+            nights: extraNights,
+            nightlyRatePaise,
+            reservationNumber,
+            description: `Room tariff extension (${extraNights} night${extraNights === 1 ? '' : 's'}) — ${reservationNumber}`,
+            sacCode: (res.sac_code as string | null) ?? null,
+            gstRateBps: Number(res.gst_rate_bps ?? 0),
+            taxInclusive: Boolean(res.tax_inclusive),
+            sourceEvent: 'extension',
+            actorId,
+          },
+        );
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'extended',
+        actor,
+        dto.notes?.trim() || null,
+        {
+          checkOutDate: { before: oldCheckOut, after: dto.checkOutDate },
+          nightlyRatePaise: { before: oldRate, after: nightlyRatePaise },
+          extraNights,
+          extensionChargeId,
+        },
+      );
     });
     return this.getReservationById(orgId, id);
   }
@@ -1868,8 +2996,9 @@ export class LodgeService {
     orgId: string,
     id: string,
     dto: CheckOutReservationDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorId = this.normalizeActor(actor).userId ?? undefined;
     await this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
         `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
@@ -1899,20 +3028,26 @@ export class LodgeService {
           ? diffDaysBetween(bookedCheckOut, asOfDate)
           : 0;
       const nightlyRate = Number(res.nightly_rate_paise ?? 0);
+      let overstayChargeId: string | null = null;
       if (overstayNights > 0 && nightlyRate > 0) {
-        await this.insertRoomTariffChargeInTx(client, orgId, {
-          reservationId: id,
-          guestId: String(res.guest_id),
-          chargeDate: bookedCheckOut,
-          nights: overstayNights,
-          nightlyRatePaise: nightlyRate,
-          reservationNumber: String(res.reservation_number),
-          description: `Overstay room tariff (${overstayNights} night${overstayNights === 1 ? '' : 's'}) — ${String(res.reservation_number)}`,
-          sacCode: (res.sac_code as string | null) ?? null,
-          gstRateBps: Number(res.gst_rate_bps ?? 0),
-          taxInclusive: Boolean(res.tax_inclusive),
-          actorId,
-        });
+        overstayChargeId = await this.insertRoomTariffChargeInTx(
+          client,
+          orgId,
+          {
+            reservationId: id,
+            guestId: String(res.guest_id),
+            chargeDate: bookedCheckOut,
+            nights: overstayNights,
+            nightlyRatePaise: nightlyRate,
+            reservationNumber: String(res.reservation_number),
+            description: `Overstay room tariff (${overstayNights} night${overstayNights === 1 ? '' : 's'}) — ${String(res.reservation_number)}`,
+            sacCode: (res.sac_code as string | null) ?? null,
+            gstRateBps: Number(res.gst_rate_bps ?? 0),
+            taxInclusive: Boolean(res.tax_inclusive),
+            sourceEvent: 'overstay',
+            actorId,
+          },
+        );
       }
       const folioTotals = await this.getFolioTotalsInTx(client, orgId, id);
       const balanceDue =
@@ -1936,6 +3071,8 @@ export class LodgeService {
         ? [res.notes, dto.notes.trim()].filter(Boolean).join('\n')
         : (res.notes as string | null);
 
+      const finalCheckOut =
+        asOfDate > bookedCheckOut ? asOfDate : bookedCheckOut;
       await client.query(
         `UPDATE lodge_reservations
          SET status = 'checked_out',
@@ -1944,12 +3081,7 @@ export class LodgeService {
              notes = $2,
              updated_at = CURRENT_TIMESTAMP
          WHERE organization_id = $3 AND id = $4;`,
-        [
-          asOfDate > bookedCheckOut ? asOfDate : bookedCheckOut,
-          nextNotes ?? null,
-          orgId,
-          id,
-        ],
+        [finalCheckOut, nextNotes ?? null, orgId, id],
       );
 
       if (room) {
@@ -1971,6 +3103,22 @@ export class LodgeService {
           );
         }
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        'checked_out',
+        actor,
+        dto.notes?.trim() || null,
+        {
+          checkOutDate: finalCheckOut,
+          overstayNights,
+          overstayChargeId,
+          balanceDuePaise: balanceDue,
+          allowOutstandingBalance: Boolean(dto.allowOutstandingBalance),
+        },
+      );
     });
 
     return this.getReservationById(orgId, id);
@@ -1981,7 +3129,9 @@ export class LodgeService {
     id: string,
     targetStatus: 'cancelled' | 'no_show',
     dto: CancelReservationDto,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
     await this.db.tenantTransaction(orgId, async (client) => {
       const resRow = await client.query(
         `SELECT * FROM lodge_reservations WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
@@ -2013,18 +3163,33 @@ export class LodgeService {
          WHERE organization_id = $1 AND reservation_id = $2 AND status = 'posted';`,
         [orgId, id],
       );
+      let voidedTariff = false;
       if (Number(payRes.rows[0]?.paid ?? 0) === 0) {
-        await client.query(
+        const voidRes = await client.query<{ id: string }>(
           `UPDATE lodge_charges
            SET status = 'void',
-               void_reason = $1
-           WHERE organization_id = $2
-             AND reservation_id = $3
+               void_reason = $1,
+               voided_at = CURRENT_TIMESTAMP,
+               voided_by = $2
+           WHERE organization_id = $3
+             AND reservation_id = $4
              AND charge_type = 'room_tariff'
-             AND status = 'posted';`,
-          [`Reservation marked ${targetStatus}`, orgId, id],
+             AND status = 'posted'
+           RETURNING id;`,
+          [`Reservation marked ${targetStatus}`, actorInfo.userId, orgId, id],
         );
+        voidedTariff = voidRes.rows.length > 0;
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        id,
+        targetStatus,
+        actor,
+        dto.reason?.trim() || null,
+        { voidedTariff },
+      );
     });
 
     return this.getReservationById(orgId, id);
@@ -2034,24 +3199,27 @@ export class LodgeService {
     orgId: string,
     id: string,
     dto: CancelReservationDto,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
-    return this.cancelOrNoShowReservation(orgId, id, 'cancelled', dto);
+    return this.cancelOrNoShowReservation(orgId, id, 'cancelled', dto, actor);
   }
 
   async markNoShowReservation(
     orgId: string,
     id: string,
     dto: CancelReservationDto,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
-    return this.cancelOrNoShowReservation(orgId, id, 'no_show', dto);
+    return this.cancelOrNoShowReservation(orgId, id, 'no_show', dto, actor);
   }
 
   async addFolioCharge(
     orgId: string,
     reservationId: string,
     dto: CreateLodgeChargeDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorId = this.normalizeActor(actor).userId ?? undefined;
     if (dto.chargeType !== 'discount' && dto.unitAmountPaise < 0) {
       throw new BadRequestException(
         'Only discount charges may have a negative unitAmountPaise.',
@@ -2146,16 +3314,17 @@ export class LodgeService {
         finalTotalPaise = tax.totalPaise;
       }
 
+      const chargeId = `lchg-${crypto.randomUUID().slice(0, 12)}`;
       await client.query(
         `INSERT INTO lodge_charges (
           id, organization_id, reservation_id, guest_id, charge_date, charge_type,
           description, quantity, unit_amount_paise, total_paise,
           sac_code, gst_rate_bps, tax_inclusive,
           taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
-          status, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'posted', $19);`,
+          source_event, status, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'manual', 'posted', $19);`,
         [
-          `lchg-${crypto.randomUUID().slice(0, 12)}`,
+          chargeId,
           orgId,
           reservationId,
           resRow.rows[0].guest_id,
@@ -2176,6 +3345,21 @@ export class LodgeService {
           actorId ?? null,
         ],
       );
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        reservationId,
+        'charge_added',
+        actor,
+        dto.description.trim(),
+        {
+          chargeId,
+          chargeType: dto.chargeType,
+          totalPaise: finalTotalPaise,
+          gstRateBps,
+        },
+      );
     });
 
     return this.getReservationById(orgId, reservationId);
@@ -2185,16 +3369,20 @@ export class LodgeService {
     orgId: string,
     chargeId: string,
     dto: VoidLodgeChargeDto,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorInfo = this.normalizeActor(actor);
     const reservationId = await this.db.tenantTransaction(
       orgId,
       async (client) => {
         const chRes = await client.query<{
           id: string;
           reservation_id: string;
+          charge_type: string;
+          total_paise: string | number;
           status: string;
         }>(
-          `SELECT id, reservation_id, status FROM lodge_charges
+          `SELECT id, reservation_id, charge_type, total_paise, status FROM lodge_charges
          WHERE organization_id = $1 AND id = $2 FOR UPDATE;`,
           [orgId, chargeId],
         );
@@ -2206,9 +3394,27 @@ export class LodgeService {
         }
 
         await client.query(
-          `UPDATE lodge_charges SET status = 'void', void_reason = $1
-         WHERE organization_id = $2 AND id = $3;`,
-          [dto.reason.trim(), orgId, chargeId],
+          `UPDATE lodge_charges
+           SET status = 'void',
+               void_reason = $1,
+               voided_at = CURRENT_TIMESTAMP,
+               voided_by = $2
+           WHERE organization_id = $3 AND id = $4;`,
+          [dto.reason.trim(), actorInfo.userId, orgId, chargeId],
+        );
+
+        await this.recordAuditLogInTx(
+          client,
+          orgId,
+          chRes.rows[0].reservation_id,
+          'charge_voided',
+          actor,
+          dto.reason.trim(),
+          {
+            chargeId,
+            chargeType: chRes.rows[0].charge_type,
+            totalPaise: Number(chRes.rows[0].total_paise ?? 0),
+          },
         );
 
         return chRes.rows[0].reservation_id;
@@ -2222,8 +3428,9 @@ export class LodgeService {
     orgId: string,
     reservationId: string,
     dto: RecordLodgePaymentDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorId = this.normalizeActor(actor).userId ?? undefined;
     const paymentDate = dto.paymentDate ?? getTodayKolkata();
 
     await this.db.tenantTransaction(orgId, async (client) => {
@@ -2346,6 +3553,21 @@ export class LodgeService {
           ],
         );
       }
+
+      await this.recordAuditLogInTx(
+        client,
+        orgId,
+        reservationId,
+        'payment_recorded',
+        actor,
+        dto.notes?.trim() || null,
+        {
+          paymentId,
+          receiptNumber,
+          amountPaise: dto.amountPaise,
+          paymentMethod: dto.paymentMethod,
+        },
+      );
     });
 
     return this.getReservationById(orgId, reservationId);
@@ -2355,8 +3577,9 @@ export class LodgeService {
     orgId: string,
     paymentId: string,
     dto: ReverseLodgePaymentDto,
-    actorId?: string,
+    actor?: ActorInput,
   ): Promise<LodgeReservation> {
+    const actorId = this.normalizeActor(actor).userId ?? undefined;
     const reservationId = await this.db.tenantTransaction(
       orgId,
       async (client) => {
@@ -2364,9 +3587,10 @@ export class LodgeService {
           id: string;
           reservation_id: string;
           receipt_number: string;
+          amount_paise: string | number;
           status: string;
         }>(
-          `SELECT id, reservation_id, receipt_number, status
+          `SELECT id, reservation_id, receipt_number, amount_paise, status
          FROM lodge_payments
          WHERE organization_id = $1 AND id = $2
          FOR UPDATE;`,
@@ -2410,6 +3634,20 @@ export class LodgeService {
             orgId,
             paymentId,
           ],
+        );
+
+        await this.recordAuditLogInTx(
+          client,
+          orgId,
+          p.reservation_id,
+          'payment_reversed',
+          actor,
+          dto.reason.trim(),
+          {
+            paymentId,
+            receiptNumber: p.receipt_number,
+            amountPaise: Number(p.amount_paise ?? 0),
+          },
         );
 
         return p.reservation_id;
@@ -2644,7 +3882,11 @@ export class LodgeService {
        LEFT JOIN spaces sp ON sp.id = rm.space_id
        LEFT JOIN floors f ON f.id = sp.floor_id
        LEFT JOIN buildings b ON b.id = f.building_id
-       WHERE lr.organization_id = $1 AND lr.guest_id = $2;`,
+       LEFT JOIN lodge_reservation_guests lrg
+         ON lrg.organization_id = lr.organization_id
+        AND lrg.reservation_id = lr.id
+       WHERE lr.organization_id = $1
+         AND (lr.guest_id = $2 OR lrg.guest_id = $2);`,
       [orgId, guestId],
     );
     return res.rows.map((r) => ({

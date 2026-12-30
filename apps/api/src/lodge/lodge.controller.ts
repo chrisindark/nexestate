@@ -29,6 +29,7 @@ import {
   ChargeIdParamDto,
   IdParamDto,
   PaymentIdParamDto,
+  ReservationGuestParamsDto,
 } from '../common/dto/params.dto.js';
 import type { AccessLevel } from '../common/types.js';
 import {
@@ -45,11 +46,15 @@ import {
   LodgeRoomsQueryDto,
 } from './dto/lodge-query.dto.js';
 import {
+  AddLodgeReservationGuestDto,
   CancelReservationDto,
   CheckInReservationDto,
   CheckOutReservationDto,
   CreateLodgeReservationDto,
   ExtendLodgeReservationDto,
+  RemoveLodgeReservationGuestQueryDto,
+  RevertCheckInReservationDto,
+  UpdateLodgeReservationDto,
 } from './dto/reservation.dto.js';
 import { ConfigureLodgeRoomDto, UpdateLodgeRoomDto } from './dto/room.dto.js';
 import { LodgeService } from './lodge.service.js';
@@ -312,14 +317,56 @@ export class LodgeController {
     this.assertTargetScope(user, 'operate', scope);
     // A guest already staying somewhere else may only be re-booked by someone
     // who can access that stay. Brand-new/unassigned guests can be assigned here.
-    const guestTargets = await this.lodgeService.getGuestScope(
-      orgId,
-      dto.guestId,
+    const allGuestIds = Array.from(
+      new Set([dto.guestId, ...(dto.additionalGuestIds ?? [])]),
     );
-    if (guestTargets.length > 0) {
-      assertAnyEntityScope(user, 'lodge', 'operate', guestTargets, 'guest');
+    for (const gid of allGuestIds) {
+      const guestTargets = await this.lodgeService.getGuestScope(orgId, gid);
+      if (guestTargets.length > 0) {
+        assertAnyEntityScope(user, 'lodge', 'operate', guestTargets, 'guest');
+      }
     }
-    return this.lodgeService.createReservation(orgId, dto, user?.userId);
+    return this.lodgeService.createReservation(orgId, dto, user);
+  }
+
+  @Patch('reservations/:id')
+  @RequireAccess('lodge', 'operate')
+  async updateReservation(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: UpdateLodgeReservationDto,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    if (dto.roomId) {
+      const targetRoomScope = await this.lodgeService.getRoomScope(
+        orgId,
+        dto.roomId,
+      );
+      this.assertTargetScope(user, 'manage', targetRoomScope);
+    }
+    const canManage =
+      !user?.memberRole ||
+      user.memberRole === 'owner' ||
+      Boolean(
+        scope.businessId &&
+        hasScopeAccess(user, 'lodge', 'manage', {
+          businessId: scope.businessId,
+        }),
+      ) ||
+      Boolean(
+        scope.propertyId &&
+        hasScopeAccess(user, 'lodge', 'manage', {
+          propertyId: scope.propertyId,
+        }),
+      ) ||
+      (!scope.businessId &&
+        !scope.propertyId &&
+        hasScopeAccess(user, 'lodge', 'manage'));
+    return this.lodgeService.updateReservation(orgId, id, dto, user, {
+      canManage,
+    });
   }
 
   @Post('reservations/:id/check-in')
@@ -332,7 +379,59 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.checkInReservation(orgId, id, dto, user?.userId);
+    return this.lodgeService.checkInReservation(orgId, id, dto, user);
+  }
+
+  @Post('reservations/:id/revert-check-in')
+  @RequireAccess('lodge', 'manage')
+  async revertCheckInReservation(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: RevertCheckInReservationDto,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'manage', scope);
+    return this.lodgeService.revertCheckInReservation(orgId, id, dto, user);
+  }
+
+  @Post('reservations/:id/guests')
+  @RequireAccess('lodge', 'operate')
+  async addReservationGuest(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: AddLodgeReservationGuestDto,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    const guestTargets = await this.lodgeService.getGuestScope(
+      orgId,
+      dto.guestId,
+    );
+    if (guestTargets.length > 0) {
+      assertAnyEntityScope(user, 'lodge', 'operate', guestTargets, 'guest');
+    }
+    return this.lodgeService.addReservationGuest(orgId, id, dto, user);
+  }
+
+  @Delete('reservations/:id/guests/:guestId')
+  @RequireAccess('lodge', 'operate')
+  async removeReservationGuest(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id, guestId }: ReservationGuestParamsDto,
+    @Query() query: RemoveLodgeReservationGuestQueryDto,
+  ) {
+    const scope = await this.lodgeService.getReservationScope(orgId, id);
+    this.assertTargetScope(user, 'operate', scope);
+    return this.lodgeService.removeReservationGuest(
+      orgId,
+      id,
+      guestId,
+      query.reason,
+      user,
+    );
   }
 
   @Get('reservations/:id/settlement')
@@ -362,7 +461,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.extendReservation(orgId, id, dto, user?.userId);
+    return this.lodgeService.extendReservation(orgId, id, dto, user);
   }
 
   @Post('reservations/:id/check-out')
@@ -375,7 +474,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.checkOutReservation(orgId, id, dto, user?.userId);
+    return this.lodgeService.checkOutReservation(orgId, id, dto, user);
   }
 
   @Post('reservations/:id/cancel')
@@ -388,7 +487,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'manage', scope);
-    return this.lodgeService.cancelReservation(orgId, id, dto);
+    return this.lodgeService.cancelReservation(orgId, id, dto, user);
   }
 
   @Post('reservations/:id/no-show')
@@ -401,7 +500,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'manage', scope);
-    return this.lodgeService.markNoShowReservation(orgId, id, dto);
+    return this.lodgeService.markNoShowReservation(orgId, id, dto, user);
   }
 
   @Post('reservations/:id/charges')
@@ -414,7 +513,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.addFolioCharge(orgId, id, dto, user?.userId);
+    return this.lodgeService.addFolioCharge(orgId, id, dto, user);
   }
 
   @Post('charges/:chargeId/void')
@@ -427,7 +526,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getChargeScope(orgId, chargeId);
     this.assertTargetScope(user, 'manage', scope);
-    return this.lodgeService.voidFolioCharge(orgId, chargeId, dto);
+    return this.lodgeService.voidFolioCharge(orgId, chargeId, dto, user);
   }
 
   @Post('reservations/:id/payments')
@@ -440,7 +539,7 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getReservationScope(orgId, id);
     this.assertTargetScope(user, 'operate', scope);
-    return this.lodgeService.recordPayment(orgId, id, dto, user?.userId);
+    return this.lodgeService.recordPayment(orgId, id, dto, user);
   }
 
   @Post('payments/:paymentId/reverse')
@@ -453,11 +552,6 @@ export class LodgeController {
   ) {
     const scope = await this.lodgeService.getPaymentScope(orgId, paymentId);
     this.assertTargetScope(user, 'manage', scope);
-    return this.lodgeService.reversePayment(
-      orgId,
-      paymentId,
-      dto,
-      user?.userId,
-    );
+    return this.lodgeService.reversePayment(orgId, paymentId, dto, user);
   }
 }
