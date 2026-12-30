@@ -131,3 +131,12 @@ export class BusinessBarcodeParamsDto extends BusinessIdParamDto {
   @MaxLength(128)
   barcode!: string;
 }
+
+export class ReservationGuestParamsDto extends IdParamDto {
+  @Transform(trimString)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  @Matches(ID_PATTERN, { message: 'guestId contains invalid characters' })
+  guestId!: string;
+}

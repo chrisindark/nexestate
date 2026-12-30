@@ -2905,6 +2905,7 @@ export async function fetchLodgeReservation(id: string): Promise<LodgeReservatio
 export async function createLodgeReservation(data: {
   roomId: string;
   guestId: string;
+  additionalGuestIds?: string[];
   checkInDate: string;
   checkOutDate: string;
   adultsCount?: number;
@@ -2921,6 +2922,73 @@ export async function createLodgeReservation(data: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function updateLodgeReservation(
+  id: string,
+  data: {
+    roomId?: string;
+    checkInDate?: string;
+    checkOutDate?: string;
+    adultsCount?: number;
+    childrenCount?: number;
+    nightlyRatePaise?: number;
+    sacCode?: string | null;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
+    notes?: string | null;
+    reason?: string;
+  },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function revertCheckInLodgeReservation(
+  id: string,
+  reason: string,
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${id}/revert-check-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function addLodgeReservationGuest(
+  reservationId: string,
+  data: {
+    guestId: string;
+    guestRole?: 'co_guest' | 'child';
+    notes?: string;
+  },
+): Promise<LodgeReservation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${reservationId}/guests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<LodgeReservation>(res);
+}
+
+export async function removeLodgeReservationGuest(
+  reservationId: string,
+  guestId: string,
+  reason?: string,
+): Promise<LodgeReservation> {
+  const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+  const res = await apiFetch(
+    `${API_BASE}/api/v1/lodge/reservations/${reservationId}/guests/${guestId}${qs}`,
+    {
+      method: 'DELETE',
+    },
+  );
   return handleResponse<LodgeReservation>(res);
 }
 

@@ -1416,6 +1416,27 @@
         ]
       }
     },
+    "/api/v1/health/cache": {
+      "get": {
+        "operationId": "HealthController_cache_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/v1/user/me": {
       "get": {
         "operationId": "UserController_getProfile_v1",
@@ -4462,6 +4483,45 @@
         "tags": [
           "Lodge"
         ]
+      },
+      "patch": {
+        "operationId": "LodgeController_updateReservation_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLodgeReservationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
       }
     },
     "/api/v1/lodge/reservations/{id}/check-in": {
@@ -4491,6 +4551,137 @@
         "responses": {
           "201": {
             "description": "HTTP 201 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
+      }
+    },
+    "/api/v1/lodge/reservations/{id}/revert-check-in": {
+      "post": {
+        "operationId": "LodgeController_revertCheckInReservation_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertCheckInReservationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
+      }
+    },
+    "/api/v1/lodge/reservations/{id}/guests": {
+      "post": {
+        "operationId": "LodgeController_addReservationGuest_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddLodgeReservationGuestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
+      }
+    },
+    "/api/v1/lodge/reservations/{id}/guests/{guestId}": {
+      "delete": {
+        "operationId": "LodgeController_removeReservationGuest_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "guestId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response",
             "content": {
               "application/json": {
                 "schema": {
@@ -11503,6 +11694,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           }
@@ -11551,6 +11743,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           },
@@ -11611,6 +11804,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           },
@@ -11664,6 +11858,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           },
@@ -14694,7 +14889,16 @@
             "type": "string"
           },
           "guestId": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
+          },
+          "additionalGuestIds": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
           },
           "checkInDate": {
             "type": "string",
@@ -14743,6 +14947,56 @@
           "checkOutDate"
         ]
       },
+      "UpdateLodgeReservationDto": {
+        "type": "object",
+        "properties": {
+          "roomId": {
+            "type": "string"
+          },
+          "checkInDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "checkOutDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "adultsCount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "childrenCount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "nightlyRatePaise": {
+            "type": "number",
+            "minimum": 0
+          },
+          "sacCode": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 16
+          },
+          "gstRateBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "taxInclusive": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
       "CheckInReservationDto": {
         "type": "object",
         "properties": {
@@ -14766,6 +15020,42 @@
             "maxLength": 1000
           }
         }
+      },
+      "RevertCheckInReservationDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "AddLodgeReservationGuestDto": {
+        "type": "object",
+        "properties": {
+          "guestId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "guestRole": {
+            "type": "string",
+            "enum": [
+              "co_guest",
+              "child"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "guestId"
+        ]
       },
       "ExtendLodgeReservationDto": {
         "type": "object",

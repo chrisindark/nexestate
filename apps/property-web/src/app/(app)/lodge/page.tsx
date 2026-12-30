@@ -4,12 +4,14 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'reac
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
+  AlertTriangle,
   BedDouble,
   CalendarCheck,
   CheckCircle2,
   DoorClosed,
   DoorOpen,
   FolderLock,
+  History,
   IndianRupee,
   Pencil,
   Plus,
@@ -17,6 +19,7 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Undo2,
   UserPlus,
   Users,
   Wrench,
@@ -30,6 +33,7 @@ import type {
   LodgeHousekeepingStatus,
   LodgeOperationalStatus,
   LodgeReservation,
+  LodgeReservationAuditAction,
   LodgeReservationStatus,
   LodgeSettlementPreview,
   LodgeRoom,
@@ -44,6 +48,7 @@ import {
 } from '@nexestate/pos-ui';
 import {
   addLodgeFolioCharge,
+  addLodgeReservationGuest,
   cancelLodgeReservation,
   checkInLodgeReservation,
   checkOutLodgeReservation,
@@ -65,12 +70,17 @@ import {
   formatPaise,
   markNoShowLodgeReservation,
   recordLodgePayment,
+  removeLodgeReservationGuest,
   reverseLodgePayment,
+  revertCheckInLodgeReservation,
   rupeesToPaiseExact,
+  updateLodgeReservation,
   updateLodgeRoom,
   voidLodgeFolioCharge,
 } from '@/lib/api';
+import { useAuth } from '@/context/auth-context';
 import { useTabParam } from '@/lib/use-tab-param';
+import { hasModuleAccess } from '@/lib/workspace-access';
 import {
   Badge,
   Button,
@@ -109,6 +119,38 @@ const HK_META: Record<LodgeHousekeepingStatus, { label: string; variant: BadgeVa
   out_of_order: { label: 'Out of order', variant: 'danger' },
 };
 
+const AUDIT_ACTION_META: Record<
+  LodgeReservationAuditAction,
+  { label: string; variant: BadgeVariant }
+> = {
+  created: { label: 'Created', variant: 'accent' },
+  updated: { label: 'Amended', variant: 'warning' },
+  checked_in: { label: 'Checked in', variant: 'success' },
+  check_in_reverted: { label: 'Check-in reverted', variant: 'danger' },
+  extended: { label: 'Extended', variant: 'accent' },
+  checked_out: { label: 'Checked out', variant: 'neutral' },
+  cancelled: { label: 'Cancelled', variant: 'danger' },
+  no_show: { label: 'No-show', variant: 'warning' },
+  guest_added: { label: 'Guest added', variant: 'accent' },
+  guest_removed: { label: 'Guest removed', variant: 'warning' },
+  charge_added: { label: 'Charge added', variant: 'neutral' },
+  charge_voided: { label: 'Charge voided', variant: 'danger' },
+  payment_recorded: { label: 'Payment recorded', variant: 'success' },
+  payment_reversed: { label: 'Payment reversed', variant: 'danger' },
+};
+
+function formatAuditTimestamp(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
 function todayKolkataInput(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -142,6 +184,8 @@ function LodgePageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const confirm = useConfirm();
+  const { profile } = useAuth();
+  const canManageLodge = hasModuleAccess(profile, 'lodge', 'manage');
 
   const [tab, setTab] = useTabParam<LodgeTab>('tab', LODGE_TABS, 'reservations');
   const [viewFilter, setViewFilter] = useState<ResViewFilter>('all');
@@ -193,6 +237,7 @@ function LodgePageContent() {
   const [isResOpen, setIsResOpen] = useState(false);
   const [resRoomId, setResRoomId] = useState('');
   const [resGuestId, setResGuestId] = useState('');
+  const [resAdditionalGuestIds, setResAdditionalGuestIds] = useState<string[]>([]);
   const [resCheckIn, setResCheckIn] = useState(todayKolkataInput);
   const [resCheckOut, setResCheckOut] = useState(() => addDaysYmdClient(todayKolkataInput(), 1));
   const [resAdults, setResAdults] = useState('1');
@@ -203,6 +248,36 @@ function LodgePageContent() {
   const [resTaxInclusive, setResTaxInclusive] = useState(false);
   const [resNotes, setResNotes] = useState('');
   const [isSavingRes, setIsSavingRes] = useState(false);
+
+  // Edit Reservation Modal
+  const [editResTarget, setEditResTarget] = useState<LodgeReservation | null>(null);
+  const [editRoomId, setEditRoomId] = useState('');
+  const [editCheckIn, setEditCheckIn] = useState('');
+  const [editCheckOut, setEditCheckOut] = useState('');
+  const [editAdults, setEditAdults] = useState('1');
+  const [editChildren, setEditChildren] = useState('0');
+  const [editRateRupees, setEditRateRupees] = useState('');
+  const [editGstPercent, setEditGstPercent] = useState('0');
+  const [editSacCode, setEditSacCode] = useState('');
+  const [editTaxInclusive, setEditTaxInclusive] = useState(false);
+  const [editNotes, setEditNotes] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [isUpdatingRes, setIsUpdatingRes] = useState(false);
+
+  // Revert Check-In Modal
+  const [revertTarget, setRevertTarget] = useState<LodgeReservation | null>(null);
+  const [revertReason, setRevertReason] = useState('');
+  const [isRevertingCheckIn, setIsRevertingCheckIn] = useState(false);
+
+  // Folio co-guest controls
+  const [coGuestId, setCoGuestId] = useState('');
+  const [coGuestRole, setCoGuestRole] = useState<'co_guest' | 'child'>('co_guest');
+  const [isUpdatingCoGuest, setIsUpdatingCoGuest] = useState(false);
+  const [removeGuestTarget, setRemoveGuestTarget] = useState<{
+    guestId: string;
+    guestName: string;
+  } | null>(null);
+  const [removeGuestReason, setRemoveGuestReason] = useState('');
 
   // Folio / Stay Detail Modal
   const [folioRes, setFolioRes] = useState<LodgeReservation | null>(null);
@@ -328,6 +403,7 @@ function LodgePageContent() {
     setResRoomId(firstRoom?.id || '');
     setResRateRupees(firstRoom ? (firstRoom.baseNightlyRatePaise / 100).toFixed(2) : '');
     setResGuestId(guests[0]?.id || '');
+    setResAdditionalGuestIds([]);
     const today = todayKolkataInput();
     setResCheckIn(today);
     setResCheckOut(addDaysYmdClient(today, 1));
@@ -336,6 +412,21 @@ function LodgePageContent() {
     setResNotes('');
     setIsResOpen(true);
   }, [rooms, guests]);
+
+  const openEditReservation = (res: LodgeReservation) => {
+    setEditResTarget(res);
+    setEditRoomId(res.roomId);
+    setEditCheckIn(res.checkInDate);
+    setEditCheckOut(res.checkOutDate);
+    setEditAdults(String(res.adultsCount));
+    setEditChildren(String(res.childrenCount));
+    setEditRateRupees((res.nightlyRatePaise / 100).toFixed(2));
+    setEditGstPercent(String((res.gstRateBps ?? 0) / 100));
+    setEditSacCode(res.sacCode ?? '');
+    setEditTaxInclusive(Boolean(res.taxInclusive));
+    setEditNotes(res.notes ?? '');
+    setEditReason('');
+  };
 
   useEffect(() => {
     if (searchParams.get('new') === '1' && !isLoading) {
@@ -364,6 +455,8 @@ function LodgePageContent() {
       setPayRef('');
       setChgDesc('');
       setChgAmountRupees('');
+      setCoGuestId('');
+      setCoGuestRole('co_guest');
     } catch (err: unknown) {
       toast.error('Unable to open folio', err instanceof Error ? err.message : 'Request failed.');
     }
@@ -492,6 +585,7 @@ function LodgePageContent() {
       const created = await createLodgeReservation({
         roomId: resRoomId,
         guestId: resGuestId,
+        additionalGuestIds: resAdditionalGuestIds.filter((gid) => gid !== resGuestId),
         checkInDate: resCheckIn,
         checkOutDate: resCheckOut,
         adultsCount: Number.parseInt(resAdults, 10) || 1,
@@ -509,6 +603,138 @@ function LodgePageContent() {
       toast.error('Booking failed', err instanceof Error ? err.message : 'Unable to book room.');
     } finally {
       setIsSavingRes(false);
+    }
+  };
+
+  const handleUpdateReservation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editResTarget) return;
+    const ratePaise = rupeesToPaiseExact(editRateRupees || '0');
+    if (Number.isNaN(ratePaise) || ratePaise < 0) {
+      toast.error('Invalid nightly rate', 'Enter a valid INR rate.');
+      return;
+    }
+    const nextGstBps = Math.round((Number.parseFloat(editGstPercent || '0') || 0) * 100);
+    const nextSacCode = editSacCode.trim().toUpperCase() || null;
+    const sensitiveChanged =
+      editRoomId !== editResTarget.roomId ||
+      editCheckIn !== editResTarget.checkInDate ||
+      editCheckOut !== editResTarget.checkOutDate ||
+      ratePaise !== editResTarget.nightlyRatePaise ||
+      nextGstBps !== (editResTarget.gstRateBps ?? 0) ||
+      nextSacCode !== (editResTarget.sacCode ?? null) ||
+      editTaxInclusive !== Boolean(editResTarget.taxInclusive);
+
+    if (sensitiveChanged && editReason.trim().length < 5) {
+      toast.error(
+        'Reason required',
+        'Provide a clear reason (min 5 characters) for rate, tax, date, or room changes.',
+      );
+      return;
+    }
+
+    setIsUpdatingRes(true);
+    try {
+      const payload: Parameters<typeof updateLodgeReservation>[1] = {
+        adultsCount: Number.parseInt(editAdults, 10) || 1,
+        childrenCount: Number.parseInt(editChildren, 10) || 0,
+        notes: editNotes.trim() || null,
+        reason: editReason.trim() || undefined,
+      };
+      if (canManageLodge) {
+        payload.roomId = editRoomId;
+        payload.checkInDate = editCheckIn;
+        payload.checkOutDate = editCheckOut;
+        payload.nightlyRatePaise = ratePaise;
+        payload.sacCode = nextSacCode;
+        payload.gstRateBps = nextGstBps;
+        payload.taxInclusive = editTaxInclusive;
+      }
+      const updated = await updateLodgeReservation(editResTarget.id, payload);
+      toast.success(
+        'Reservation updated',
+        sensitiveChanged
+          ? `${updated.reservationNumber} · Tariff adjusted & logged in audit trail.`
+          : updated.reservationNumber,
+      );
+      if (folioRes?.id === updated.id) setFolioRes(updated);
+      setEditResTarget(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Update failed', err instanceof Error ? err.message : 'Unable to update reservation.');
+    } finally {
+      setIsUpdatingRes(false);
+    }
+  };
+
+  const handleRevertCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revertTarget) return;
+    if (revertReason.trim().length < 5) {
+      toast.error('Reason required', 'Enter at least 5 characters explaining why check-in is reverted.');
+      return;
+    }
+    setIsRevertingCheckIn(true);
+    try {
+      const updated = await revertCheckInLodgeReservation(revertTarget.id, revertReason.trim());
+      toast.success(
+        'Check-in reverted',
+        `${updated.reservationNumber} returned to confirmed. Audit log preserved.`,
+      );
+      if (folioRes?.id === updated.id) setFolioRes(updated);
+      setRevertTarget(null);
+      setRevertReason('');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Cannot revert check-in',
+        err instanceof Error ? err.message : 'Unable to revert check-in.',
+      );
+    } finally {
+      setIsRevertingCheckIn(false);
+    }
+  };
+
+  const handleAddCoGuest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folioRes || !coGuestId) return;
+    setIsUpdatingCoGuest(true);
+    try {
+      const updated = await addLodgeReservationGuest(folioRes.id, {
+        guestId: coGuestId,
+        guestRole: coGuestRole,
+      });
+      setFolioRes(updated);
+      setCoGuestId('');
+      setCoGuestRole('co_guest');
+      toast.success('Guest registered', 'Co-guest added to reservation.');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Failed to add guest', err instanceof Error ? err.message : 'Request failed.');
+    } finally {
+      setIsUpdatingCoGuest(false);
+    }
+  };
+
+  const handleRemoveCoGuest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folioRes || !removeGuestTarget) return;
+    setIsUpdatingCoGuest(true);
+    try {
+      const updated = await removeLodgeReservationGuest(
+        folioRes.id,
+        removeGuestTarget.guestId,
+        removeGuestReason.trim() || undefined,
+      );
+      setFolioRes(updated);
+      toast.success('Guest removed', removeGuestTarget.guestName);
+      setRemoveGuestTarget(null);
+      setRemoveGuestReason('');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Remove failed', err instanceof Error ? err.message : 'Request failed.');
+    } finally {
+      setIsUpdatingCoGuest(false);
     }
   };
 
@@ -581,10 +807,22 @@ function LodgePageContent() {
   const handleTransition = async (
     action: 'check_in' | 'check_out' | 'cancel' | 'no_show',
     id: string,
+    resMeta?: LodgeReservation,
   ) => {
     try {
       let updated: LodgeReservation;
       if (action === 'check_in') {
+        const missingIds = resMeta?.missingGuestIdCount ?? 0;
+        if (missingIds > 0) {
+          const proceed = await confirm({
+            title: `${missingIds} guest ID${missingIds === 1 ? '' : 's'} missing — check in anyway?`,
+            description:
+              'By law, every staying guest should have ID proof details or an uploaded ID document stored for police register compliance. You can still proceed now and upload IDs immediately from the Folio / Guests tab.',
+            confirmLabel: 'Check in anyway',
+            variant: 'danger',
+          });
+          if (!proceed) return;
+        }
         updated = await checkInLodgeReservation(id);
         toast.success('Guest checked in', updated.reservationNumber);
       } else if (action === 'check_out') {
@@ -933,6 +1171,19 @@ function LodgePageContent() {
                         <Badge variant="danger">Overdue {overdueDays}d</Badge>
                       )}
                       {dueOutToday && <Badge variant="warning">Due out today</Badge>}
+                      {(res.registeredGuestsCount ?? 1) > 1 && (
+                        <Badge variant="neutral">
+                          <Users className="w-3 h-3 mr-1 inline" aria-hidden="true" />
+                          {res.registeredGuestsCount} guests
+                        </Badge>
+                      )}
+                      {(res.status === 'confirmed' || res.status === 'checked_in') &&
+                        (res.missingGuestIdCount ?? 0) > 0 && (
+                          <Badge variant="warning">
+                            <AlertTriangle className="w-3 h-3 mr-1 inline" aria-hidden="true" />
+                            {res.missingGuestIdCount} ID missing
+                          </Badge>
+                        )}
                     </div>
                     <div className="text-sm font-semibold text-zinc-100">
                       {res.guestName}
@@ -1012,10 +1263,18 @@ function LodgePageContent() {
                           <Button
                             variant="primary"
                             size="sm"
-                            onClick={() => handleTransition('check_in', res.id)}
+                            onClick={() => handleTransition('check_in', res.id, res)}
                           >
                             <DoorOpen className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Check in</span>
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEditReservation(res)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit</span>
                           </Button>
                           <Button
                             variant="secondary"
@@ -1037,6 +1296,27 @@ function LodgePageContent() {
                       )}
                       {res.status === 'checked_in' && (
                         <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEditReservation(res)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit</span>
+                          </Button>
+                          {canManageLodge && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setRevertTarget(res);
+                                setRevertReason('');
+                              }}
+                            >
+                              <Undo2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                              <span>Revert check-in</span>
+                            </Button>
+                          )}
                           <Button
                             variant="secondary"
                             size="sm"
@@ -1566,6 +1846,49 @@ function LodgePageContent() {
           <Field label="Notes">
             <Textarea value={resNotes} onChange={(e) => setResNotes(e.target.value)} />
           </Field>
+          {guests.length > 1 && (
+            <Field
+              label="Additional co-guests (optional)"
+              hint="Register everyone staying in this room so each guest's ID documents can be stored for police compliance."
+            >
+              <div className="max-h-36 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-2 space-y-1">
+                {guests
+                  .filter((g) => g.id !== resGuestId)
+                  .map((g) => {
+                    const checked = resAdditionalGuestIds.includes(g.id);
+                    const hasId = Boolean(g.idProofType && g.idProofNumber);
+                    return (
+                      <label
+                        key={g.id}
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-zinc-900 cursor-pointer text-xs"
+                      >
+                        <span className="flex items-center gap-2 text-zinc-200">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setResAdditionalGuestIds((prev) => [...prev, g.id]);
+                              } else {
+                                setResAdditionalGuestIds((prev) =>
+                                  prev.filter((id) => id !== g.id),
+                                );
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+                          />
+                          <span>{g.name}</span>
+                          {g.phone && <span className="text-zinc-500">{g.phone}</span>}
+                        </span>
+                        <Badge variant={hasId ? 'success' : 'warning'}>
+                          {hasId ? `${g.idProofType}` : 'No ID yet'}
+                        </Badge>
+                      </label>
+                    );
+                  })}
+              </div>
+            </Field>
+          )}
         </form>
       </Modal>
 
@@ -1608,8 +1931,153 @@ function LodgePageContent() {
               </div>
             </div>
 
+            {/* Header quick actions */}
+            {(folioRes.status === 'confirmed' || folioRes.status === 'checked_in') && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openEditReservation(folioRes)}
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Edit reservation</span>
+                </Button>
+                {folioRes.status === 'checked_in' && canManageLodge && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRevertTarget(folioRes);
+                      setRevertReason('');
+                    }}
+                  >
+                    <Undo2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                    <span>Revert check-in</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Registered Guests & IDs */}
+            <div className="space-y-2 pt-2 border-t border-zinc-800">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                  <span>Registered guests ({(folioRes.guests ?? []).length})</span>
+                </h3>
+                {(folioRes.missingGuestIdCount ?? 0) > 0 && (
+                  <Badge variant="warning">
+                    <AlertTriangle className="w-3 h-3 mr-1 inline" aria-hidden="true" />
+                    {folioRes.missingGuestIdCount} missing ID
+                  </Badge>
+                )}
+              </div>
+              {(folioRes.guests ?? []).map((rg) => {
+                const hasIdDetails = Boolean(rg.idProofType?.trim() && rg.idProofNumber?.trim());
+                const docCount = rg.documentCount ?? 0;
+                const missingCompliance = !hasIdDetails && docCount === 0;
+                return (
+                  <div
+                    key={rg.id}
+                    className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-zinc-100 font-medium">
+                        <span>{rg.guestName}</span>
+                        <Badge variant={rg.isPrimary ? 'accent' : 'neutral'}>
+                          {rg.isPrimary ? 'Primary' : rg.guestRole === 'child' ? 'Child' : 'Co-guest'}
+                        </Badge>
+                        {missingCompliance ? (
+                          <Badge variant="warning">ID missing</Badge>
+                        ) : (
+                          <Badge variant="success">
+                            {hasIdDetails ? `${rg.idProofType}` : `${docCount} doc${docCount === 1 ? '' : 's'}`}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-zinc-500">
+                        {rg.guestPhone || 'No phone'}
+                        {hasIdDetails ? ` · ${rg.idProofType}: ${rg.idProofNumber}` : ''}
+                        {docCount > 0 ? ` · ${docCount} vaulted doc${docCount === 1 ? '' : 's'}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setDocsGuestTarget({
+                            id: rg.guestId,
+                            name: rg.guestName,
+                          })
+                        }
+                      >
+                        <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>IDs</span>
+                      </Button>
+                      {!rg.isPrimary &&
+                        (folioRes.status === 'confirmed' || folioRes.status === 'checked_in') && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={isUpdatingCoGuest}
+                            onClick={() => {
+                              setRemoveGuestTarget({
+                                guestId: rg.guestId,
+                                guestName: rg.guestName,
+                              });
+                              setRemoveGuestReason('');
+                            }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+                          </Button>
+                        )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {(folioRes.status === 'confirmed' || folioRes.status === 'checked_in') && (
+                <form onSubmit={handleAddCoGuest} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                  <Select
+                    value={coGuestId}
+                    onChange={(e) => setCoGuestId(e.target.value)}
+                    className="sm:col-span-2"
+                  >
+                    <option value="">Select guest to register...</option>
+                    {guests
+                      .filter(
+                        (g) => !(folioRes.guests ?? []).some((rg) => rg.guestId === g.id),
+                      )
+                      .map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} {g.phone ? `(${g.phone})` : ''}
+                        </option>
+                      ))}
+                  </Select>
+                  <Select
+                    value={coGuestRole}
+                    onChange={(e) => setCoGuestRole(e.target.value as 'co_guest' | 'child')}
+                  >
+                    <option value="co_guest">Co-guest (Adult)</option>
+                    <option value="child">Child</option>
+                  </Select>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!coGuestId}
+                    loading={isUpdatingCoGuest}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add guest</span>
+                  </Button>
+                </form>
+              )}
+            </div>
+
             {/* Charges */}
-            <div className="space-y-2">
+            <div className="space-y-2 pt-2 border-t border-zinc-800">
               <h3 className="text-sm font-semibold text-zinc-100">Folio charges</h3>
               {(folioRes.charges ?? []).map((c) => (
                 <div
@@ -1619,9 +2087,15 @@ function LodgePageContent() {
                   <div>
                     <div className={c.status === 'void' ? 'line-through text-zinc-500' : 'text-zinc-100'}>
                       {c.description} ({c.quantity} × {formatPaise(c.unitAmountPaise)})
+                      {c.replacesChargeId && (
+                        <Badge variant="warning" className="ml-2">
+                          Amended
+                        </Badge>
+                      )}
                     </div>
                     <div className="text-zinc-500 font-mono">
                       {c.chargeDate} · {c.chargeType} · {c.status}
+                      {c.status === 'void' && c.voidReason ? ` · ${c.voidReason}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1741,8 +2215,273 @@ function LodgePageContent() {
                 </Button>
               </form>
             </div>
+
+            {/* Activity & Audit Trail */}
+            <div className="space-y-2 pt-2 border-t border-zinc-800">
+              <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                <History className="w-4 h-4 text-zinc-400" aria-hidden="true" />
+                <span>Activity &amp; audit trail</span>
+              </h3>
+              {(folioRes.auditLogs ?? []).length === 0 ? (
+                <p className="text-zinc-500">No audit entries recorded yet.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {(folioRes.auditLogs ?? []).map((entry) => {
+                    const meta = AUDIT_ACTION_META[entry.action] ?? {
+                      label: entry.action,
+                      variant: 'neutral' as BadgeVariant,
+                    };
+                    const tariffAdj = entry.changes?.tariffAdjustment as
+                      | { oldTariffTotalPaise?: number; newTariffTotalPaise?: number; deltaPaise?: number }
+                      | undefined;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                            <span className="text-zinc-300">
+                              {entry.actorName || entry.actorEmail || entry.actorUserId || 'System'}
+                            </span>
+                          </div>
+                          <span className="text-zinc-500 font-mono text-[11px]">
+                            {formatAuditTimestamp(entry.createdAt)}
+                          </span>
+                        </div>
+                        {entry.reason && (
+                          <div className="text-zinc-400">Reason: {entry.reason}</div>
+                        )}
+                        {tariffAdj && (
+                          <div className="text-amber-300/90 tabular-nums text-[11px]">
+                            Tariff voided &amp; reposted:{' '}
+                            {formatPaise(tariffAdj.oldTariffTotalPaise ?? 0)} →{' '}
+                            {formatPaise(tariffAdj.newTariffTotalPaise ?? 0)} (delta{' '}
+                            {formatPaise(tariffAdj.deltaPaise ?? 0)})
+                          </div>
+                        )}
+                        {entry.action === 'check_in_reverted' &&
+                          typeof entry.changes?.previousCheckedInAt === 'string' && (
+                            <div className="text-zinc-500 text-[11px]">
+                              Original check-in:{' '}
+                              {formatAuditTimestamp(entry.changes.previousCheckedInAt)}
+                            </div>
+                          )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
+      </Modal>
+
+      {/* Edit Reservation Modal */}
+      <Modal
+        open={Boolean(editResTarget)}
+        onClose={() => setEditResTarget(null)}
+        title={`Edit reservation · ${editResTarget?.reservationNumber || ''}`}
+        description={
+          canManageLodge
+            ? 'Changes to dates, rate, or tax automatically void the previous room tariff and repost an amended charge with full audit history.'
+            : 'Front-desk staff can update guest counts and notes. Managers/owners are required to edit room, dates, rate, or GST.'
+        }
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditResTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="edit-lodge-res" variant="primary" loading={isUpdatingRes}>
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-lodge-res" onSubmit={handleUpdateReservation} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Room">
+              <Select
+                value={editRoomId}
+                onChange={(e) => setEditRoomId(e.target.value)}
+                disabled={!canManageLodge}
+              >
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.spaceIdentifier} ({r.roomCategory}) — {formatPaise(r.baseNightlyRatePaise)}/nt
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Nightly rate (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={editRateRupees}
+                onChange={(e) => setEditRateRupees(e.target.value)}
+                disabled={!canManageLodge}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Check-in">
+              <DateInput
+                value={editCheckIn}
+                onChange={(e) => setEditCheckIn(e.target.value)}
+                disabled={!canManageLodge}
+              />
+            </Field>
+            <Field label="Check-out">
+              <DateInput
+                value={editCheckOut}
+                onChange={(e) => setEditCheckOut(e.target.value)}
+                disabled={!canManageLodge}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Adults">
+              <Input
+                type="number"
+                min="1"
+                value={editAdults}
+                onChange={(e) => setEditAdults(e.target.value)}
+              />
+            </Field>
+            <Field label="Children">
+              <Input
+                type="number"
+                min="0"
+                value={editChildren}
+                onChange={(e) => setEditChildren(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <Field label="Tax / GST Rate (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={editGstPercent}
+                onChange={(e) => setEditGstPercent(e.target.value)}
+                disabled={!canManageLodge}
+              />
+            </Field>
+            <Field label="SAC Code">
+              <Input
+                value={editSacCode}
+                onChange={(e) => setEditSacCode(e.target.value.toUpperCase())}
+                maxLength={16}
+                disabled={!canManageLodge}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-xs text-zinc-300 pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editTaxInclusive}
+                onChange={(e) => setEditTaxInclusive(e.target.checked)}
+                disabled={!canManageLodge}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Rate includes tax</span>
+            </label>
+          </div>
+          <Field label="Notes">
+            <Textarea value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
+          </Field>
+          {canManageLodge && (
+            <Field
+              label="Reason for amendment"
+              hint="Required (min 5 characters) whenever room, dates, nightly rate, or GST changes. Logged permanently in the audit trail."
+            >
+              <Textarea
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="e.g. Entered wrong nightly rate during booking"
+              />
+            </Field>
+          )}
+        </form>
+      </Modal>
+
+      {/* Revert Check-In Modal */}
+      <Modal
+        open={Boolean(revertTarget)}
+        onClose={() => setRevertTarget(null)}
+        title={`Revert check-in · ${revertTarget?.reservationNumber || ''}`}
+        description="Returns this reservation to Confirmed and releases the room back to Available without marking it dirty. Any tariff created during check-in is voided (never deleted) and preserved in the audit trail."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRevertTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="revert-lodge-checkin"
+              variant="danger"
+              loading={isRevertingCheckIn}
+            >
+              Confirm revert check-in
+            </Button>
+          </>
+        }
+      >
+        <form id="revert-lodge-checkin" onSubmit={handleRevertCheckIn} className="space-y-4">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+            Blocked if any extra/POS charges or payments were recorded after check-in — void or
+            reverse those first so no money movement can be hidden.
+          </div>
+          <Field label="Reason for reverting check-in" required>
+            <Textarea
+              value={revertReason}
+              onChange={(e) => setRevertReason(e.target.value)}
+              placeholder="e.g. Clicked check-in on wrong room; guest has not arrived"
+              required
+              minLength={5}
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Remove Co-Guest Modal */}
+      <Modal
+        open={Boolean(removeGuestTarget)}
+        onClose={() => setRemoveGuestTarget(null)}
+        title={`Remove guest · ${removeGuestTarget?.guestName || ''}`}
+        description="The guest profile and ID documents remain safely stored in Guests. The removal and reason are recorded in the reservation audit trail."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRemoveGuestTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="remove-lodge-guest"
+              variant="danger"
+              loading={isUpdatingCoGuest}
+            >
+              Remove guest
+            </Button>
+          </>
+        }
+      >
+        <form id="remove-lodge-guest" onSubmit={handleRemoveCoGuest} className="space-y-4">
+          <Field
+            label="Reason (optional)"
+            hint="Shared with the activity and audit trail for this reservation."
+          >
+            <Textarea
+              value={removeGuestReason}
+              onChange={(e) => setRemoveGuestReason(e.target.value)}
+              placeholder="e.g. Guest cancelled before check-in"
+            />
+          </Field>
+        </form>
       </Modal>
 
       {/* Extend Stay Modal */}
