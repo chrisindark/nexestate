@@ -1365,6 +1365,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lodge/availability/floors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LodgeController_getFloorAvailability_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lodge/rooms/available": {
         parameters: {
             query?: never;
@@ -1423,6 +1439,22 @@ export interface paths {
         get: operations["LodgeController_getGuests_v1"];
         put?: never;
         post: operations["LodgeController_createGuest_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lodge/guests/{id}/reveal-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["LodgeController_revealGuestId_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1749,6 +1781,22 @@ export interface paths {
         patch: operations["DormitoryController_updateRoom_v1"];
         trace?: never;
     };
+    "/api/v1/dormitory/availability/floors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DormitoryController_getFloorAvailability_v1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dormitory/beds/available": {
         parameters: {
             query?: never;
@@ -1813,6 +1861,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dormitory/residents/{id}/reveal-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DormitoryController_revealResidentId_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dormitory/residents/{id}": {
         parameters: {
             query?: never;
@@ -1858,7 +1922,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["DormitoryController_updateAllocation_v1"];
         trace?: never;
     };
     "/api/v1/dormitory/allocations/{id}/move-in": {
@@ -1871,6 +1935,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["DormitoryController_moveInAllocation_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dormitory/allocations/{id}/revert-move-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DormitoryController_revertMoveInAllocation_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1967,6 +2047,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["DormitoryController_addFeeCharge_v1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dormitory/charges/{chargeId}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DormitoryController_voidFeeCharge_v1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2080,6 +2176,22 @@ export interface paths {
         put: operations["TenantsController_update_v1"];
         post?: never;
         delete: operations["TenantsController_remove_v1"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/{id}/reveal-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["TenantsController_revealId_v1"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4662,6 +4774,9 @@ export interface components {
             amenities?: string;
             notes?: string;
         };
+        RevealIdProofDto: {
+            reason: string;
+        };
         CreateLodgeGuestDto: {
             name: string;
             phone?: string;
@@ -4673,6 +4788,7 @@ export interface components {
             taxId?: string;
             taxStateName?: string;
             notes?: string;
+            clientIdempotencyKey?: string;
         };
         UpdateLodgeGuestDto: {
             name?: string;
@@ -4685,6 +4801,7 @@ export interface components {
             taxId?: string;
             taxStateName?: string;
             notes?: string;
+            clientIdempotencyKey?: string;
             /** @enum {string} */
             status?: "active" | "inactive";
         };
@@ -4702,6 +4819,8 @@ export interface components {
             gstRateBps?: number;
             taxInclusive?: boolean;
             notes?: string;
+            checkInImmediately?: boolean;
+            clientIdempotencyKey?: string;
         };
         UpdateLodgeReservationDto: {
             roomId?: string;
@@ -4756,6 +4875,7 @@ export interface components {
             sacCode?: string;
             gstRateBps?: number;
             taxInclusive?: boolean;
+            replacesChargeId?: string;
         };
         VoidLodgeChargeDto: {
             reason: string;
@@ -4847,6 +4967,7 @@ export interface components {
             guardianOrOrg?: string;
             permanentAddress?: string;
             notes?: string;
+            clientIdempotencyKey?: string;
         };
         UpdateDormResidentDto: {
             name?: string;
@@ -4859,6 +4980,7 @@ export interface components {
             guardianOrOrg?: string;
             permanentAddress?: string;
             notes?: string;
+            clientIdempotencyKey?: string;
             /** @enum {string} */
             status?: "active" | "inactive";
         };
@@ -4882,6 +5004,25 @@ export interface components {
             gstRateBps?: number;
             taxInclusive?: boolean;
             notes?: string;
+            clientIdempotencyKey?: string;
+        };
+        UpdateDormAllocationDto: {
+            bedId?: string;
+            startDate?: string;
+            endDate?: string | null;
+            /** @enum {string} */
+            billingCycle?: "monthly" | "weekly" | "daily";
+            feeAmountPaise?: number;
+            securityDepositPaise?: number;
+            dueDay?: number;
+            sacCode?: string | null;
+            gstRateBps?: number;
+            taxInclusive?: boolean;
+            notes?: string | null;
+            reason?: string;
+        };
+        RevertMoveInDormAllocationDto: {
+            reason: string;
         };
         ExtendDormAllocationDto: {
             endDate?: string;
@@ -4915,6 +5056,10 @@ export interface components {
             gstRateBps?: number;
             taxInclusive?: boolean;
             notes?: string;
+            replacesChargeId?: string;
+        };
+        VoidDormFeeChargeDto: {
+            reason: string;
         };
         RecordDormPaymentDto: {
             paymentDate?: string;
@@ -5626,7 +5771,7 @@ export interface components {
         };
         CreateUploadIntentDto: {
             /** @enum {string} */
-            entityType: "tenant_kyc" | "lease" | "lodge_guest_id" | "expense_receipt" | "vendor_bill" | "support_ticket" | "general";
+            entityType: "tenant_kyc" | "lease" | "lodge_guest_id" | "dorm_resident_id" | "expense_receipt" | "vendor_bill" | "support_ticket" | "general";
             entityId?: string;
             /** @enum {string} */
             category: "aadhaar_kyc" | "pan_kyc" | "signed_agreement" | "passport_visa" | "form_c_id" | "bill_receipt" | "screenshot" | "other";
@@ -8426,11 +8571,41 @@ export interface operations {
             };
         };
     };
+    LodgeController_getFloorAvailability_v1: {
+        parameters: {
+            query?: {
+                checkInDate?: string;
+                checkOutDate?: string;
+                propertyId?: string;
+                buildingId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     LodgeController_getAvailableRooms_v1: {
         parameters: {
             query: {
                 checkInDate: string;
                 checkOutDate: string;
+                propertyId?: string;
+                buildingId?: string;
+                floorId?: string;
+                roomCategory?: "standard" | "deluxe" | "suite" | "family" | "single" | "double";
+                minOccupancy?: number;
+                housekeepingStatus?: "clean" | "dirty" | "inspecting" | "out_of_order";
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -8456,6 +8631,11 @@ export interface operations {
                 businessId?: string;
                 operationalStatus?: "available" | "occupied" | "maintenance";
                 housekeepingStatus?: "clean" | "dirty" | "inspecting" | "out_of_order";
+                buildingId?: string;
+                floorId?: string;
+                roomCategory?: "standard" | "deluxe" | "suite" | "family" | "single" | "double";
+                search?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -8548,6 +8728,7 @@ export interface operations {
         parameters: {
             query?: {
                 search?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -8590,6 +8771,30 @@ export interface operations {
             };
         };
     };
+    LodgeController_revealGuestId_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealIdProofDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     LodgeController_updateGuest_v1: {
         parameters: {
             query?: never;
@@ -8625,6 +8830,7 @@ export interface operations {
                 fromDate?: string;
                 toDate?: string;
                 view?: "arrivals" | "departures" | "in_house";
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -9096,6 +9302,11 @@ export interface operations {
                 operationalStatus?: "available" | "occupied" | "maintenance";
                 housekeepingStatus?: "clean" | "dirty" | "out_of_order";
                 genderPolicy?: "mixed" | "male" | "female";
+                buildingId?: string;
+                floorId?: string;
+                dormRoomId?: string;
+                search?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -9184,11 +9395,41 @@ export interface operations {
             };
         };
     };
+    DormitoryController_getFloorAvailability_v1: {
+        parameters: {
+            query?: {
+                startDate?: string;
+                endDate?: string;
+                propertyId?: string;
+                buildingId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     DormitoryController_getAvailableBeds_v1: {
         parameters: {
             query: {
                 startDate: string;
                 endDate?: string;
+                propertyId?: string;
+                buildingId?: string;
+                floorId?: string;
+                dormRoomId?: string;
+                genderPolicy?: "mixed" | "male" | "female";
+                housekeepingStatus?: "clean" | "dirty" | "out_of_order";
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -9215,6 +9456,11 @@ export interface operations {
                 operationalStatus?: "available" | "occupied" | "maintenance";
                 housekeepingStatus?: "clean" | "dirty" | "out_of_order";
                 genderPolicy?: "mixed" | "male" | "female";
+                buildingId?: string;
+                floorId?: string;
+                dormRoomId?: string;
+                search?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -9307,6 +9553,7 @@ export interface operations {
         parameters: {
             query?: {
                 search?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -9349,6 +9596,30 @@ export interface operations {
             };
         };
     };
+    DormitoryController_revealResidentId_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealIdProofDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     DormitoryController_updateResident_v1: {
         parameters: {
             query?: never;
@@ -9381,6 +9652,7 @@ export interface operations {
                 status?: "reserved" | "active" | "checked_out" | "transferred" | "cancelled";
                 bedId?: string;
                 residentId?: string;
+                updatedSince?: string;
             };
             header?: never;
             path?: never;
@@ -9445,6 +9717,32 @@ export interface operations {
             };
         };
     };
+    DormitoryController_updateAllocation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDormAllocationDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 200 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
     DormitoryController_moveInAllocation_v1: {
         parameters: {
             query?: never;
@@ -9455,6 +9753,32 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    DormitoryController_revertMoveInAllocation_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertMoveInDormAllocationDto"];
+            };
+        };
         responses: {
             /** @description HTTP 201 response */
             201: {
@@ -9605,6 +9929,32 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateDormFeeChargeDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    DormitoryController_voidFeeCharge_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chargeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidDormFeeChargeDto"];
             };
         };
         responses: {
@@ -9869,6 +10219,30 @@ export interface operations {
         responses: {
             /** @description HTTP 204 response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TenantsController_revealId_v1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealIdProofDto"];
+            };
+        };
+        responses: {
+            /** @description HTTP 201 response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12768,7 +13142,7 @@ export interface operations {
     DocumentsController_listDocuments_v1: {
         parameters: {
             query?: {
-                entityType?: "tenant_kyc" | "lease" | "lodge_guest_id" | "expense_receipt" | "vendor_bill" | "support_ticket" | "general";
+                entityType?: "tenant_kyc" | "lease" | "lodge_guest_id" | "dorm_resident_id" | "expense_receipt" | "vendor_bill" | "support_ticket" | "general";
                 entityId?: string;
                 category?: "aadhaar_kyc" | "pan_kyc" | "signed_agreement" | "passport_visa" | "form_c_id" | "bill_receipt" | "screenshot" | "other";
                 limit?: number;

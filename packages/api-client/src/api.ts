@@ -2767,14 +2767,24 @@ export async function fetchUnconfiguredLodgeSpaces(): Promise<Space[]> {
 export async function fetchLodgeRooms(query?: {
   propertyId?: string;
   businessId?: string;
+  buildingId?: string;
+  floorId?: string;
+  roomCategory?: LodgeRoomCategory;
   operationalStatus?: LodgeOperationalStatus;
   housekeepingStatus?: LodgeHousekeepingStatus;
+  search?: string;
+  updatedSince?: string;
 }): Promise<LodgeRoom[]> {
   const params = new URLSearchParams();
   if (query?.propertyId) params.set('propertyId', query.propertyId);
   if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.buildingId) params.set('buildingId', query.buildingId);
+  if (query?.floorId) params.set('floorId', query.floorId);
+  if (query?.roomCategory) params.set('roomCategory', query.roomCategory);
   if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
   if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
+  if (query?.search) params.set('search', query.search);
+  if (query?.updatedSince) params.set('updatedSince', query.updatedSince);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms${qs}`, { cache: 'no-store' });
   return handleResponse<LodgeRoom[]>(res);
@@ -2783,12 +2793,106 @@ export async function fetchLodgeRooms(query?: {
 export async function fetchAvailableLodgeRooms(
   checkInDate: string,
   checkOutDate: string,
+  filters?: {
+    propertyId?: string;
+    buildingId?: string;
+    floorId?: string;
+    roomCategory?: LodgeRoomCategory;
+    minOccupancy?: number;
+    housekeepingStatus?: LodgeHousekeepingStatus;
+    search?: string;
+  },
 ): Promise<LodgeRoom[]> {
   const params = new URLSearchParams({ checkInDate, checkOutDate });
+  if (filters?.propertyId) params.set('propertyId', filters.propertyId);
+  if (filters?.buildingId) params.set('buildingId', filters.buildingId);
+  if (filters?.floorId) params.set('floorId', filters.floorId);
+  if (filters?.roomCategory) params.set('roomCategory', filters.roomCategory);
+  if (filters?.minOccupancy) params.set('minOccupancy', String(filters.minOccupancy));
+  if (filters?.housekeepingStatus)
+    params.set('housekeepingStatus', filters.housekeepingStatus);
+  if (filters?.search) params.set('search', filters.search);
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/rooms/available?${params.toString()}`, {
     cache: 'no-store',
   });
   return handleResponse<LodgeRoom[]>(res);
+}
+
+export interface RevealedIdProof {
+  idProofType: string | null;
+  idProofNumber: string | null;
+  idProofMasked: string | null;
+  revealedAt: string;
+}
+
+export interface HospitalityFloorAvailability {
+  businessId: string | null;
+  propertyId: string | null;
+  propertyName: string;
+  buildingId: string | null;
+  buildingName: string;
+  floorId: string | null;
+  floorName: string;
+  total: number;
+  available: number;
+  cleanAvailable: number;
+  occupied: number;
+  dirty: number;
+  maintenance: number;
+}
+
+export async function fetchLodgeFloorAvailability(query?: {
+  checkInDate?: string;
+  checkOutDate?: string;
+  propertyId?: string;
+  buildingId?: string;
+}): Promise<HospitalityFloorAvailability[]> {
+  const params = new URLSearchParams();
+  if (query?.checkInDate) params.set('checkInDate', query.checkInDate);
+  if (query?.checkOutDate) params.set('checkOutDate', query.checkOutDate);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.buildingId) params.set('buildingId', query.buildingId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/availability/floors${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<HospitalityFloorAvailability[]>(res);
+}
+
+export async function revealLodgeGuestId(
+  guestId: string,
+  reason: string,
+): Promise<RevealedIdProof> {
+  const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests/${guestId}/reveal-id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<RevealedIdProof>(res);
+}
+
+export async function revealDormResidentId(
+  residentId: string,
+  reason: string,
+): Promise<RevealedIdProof> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/residents/${residentId}/reveal-id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<RevealedIdProof>(res);
+}
+
+export async function revealTenantId(
+  tenantId: string,
+  reason: string,
+): Promise<RevealedIdProof> {
+  const res = await apiFetch(`${API_BASE}/api/v1/tenants/${tenantId}/reveal-id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<RevealedIdProof>(res);
 }
 
 export async function configureLodgeRoom(data: {
@@ -2847,8 +2951,14 @@ export async function deleteLodgeRoom(id: string): Promise<void> {
   return handleResponse<void>(res);
 }
 
-export async function fetchLodgeGuests(search?: string): Promise<LodgeGuest[]> {
-  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+export async function fetchLodgeGuests(
+  search?: string,
+  updatedSince?: string,
+): Promise<LodgeGuest[]> {
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (updatedSince) params.set('updatedSince', updatedSince);
+  const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests${qs}`, { cache: 'no-store' });
   return handleResponse<LodgeGuest[]>(res);
 }
@@ -2864,6 +2974,7 @@ export async function createLodgeGuest(data: {
   taxId?: string;
   taxStateName?: string;
   notes?: string;
+  clientIdempotencyKey?: string;
 }): Promise<LodgeGuest> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/guests`, {
     method: 'POST',
@@ -2880,6 +2991,7 @@ export async function fetchLodgeReservations(query?: {
   fromDate?: string;
   toDate?: string;
   view?: 'arrivals' | 'departures' | 'in_house';
+  updatedSince?: string;
 }): Promise<LodgeReservation[]> {
   const params = new URLSearchParams();
   if (query?.status) params.set('status', query.status);
@@ -2888,6 +3000,7 @@ export async function fetchLodgeReservations(query?: {
   if (query?.fromDate) params.set('fromDate', query.fromDate);
   if (query?.toDate) params.set('toDate', query.toDate);
   if (query?.view) params.set('view', query.view);
+  if (query?.updatedSince) params.set('updatedSince', query.updatedSince);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations${qs}`, {
     cache: 'no-store',
@@ -2916,6 +3029,8 @@ export async function createLodgeReservation(data: {
   gstRateBps?: number;
   taxInclusive?: boolean;
   notes?: string;
+  checkInImmediately?: boolean;
+  clientIdempotencyKey?: string;
 }): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations`, {
     method: 'POST',
@@ -3080,6 +3195,7 @@ export async function addLodgeFolioCharge(
     sacCode?: string;
     gstRateBps?: number;
     taxInclusive?: boolean;
+    replacesChargeId?: string;
   },
 ): Promise<LodgeReservation> {
   const res = await apiFetch(`${API_BASE}/api/v1/lodge/reservations/${reservationId}/charges`, {
@@ -3150,16 +3266,22 @@ export async function fetchUnconfiguredDormRooms(): Promise<Space[]> {
 export async function fetchDormRooms(query?: {
   propertyId?: string;
   businessId?: string;
+  buildingId?: string;
+  floorId?: string;
   operationalStatus?: DormOperationalStatus;
   housekeepingStatus?: DormHousekeepingStatus;
   genderPolicy?: DormGenderPolicy;
+  updatedSince?: string;
 }): Promise<DormRoom[]> {
   const params = new URLSearchParams();
   if (query?.propertyId) params.set('propertyId', query.propertyId);
   if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.buildingId) params.set('buildingId', query.buildingId);
+  if (query?.floorId) params.set('floorId', query.floorId);
   if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
   if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
   if (query?.genderPolicy) params.set('genderPolicy', query.genderPolicy);
+  if (query?.updatedSince) params.set('updatedSince', query.updatedSince);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/rooms${qs}`, { cache: 'no-store' });
   return handleResponse<DormRoom[]>(res);
@@ -3214,16 +3336,26 @@ export async function deleteDormRoom(id: string): Promise<void> {
 export async function fetchDormBeds(query?: {
   propertyId?: string;
   businessId?: string;
+  buildingId?: string;
+  floorId?: string;
+  dormRoomId?: string;
   operationalStatus?: DormOperationalStatus;
   housekeepingStatus?: DormHousekeepingStatus;
   genderPolicy?: DormGenderPolicy;
+  search?: string;
+  updatedSince?: string;
 }): Promise<DormBed[]> {
   const params = new URLSearchParams();
   if (query?.propertyId) params.set('propertyId', query.propertyId);
   if (query?.businessId) params.set('businessId', query.businessId);
+  if (query?.buildingId) params.set('buildingId', query.buildingId);
+  if (query?.floorId) params.set('floorId', query.floorId);
+  if (query?.dormRoomId) params.set('dormRoomId', query.dormRoomId);
   if (query?.operationalStatus) params.set('operationalStatus', query.operationalStatus);
   if (query?.housekeepingStatus) params.set('housekeepingStatus', query.housekeepingStatus);
   if (query?.genderPolicy) params.set('genderPolicy', query.genderPolicy);
+  if (query?.search) params.set('search', query.search);
+  if (query?.updatedSince) params.set('updatedSince', query.updatedSince);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds${qs}`, { cache: 'no-store' });
   return handleResponse<DormBed[]>(res);
@@ -3232,13 +3364,48 @@ export async function fetchDormBeds(query?: {
 export async function fetchAvailableDormBeds(
   startDate: string,
   endDate?: string,
+  filters?: {
+    propertyId?: string;
+    buildingId?: string;
+    floorId?: string;
+    dormRoomId?: string;
+    genderPolicy?: DormGenderPolicy;
+    housekeepingStatus?: DormHousekeepingStatus;
+    search?: string;
+  },
 ): Promise<DormBed[]> {
   const params = new URLSearchParams({ startDate });
   if (endDate) params.set('endDate', endDate);
+  if (filters?.propertyId) params.set('propertyId', filters.propertyId);
+  if (filters?.buildingId) params.set('buildingId', filters.buildingId);
+  if (filters?.floorId) params.set('floorId', filters.floorId);
+  if (filters?.dormRoomId) params.set('dormRoomId', filters.dormRoomId);
+  if (filters?.genderPolicy) params.set('genderPolicy', filters.genderPolicy);
+  if (filters?.housekeepingStatus)
+    params.set('housekeepingStatus', filters.housekeepingStatus);
+  if (filters?.search) params.set('search', filters.search);
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/beds/available?${params.toString()}`, {
     cache: 'no-store',
   });
   return handleResponse<DormBed[]>(res);
+}
+
+export async function fetchDormFloorAvailability(query?: {
+  startDate?: string;
+  endDate?: string;
+  propertyId?: string;
+  buildingId?: string;
+}): Promise<HospitalityFloorAvailability[]> {
+  const params = new URLSearchParams();
+  if (query?.startDate) params.set('startDate', query.startDate);
+  if (query?.endDate) params.set('endDate', query.endDate);
+  if (query?.propertyId) params.set('propertyId', query.propertyId);
+  if (query?.buildingId) params.set('buildingId', query.buildingId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/availability/floors${qs}`, {
+    cache: 'no-store',
+  });
+  return handleResponse<HospitalityFloorAvailability[]>(res);
 }
 
 export async function configureDormBed(data: {
@@ -3297,8 +3464,14 @@ export async function deleteDormBed(id: string): Promise<void> {
   return handleResponse<void>(res);
 }
 
-export async function fetchDormResidents(search?: string): Promise<DormResident[]> {
-  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+export async function fetchDormResidents(
+  search?: string,
+  updatedSince?: string,
+): Promise<DormResident[]> {
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (updatedSince) params.set('updatedSince', updatedSince);
+  const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/residents${qs}`, {
     cache: 'no-store',
   });
@@ -3316,6 +3489,7 @@ export async function createDormResident(data: {
   guardianOrOrg?: string;
   permanentAddress?: string;
   notes?: string;
+  clientIdempotencyKey?: string;
 }): Promise<DormResident> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/residents`, {
     method: 'POST',
@@ -3329,11 +3503,13 @@ export async function fetchDormAllocations(query?: {
   status?: DormAllocationStatus;
   bedId?: string;
   residentId?: string;
+  updatedSince?: string;
 }): Promise<DormAllocation[]> {
   const params = new URLSearchParams();
   if (query?.status) params.set('status', query.status);
   if (query?.bedId) params.set('bedId', query.bedId);
   if (query?.residentId) params.set('residentId', query.residentId);
+  if (query?.updatedSince) params.set('updatedSince', query.updatedSince);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations${qs}`, {
     cache: 'no-store',
@@ -3365,6 +3541,7 @@ export async function createDormAllocation(data: {
   gstRateBps?: number;
   taxInclusive?: boolean;
   notes?: string;
+  clientIdempotencyKey?: string;
 }): Promise<DormAllocation> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations`, {
     method: 'POST',
@@ -3379,6 +3556,55 @@ export async function moveInDormAllocation(id: string): Promise<DormAllocation> 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function updateDormAllocation(
+  id: string,
+  data: {
+    bedId?: string;
+    startDate?: string;
+    endDate?: string | null;
+    billingCycle?: DormBillingCycle;
+    feeAmountPaise?: number;
+    securityDepositPaise?: number;
+    dueDay?: number;
+    sacCode?: string | null;
+    gstRateBps?: number;
+    taxInclusive?: boolean;
+    notes?: string | null;
+    reason?: string;
+  },
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function revertMoveInDormAllocation(
+  id: string,
+  reason: string,
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${id}/revert-move-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return handleResponse<DormAllocation>(res);
+}
+
+export async function voidDormFeeCharge(
+  chargeId: string,
+  reason: string,
+): Promise<DormAllocation> {
+  const res = await apiFetch(`${API_BASE}/api/v1/dormitory/charges/${chargeId}/void`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
   });
   return handleResponse<DormAllocation>(res);
 }
@@ -3467,6 +3693,7 @@ export async function addDormFeeCharge(
     gstRateBps?: number;
     taxInclusive?: boolean;
     notes?: string;
+    replacesChargeId?: string;
   },
 ): Promise<DormAllocation> {
   const res = await apiFetch(`${API_BASE}/api/v1/dormitory/allocations/${allocationId}/charges`, {
