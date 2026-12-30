@@ -48,12 +48,37 @@ const POS_OPERATOR_2: AuthenticatedUser = {
   email: 'cashier2@nexestate.in',
 };
 
+const DORM_BIZ_A_MANAGER: AuthenticatedUser = {
+  userId: 'user-dorm-a',
+  organizationId: 'org-1',
+  email: 'dorma@nexestate.in',
+  fullName: 'Dorm A Manager',
+  role: 'member',
+  memberRole: 'staff',
+  enabledModules: ['dormitory'],
+  scopes: [
+    {
+      id: 'scp-dorm-a',
+      module: 'dormitory',
+      scopeType: 'business',
+      scopeId: 'biz-a',
+      accessLevel: 'manage',
+    },
+  ],
+};
+
 function createHarness(opts?: {
   storageConfigured?: boolean;
   storedObjectBytes?: number | null;
   storedMimeType?: string;
   usedStorageBytes?: number;
   plan?: 'free' | 'starter' | 'pro';
+  dormAllocations?: Array<{
+    residentId: string;
+    allocationId: string;
+    businessId: string | null;
+    propertyId: string | null;
+  }>;
 }) {
   const docs: Array<Record<string, unknown>> = [];
   const auditEvents: Array<Record<string, unknown>> = [];
@@ -90,6 +115,17 @@ function createHarness(opts?: {
         sql.includes('FROM public.vendor_bills')
       ) {
         return { rows: [{ id: params[1] }] };
+      }
+      if (sql.includes('FROM public.dorm_residents')) {
+        return { rows: [{ id: params[1] }] };
+      }
+      if (sql.includes('FROM public.dorm_allocations')) {
+        const ids = Array.isArray(params[1]) ? (params[1] as string[]) : [];
+        return {
+          rows: (opts?.dormAllocations ?? []).filter(
+            (a) => ids.includes(a.residentId) || ids.includes(a.allocationId),
+          ),
+        };
       }
       if (sql.includes('INSERT INTO public.documents')) {
         const [
@@ -464,6 +500,66 @@ describe('DocumentsService (P2.4 Document Vault)', () => {
     await expect(
       service.confirmUpload(OWNER_USER, intent.document.id),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('scopes dorm_resident_id documents to the resident allocation business/property scope', async () => {
+    const { service } = createHarness({
+      storedObjectBytes: 1024,
+      dormAllocations: [
+        {
+          residentId: 'dres-a',
+          allocationId: 'dalc-a',
+          businessId: 'biz-a',
+          propertyId: 'prop-a',
+        },
+        {
+          residentId: 'dres-b',
+          allocationId: 'dalc-b',
+          businessId: 'biz-b',
+          propertyId: 'prop-b',
+        },
+      ],
+    });
+
+    const intentA = await service.createUploadIntent(OWNER_USER, {
+      entityType: 'dorm_resident_id',
+      entityId: 'dres-a',
+      category: 'aadhaar_kyc',
+      title: 'Resident A ID',
+      fileName: 'a.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 1024,
+    });
+    await service.confirmUpload(OWNER_USER, intentA.document.id);
+    const intentB = await service.createUploadIntent(OWNER_USER, {
+      entityType: 'dorm_resident_id',
+      entityId: 'dres-b',
+      category: 'aadhaar_kyc',
+      title: 'Resident B ID',
+      fileName: 'b.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 1024,
+    });
+    await service.confirmUpload(OWNER_USER, intentB.document.id);
+
+    const visible = await service.listDocuments(DORM_BIZ_A_MANAGER, {
+      entityType: 'dorm_resident_id',
+    });
+    expect(visible.map((d) => d.entityId)).toEqual(['dres-a']);
+    await expect(
+      service.getDownloadUrl(DORM_BIZ_A_MANAGER, intentB.document.id),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.createUploadIntent(DORM_BIZ_A_MANAGER, {
+        entityType: 'dorm_resident_id',
+        entityId: 'dres-b',
+        category: 'aadhaar_kyc',
+        title: 'Out-of-scope Resident B ID',
+        fileName: 'b2.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 1024,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('allows non-owner members to upload general documents', async () => {

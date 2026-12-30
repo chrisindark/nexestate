@@ -38,6 +38,7 @@ export const VAULT_ENTITY_LABELS: Record<DocumentEntityType, string> = {
   tenant_kyc: 'Tenant KYC',
   lease: 'Signed Lease',
   lodge_guest_id: 'Guest Registration ID',
+  dorm_resident_id: 'Dormitory Resident ID',
   expense_receipt: 'Expense Receipt',
   vendor_bill: 'Vendor Bill',
   support_ticket: 'Support Screenshot',

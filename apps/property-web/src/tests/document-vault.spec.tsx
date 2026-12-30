@@ -21,6 +21,7 @@ describe('Slice 4A Document Vault & Support Screenshots (P2.4)', () => {
       'tenant_kyc',
       'lease',
       'lodge_guest_id',
+      'dorm_resident_id',
       'expense_receipt',
       'vendor_bill',
       'support_ticket',

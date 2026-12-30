@@ -9,6 +9,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 import {
   DORM_BILLING_CYCLES,
@@ -89,6 +90,11 @@ export class CreateDormAllocationDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  clientIdempotencyKey?: string;
 }
 
 export class MoveOutDormAllocationDto {
@@ -157,4 +163,74 @@ export class CancelDormAllocationDto {
   @IsString()
   @MaxLength(1000)
   reason?: string;
+}
+
+export class UpdateDormAllocationDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  bedId?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDate must be YYYY-MM-DD' })
+  startDate?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDate must be YYYY-MM-DD' })
+  endDate?: string | null;
+
+  @IsOptional()
+  @IsIn(DORM_BILLING_CYCLES)
+  billingCycle?: DormBillingCycle;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  feeAmountPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  securityDepositPaise?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  sacCode?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  gstRateBps?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class RevertMoveInDormAllocationDto {
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(5, {
+    message: 'Please provide a clear reason (at least 5 characters).',
+  })
+  @MaxLength(1000)
+  reason!: string;
 }

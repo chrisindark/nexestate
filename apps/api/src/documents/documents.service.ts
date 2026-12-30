@@ -11,6 +11,7 @@ import {
 import type pg from 'pg';
 import { AuditService } from '../audit/audit.service.js';
 import {
+  assertOrgScope,
   hasScopeAccess,
   isModuleEnabledForUser,
   isOrganizationOwner,
@@ -350,6 +351,11 @@ export class DocumentsService {
           isModuleEnabledForUser(user, 'lodge') &&
           hasScopeAccess(user, 'lodge', level)
         );
+      case 'dorm_resident_id':
+        return (
+          isModuleEnabledForUser(user, 'dormitory') &&
+          hasScopeAccess(user, 'dormitory', level)
+        );
       case 'expense_receipt':
       case 'vendor_bill':
         return (
@@ -403,6 +409,8 @@ export class DocumentsService {
          UNION ALL
          SELECT id FROM public.lodge_reservations WHERE organization_id = $1 AND id = $2
          LIMIT 1`,
+      dorm_resident_id:
+        'SELECT id FROM public.dorm_residents WHERE organization_id = $1 AND id = $2 LIMIT 1',
       expense_receipt:
         'SELECT id FROM public.shop_expenses WHERE organization_id = $1 AND id = $2 LIMIT 1',
       vendor_bill:
@@ -417,6 +425,106 @@ export class DocumentsService {
     if (!res.rows[0]) {
       throw new NotFoundException(
         `Referenced ${entityType} record '${entityId}' not found.`,
+      );
+    }
+  }
+
+  private async getDormResidentScopeTargets(
+    orgId: string,
+    entityIds: string[],
+    client?: pg.PoolClient,
+  ): Promise<
+    Map<
+      string,
+      Array<{ businessId?: string | null; propertyId?: string | null }>
+    >
+  > {
+    const byEntity = new Map<
+      string,
+      Array<{ businessId?: string | null; propertyId?: string | null }>
+    >();
+    const ids = Array.from(new Set(entityIds.filter(Boolean)));
+    if (ids.length === 0) return byEntity;
+
+    const sql = `SELECT da.resident_id AS "residentId", da.id AS "allocationId",
+            dr.business_id AS "businessId", b.property_id AS "propertyId"
+       FROM public.dorm_allocations da
+       JOIN public.dorm_beds db ON db.id = da.bed_id
+       JOIN public.dorm_rooms dr ON dr.id = db.dorm_room_id
+       LEFT JOIN public.spaces sp ON sp.id = dr.space_id
+       LEFT JOIN public.floors f ON f.id = sp.floor_id
+       LEFT JOIN public.buildings b ON b.id = f.building_id
+       WHERE da.organization_id = $1
+         AND (da.resident_id = ANY($2::text[]) OR da.id = ANY($2::text[]))`;
+    const res = client
+      ? await client.query<{
+          residentId: string;
+          allocationId: string;
+          businessId: string | null;
+          propertyId: string | null;
+        }>(sql, [orgId, ids])
+      : await this.db.tenantQuery<{
+          residentId: string;
+          allocationId: string;
+          businessId: string | null;
+          propertyId: string | null;
+        }>(orgId, sql, [orgId, ids]);
+
+    for (const row of res.rows) {
+      const target = {
+        businessId: row.businessId ?? null,
+        propertyId: row.propertyId ?? null,
+      };
+      for (const key of [row.residentId, row.allocationId]) {
+        const list = byEntity.get(key) ?? [];
+        list.push(target);
+        byEntity.set(key, list);
+      }
+    }
+    return byEntity;
+  }
+
+  private canAccessDormResidentScope(
+    user: AuthenticatedUser | undefined,
+    level: AccessLevel,
+    targets: Array<{ businessId?: string | null; propertyId?: string | null }>,
+  ): boolean {
+    if (!user?.memberRole || isOrganizationOwner(user)) return true;
+    const linked = targets.filter((t) => t.businessId || t.propertyId);
+    if (linked.length === 0) {
+      try {
+        assertOrgScope(user, 'dormitory', level);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return linked.some((t) => hasScopeAccess(user, 'dormitory', level, t));
+  }
+
+  private async assertDocumentEntityScope(
+    user: AuthenticatedUser | undefined,
+    entityType: DocumentEntityType,
+    entityId: string | null | undefined,
+    level: AccessLevel,
+    client?: pg.PoolClient,
+  ): Promise<void> {
+    if (entityType !== 'dorm_resident_id') return;
+    if (!user?.memberRole || isOrganizationOwner(user)) return;
+    if (!entityId) {
+      throw new ForbiddenException(
+        `You do not have ${level} access to this dormitory resident.`,
+      );
+    }
+    const byEntity = await this.getDormResidentScopeTargets(
+      user.organizationId,
+      [entityId],
+      client,
+    );
+    const targets = byEntity.get(entityId) ?? [];
+    if (!this.canAccessDormResidentScope(user, level, targets)) {
+      throw new ForbiddenException(
+        `You do not have ${level} access to this dormitory resident.`,
       );
     }
   }
@@ -470,10 +578,36 @@ export class DocumentsService {
     // (owners/platform admins bypass via the early return in
     // isEntityTypePermitted's caller-side checks above).
     if (user.memberRole && !isOrganizationOwner(user)) {
-      return mapped.filter(
+      let visible = mapped.filter(
         (doc) =>
           doc.entityType !== 'support_ticket' || doc.uploadedBy === user.userId,
       );
+      const dormDocs = visible.filter(
+        (doc) => doc.entityType === 'dorm_resident_id',
+      );
+      if (dormDocs.length > 0) {
+        const entityIds = dormDocs
+          .map((doc) => doc.entityId)
+          .filter((id): id is string => Boolean(id));
+        const targetsByEntity = await this.getDormResidentScopeTargets(
+          orgId,
+          entityIds,
+        );
+        const allowedDocIds = new Set<string>();
+        for (const doc of dormDocs) {
+          const targets = doc.entityId
+            ? (targetsByEntity.get(doc.entityId) ?? [])
+            : [];
+          if (this.canAccessDormResidentScope(user, 'read', targets)) {
+            allowedDocIds.add(doc.id);
+          }
+        }
+        visible = visible.filter(
+          (doc) =>
+            doc.entityType !== 'dorm_resident_id' || allowedDocIds.has(doc.id),
+        );
+      }
+      return visible;
     }
     return mapped;
   }
@@ -494,6 +628,13 @@ export class DocumentsService {
         orgId,
         dto.entityType,
         dto.entityId,
+      );
+      await this.assertDocumentEntityScope(
+        user,
+        dto.entityType,
+        dto.entityId,
+        'operate',
+        client,
       );
       await this.quotas.lockQuotaSlot(client, orgId, 'storageMb');
       await this.quotas.assertCanStoreBytes(orgId, dto.byteSize, client);
@@ -563,6 +704,13 @@ export class DocumentsService {
         row.entity_type,
         'operate',
         row.uploaded_by,
+      );
+      await this.assertDocumentEntityScope(
+        user,
+        row.entity_type,
+        row.entity_id,
+        'operate',
+        client,
       );
       if (row.status === 'active') {
         return mapDocument(row);
@@ -645,6 +793,12 @@ export class DocumentsService {
       throw new NotFoundException(`Document '${documentId}' not found.`);
     }
     this.assertEntityAccess(user, row.entity_type, 'read', row.uploaded_by);
+    await this.assertDocumentEntityScope(
+      user,
+      row.entity_type,
+      row.entity_id,
+      'read',
+    );
 
     const signed = await this.signDownloadUrl(row.object_path);
     if (!signed) {
@@ -702,6 +856,13 @@ export class DocumentsService {
           row.entity_type,
           'manage',
           row.uploaded_by,
+        );
+        await this.assertDocumentEntityScope(
+          user,
+          row.entity_type,
+          row.entity_id,
+          'manage',
+          client,
         );
 
         await client.query(

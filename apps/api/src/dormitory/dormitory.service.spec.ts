@@ -1,4 +1,8 @@
-import { ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../database/database.service.js';
 import {
@@ -429,6 +433,18 @@ describe('DormitoryService', () => {
       chargesCreated: 1,
       allocationsFailed: 1,
     });
+    const chargeInsert = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_fee_charges'),
+    );
+    expect(chargeInsert?.[1]).toEqual(
+      expect.arrayContaining(['recurring_billing']),
+    );
+    const auditInsert = client.query.mock.calls.find(
+      ([sql, params]) =>
+        String(sql).includes('INSERT INTO dorm_allocation_audit_logs') &&
+        params?.[3] === 'charge_added',
+    );
+    expect(auditInsert).toBeTruthy();
   });
 
   it('requires explicit balance acknowledgement on move-out and posts settlement charges', async () => {
@@ -495,5 +511,538 @@ describe('DormitoryService', () => {
         allowOutstandingBalance: true,
       }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe('DormitoryService amendment, revert move-in, and void charge', () => {
+  function baseAllocRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'dalc-1',
+      allocation_number: 'DORM-1',
+      bed_id: 'dbed-1',
+      resident_id: 'dres-1',
+      start_date: '2026-12-01',
+      end_date: '2026-12-31',
+      billing_cycle: 'monthly',
+      fee_amount_paise: 500000,
+      security_deposit_paise: 500000,
+      due_day: 5,
+      sac_code: '996311',
+      gst_rate_bps: 0,
+      tax_inclusive: false,
+      status: 'active',
+      checked_in_at: '2026-12-01T08:00:00.000Z',
+      notes: null,
+      ...overrides,
+    };
+  }
+
+  it('blocks sensitive allocation edits when caller lacks manage access', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow({ status: 'reserved' })] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.updateAllocation(
+        'org-1',
+        'dalc-1',
+        { feeAmountPaise: 400000, reason: 'Corrected fee' },
+        'user-staff',
+        { canManage: false },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('requires a reason for sensitive allocation edits', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow({ status: 'reserved' })] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.updateAllocation(
+        'org-1',
+        'dalc-1',
+        { feeAmountPaise: 450000 },
+        'user-mgr',
+        { canManage: true },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('blocks allocation billing edit when an existing bed fee charge already has payments applied', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow()] };
+      }
+      if (text.includes('FROM dorm_fee_charges')) {
+        return {
+          rows: [
+            {
+              id: 'dchg-1',
+              status: 'partially_paid',
+              paid_amount_paise: 100000,
+              net_amount_paise: 500000,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.updateAllocation(
+        'org-1',
+        'dalc-1',
+        { feeAmountPaise: 450000, reason: 'Discount agreed' },
+        'user-mgr',
+        { canManage: true },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('voids pending bed fee, reposts amended charge, and records audit log', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow()] };
+      }
+      if (
+        text.includes('FROM dorm_fee_charges') &&
+        text.includes('paid_amount_paise')
+      ) {
+        return {
+          rows: [
+            {
+              id: 'dchg-old',
+              status: 'pending',
+              paid_amount_paise: 0,
+              net_amount_paise: 500000,
+            },
+          ],
+        };
+      }
+      if (text.includes('SELECT net_amount_paise FROM dorm_fee_charges')) {
+        return { rows: [{ net_amount_paise: 450000 }] };
+      }
+      if (text.includes('COUNT(*)::int AS cnt FROM dorm_fee_charges')) {
+        return { rows: [{ cnt: 1 }] };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.updateAllocation(
+      'org-1',
+      'dalc-1',
+      { feeAmountPaise: 450000, reason: 'Corrected negotiated bed fee' },
+      'user-mgr',
+      { canManage: true },
+    );
+
+    const voidCall = client.query.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('UPDATE dorm_fee_charges') &&
+        String(sql).includes("status = 'void'"),
+    );
+    expect(voidCall).toBeTruthy();
+    expect(voidCall?.[1]?.[1]).toBe('user-mgr');
+
+    const repostCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_fee_charges'),
+    );
+    expect(repostCall).toBeTruthy();
+    expect(repostCall?.[1]).toEqual(
+      expect.arrayContaining(['dchg-old', 'amendment']),
+    );
+
+    const auditCall = client.query.mock.calls.find(
+      ([sql, params]) =>
+        String(sql).includes('INSERT INTO dorm_allocation_audit_logs') &&
+        params?.[3] === 'updated',
+    );
+    expect(auditCall).toBeTruthy();
+  });
+
+  it('preserves manual bed fee charges and reposts all covered cycles on amendment', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return {
+          rows: [
+            baseAllocRow({
+              start_date: '2026-12-01',
+              end_date: '2027-01-31',
+            }),
+          ],
+        };
+      }
+      if (
+        text.includes('FROM dorm_fee_charges') &&
+        text.includes('paid_amount_paise')
+      ) {
+        return {
+          rows: [
+            {
+              id: 'dchg-dec',
+              status: 'pending',
+              paid_amount_paise: 0,
+              net_amount_paise: 500000,
+              period_start: '2026-12-01',
+              period_end: '2026-12-31',
+            },
+            {
+              id: 'dchg-jan',
+              status: 'pending',
+              paid_amount_paise: 0,
+              net_amount_paise: 500000,
+              period_start: '2027-01-01',
+              period_end: '2027-01-31',
+            },
+          ],
+        };
+      }
+      if (text.includes('COUNT(*)::int AS cnt FROM dorm_fee_charges')) {
+        return { rows: [{ cnt: 1 }] };
+      }
+      if (text.includes('COALESCE(SUM(net_amount_paise), 0)')) {
+        return { rows: [{ totalPaise: 900000 }] };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.updateAllocation(
+      'org-1',
+      'dalc-1',
+      { feeAmountPaise: 450000, reason: 'Corrected negotiated bed fee' },
+      'user-mgr',
+      { canManage: true },
+    );
+
+    const chargeQuery = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes(
+        'SELECT id, status, paid_amount_paise, net_amount_paise, period_start, period_end',
+      ),
+    );
+    expect(String(chargeQuery?.[0])).toContain(
+      "COALESCE(source_event, '') <> 'manual'",
+    );
+    const voidCall = client.query.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('UPDATE dorm_fee_charges') &&
+        String(sql).includes("status = 'void'"),
+    );
+    expect(String(voidCall?.[0])).toContain('void_covers_period = FALSE');
+
+    const chargeInserts = client.query.mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_fee_charges'),
+    );
+    expect(chargeInserts).toHaveLength(2);
+    for (const insert of chargeInserts) {
+      expect(insert[1]).toEqual(expect.arrayContaining([450000, 'amendment']));
+    }
+    const auditUpdated = client.query.mock.calls.find(
+      ([sql, params]) =>
+        String(sql).includes('INSERT INTO dorm_allocation_audit_logs') &&
+        params?.[3] === 'updated',
+    );
+    expect(auditUpdated).toBeTruthy();
+    const changes = JSON.parse(String(auditUpdated?.[1]?.[8])) as {
+      chargeAdjustment?: {
+        repostedChargeIds?: string[];
+        newTotalPaise?: number;
+        deltaPaise?: number;
+      };
+    };
+    expect(changes.chargeAdjustment?.repostedChargeIds).toHaveLength(2);
+    expect(changes.chargeAdjustment?.newTotalPaise).toBe(900000);
+    expect(changes.chargeAdjustment?.deltaPaise).toBe(-100000);
+  });
+
+  it('moves bed status and room syncs after the allocation update on active bed change', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow()] };
+      }
+      if (text.includes('SELECT db.id, db.dorm_room_id')) {
+        return {
+          rows: [
+            {
+              id: 'dbed-2',
+              dorm_room_id: 'droom-2',
+              space_id: 'space-2',
+              is_sellable: true,
+              operational_status: 'available',
+              housekeeping_status: 'clean',
+              room_operational_status: 'available',
+              room_housekeeping_status: 'clean',
+              monthly_fee_paise: 0,
+              weekly_fee_paise: 0,
+              daily_fee_paise: 0,
+              security_deposit_paise: 0,
+            },
+          ],
+        };
+      }
+      if (text.includes('SELECT dorm_room_id FROM dorm_beds')) {
+        return {
+          rows: [
+            {
+              dorm_room_id: params?.[1] === 'dbed-1' ? 'droom-1' : 'droom-2',
+            },
+          ],
+        };
+      }
+      if (
+        text.includes(
+          'SELECT space_id, operational_status, housekeeping_status',
+        )
+      ) {
+        return {
+          rows: [
+            {
+              space_id: 'space-1',
+              operational_status: 'available',
+              housekeeping_status: 'clean',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.updateAllocation(
+      'org-1',
+      'dalc-1',
+      { bedId: 'dbed-2', reason: 'Moved resident to another bed' },
+      'user-mgr',
+      { canManage: true },
+    );
+
+    const calls = client.query.mock.calls;
+    const allocationUpdateIndex = calls.findIndex(([sql]) =>
+      String(sql).includes('UPDATE dorm_allocations'),
+    );
+    const oldBedUpdate = calls.find(
+      ([sql]) =>
+        String(sql).includes('UPDATE dorm_beds') &&
+        String(sql).includes("operational_status = 'available'"),
+    );
+    expect(allocationUpdateIndex).toBeGreaterThanOrEqual(0);
+    expect(String(oldBedUpdate?.[0])).toContain(
+      "housekeeping_status = 'dirty'",
+    );
+    const firstSyncIndex = calls.findIndex(([sql]) =>
+      String(sql).includes(
+        'SELECT space_id, operational_status, housekeeping_status',
+      ),
+    );
+    expect(firstSyncIndex).toBeGreaterThan(allocationUpdateIndex);
+  });
+
+  it('blocks revert move-in when post-move-in payments exist', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow()] };
+      }
+      if (text.includes('FROM dorm_payments')) {
+        return { rows: [{ cnt: 1 }] };
+      }
+      return { rows: [{ cnt: 0 }] };
+    });
+
+    await expect(
+      service.revertMoveInAllocation(
+        'org-1',
+        'dalc-1',
+        { reason: 'Clicked move-in on wrong bed' },
+        'user-mgr',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('reverts accidental move-in without marking bed dirty and logs original timestamp', async () => {
+    const { service, client } = makeService();
+    const originalCheckedInAt = '2026-12-01T08:00:00.000Z';
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow({ checked_in_at: originalCheckedInAt })] };
+      }
+      if (text.includes('COUNT(*)::int AS cnt')) {
+        return { rows: [{ cnt: 0 }] };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.revertMoveInAllocation(
+      'org-1',
+      'dalc-1',
+      { reason: 'Clicked wrong bed by mistake' },
+      'user-mgr',
+    );
+
+    const bedUpdate = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE dorm_beds'),
+    );
+    expect(bedUpdate).toBeTruthy();
+    expect(String(bedUpdate?.[0])).not.toContain('housekeeping_status');
+
+    const auditCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_allocation_audit_logs'),
+    );
+    expect(auditCall).toBeTruthy();
+    expect(auditCall?.[1]?.[3]).toBe('move_in_reverted');
+    expect(String(auditCall?.[1]?.[8])).toContain(originalCheckedInAt);
+  });
+
+  it('uses the allocation creation baseline for directly-created active allocations on revert', async () => {
+    const { service, client } = makeService();
+    const createdAt = '2026-12-01T07:59:59.000Z';
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return {
+          rows: [
+            baseAllocRow({
+              created_at: createdAt,
+              checked_in_at: '2026-12-01T08:00:00.000Z',
+            }),
+          ],
+        };
+      }
+      if (text.includes('FROM dorm_allocation_audit_logs')) {
+        return {
+          rows: [
+            { action: 'created', created_at: createdAt, status: 'active' },
+          ],
+        };
+      }
+      if (text.includes('COUNT(*)::int AS cnt')) {
+        return { rows: [{ cnt: 0 }] };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.revertMoveInAllocation(
+      'org-1',
+      'dalc-1',
+      { reason: 'Created active allocation by mistake' },
+      'user-mgr',
+    );
+
+    const postQueries = client.query.mock.calls.filter(([sql]) =>
+      String(sql).includes('created_at > $3::timestamptz'),
+    );
+    expect(postQueries).toHaveLength(3);
+    for (const [, params] of postQueries) {
+      expect(params?.[2]).toBe(createdAt);
+    }
+    for (const [sql] of postQueries) {
+      expect(String(sql)).not.toContain('INTERVAL');
+    }
+    const chargeQuery = postQueries.find(([sql]) =>
+      String(sql).includes('FROM dorm_fee_charges'),
+    );
+    expect(String(chargeQuery?.[0])).not.toContain(
+      "charge_type NOT IN ('bed_fee', 'prorated_fee')",
+    );
+  });
+
+  it('voids unpaid dorm fee charge with actor and rejects paid charges', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('FROM dorm_fee_charges')) {
+        return {
+          rows: [
+            {
+              id: 'dchg-paid',
+              allocation_id: 'dalc-1',
+              charge_type: 'bed_fee',
+              net_amount_paise: 500000,
+              paid_amount_paise: 200000,
+              status: 'partially_paid',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.voidFeeCharge(
+        'org-1',
+        'dchg-paid',
+        { reason: 'Duplicate charge' },
+        'user-mgr',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('FROM dorm_fee_charges')) {
+        return {
+          rows: [
+            {
+              id: 'dchg-unpaid',
+              allocation_id: 'dalc-1',
+              charge_type: 'mess_utility',
+              net_amount_paise: 100000,
+              paid_amount_paise: 0,
+              status: 'pending',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.voidFeeCharge(
+      'org-1',
+      'dchg-unpaid',
+      { reason: 'Posted in error' },
+      'user-mgr',
+    );
+    const voidUpdate = client.query.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('UPDATE dorm_fee_charges') &&
+        String(sql).includes("status = 'void'"),
+    );
+    expect(String(voidUpdate?.[0])).toContain(
+      "void_covers_period = (charge_type IN ('bed_fee', 'prorated_fee'))",
+    );
+    const auditCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_allocation_audit_logs'),
+    );
+    expect(auditCall).toBeTruthy();
+    expect(auditCall?.[1]?.[3]).toBe('charge_voided');
+
+    await expect(
+      service.voidFeeCharge(
+        'org-1',
+        'dchg-unpaid',
+        { reason: '   x   ' },
+        'user-mgr',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
