@@ -53,3 +53,7 @@ opencode.jsonc
 .github/copilot-instructions.md
 .repowise/
 .kilo
+
+# Local cloned reference repositories (read-only inspiration; never commit)
+QloApps/
+kamra-pms/
