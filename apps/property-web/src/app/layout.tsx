@@ -5,6 +5,7 @@ import './globals.css';
 import { AuthProvider } from '../context/auth-context';
 import { ImpersonationProvider } from '@nexestate/auth';
 import { ConfirmProvider, ToastProvider } from '../components/ui';
+import { HospitalityOfflineCleanup } from '../components/HospitalityOfflineCleanup';
 import { THEME_BOOTSTRAP_SCRIPT } from '../lib/theme';
 
 const geistSans = Geist({
@@ -65,6 +66,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100 font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-100">
         <AuthProvider>
+          <HospitalityOfflineCleanup />
           <ImpersonationProvider>
             <ToastProvider>
               <ConfirmProvider>{children}</ConfirmProvider>
