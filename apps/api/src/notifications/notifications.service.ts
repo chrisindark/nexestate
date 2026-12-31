@@ -131,6 +131,12 @@ const LOG_COLUMNS = `
   sent_at AS "sentAt",
   created_at AS "createdAt"`;
 
+const LODGE_ROOM_SCOPE_JOIN = `
+  LEFT JOIN public.spaces sp ON sp.id = rm.space_id
+  LEFT JOIN public.floors f ON f.id = sp.floor_id
+  LEFT JOIN public.buildings bld ON bld.id = f.building_id
+  LEFT JOIN public.properties p ON p.id = bld.property_id`;
+
 const PROPERTY_ID_SUBQUERY = (alias: string, leaseIdCol: string) => `
   (
     SELECT b.property_id
@@ -566,11 +572,15 @@ export class NotificationsService implements OnModuleInit {
       triggerType === 'lodge_confirmation' ||
       triggerType === 'lodge_checkout_reminder'
     ) {
-      const res = await this.db.tenantQuery<{ propertyId: string | null }>(
+      const res = await this.db.tenantQuery<{
+        propertyId: string | null;
+        businessId: string | null;
+      }>(
         orgId,
-        `SELECT rm.property_id AS "propertyId"
+        `SELECT rm.business_id AS "businessId", p.id AS "propertyId"
          FROM public.lodge_reservations r
          JOIN public.lodge_rooms rm ON rm.id = r.room_id
+         ${LODGE_ROOM_SCOPE_JOIN}
          WHERE r.organization_id = $1 AND r.id = $2
          LIMIT 1;`,
         [orgId, entityId],
@@ -580,7 +590,7 @@ export class NotificationsService implements OnModuleInit {
       }
       return {
         propertyId: res.rows[0]?.propertyId ?? null,
-        businessId: null,
+        businessId: res.rows[0]?.businessId ?? null,
         found: true,
       };
     }
@@ -870,6 +880,7 @@ export class NotificationsService implements OnModuleInit {
         reservationNumber: string;
         checkOutDate: string;
         roomNumber: string;
+        businessId: string | null;
         guestId: string;
         guestName: string;
         guestEmail: string | null;
@@ -881,14 +892,16 @@ export class NotificationsService implements OnModuleInit {
            r.id,
            r.reservation_number AS "reservationNumber",
            r.check_out_date AS "checkOutDate",
-           rm.room_number AS "roomNumber",
-           rm.property_id AS "propertyId",
+           COALESCE(sp.identifier, rm.room_number, rm.room_name, rm.id) AS "roomNumber",
+           rm.business_id AS "businessId",
+           p.id AS "propertyId",
            g.id AS "guestId",
            g.name AS "guestName",
            g.email AS "guestEmail",
            g.phone AS "guestPhone"
          FROM public.lodge_reservations r
          JOIN public.lodge_rooms rm ON rm.id = r.room_id
+         ${LODGE_ROOM_SCOPE_JOIN}
          JOIN public.lodge_guests g ON g.id = r.guest_id
          WHERE r.organization_id = $1 AND r.id = $2
          LIMIT 1;`,
@@ -920,6 +933,7 @@ export class NotificationsService implements OnModuleInit {
         entityType: 'lodge_reservation',
         entityId: row.id,
         propertyId: row.propertyId,
+        businessId: row.businessId,
         subject: rendered.subject,
         text: rendered.text,
         whatsappUrl: buildWhatsAppUrl(row.guestPhone, rendered.text),
@@ -935,6 +949,7 @@ export class NotificationsService implements OnModuleInit {
         nightlyRatePaise: string | number;
         status: string;
         roomNumber: string;
+        businessId: string | null;
         guestId: string;
         guestName: string;
         guestEmail: string | null;
@@ -949,14 +964,16 @@ export class NotificationsService implements OnModuleInit {
            r.check_out_date AS "checkOutDate",
            r.nightly_rate_paise AS "nightlyRatePaise",
            r.status,
-           rm.room_number AS "roomNumber",
-           rm.property_id AS "propertyId",
+           COALESCE(sp.identifier, rm.room_number, rm.room_name, rm.id) AS "roomNumber",
+           rm.business_id AS "businessId",
+           p.id AS "propertyId",
            g.id AS "guestId",
            g.name AS "guestName",
            g.email AS "guestEmail",
            g.phone AS "guestPhone"
          FROM public.lodge_reservations r
          JOIN public.lodge_rooms rm ON rm.id = r.room_id
+         ${LODGE_ROOM_SCOPE_JOIN}
          JOIN public.lodge_guests g ON g.id = r.guest_id
          WHERE r.organization_id = $1 AND r.id = $2
          LIMIT 1;`,
@@ -987,6 +1004,7 @@ export class NotificationsService implements OnModuleInit {
         entityType: 'lodge_reservation',
         entityId: row.id,
         propertyId: row.propertyId,
+        businessId: row.businessId,
         subject: rendered.subject,
         text: rendered.text,
         whatsappUrl: buildWhatsAppUrl(row.guestPhone, rendered.text),
