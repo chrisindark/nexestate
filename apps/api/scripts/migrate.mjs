@@ -5,10 +5,13 @@ import {
   MIGRATIONS_DIR,
   createMigrationClient,
   listMigrationFiles,
+  loadApiEnv,
   parseMigrationArgs,
   resolveMigrationTarget,
   selectMigrationsUpTo,
 } from './db-client.mjs';
+
+loadApiEnv();
 
 // Fixed 64-bit advisory lock key unique to Nexestate schema migrations.
 const ADVISORY_LOCK_KEY = '8472910462819';

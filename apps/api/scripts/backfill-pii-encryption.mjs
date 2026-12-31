@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import pg from 'pg';
+import { loadApiEnv } from './env.mjs';
+
+loadApiEnv();
 
 /**
  * Idempotent PII encryption backfill script.
