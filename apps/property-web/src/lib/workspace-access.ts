@@ -13,6 +13,7 @@ export {
   hasBusinessManageAccess,
   getAllowedScopeIds,
   canInviteTeamMembers,
+  isPmsRouteEnabled,
   MODULE_CATALOG,
   ONBOARDING_PRESETS,
   ROLE_LABELS,

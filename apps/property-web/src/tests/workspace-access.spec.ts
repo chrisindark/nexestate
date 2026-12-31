@@ -3,6 +3,8 @@ import type { AppModuleKey, MemberScope } from '@/types';
 import type { UserProfile } from '@/lib/user-api';
 import {
   getDefaultLandingRoute,
+  hasModuleAccess,
+  isPmsRouteEnabled,
   isRouteEnabled,
   ONBOARDING_PRESETS,
 } from '@/lib/workspace-access';
@@ -101,6 +103,87 @@ describe('Workspace module access (UX layer)', () => {
     const hotel = ONBOARDING_PRESETS.find((preset) => preset.preset === 'hotel');
     expect(hotel).toBeDefined();
     expect(hotel?.modules).toEqual(['hotel', 'finance']);
+    expect(hotel?.modules).not.toContain('properties');
+    expect(hotel?.needsBusinessName).toBe(true);
+  });
+
+  it('gates hotel module access for owners and scoped staff', () => {
+    const hotelOwner = makeProfile(['hotel', 'finance']);
+    expect(hasModuleAccess(hotelOwner, 'hotel', 'manage')).toBe(true);
+    expect(hasModuleAccess(hotelOwner, 'lodge', 'read')).toBe(false);
+    expect(isRouteEnabled(hotelOwner, '/hotel')).toBe(true);
+    expect(isRouteEnabled(hotelOwner, '/hotel/rooms')).toBe(true);
+    expect(isRouteEnabled(hotelOwner, '/lodge')).toBe(false);
+
+    const hotelDesk = makeProfile(['hotel', 'finance'], {
+      role: 'staff',
+      scopes: [
+        {
+          id: 'scope-hotel',
+          module: 'hotel',
+          scopeType: 'business',
+          scopeId: 'biz-hotel',
+          accessLevel: 'operate',
+        },
+      ],
+    });
+    expect(
+      hasModuleAccess(hotelDesk, 'hotel', 'operate', {
+        businessId: 'biz-hotel',
+      }),
+    ).toBe(true);
+    expect(
+      hasModuleAccess(hotelDesk, 'hotel', 'operate', {
+        businessId: 'biz-other',
+      }),
+    ).toBe(false);
+    expect(hasModuleAccess(hotelDesk, 'hotel', 'manage')).toBe(false);
+  });
+
+  it('gates standalone PMS routes by hotel, lodge and dormitory modules', () => {
+    const hotelOwner = makeProfile(['hotel', 'finance']);
+    expect(isPmsRouteEnabled(hotelOwner, '/hotel')).toBe(true);
+    expect(isPmsRouteEnabled(hotelOwner, '/hotel/front-desk')).toBe(true);
+    expect(isPmsRouteEnabled(hotelOwner, '/stays')).toBe(true);
+    expect(isPmsRouteEnabled(hotelOwner, '/lodge')).toBe(false);
+    expect(isPmsRouteEnabled(hotelOwner, '/dormitory')).toBe(false);
+    expect(isPmsRouteEnabled(hotelOwner, '/settings')).toBe(true);
+    expect(isPmsRouteEnabled(hotelOwner, '/import')).toBe(true);
+
+    const lodgeOwner = makeProfile(['lodge', 'finance']);
+    expect(isPmsRouteEnabled(lodgeOwner, '/lodge')).toBe(true);
+    expect(isPmsRouteEnabled(lodgeOwner, '/stays')).toBe(true);
+    expect(isPmsRouteEnabled(lodgeOwner, '/hotel')).toBe(false);
+
+    const hotelFrontDesk = makeProfile(['hotel', 'finance'], {
+      role: 'staff',
+      scopes: [
+        {
+          id: 'scope-hotel',
+          module: 'hotel',
+          scopeType: 'business',
+          scopeId: 'biz-hotel',
+          accessLevel: 'operate',
+        },
+      ],
+    });
+    expect(isPmsRouteEnabled(hotelFrontDesk, '/hotel')).toBe(true);
+    expect(isPmsRouteEnabled(hotelFrontDesk, '/stays')).toBe(true);
+    expect(isPmsRouteEnabled(hotelFrontDesk, '/import')).toBe(false);
+
+    const hotelManager = makeProfile(['hotel', 'finance'], {
+      role: 'manager',
+      scopes: [
+        {
+          id: 'scope-hotel-mgr',
+          module: 'hotel',
+          scopeType: 'organization',
+          scopeId: null,
+          accessLevel: 'manage',
+        },
+      ],
+    });
+    expect(isPmsRouteEnabled(hotelManager, '/import')).toBe(true);
   });
 
   it('respects member scopes even when the module is enabled', () => {

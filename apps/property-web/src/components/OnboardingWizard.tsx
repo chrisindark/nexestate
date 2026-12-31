@@ -169,7 +169,7 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
       </div>
 
       <form onSubmit={handleComplete} className="space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {ONBOARDING_PRESETS.map((item) => {
             const Icon = PRESET_ICONS[item.preset];
             const active = selectedPreset === item.preset;
@@ -223,7 +223,9 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
                   ? 'Your Shop / Business Name'
                   : selectedPreset === 'lodge'
                     ? 'Your Lodge Name'
-                    : 'Your Dormitory / Hostel Name'
+                    : selectedPreset === 'hotel'
+                      ? 'Your Hotel Name'
+                      : 'Your Dormitory / Hostel Name'
               }
               hint="We will create this starter entity automatically"
             >
@@ -235,7 +237,9 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
                     ? 'e.g. Corner Supermart'
                     : selectedPreset === 'lodge'
                       ? 'e.g. Lakeview Guesthouse'
-                      : 'e.g. City Student Hostel'
+                      : selectedPreset === 'hotel'
+                        ? 'e.g. Lakeview Hotel'
+                        : 'e.g. City Student Hostel'
                 }
                 maxLength={255}
               />

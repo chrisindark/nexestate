@@ -648,6 +648,7 @@ function BusinessesPageContent() {
                 <option value="food_beverage">Food &amp; Beverage</option>
                 <option value="lodge">Lodge / Guesthouse</option>
                 <option value="dormitory">Dormitory</option>
+                <option value="hotel">Hotel</option>
                 <option value="service">Service / Office</option>
                 <option value="other">General Commercial</option>
               </Select>

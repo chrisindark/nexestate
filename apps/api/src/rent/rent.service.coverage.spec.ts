@@ -478,6 +478,9 @@ describe('RentService reads and mappings', () => {
 describe('RentService charge generation and adjustment', () => {
   it('generates rent charges for active leases and skips existing periods', async () => {
     const today = getTodayKolkata();
+    // Anchor the lease to a stable mid-month day so the prorated-charge
+    // assertion never depends on the calendar day the suite runs (e.g. the 1st).
+    const leaseStart = `${today.slice(0, 7)}-10`;
     const monthEnd = (() => {
       const p = parseYmd(today);
       const d = new Date(Date.UTC(p.year, p.month, 0));
@@ -496,7 +499,7 @@ describe('RentService charge generation and adjustment', () => {
           {
             id: 'lse-1',
             tenant_id: 'ten-1',
-            start_date: today,
+            start_date: leaseStart,
             end_date: null,
             monthly_rent_paise: '100000',
             billing_frequency: 'monthly',
@@ -517,7 +520,7 @@ describe('RentService charge generation and adjustment', () => {
       if (sql.includes('FROM lease_term_history')) {
         return [
           {
-            effective_from: today,
+            effective_from: leaseStart,
             effective_to: null,
             monthly_rent_paise: '100000',
             billing_frequency: 'monthly',
@@ -558,7 +561,7 @@ describe('RentService charge generation and adjustment', () => {
           {
             id: 'lse-1',
             tenant_id: 'ten-1',
-            start_date: today,
+            start_date: leaseStart,
             end_date: monthEnd,
             monthly_rent_paise: '100000',
             billing_frequency: 'monthly',

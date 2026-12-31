@@ -13,7 +13,7 @@ Update this table as each milestone is completed and verified.
 
 | ID | Phase | Milestone | Status | Depends On | Notes / PR |
 |---|---|---|---|---|---|
-| `M0.1` | 0 — Standalone Extraction | Add `'hotel'` module key, presets, role templates, DB constraint & `packages/pms-ui` scaffold | `[ ]` Pending | Baseline committed | Land/commit pending `068_lodge_reservation_audit_and_guests.sql` changes first |
+| `M0.1` | 0 — Standalone Extraction | Add `'hotel'` module key, presets, role templates, DB constraint & `packages/pms-ui` scaffold | `[x]` Done | Baseline committed | Verified 2027-01-01: migration `073_hotel_module_key_and_preset.sql` idempotent (drop/add constraint + default); `hotel` preset enables `['hotel','finance']` with no property setup; `isPmsRouteEnabled` + `SINGLE_MODULE_ROUTES`/`MODULE_ROUTES`/`MODULE_CATALOG`/`ONBOARDING_PRESETS`/`INVITE_TEMPLATE_META` hotel coverage; hotel unit tests for `hasModuleAccess`, `isPmsRouteEnabled`, `assertCanManageBusinesses`; made date-dependent `rent.service.coverage.spec.ts` proration deterministic; gate green (`lint:api`, `test:api` 1034 passed, `@nexestate/pms-ui` typecheck, `check:pins`) |
 | `M0.2` | 0 — Standalone Extraction | Scaffold `apps/pms-web` (:3002) with auth, settings, cross-app links, Docker/env/CI wiring | `[ ]` Pending | `M0.1` | Mirrors `apps/pos-web` |
 | `M0.3` | 0 — Standalone Extraction | Extract & modularize Lodge UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web` | `[ ]` Pending | `M0.2` | Break up 2,573-line `lodge/page.tsx` |
 | `M0.4` | 0 — Standalone Extraction | Extract & modularize Dormitory UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web` | `[ ]` Pending | `M0.2` | Break up 2,406-line `dormitory/page.tsx` |
