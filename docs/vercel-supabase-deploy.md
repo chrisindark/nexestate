@@ -2,6 +2,8 @@
 
 Three Vercel projects (`apps/api`, `apps/property-web`, `apps/pos-web`) backed by one Supabase project.
 
+If you host the API container on Render Free or Railway Free instead (with GitHub Actions replacing Vercel Cron), see [`render-railway-deploy.md`](./render-railway-deploy.md).
+
 ## 1. Supabase Free tier settings
 
 1. Create a Supabase project. Pick the region closest to your users; the API

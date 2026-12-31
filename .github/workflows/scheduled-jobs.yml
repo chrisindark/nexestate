@@ -1,0 +1,92 @@
+name: Scheduled jobs
+
+# Free replacement for the two Vercel Cron entries in apps/api/vercel.json
+# when the API is hosted on Render Free or Railway Free (neither includes free
+# cron jobs). Configure under Settings -> Secrets and variables -> Actions:
+#   Variable: API_BASE_URL   e.g. https://nexestate-api.onrender.com (no trailing slash)
+#   Secret:   CRON_SECRET    same value as the API's CRON_SECRET env var
+# If API_BASE_URL is unset (forks, staging, CI), the workflow exits green with
+# a notice instead of failing.
+
+on:
+  schedule:
+    # 03:00 UTC daily
+    - cron: "0 3 * * *"
+    # 03:15 UTC daily
+    - cron: "15 3 * * *"
+  workflow_dispatch:
+    inputs:
+      jobName:
+        description: Internal job to trigger
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - notifications-sweep
+          - dorm-recurring-billing
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-jobs
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Trigger internal jobs
+    runs-on: ubuntu-latest
+    env:
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Trigger scheduled jobs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_JOB_NAME: ${{ inputs.jobName }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${API_BASE_URL:-}" ]; then
+            echo "::notice title=Scheduled jobs skipped::API_BASE_URL repository variable is not set; add it under Settings -> Secrets and variables -> Actions -> Variables to enable scheduled jobs."
+            exit 0
+          fi
+
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error title=Missing CRON_SECRET::CRON_SECRET repository secret is required when API_BASE_URL is set."
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            case "${EVENT_SCHEDULE}" in
+              "0 3 * * *") jobs="notifications-sweep" ;;
+              "15 3 * * *") jobs="dorm-recurring-billing" ;;
+              *)
+                echo "::error title=Unexpected schedule::Unrecognised cron expression '${EVENT_SCHEDULE}'."
+                exit 1
+                ;;
+            esac
+          else
+            case "${INPUT_JOB_NAME:-}" in
+              ""|all) jobs="notifications-sweep dorm-recurring-billing" ;;
+              notifications-sweep|dorm-recurring-billing) jobs="${INPUT_JOB_NAME}" ;;
+              *)
+                echo "::error title=Unexpected jobName::Unsupported jobName '${INPUT_JOB_NAME}'."
+                exit 1
+                ;;
+            esac
+          fi
+
+          base="${API_BASE_URL%/}"
+          for job in ${jobs}; do
+            echo "POST ${base}/api/v1/internal/jobs/run (jobName=${job})"
+            curl --silent --show-error --fail-with-body \
+              --retry 2 --retry-delay 15 --max-time 90 \
+              --request POST "${base}/api/v1/internal/jobs/run" \
+              --header "Authorization: Bearer ${CRON_SECRET}" \
+              --header "Content-Type: application/json" \
+              --data "{\"jobName\":\"${job}\"}"
+            printf '\n'
+          done
