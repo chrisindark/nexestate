@@ -4366,19 +4366,19 @@ export interface components {
         };
         UpdateOrganizationModulesDto: {
             name?: string;
-            enabledModules?: ("properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos")[];
+            enabledModules?: ("properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos" | "hotel")[];
             /** @enum {string} */
-            onboardingPreset?: "pos_only" | "rentals" | "lodge" | "dormitory" | "full";
+            onboardingPreset?: "pos_only" | "rentals" | "lodge" | "dormitory" | "hotel" | "full";
             onboardingCompleted?: boolean;
         };
         CompleteOnboardingDto: {
             /** @enum {string} */
-            preset: "pos_only" | "rentals" | "lodge" | "dormitory" | "full";
+            preset: "pos_only" | "rentals" | "lodge" | "dormitory" | "hotel" | "full";
             organizationName?: string;
             businessName?: string;
             /** @enum {string} */
-            businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "service" | "other";
-            extraModules?: ("properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos")[];
+            businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "hotel" | "service" | "other";
+            extraModules?: ("properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos" | "hotel")[];
         };
         UpdateOrganizationTaxProfileDto: {
             taxRegistrationNumber?: string | null;
@@ -4442,7 +4442,7 @@ export interface components {
         };
         MemberScopeDto: {
             /** @enum {string} */
-            module: "properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos";
+            module: "properties" | "businesses" | "tenancy" | "finance" | "lodge" | "dormitory" | "pos" | "hotel";
             /** @enum {string} */
             scopeType: "organization" | "property" | "business";
             scopeId?: string | null;
@@ -4465,7 +4465,7 @@ export interface components {
             /** Format: email */
             email: string;
             /** @enum {string} */
-            roleTemplate?: "co_owner" | "business_partner" | "pos_cashier" | "lodge_desk" | "dorm_desk" | "rental_manager" | "accountant" | "custom";
+            roleTemplate?: "co_owner" | "business_partner" | "pos_cashier" | "lodge_desk" | "dorm_desk" | "hotel_front_desk" | "hotel_housekeeping" | "hotel_night_auditor" | "rental_manager" | "accountant" | "custom";
             /** @enum {string} */
             invitedRole?: "owner" | "partner" | "manager" | "accountant" | "staff";
             businessIds?: string[];
@@ -4585,7 +4585,7 @@ export interface components {
         CreateBusinessDto: {
             name: string;
             /** @enum {string} */
-            businessType: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "service" | "other";
+            businessType: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "hotel" | "service" | "other";
             contactName?: string;
             contactPhone?: string;
             /** @enum {string} */
@@ -4599,7 +4599,7 @@ export interface components {
         UpdateBusinessDto: {
             name?: string;
             /** @enum {string} */
-            businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "service" | "other";
+            businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "hotel" | "service" | "other";
             contactName?: string;
             contactPhone?: string;
             /** @enum {string} */
@@ -7538,7 +7538,7 @@ export interface operations {
         parameters: {
             query?: {
                 search?: string;
-                businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "service" | "other";
+                businessType?: "retail_fmcg" | "food_beverage" | "lodge" | "dormitory" | "hotel" | "service" | "other";
                 status?: "active" | "inactive" | "all";
                 page?: number;
                 limit?: number;

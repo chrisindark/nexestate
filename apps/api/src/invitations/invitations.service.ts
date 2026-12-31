@@ -178,6 +178,12 @@ export class InvitationsService {
               accessLevel: 'manage',
             },
             {
+              module: 'hotel',
+              scopeType: 'business',
+              scopeId: bizId,
+              accessLevel: 'manage',
+            },
+            {
               module: 'finance',
               scopeType: 'business',
               scopeId: bizId,
@@ -285,6 +291,91 @@ export class InvitationsService {
                     scopeType: 'organization',
                     scopeId: null,
                     accessLevel: 'operate',
+                  },
+                ];
+        return {
+          role: dto.invitedRole ?? 'staff',
+          roleTemplate: template,
+          scopes,
+        };
+      }
+
+      case 'hotel_front_desk':
+      case 'hotel_housekeeping': {
+        const scopes: ScopeInput[] =
+          businessIds.length > 0
+            ? businessIds.map((id) => ({
+                module: 'hotel',
+                scopeType: 'business',
+                scopeId: id,
+                accessLevel: 'operate',
+              }))
+            : propertyIds.length > 0
+              ? propertyIds.map((id) => ({
+                  module: 'hotel',
+                  scopeType: 'property',
+                  scopeId: id,
+                  accessLevel: 'operate',
+                }))
+              : [
+                  {
+                    module: 'hotel',
+                    scopeType: 'organization',
+                    scopeId: null,
+                    accessLevel: 'operate',
+                  },
+                ];
+        return {
+          role: dto.invitedRole ?? 'staff',
+          roleTemplate: template,
+          scopes,
+        };
+      }
+
+      case 'hotel_night_auditor': {
+        const scopes: ScopeInput[] =
+          businessIds.length > 0
+            ? businessIds.flatMap((id) => [
+                {
+                  module: 'hotel' as const,
+                  scopeType: 'business' as const,
+                  scopeId: id,
+                  accessLevel: 'operate' as const,
+                },
+                {
+                  module: 'finance' as const,
+                  scopeType: 'business' as const,
+                  scopeId: id,
+                  accessLevel: 'read' as const,
+                },
+              ])
+            : propertyIds.length > 0
+              ? propertyIds.flatMap((id) => [
+                  {
+                    module: 'hotel' as const,
+                    scopeType: 'property' as const,
+                    scopeId: id,
+                    accessLevel: 'operate' as const,
+                  },
+                  {
+                    module: 'finance' as const,
+                    scopeType: 'property' as const,
+                    scopeId: id,
+                    accessLevel: 'read' as const,
+                  },
+                ])
+              : [
+                  {
+                    module: 'hotel',
+                    scopeType: 'organization',
+                    scopeId: null,
+                    accessLevel: 'operate',
+                  },
+                  {
+                    module: 'finance',
+                    scopeType: 'organization',
+                    scopeId: null,
+                    accessLevel: 'read',
                   },
                 ];
         return {

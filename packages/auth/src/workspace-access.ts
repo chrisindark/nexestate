@@ -381,6 +381,27 @@ export const INVITE_TEMPLATE_META: Array<{
     scopeKind: 'either_or_org',
   },
   {
+    template: 'hotel_front_desk',
+    label: 'Hotel Front Desk',
+    description: 'Manage reservations, check-ins, check-outs and guest folio payments for selected hotel(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'hotel_housekeeping',
+    label: 'Hotel Housekeeping',
+    description: 'Update room housekeeping status and view arrivals/departures for selected hotel(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'hotel_night_auditor',
+    label: 'Hotel Night Auditor',
+    description: 'Run night audit and view finance summaries for selected hotel(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
     template: 'rental_manager',
     label: 'Rental Property Manager',
     description: 'Manage properties, tenants, leases, and rent ledger for selected property(ies).',

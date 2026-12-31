@@ -1927,6 +1927,9 @@ export type InviteRoleTemplate =
   | 'pos_cashier'
   | 'lodge_desk'
   | 'dorm_desk'
+  | 'hotel_front_desk'
+  | 'hotel_housekeeping'
+  | 'hotel_night_auditor'
   | 'rental_manager'
   | 'accountant'
   | 'custom';

@@ -2272,6 +2272,7 @@
                 "food_beverage",
                 "lodge",
                 "dormitory",
+                "hotel",
                 "service",
                 "other"
               ]
@@ -13884,7 +13885,8 @@
                 "finance",
                 "lodge",
                 "dormitory",
-                "pos"
+                "pos",
+                "hotel"
               ]
             }
           },
@@ -13895,6 +13897,7 @@
               "rentals",
               "lodge",
               "dormitory",
+              "hotel",
               "full"
             ]
           },
@@ -13913,6 +13916,7 @@
               "rentals",
               "lodge",
               "dormitory",
+              "hotel",
               "full"
             ]
           },
@@ -13931,6 +13935,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ]
@@ -13946,7 +13951,8 @@
                 "finance",
                 "lodge",
                 "dormitory",
-                "pos"
+                "pos",
+                "hotel"
               ]
             }
           }
@@ -14182,7 +14188,8 @@
               "finance",
               "lodge",
               "dormitory",
-              "pos"
+              "pos",
+              "hotel"
             ]
           },
           "scopeType": {
@@ -14272,6 +14279,9 @@
               "pos_cashier",
               "lodge_desk",
               "dorm_desk",
+              "hotel_front_desk",
+              "hotel_housekeeping",
+              "hotel_night_auditor",
               "rental_manager",
               "accountant",
               "custom"
@@ -14662,6 +14672,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ]
@@ -14714,6 +14725,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ],
