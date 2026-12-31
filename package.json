@@ -12,7 +12,7 @@
     "build:api": "pnpm --filter api run build",
     "build:pos-web": "pnpm --filter pos-web run build",
     "build:property-web": "pnpm --filter property-web run build",
-    "lint": "pnpm --filter api run lint && pnpm --filter property-web run lint && pnpm --filter pos-web run lint && pnpm --filter @nexestate/pos-ui run typecheck",
+    "lint": "pnpm --filter api run lint && pnpm --filter property-web run lint && pnpm --filter pos-web run lint && pnpm --filter @nexestate/pos-ui run typecheck && pnpm --filter @nexestate/pms-ui run typecheck",
     "lint:api": "pnpm --filter api run lint",
     "lint:pos-web": "pnpm --filter pos-web run lint",
     "lint:property-web": "pnpm --filter property-web run lint",

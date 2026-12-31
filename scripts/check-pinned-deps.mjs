@@ -19,6 +19,7 @@ const MANIFESTS = [
   'packages/api-client/package.json',
   'packages/auth/package.json',
   'packages/pos-ui/package.json',
+  'packages/pms-ui/package.json',
   'packages/ui/package.json',
 ];
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
