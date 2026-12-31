@@ -3497,6 +3497,7 @@ export class DormitoryService implements OnModuleInit {
       const oldCycle = row.billing_cycle as DormBillingCycle;
       const oldFee = Number(row.fee_amount_paise ?? 0);
       const oldDeposit = Number(row.security_deposit_paise ?? 0);
+      const oldDepositHeld = Number(row.deposit_paid_paise ?? 0);
       const oldDueDay = Number(row.due_day ?? 5);
       const oldSacCode = (row.sac_code as string | null) ?? null;
       const oldGstRateBps = Number(row.gst_rate_bps ?? 0);
@@ -3581,6 +3582,12 @@ export class DormitoryService implements OnModuleInit {
       if (sensitiveChanged && trimmedReason.length < 5) {
         throw new BadRequestException(
           'Please provide a reason (at least 5 characters) when modifying bed, dates, fee, deposit, cycle, or GST details.',
+        );
+      }
+
+      if (nextDeposit !== oldDeposit && nextDeposit < oldDepositHeld) {
+        throw new ConflictException(
+          `Security deposit cannot be set below the amount currently held (₹${(oldDepositHeld / 100).toFixed(2)}). Record a refund or deduction in the deposit ledger first.`,
         );
       }
 
@@ -3807,6 +3814,13 @@ export class DormitoryService implements OnModuleInit {
         }
       }
 
+      const auditDepositMeta =
+        nextDeposit !== oldDeposit
+          ? {
+              depositHeldPaiseAtChange: oldDepositHeld,
+              allocationStatusAtChange: status,
+            }
+          : {};
       await this.recordAuditLogInTx(
         client,
         orgId,
@@ -3814,7 +3828,7 @@ export class DormitoryService implements OnModuleInit {
         'updated',
         actor,
         trimmedReason || null,
-        { ...changes, ...auditChargeMeta },
+        { ...changes, ...auditChargeMeta, ...auditDepositMeta },
       );
     });
 
@@ -3876,6 +3890,9 @@ export class DormitoryService implements OnModuleInit {
         (alloc.created_at as Date | string | undefined) ??
         null;
 
+      let depositHeldAtMoveIn: number | null = null;
+      let depositHeldAtRevert: number | null = null;
+
       if (baselineAt) {
         const postChargesRes = await client.query<{ cnt: number }>(
           `SELECT COUNT(*)::int AS cnt
@@ -3907,17 +3924,35 @@ export class DormitoryService implements OnModuleInit {
           );
         }
 
-        const postDepositsRes = await client.query<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt
+        const depositBalanceRes = await client.query<{
+          baselineHeldPaise: string | number;
+          currentHeldPaise: string | number;
+        }>(
+          `SELECT
+             COALESCE(SUM(
+               CASE WHEN created_at <= $3::timestamptz
+                 THEN CASE WHEN transaction_type = 'received'
+                   THEN amount_paise ELSE -amount_paise END
+                 ELSE 0 END
+             ), 0)::bigint AS "baselineHeldPaise",
+             COALESCE(SUM(
+               CASE WHEN transaction_type = 'received'
+                 THEN amount_paise ELSE -amount_paise END
+             ), 0)::bigint AS "currentHeldPaise"
            FROM dorm_deposit_transactions
            WHERE organization_id = $1
-             AND allocation_id = $2
-             AND created_at > $3::timestamptz;`,
+             AND allocation_id = $2;`,
           [orgId, id, baselineAt],
         );
-        if ((postDepositsRes.rows[0]?.cnt ?? 0) > 0) {
+        depositHeldAtMoveIn = Number(
+          depositBalanceRes.rows[0]?.baselineHeldPaise ?? 0,
+        );
+        depositHeldAtRevert = Number(
+          depositBalanceRes.rows[0]?.currentHeldPaise ?? 0,
+        );
+        if (depositHeldAtRevert !== depositHeldAtMoveIn) {
           throw new ConflictException(
-            'Cannot revert move-in after security deposit transactions were recorded post move-in.',
+            `Cannot revert move-in while security deposit held (₹${(depositHeldAtRevert / 100).toFixed(2)}) differs from the amount held at move-in (₹${(depositHeldAtMoveIn / 100).toFixed(2)}). Record a refund, deduction, or receipt in the deposit ledger first.`,
           );
         }
       }
@@ -3952,6 +3987,12 @@ export class DormitoryService implements OnModuleInit {
           nextStatus: 'reserved',
           previousCheckedInAt: this.asOptionalTimestamp(checkedInAt),
           checkedInBaselineAt: this.asOptionalTimestamp(baselineAt),
+          ...(depositHeldAtMoveIn !== null && depositHeldAtRevert !== null
+            ? {
+                depositHeldPaiseAtMoveIn: depositHeldAtMoveIn,
+                depositHeldPaiseAtRevert: depositHeldAtRevert,
+              }
+            : {}),
           bedId,
         },
       );

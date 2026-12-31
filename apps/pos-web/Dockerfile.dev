@@ -18,4 +18,9 @@ WORKDIR /app/apps/pos-web
 
 EXPOSE 3001
 
+# Dependencies were installed from the frozen lockfile during build; skip
+# pnpm's per-run workspace re-verification/auto-install in the container
+# (it installs the whole workspace and spikes memory on first start).
+ENV pnpm_config_verify_deps_before_run=false
+
 CMD ["pnpm", "dev", "--hostname", "0.0.0.0", "--port", "3001"]

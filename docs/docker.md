@@ -35,6 +35,12 @@ database-only readiness probe. Host-run API processes should use
 | `web` | `apps/property-web/Dockerfile.dev` | `WEB_PORT` (`3000`) | `http://localhost:3000` |
 | `pos-web` | `apps/pos-web/Dockerfile.dev` | `POS_WEB_PORT` (`3001`) | `http://localhost:3001` |
 
+All three app services restart `unless-stopped` and declare healthchecks so
+`docker compose --profile full ps` reports `healthy` once Next.js and the API
+finish compiling. Dev images install dependencies from the frozen lockfile at
+build time and disable pnpm's per-run workspace verification, so container
+starts do not trigger a full-workspace reinstall.
+
 Production images (non-root, standalone Next output, healthcheck) live in
 `apps/api/Dockerfile`, `apps/property-web/Dockerfile`, and
 `apps/pos-web/Dockerfile`. `.github/workflows/docker.yml` builds/scans all
