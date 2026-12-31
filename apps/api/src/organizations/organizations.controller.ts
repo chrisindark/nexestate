@@ -42,6 +42,7 @@ function modulesForPreset(
     rentals: ['properties', 'tenancy', 'finance'],
     lodge: ['lodge', 'finance'],
     dormitory: ['dormitory', 'finance'],
+    hotel: ['hotel', 'finance'],
     full: [...ALL_APP_MODULES],
   };
 
@@ -186,13 +187,14 @@ export class OrganizationsController {
       onboardingCompleted: true,
     });
 
-    // Auto-provision an initial standalone business for POS / Lodge / Dormitory presets
+    // Auto-provision an initial standalone business for POS / Lodge / Dormitory / Hotel presets
     // when the workspace does not have one yet.
     let createdBusinessId: string | null = null;
     if (
       dto.preset === 'pos_only' ||
       dto.preset === 'lodge' ||
-      dto.preset === 'dormitory'
+      dto.preset === 'dormitory' ||
+      dto.preset === 'hotel'
     ) {
       const existingBiz = await this.db.tenantQuery<{ id: string }>(
         orgId,
@@ -207,7 +209,9 @@ export class OrganizationsController {
             ? 'lodge'
             : dto.preset === 'dormitory'
               ? 'dormitory'
-              : 'retail_fmcg');
+              : dto.preset === 'hotel'
+                ? 'hotel'
+                : 'retail_fmcg');
         const defaultName =
           dto.businessName?.trim() ||
           dto.organizationName?.trim() ||
@@ -215,7 +219,9 @@ export class OrganizationsController {
             ? 'My Lodge'
             : dto.preset === 'dormitory'
               ? 'My Dormitory'
-              : 'My Store');
+              : dto.preset === 'hotel'
+                ? 'My Hotel'
+                : 'My Store');
 
         createdBusinessId = `biz-${crypto.randomUUID().slice(0, 12)}`;
         await this.db.tenantQuery(

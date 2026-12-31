@@ -31,6 +31,7 @@ import {
   PaymentIdParamDto,
   ReservationGuestParamsDto,
 } from '../common/dto/params.dto.js';
+import { RevealIdProofDto } from '../common/dto/pii.dto.js';
 import type { AccessLevel } from '../common/types.js';
 import {
   CreateLodgeChargeDto,
@@ -41,6 +42,7 @@ import {
 import { CreateLodgeGuestDto, UpdateLodgeGuestDto } from './dto/guest.dto.js';
 import {
   AvailableLodgeRoomsQueryDto,
+  LodgeFloorAvailabilityQueryDto,
   LodgeGuestsQueryDto,
   LodgeReservationsQueryDto,
   LodgeRoomsQueryDto,
@@ -142,6 +144,34 @@ export class LodgeController {
     );
   }
 
+  @Get('availability/floors')
+  @RequireAccess('lodge', 'read')
+  async getFloorAvailability(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query() query: LodgeFloorAvailabilityQueryDto,
+  ) {
+    if (query.propertyId) {
+      assertEntityScope(user, 'lodge', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
+    const rows = await this.lodgeService.getFloorAvailability(orgId, query);
+    if (!user?.memberRole || user.memberRole === 'owner') return rows;
+    const { businessIds, propertyIds } = getBusinessAndPropertyScope(
+      user,
+      'lodge',
+    );
+    if (businessIds === 'all' && propertyIds === 'all') return rows;
+    const bizSet = businessIds === 'all' ? null : new Set(businessIds);
+    const propSet = propertyIds === 'all' ? null : new Set(propertyIds);
+    return rows.filter(
+      (r) =>
+        (r.businessId && (bizSet === null || bizSet.has(r.businessId))) ||
+        (r.propertyId && (propSet === null || propSet.has(r.propertyId))),
+    );
+  }
+
   @Get('rooms/available')
   @RequireAccess('lodge', 'read')
   async getAvailableRooms(
@@ -149,10 +179,16 @@ export class LodgeController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Query() query: AvailableLodgeRoomsQueryDto,
   ) {
+    if (query.propertyId) {
+      assertEntityScope(user, 'lodge', 'read', {
+        propertyId: query.propertyId,
+      });
+    }
     const rooms = await this.lodgeService.getAvailableRooms(
       orgId,
       query.checkInDate,
       query.checkOutDate,
+      query,
     );
     return this.filterRoomsByScope(user, rooms);
   }
@@ -253,7 +289,25 @@ export class LodgeController {
       orgId,
       query.search,
       getBusinessAndPropertyScope(user, 'lodge'),
+      query.updatedSince,
     );
+  }
+
+  @Post('guests/:id/reveal-id')
+  @RequireAccess('lodge', 'manage')
+  async revealGuestId(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: RevealIdProofDto,
+  ) {
+    const targets = await this.lodgeService.getGuestScope(orgId, id);
+    if (targets.length > 0) {
+      assertAnyEntityScope(user, 'lodge', 'manage', targets, 'guest');
+    } else {
+      assertOrgScope(user, 'lodge', 'manage');
+    }
+    return this.lodgeService.revealGuestId(orgId, id, dto.reason, user);
   }
 
   @Post('guests')
@@ -289,6 +343,7 @@ export class LodgeController {
       fromDate: query.fromDate,
       toDate: query.toDate,
       view: query.view,
+      updatedSince: query.updatedSince,
       scope: getBusinessAndPropertyScope(user, 'lodge'),
     });
   }

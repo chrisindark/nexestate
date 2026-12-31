@@ -238,4 +238,145 @@ describe('Supabase secret key handling & InvitationsService', () => {
     expect(result.emailSent).toBe(false);
     expect(result.emailNote).toContain('SUPABASE_SECRET_KEY');
   });
+
+  function createScopeCapturingService() {
+    let capturedScopes: unknown[] = [];
+    const mockDb = {
+      tenantTransaction: vi.fn(
+        async (
+          _orgId: string,
+          fn: (client: { query: ReturnType<typeof vi.fn> }) => Promise<void>,
+        ) => {
+          const client = {
+            query: vi.fn(async (sql: string, params?: unknown[]) => {
+              if (sql.includes('SELECT name FROM organizations')) {
+                return { rows: [{ name: 'Acme Hospitality' }] };
+              }
+              if (
+                sql.includes('INSERT INTO organization_invitations') &&
+                Array.isArray(params)
+              ) {
+                capturedScopes = JSON.parse(String(params[5])) as unknown[];
+              }
+              return { rows: [] };
+            }),
+          };
+          await fn(client);
+        },
+      ),
+      tenantQuery: vi.fn(async () => ({ rows: [] })),
+    } as unknown as DatabaseService;
+
+    const mockConfig = {
+      get: vi.fn((path: string) => {
+        if (path === 'auth') {
+          return { supabaseUrl: '', secretKey: '' };
+        }
+        if (path === 'app.appUrl') {
+          return 'https://app.example.com';
+        }
+        return undefined;
+      }),
+    } as unknown as AppConfigService;
+
+    const mockPlatformAccess = {
+      approveInvitedUser: vi.fn().mockResolvedValue(undefined),
+    } as unknown as PlatformAccessService;
+    const mockQuotas = {
+      lockQuotaSlot: vi.fn().mockResolvedValue(undefined),
+      assertCanCreate: vi.fn().mockResolvedValue(undefined),
+    } as unknown as QuotasService;
+    const mockAudit = {
+      record: vi.fn().mockResolvedValue(undefined),
+    } as unknown as AuditService;
+
+    const service = new InvitationsService(
+      mockDb,
+      mockConfig,
+      mockPlatformAccess,
+      mockQuotas,
+      mockAudit,
+    );
+    return { service, getScopes: () => capturedScopes };
+  }
+
+  it('resolves hotel operate scopes for hotel_front_desk on business ids', async () => {
+    const { service, getScopes } = createScopeCapturingService();
+    await service.createInvitation('org-1', ownerUser, {
+      email: 'frontdesk@example.com',
+      roleTemplate: 'hotel_front_desk',
+      businessIds: ['biz-1'],
+      sendEmail: false,
+    });
+
+    expect(getScopes()).toEqual([
+      {
+        module: 'hotel',
+        scopeType: 'business',
+        scopeId: 'biz-1',
+        accessLevel: 'operate',
+      },
+    ]);
+  });
+
+  it('resolves hotel operate scopes for hotel_housekeeping on property ids', async () => {
+    const { service, getScopes } = createScopeCapturingService();
+    await service.createInvitation('org-1', ownerUser, {
+      email: 'housekeeping@example.com',
+      roleTemplate: 'hotel_housekeeping',
+      propertyIds: ['prop-1'],
+      sendEmail: false,
+    });
+
+    expect(getScopes()).toEqual([
+      {
+        module: 'hotel',
+        scopeType: 'property',
+        scopeId: 'prop-1',
+        accessLevel: 'operate',
+      },
+    ]);
+  });
+
+  it('resolves hotel operate and finance read scopes for hotel_night_auditor', async () => {
+    const { service, getScopes } = createScopeCapturingService();
+    await service.createInvitation('org-1', ownerUser, {
+      email: 'nightaudit@example.com',
+      roleTemplate: 'hotel_night_auditor',
+      businessIds: ['biz-1'],
+      sendEmail: false,
+    });
+
+    expect(getScopes()).toEqual([
+      {
+        module: 'hotel',
+        scopeType: 'business',
+        scopeId: 'biz-1',
+        accessLevel: 'operate',
+      },
+      {
+        module: 'finance',
+        scopeType: 'business',
+        scopeId: 'biz-1',
+        accessLevel: 'read',
+      },
+    ]);
+  });
+
+  it('includes a hotel manage scope for business_partner on a business id', async () => {
+    const { service, getScopes } = createScopeCapturingService();
+    await service.createInvitation('org-1', ownerUser, {
+      email: 'partner@example.com',
+      roleTemplate: 'business_partner',
+      businessIds: ['biz-1'],
+      sendEmail: false,
+    });
+
+    expect(getScopes()).toContainEqual({
+      module: 'hotel',
+      scopeType: 'business',
+      scopeId: 'biz-1',
+      accessLevel: 'manage',
+    });
+  });
 });

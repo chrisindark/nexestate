@@ -14,6 +14,7 @@ export type BusinessType =
   | 'food_beverage'
   | 'lodge'
   | 'dormitory'
+  | 'hotel'
   | 'service'
   | 'other';
 
@@ -885,6 +886,9 @@ export interface Tenant {
   email?: string | null;
   idProofType?: string | null;
   idProofNumber?: string | null;
+  idProofMasked?: string | null;
+  idProofLast4?: string | null;
+  hasIdProof?: boolean;
   permanentAddress?: string | null;
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
@@ -1442,6 +1446,9 @@ export interface LodgeGuest {
   email?: string | null;
   idProofType?: string | null;
   idProofNumber?: string | null;
+  idProofMasked?: string | null;
+  idProofLast4?: string | null;
+  hasIdProof?: boolean;
   address?: string | null;
   nationality?: string | null;
   taxId?: string | null;
@@ -1486,6 +1493,9 @@ export interface LodgeReservationGuest {
   guestEmail?: string | null;
   idProofType?: string | null;
   idProofNumber?: string | null;
+  idProofMasked?: string | null;
+  idProofLast4?: string | null;
+  hasIdProof?: boolean;
   nationality?: string | null;
   address?: string | null;
   documentCount?: number;
@@ -1699,6 +1709,9 @@ export interface DormResident {
   email?: string | null;
   idProofType?: string | null;
   idProofNumber?: string | null;
+  idProofMasked?: string | null;
+  idProofLast4?: string | null;
+  hasIdProof?: boolean;
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
   guardianOrOrg?: string | null;
@@ -1710,6 +1723,34 @@ export interface DormResident {
   totalAllocationsCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type DormAllocationAuditAction =
+  | 'created'
+  | 'updated'
+  | 'moved_in'
+  | 'move_in_reverted'
+  | 'extended'
+  | 'transferred'
+  | 'moved_out'
+  | 'cancelled'
+  | 'charge_added'
+  | 'charge_voided'
+  | 'payment_recorded'
+  | 'payment_reversed'
+  | 'deposit_recorded';
+
+export interface DormAllocationAuditLog {
+  id: string;
+  organizationId: string;
+  allocationId: string;
+  action: DormAllocationAuditAction;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  reason?: string | null;
+  changes: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface DormFeeCharge {
@@ -1737,6 +1778,11 @@ export interface DormFeeCharge {
   balancePaise: number;
   isOverdue: boolean;
   status: 'pending' | 'partially_paid' | 'paid' | 'waived' | 'void';
+  voidReason?: string | null;
+  voidedAt?: string | null;
+  voidedBy?: string | null;
+  replacesChargeId?: string | null;
+  sourceEvent?: string | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1782,6 +1828,8 @@ export interface DormAllocation {
   allocationNumber: string;
   bedId: string;
   spaceId?: string;
+  businessId?: string | null;
+  propertyId?: string | null;
   bedIdentifier?: string;
   roomLabel?: string;
   propertyName?: string;
@@ -1808,6 +1856,12 @@ export interface DormAllocation {
   totalChargesPaise: number;
   totalPaymentsPaise: number;
   balanceDuePaise: number;
+  residentIdProofType?: string | null;
+  residentIdProofNumber?: string | null;
+  residentIdProofMasked?: string | null;
+  residentDocumentCount?: number;
+  missingResidentId?: boolean;
+  auditLogs?: DormAllocationAuditLog[];
   charges?: DormFeeCharge[];
   payments?: DormPayment[];
   depositTransactions?: DormDepositTransaction[];
@@ -1842,7 +1896,8 @@ export type AppModuleKey =
   | 'pos'
   | 'lodge'
   | 'dormitory'
-  | 'finance';
+  | 'finance'
+  | 'hotel';
 
 export const ALL_APP_MODULES: AppModuleKey[] = [
   'properties',
@@ -1852,9 +1907,16 @@ export const ALL_APP_MODULES: AppModuleKey[] = [
   'lodge',
   'dormitory',
   'finance',
+  'hotel',
 ];
 
-export type OnboardingPreset = 'pos_only' | 'rentals' | 'lodge' | 'dormitory' | 'full';
+export type OnboardingPreset =
+  | 'pos_only'
+  | 'rentals'
+  | 'lodge'
+  | 'dormitory'
+  | 'hotel'
+  | 'full';
 export type MemberRole = 'owner' | 'partner' | 'manager' | 'accountant' | 'staff';
 export type AccessLevel = 'read' | 'operate' | 'manage';
 export type ScopeType = 'organization' | 'business' | 'property';
@@ -1865,6 +1927,9 @@ export type InviteRoleTemplate =
   | 'pos_cashier'
   | 'lodge_desk'
   | 'dorm_desk'
+  | 'hotel_front_desk'
+  | 'hotel_housekeeping'
+  | 'hotel_night_auditor'
   | 'rental_manager'
   | 'accountant'
   | 'custom';
@@ -2306,6 +2371,7 @@ export const DOCUMENT_ENTITY_TYPES = [
   'tenant_kyc',
   'lease',
   'lodge_guest_id',
+  'dorm_resident_id',
   'expense_receipt',
   'vendor_bill',
   'support_ticket',

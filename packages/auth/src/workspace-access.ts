@@ -72,6 +72,7 @@ export function canViewBusinessesNav(profile: UserProfile | null | undefined): b
     'pos',
     'lodge',
     'dormitory',
+    'hotel',
     'finance',
   ];
   return consumerModules.some((m) => isModuleEnabled(profile, m));
@@ -90,6 +91,7 @@ export function hasBusinessManageAccess(
     'pos',
     'lodge',
     'dormitory',
+    'hotel',
   ];
   const enabled = manageModules.filter((m) => isModuleEnabled(profile, m));
   if (enabled.length === 0) return false;
@@ -250,6 +252,11 @@ export const MODULE_CATALOG: Array<{
     description: 'Beds, resident allocations, bed transfers, monthly/daily fees, and deposits.',
   },
   {
+    key: 'hotel',
+    label: 'Hotel PMS',
+    description: 'Hotel rooms, room types, reservations, front desk, folios, and housekeeping (standalone or space-linked).',
+  },
+  {
     key: 'properties',
     label: 'Properties & Spaces',
     description: 'Buildings, floors, physical units/shops, and space assignments.',
@@ -308,10 +315,17 @@ export const ONBOARDING_PRESETS: Array<{
     needsBusinessName: true,
   },
   {
+    preset: 'hotel',
+    title: 'Hotel / Guesthouse PMS',
+    subtitle: 'Standalone hotel rooms, reservations, front desk, folios, and night audit.',
+    modules: ['hotel', 'finance'],
+    needsBusinessName: true,
+  },
+  {
     preset: 'full',
     title: 'Full Multi-Entity Portfolio',
     subtitle: 'Everything enabled: properties, shops, POS, lodge, dorms, and finance.',
-    modules: ['properties', 'businesses', 'tenancy', 'pos', 'lodge', 'dormitory', 'finance'],
+    modules: ['properties', 'businesses', 'tenancy', 'pos', 'lodge', 'dormitory', 'hotel', 'finance'],
     needsBusinessName: false,
   },
 ];
@@ -363,6 +377,27 @@ export const INVITE_TEMPLATE_META: Array<{
     template: 'dorm_desk',
     label: 'Dormitory Warden / Desk',
     description: 'Manage resident allocations, check-ins, and fee receipts for selected dorm(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'hotel_front_desk',
+    label: 'Hotel Front Desk',
+    description: 'Manage reservations, check-ins, check-outs and guest folio payments for selected hotel(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'hotel_housekeeping',
+    label: 'Hotel Housekeeping',
+    description: 'Update room housekeeping status and view arrivals/departures for selected hotel(s).',
+    defaultRole: 'staff',
+    scopeKind: 'either_or_org',
+  },
+  {
+    template: 'hotel_night_auditor',
+    label: 'Hotel Night Auditor',
+    description: 'Run night audit and view finance summaries for selected hotel(s).',
     defaultRole: 'staff',
     scopeKind: 'either_or_org',
   },

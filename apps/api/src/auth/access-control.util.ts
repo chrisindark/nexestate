@@ -198,6 +198,7 @@ export const BUSINESS_FACING_MODULES: AppModuleKey[] = [
   'pos',
   'lodge',
   'dormitory',
+  'hotel',
   'finance',
 ];
 
@@ -226,6 +227,7 @@ export const BUSINESS_MANAGE_MODULES: AppModuleKey[] = [
   'pos',
   'lodge',
   'dormitory',
+  'hotel',
 ];
 
 /**

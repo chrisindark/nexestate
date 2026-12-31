@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_COOKIE_SECRET, DEV_TWO_FACTOR_SECRET } from './configuration.js';
+import {
+  DEV_COOKIE_SECRET,
+  DEV_PII_ENCRYPTION_KEY,
+  DEV_TWO_FACTOR_SECRET,
+} from './configuration.js';
 import {
   assertProductionDatabasePassword,
   assertProductionPlatformAdmins,
@@ -66,6 +70,7 @@ describe('validateEnv', () => {
         NODE_ENV: 'production',
         COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
         TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+        PII_ENCRYPTION_KEY: 'pii-secret-from-openssl-rand-base64-32',
         DATABASE_URL:
           'postgresql://nexestate_app.abcdefgh:nexestate_app@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
       }),
@@ -78,6 +83,7 @@ describe('validateEnv', () => {
         NODE_ENV: 'production',
         COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
         TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+        PII_ENCRYPTION_KEY: 'pii-secret-from-openssl-rand-base64-32',
         DATABASE_URL:
           'postgresql://nexestate_app.abcdefgh:s3cure-Random-Value@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
         SUPABASE_URL: 'https://project.supabase.co',
@@ -91,6 +97,7 @@ describe('assertProductionSecrets', () => {
   const realSecrets = {
     COOKIE_SECRET: 'cookie-secret-from-openssl-rand-base64-32',
     TWO_FACTOR_SECRET: 'totp-secret-from-openssl-rand-base64-32',
+    PII_ENCRYPTION_KEY: 'pii-secret-from-openssl-rand-base64-32',
   };
 
   it('does nothing outside production', () => {
@@ -155,8 +162,17 @@ describe('assertProductionSecrets', () => {
         NODE_ENV: 'production',
         COOKIE_SECRET: realSecrets.COOKIE_SECRET,
         TWO_FACTOR_SECRET: DEV_TWO_FACTOR_SECRET,
+        PII_ENCRYPTION_KEY: realSecrets.PII_ENCRYPTION_KEY,
       }),
     ).toThrow(/TWO_FACTOR_SECRET still uses the public development default/);
+    expect(() =>
+      assertProductionSecrets({
+        NODE_ENV: 'production',
+        COOKIE_SECRET: realSecrets.COOKIE_SECRET,
+        TWO_FACTOR_SECRET: realSecrets.TWO_FACTOR_SECRET,
+        PII_ENCRYPTION_KEY: DEV_PII_ENCRYPTION_KEY,
+      }),
+    ).toThrow(/PII_ENCRYPTION_KEY still uses the public development default/);
   });
 });
 

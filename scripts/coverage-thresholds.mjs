@@ -1,16 +1,17 @@
 /**
  * Coverage thresholds for Nexestate API CI quality gate.
  *
- * Floors are calibrated just below the baseline measured on 2026-12-29
- * (apps/api vitest v8 coverage: lines 55.00%, statements 54.37%,
- * functions 52.24%, branches 42.67%) so regressions fail CI without
- * breaking the current tree. Ratchet upward as test coverage grows.
+ * Floors are calibrated just below the measured apps/api vitest v8 coverage
+ * (lines 85.29%, statements 84.36%, functions 84.77%, branches 70.10%) so
+ * regressions fail CI without breaking the current tree. Lines, statements,
+ * and functions are gated at 70% and branches were pushed to the 70% target.
+ * Ratchet upward as test coverage grows.
  */
 export const COVERAGE_THRESHOLDS = {
   global: {
-    lines: 53,
-    statements: 52,
-    functions: 50,
-    branches: 40,
+    lines: 70,
+    statements: 70,
+    functions: 70,
+    branches: 70,
   },
 };

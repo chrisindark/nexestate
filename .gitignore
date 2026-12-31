@@ -45,6 +45,7 @@ apps/api/.backups/
 *.sw?
 
 # Local AI/agent tooling configs (generated per-machine; contain absolute paths)
+.claude/
 .codex/
 .cursor/
 .kiro/

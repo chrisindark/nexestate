@@ -1416,6 +1416,20 @@
         ]
       }
     },
+    "/api/v1/health/live": {
+      "get": {
+        "operationId": "HealthController_live_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response"
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/v1/health/cache": {
       "get": {
         "operationId": "HealthController_cache_v1",
@@ -2272,6 +2286,7 @@
                 "food_beverage",
                 "lodge",
                 "dormitory",
+                "hotel",
                 "service",
                 "other"
               ]
@@ -4031,6 +4046,55 @@
         ]
       }
     },
+    "/api/v1/lodge/availability/floors": {
+      "get": {
+        "operationId": "LodgeController_getFloorAvailability_v1",
+        "parameters": [
+          {
+            "name": "checkInDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "checkOutDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "propertyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response"
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
+      }
+    },
     "/api/v1/lodge/rooms/available": {
       "get": {
         "operationId": "LodgeController_getAvailableRooms_v1",
@@ -4048,6 +4112,81 @@
             "required": true,
             "in": "query",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "propertyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "floorId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "roomCategory",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "deluxe",
+                "suite",
+                "family",
+                "single",
+                "double"
+              ]
+            }
+          },
+          {
+            "name": "minOccupancy",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "housekeepingStatus",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "dirty",
+                "inspecting",
+                "out_of_order"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           }
@@ -4119,6 +4258,58 @@
                 "inspecting",
                 "out_of_order"
               ]
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "floorId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "roomCategory",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "deluxe",
+                "suite",
+                "family",
+                "single",
+                "double"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
             }
           }
         ],
@@ -4246,6 +4437,15 @@
               "maxLength": 255,
               "type": "string"
             }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4290,6 +4490,40 @@
                 }
               }
             }
+          }
+        },
+        "tags": [
+          "Lodge"
+        ]
+      }
+    },
+    "/api/v1/lodge/guests/{id}/reveal-id": {
+      "post": {
+        "operationId": "LodgeController_revealGuestId_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealIdProofDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response"
           }
         },
         "tags": [
@@ -4402,6 +4636,15 @@
                 "departures",
                 "in_house"
               ]
+            }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
             }
           }
         ],
@@ -5161,6 +5404,51 @@
                 "female"
               ]
             }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "floorId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "dormRoomId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5275,6 +5563,55 @@
         ]
       }
     },
+    "/api/v1/dormitory/availability/floors": {
+      "get": {
+        "operationId": "DormitoryController_getFloorAvailability_v1",
+        "parameters": [
+          {
+            "name": "startDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "endDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "propertyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response"
+          }
+        },
+        "tags": [
+          "Dormitory"
+        ]
+      }
+    },
     "/api/v1/dormitory/beds/available": {
       "get": {
         "operationId": "DormitoryController_getAvailableBeds_v1",
@@ -5292,6 +5629,77 @@
             "required": false,
             "in": "query",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "propertyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "floorId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "dormRoomId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "genderPolicy",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "mixed",
+                "male",
+                "female"
+              ]
+            }
+          },
+          {
+            "name": "housekeepingStatus",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "dirty",
+                "out_of_order"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
               "type": "string"
             }
           }
@@ -5375,6 +5783,51 @@
                 "male",
                 "female"
               ]
+            }
+          },
+          {
+            "name": "buildingId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "floorId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "dormRoomId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
             }
           }
         ],
@@ -5502,6 +5955,15 @@
               "maxLength": 255,
               "type": "string"
             }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5546,6 +6008,40 @@
                 }
               }
             }
+          }
+        },
+        "tags": [
+          "Dormitory"
+        ]
+      }
+    },
+    "/api/v1/dormitory/residents/{id}/reveal-id": {
+      "post": {
+        "operationId": "DormitoryController_revealResidentId_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealIdProofDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response"
           }
         },
         "tags": [
@@ -5630,6 +6126,15 @@
               "maxLength": 128,
               "type": "string"
             }
+          },
+          {
+            "name": "updatedSince",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5710,6 +6215,45 @@
         "tags": [
           "Dormitory"
         ]
+      },
+      "patch": {
+        "operationId": "DormitoryController_updateAllocation_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDormAllocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Dormitory"
+        ]
       }
     },
     "/api/v1/dormitory/allocations/{id}/move-in": {
@@ -5726,6 +6270,47 @@
             }
           }
         ],
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Dormitory"
+        ]
+      }
+    },
+    "/api/v1/dormitory/allocations/{id}/revert-move-in": {
+      "post": {
+        "operationId": "DormitoryController_revertMoveInAllocation_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertMoveInDormAllocationDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "HTTP 201 response",
@@ -5959,6 +6544,47 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateDormFeeChargeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Dormitory"
+        ]
+      }
+    },
+    "/api/v1/dormitory/charges/{chargeId}/void": {
+      "post": {
+        "operationId": "DormitoryController_voidFeeCharge_v1",
+        "parameters": [
+          {
+            "name": "chargeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidDormFeeChargeDto"
               }
             }
           }
@@ -6359,6 +6985,40 @@
         "responses": {
           "204": {
             "description": "HTTP 204 response"
+          }
+        },
+        "tags": [
+          "Tenants"
+        ]
+      }
+    },
+    "/api/v1/tenants/{id}/reveal-id": {
+      "post": {
+        "operationId": "TenantsController_revealId_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealIdProofDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "HTTP 201 response"
           }
         },
         "tags": [
@@ -11180,6 +11840,7 @@
                 "tenant_kyc",
                 "lease",
                 "lodge_guest_id",
+                "dorm_resident_id",
                 "expense_receipt",
                 "vendor_bill",
                 "support_ticket",
@@ -13238,7 +13899,8 @@
                 "finance",
                 "lodge",
                 "dormitory",
-                "pos"
+                "pos",
+                "hotel"
               ]
             }
           },
@@ -13249,6 +13911,7 @@
               "rentals",
               "lodge",
               "dormitory",
+              "hotel",
               "full"
             ]
           },
@@ -13267,6 +13930,7 @@
               "rentals",
               "lodge",
               "dormitory",
+              "hotel",
               "full"
             ]
           },
@@ -13285,6 +13949,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ]
@@ -13300,7 +13965,8 @@
                 "finance",
                 "lodge",
                 "dormitory",
-                "pos"
+                "pos",
+                "hotel"
               ]
             }
           }
@@ -13536,7 +14202,8 @@
               "finance",
               "lodge",
               "dormitory",
-              "pos"
+              "pos",
+              "hotel"
             ]
           },
           "scopeType": {
@@ -13626,6 +14293,9 @@
               "pos_cashier",
               "lodge_desk",
               "dorm_desk",
+              "hotel_front_desk",
+              "hotel_housekeeping",
+              "hotel_night_auditor",
               "rental_manager",
               "accountant",
               "custom"
@@ -14016,6 +14686,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ]
@@ -14068,6 +14739,7 @@
               "food_beverage",
               "lodge",
               "dormitory",
+              "hotel",
               "service",
               "other"
             ],
@@ -14782,6 +15454,19 @@
           }
         }
       },
+      "RevealIdProofDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "CreateLodgeGuestDto": {
         "type": "object",
         "properties": {
@@ -14824,6 +15509,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           }
         },
         "required": [
@@ -14872,6 +15561,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           },
           "status": {
             "type": "string",
@@ -14938,6 +15631,13 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "checkInImmediately": {
+            "type": "boolean"
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           }
         },
         "required": [
@@ -15146,6 +15846,10 @@
           },
           "taxInclusive": {
             "type": "boolean"
+          },
+          "replacesChargeId": {
+            "type": "string",
+            "maxLength": 36
           }
         },
         "required": [
@@ -15508,6 +16212,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           }
         },
         "required": [
@@ -15556,6 +16264,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           },
           "status": {
             "type": "string",
@@ -15644,12 +16356,89 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "clientIdempotencyKey": {
+            "type": "string",
+            "maxLength": 128
           }
         },
         "required": [
           "bedId",
           "residentId",
           "startDate"
+        ]
+      },
+      "UpdateDormAllocationDto": {
+        "type": "object",
+        "properties": {
+          "bedId": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "endDate": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "billingCycle": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "weekly",
+              "daily"
+            ]
+          },
+          "feeAmountPaise": {
+            "type": "number",
+            "minimum": 0
+          },
+          "securityDepositPaise": {
+            "type": "number",
+            "minimum": 0
+          },
+          "dueDay": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "sacCode": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 16
+          },
+          "gstRateBps": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "taxInclusive": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "RevertMoveInDormAllocationDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "reason"
         ]
       },
       "ExtendDormAllocationDto": {
@@ -15768,6 +16557,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "replacesChargeId": {
+            "type": "string",
+            "maxLength": 36
           }
         },
         "required": [
@@ -15776,6 +16569,19 @@
           "periodEnd",
           "dueDate",
           "baseAmountPaise"
+        ]
+      },
+      "VoidDormFeeChargeDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "reason"
         ]
       },
       "RecordDormPaymentDto": {
@@ -18607,6 +19413,7 @@
               "tenant_kyc",
               "lease",
               "lodge_guest_id",
+              "dorm_resident_id",
               "expense_receipt",
               "vendor_bill",
               "support_ticket",

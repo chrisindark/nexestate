@@ -59,6 +59,11 @@ export class CreateLodgeGuestDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  clientIdempotencyKey?: string;
 }
 
 export class UpdateLodgeGuestDto extends PartialType(CreateLodgeGuestDto) {

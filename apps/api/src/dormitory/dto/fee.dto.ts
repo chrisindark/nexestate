@@ -9,6 +9,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 import {
   DORM_FEE_CHARGE_TYPES,
@@ -52,6 +53,11 @@ export class CreateDormFeeChargeDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(36)
+  replacesChargeId?: string;
 }
 
 export class RecordDormPaymentDto {
@@ -86,6 +92,16 @@ export class ReverseDormPaymentDto {
   @IsNotEmpty()
   @MaxLength(1000)
   reason: string;
+}
+
+export class VoidDormFeeChargeDto {
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(5, {
+    message: 'Please provide a clear reason (at least 5 characters).',
+  })
+  @MaxLength(1000)
+  reason!: string;
 }
 
 export class RecordDormDepositDto {

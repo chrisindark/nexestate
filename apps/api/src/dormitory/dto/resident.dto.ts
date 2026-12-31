@@ -57,6 +57,11 @@ export class CreateDormResidentDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  clientIdempotencyKey?: string;
 }
 
 export class UpdateDormResidentDto extends PartialType(CreateDormResidentDto) {

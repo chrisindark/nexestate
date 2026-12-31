@@ -4,18 +4,25 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'reac
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeftRight,
   Bed,
   CheckCircle2,
   DoorClosed,
   DoorOpen,
+  Eye,
+  FolderLock,
+  History,
   IndianRupee,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
   Receipt,
   RotateCcw,
   Sparkles,
   Trash2,
+  Undo2,
   UserPlus,
   Users,
   Wrench,
@@ -24,6 +31,7 @@ import {
 import type {
   Business,
   DormAllocation,
+  DormAllocationAuditAction,
   DormAllocationStatus,
   DormBed,
   DormBedType,
@@ -40,7 +48,18 @@ import type {
   RentPaymentMethod,
   Space,
 } from '@/types';
-import { NotificationActionButtons } from '@nexestate/pos-ui';
+import {
+  EntityDocumentsModal,
+  HospitalityOfflineSyncPill,
+  NotificationActionButtons,
+  QuickGuestModal,
+  RevealIdModal,
+  enqueueDormAllocation,
+  isLikelyNetworkError,
+  readHospitalityCache,
+  saveHospitalitySyncMeta,
+  writeHospitalityCache,
+} from '@nexestate/pos-ui';
 import {
   addDormFeeCharge,
   cancelDormAllocation,
@@ -67,13 +86,23 @@ import {
   moveOutDormAllocation,
   recordDormDeposit,
   recordDormPayment,
+  revealDormResidentId,
   reverseDormPayment,
+  revertMoveInDormAllocation,
   rupeesToPaiseExact,
   transferDormBed,
+  updateDormAllocation,
   updateDormBed,
   updateDormRoom,
+  voidDormFeeCharge,
 } from '@/lib/api';
+import { useAuth } from '@/context/auth-context';
+import {
+  formatChargeTaxSummary,
+  formatHospitalityAuditDiffs,
+} from '@/lib/hospitality-display';
 import { useTabParam } from '@/lib/use-tab-param';
+import { hasModuleAccess } from '@/lib/workspace-access';
 import {
   Badge,
   Button,
@@ -84,6 +113,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  SearchablePicker,
   Select,
   Skeleton,
   TabBar,
@@ -103,6 +133,37 @@ const ALLOC_STATUS_META: Record<DormAllocationStatus, { label: string; variant: 
   transferred: { label: 'Transferred', variant: 'warning' },
   cancelled: { label: 'Cancelled', variant: 'danger' },
 };
+
+const DORM_AUDIT_ACTION_META: Record<
+  DormAllocationAuditAction,
+  { label: string; variant: BadgeVariant }
+> = {
+  created: { label: 'Created', variant: 'accent' },
+  updated: { label: 'Amended', variant: 'warning' },
+  moved_in: { label: 'Moved in', variant: 'success' },
+  move_in_reverted: { label: 'Move-in reverted', variant: 'danger' },
+  extended: { label: 'Extended', variant: 'accent' },
+  transferred: { label: 'Transferred', variant: 'warning' },
+  moved_out: { label: 'Moved out', variant: 'neutral' },
+  cancelled: { label: 'Cancelled', variant: 'danger' },
+  charge_added: { label: 'Charge added', variant: 'neutral' },
+  charge_voided: { label: 'Charge voided', variant: 'danger' },
+  payment_recorded: { label: 'Payment recorded', variant: 'success' },
+  payment_reversed: { label: 'Payment reversed', variant: 'danger' },
+  deposit_recorded: { label: 'Deposit recorded', variant: 'accent' },
+};
+
+function formatAuditTimestamp(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
 
 function todayKolkataInput(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -171,6 +232,17 @@ function DormitoryPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const confirm = useConfirm();
+  const { profile } = useAuth();
+  const canManageDorm = hasModuleAccess(profile, 'dormitory', 'manage');
+  const canManageDormAllocation = (allocation: DormAllocation | null | undefined) =>
+    hasModuleAccess(
+      profile,
+      'dormitory',
+      'manage',
+      allocation
+        ? { businessId: allocation.businessId, propertyId: allocation.propertyId }
+        : undefined,
+    );
 
   const [tab, setTab] = useTabParam<DormTab>('tab', DORM_TABS, 'allocations');
   const [statusFilter, setStatusFilter] = useState<'all' | DormAllocationStatus>('all');
@@ -252,6 +324,52 @@ function DormitoryPageContent() {
   const [trReason, setTrReason] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
 
+  // Edit Allocation Modal
+  const [editAllocTarget, setEditAllocTarget] = useState<DormAllocation | null>(null);
+  const [editBedId, setEditBedId] = useState('');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editCycle, setEditCycle] = useState<DormBillingCycle>('monthly');
+  const [editFeeRupees, setEditFeeRupees] = useState('');
+  const [editDepositRupees, setEditDepositRupees] = useState('0');
+  const [editDueDay, setEditDueDay] = useState('5');
+  const [editGstPercent, setEditGstPercent] = useState('0');
+  const [editSacCode, setEditSacCode] = useState('');
+  const [editTaxInclusive, setEditTaxInclusive] = useState(false);
+  const [editNotes, setEditNotes] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [isUpdatingAlloc, setIsUpdatingAlloc] = useState(false);
+
+  // Revert Move-In Modal
+  const [revertTarget, setRevertTarget] = useState<DormAllocation | null>(null);
+  const [revertReason, setRevertReason] = useState('');
+  const [isRevertingMoveIn, setIsRevertingMoveIn] = useState(false);
+
+  // Void Fee Charge Modal
+  const [voidTarget, setVoidTarget] = useState<{ id: string; chargeNumber: string } | null>(
+    null,
+  );
+  const [voidReason, setVoidReason] = useState('');
+  const [isVoidingCharge, setIsVoidingCharge] = useState(false);
+  const canManageEditAlloc = canManageDormAllocation(editAllocTarget);
+
+  // Resident ID Documents Modal
+  const [docsResidentTarget, setDocsResidentTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+
+  // Fast flow: quick-add resident, floor/bed grid, reveal ID
+  const [quickResidentOpen, setQuickResidentOpen] = useState(false);
+  const [bedsViewMode, setBedsViewMode] = useState<'list' | 'grid'>('list');
+  const [bedFloorFilter, setBedFloorFilter] = useState('');
+  const [bedSearch, setBedSearch] = useState('');
+  const [alFloorFilter, setAlFloorFilter] = useState('');
+  const [revealResidentTarget, setRevealResidentTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+
   // Ledger Modal
   const [ledgerAlloc, setLedgerAlloc] = useState<DormAllocation | null>(null);
   const [chgType, setChgType] = useState<DormFeeChargeType>('bed_fee');
@@ -259,6 +377,7 @@ function DormitoryPageContent() {
   const [chgPeriodEnd, setChgPeriodEnd] = useState(todayKolkataInput);
   const [chgDueDate, setChgDueDate] = useState(todayKolkataInput);
   const [chgAmountRupees, setChgAmountRupees] = useState('');
+  const [chgReplacesId, setChgReplacesId] = useState<string | null>(null);
   const [isAddingCharge, setIsAddingCharge] = useState(false);
 
   const [payAmountRupees, setPayAmountRupees] = useState('');
@@ -310,8 +429,31 @@ function DormitoryPageContent() {
       setResidents(resRows);
       setAllocations(allocRows);
       setFinanceAccounts(accRows.filter((a) => a.status === 'active'));
+      void writeHospitalityCache('dorm:beds', bedRows);
+      void writeHospitalityCache('dorm:rooms', roomRows);
+      void writeHospitalityCache('dorm:residents', resRows);
+      void writeHospitalityCache('dorm:allocations', allocRows);
+      void saveHospitalitySyncMeta('dorm:syncedAt', new Date().toISOString());
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load dormitory data.');
+      if (isLikelyNetworkError(err)) {
+        const [cBeds, cRooms, cRes, cAllocs] = await Promise.all([
+          readHospitalityCache<DormBed[]>('dorm:beds'),
+          readHospitalityCache<DormRoom[]>('dorm:rooms'),
+          readHospitalityCache<DormResident[]>('dorm:residents'),
+          readHospitalityCache<DormAllocation[]>('dorm:allocations'),
+        ]);
+        if (cBeds || cRooms || cRes || cAllocs) {
+          if (cBeds) setBeds(cBeds);
+          if (cRooms) setRooms(cRooms);
+          if (cRes) setResidents(cRes);
+          if (cAllocs) setAllocations(cAllocs);
+          setError('Offline mode: showing cached dormitory snapshot. New allocations will queue for sync.');
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load dormitory data.');
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load dormitory data.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -409,21 +551,93 @@ function DormitoryPageContent() {
     setIsBedOpen(true);
   }, []);
 
-  const openNewAllocation = useCallback(() => {
-    const firstBed =
-      beds.find((b) => b.isSellable && b.operationalStatus === 'available') ?? beds[0];
-    setAlBedId(firstBed?.id || '');
-    setAlFeeRupees(
-      firstBed ? (defaultBedRateForCycle(firstBed, 'monthly') / 100).toFixed(2) : '',
-    );
-    setAlDepositPaidRupees(firstBed ? (firstBed.securityDepositPaise / 100).toFixed(2) : '0');
-    setAlResidentId(residents[0]?.id || '');
-    setAlStartDate(todayKolkataInput());
-    setAlEndDate('');
-    setAlCycle('monthly');
-    setAlStatus('active');
-    setIsAllocOpen(true);
-  }, [beds, residents]);
+  const openNewAllocation = useCallback(
+    (prefillBedId?: string) => {
+      const targetBed =
+        (prefillBedId ? beds.find((b) => b.id === prefillBedId) : undefined) ??
+        beds.find((b) => b.isSellable && b.operationalStatus === 'available') ??
+        beds[0];
+      setAlBedId(targetBed?.id || '');
+      setAlFeeRupees(
+        targetBed ? (defaultBedRateForCycle(targetBed, 'monthly') / 100).toFixed(2) : '',
+      );
+      setAlDepositPaidRupees(targetBed ? (targetBed.securityDepositPaise / 100).toFixed(2) : '0');
+      setAlResidentId(residents[0]?.id || '');
+      setAlFloorFilter('');
+      setAlStartDate(todayKolkataInput());
+      setAlEndDate('');
+      setAlCycle('monthly');
+      setAlStatus('active');
+      setIsAllocOpen(true);
+    },
+    [beds, residents],
+  );
+
+  const bedFloorOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of beds) {
+      const key = b.floorId || 'unassigned';
+      if (!map.has(key)) {
+        map.set(
+          key,
+          [b.buildingName, b.floorName || 'Unassigned Floor']
+            .filter(Boolean)
+            .join(' · '),
+        );
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [beds]);
+
+  const visibleBeds = useMemo(() => {
+    if (!availableBedIds) return beds;
+    return beds.filter((b) => availableBedIds.has(b.id));
+  }, [beds, availableBedIds]);
+
+  const filteredBeds = useMemo(() => {
+    const q = bedSearch.trim().toLowerCase();
+    return visibleBeds.filter((b) => {
+      if (bedFloorFilter && (b.floorId || 'unassigned') !== bedFloorFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return `${b.spaceIdentifier} ${b.bedIdentifier ?? ''} ${b.roomLabel} ${b.floorName ?? ''} ${b.buildingName ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [visibleBeds, bedFloorFilter, bedSearch]);
+
+  const groupedBedsByFloor = useMemo(() => {
+    const map = new Map<
+      string,
+      { label: string; beds: DormBed[]; cleanVacant: number; dirty: number; occupied: number }
+    >();
+    for (const b of filteredBeds) {
+      const key = b.floorId || 'unassigned';
+      const label = [b.propertyName, b.buildingName, b.floorName || 'Unassigned Floor']
+        .filter(Boolean)
+        .join(' · ');
+      const group = map.get(key) ?? {
+        label,
+        beds: [],
+        cleanVacant: 0,
+        dirty: 0,
+        occupied: 0,
+      };
+      group.beds.push(b);
+      if (b.operationalStatus === 'occupied') group.occupied += 1;
+      else if (b.housekeepingStatus === 'dirty') group.dirty += 1;
+      else if (
+        b.isSellable &&
+        b.operationalStatus !== 'maintenance' &&
+        b.housekeepingStatus === 'clean'
+      ) {
+        group.cleanVacant += 1;
+      }
+      map.set(key, group);
+    }
+    return Array.from(map.entries()).map(([key, value]) => ({ key, ...value }));
+  }, [filteredBeds]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1' && !isLoading) {
@@ -450,6 +664,7 @@ function DormitoryPageContent() {
       );
       setPayAccountId(financeAccounts[0]?.id || '');
       setChgAmountRupees('');
+      setChgReplacesId(null);
       setDepAmountRupees('');
     } catch (err: unknown) {
       toast.error('Unable to open ledger', err instanceof Error ? err.message : 'Request failed.');
@@ -651,25 +866,46 @@ function DormitoryPageContent() {
     const feePaise = alFeeRupees ? rupeesToPaiseExact(alFeeRupees) : undefined;
     const depPaidPaise = rupeesToPaiseExact(alDepositPaidRupees || '0');
     setIsSavingAlloc(true);
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? `idem-dalc-${crypto.randomUUID().slice(0, 12)}`
+        : undefined;
+    const payload = {
+      bedId: alBedId,
+      residentId: alResidentId,
+      startDate: alStartDate,
+      endDate: alEndDate || undefined,
+      billingCycle: alCycle,
+      feeAmountPaise: feePaise,
+      depositPaidPaise: Number.isNaN(depPaidPaise) ? 0 : depPaidPaise,
+      sacCode: alSacCode.trim() || undefined,
+      gstRateBps: Math.round((Number.parseFloat(alGstPercent || '0') || 0) * 100),
+      taxInclusive: alTaxInclusive,
+      status: alStatus,
+      clientIdempotencyKey: idempotencyKey,
+    };
     try {
-      const created = await createDormAllocation({
-        bedId: alBedId,
-        residentId: alResidentId,
-        startDate: alStartDate,
-        endDate: alEndDate || undefined,
-        billingCycle: alCycle,
-        feeAmountPaise: feePaise,
-        depositPaidPaise: Number.isNaN(depPaidPaise) ? 0 : depPaidPaise,
-        sacCode: alSacCode.trim() || undefined,
-        gstRateBps: Math.round((Number.parseFloat(alGstPercent || '0') || 0) * 100),
-        taxInclusive: alTaxInclusive,
-        status: alStatus,
-      });
+      const created = await createDormAllocation(payload);
       toast.success('Bed allocated', created.allocationNumber);
       setIsAllocOpen(false);
       await loadData();
     } catch (err: unknown) {
-      toast.error('Allocation failed', err instanceof Error ? err.message : 'Unable to allocate bed.');
+      if (isLikelyNetworkError(err)) {
+        const bed = beds.find((b) => b.id === alBedId);
+        const resObj = residents.find((r) => r.id === alResidentId);
+        const queued = await enqueueDormAllocation(
+          payload,
+          `${bed?.spaceIdentifier ?? 'Bed'} · ${resObj?.name ?? 'Resident'} (${alStartDate})`,
+          alResidentId.startsWith('offline-dres-') ? alResidentId : null,
+        );
+        toast.success(
+          'Allocation queued offline',
+          `${queued.provisionalRef} will sync automatically when online.`,
+        );
+        setIsAllocOpen(false);
+      } else {
+        toast.error('Allocation failed', err instanceof Error ? err.message : 'Unable to allocate bed.');
+      }
     } finally {
       setIsSavingAlloc(false);
     }
@@ -772,13 +1008,169 @@ function DormitoryPageContent() {
     }
   };
 
+  const openEditAllocation = (al: DormAllocation) => {
+    setEditAllocTarget(al);
+    setEditBedId(al.bedId);
+    setEditStartDate(al.startDate);
+    setEditEndDate(al.endDate ?? '');
+    setEditCycle(al.billingCycle);
+    setEditFeeRupees((al.feeAmountPaise / 100).toFixed(2));
+    setEditDepositRupees((al.securityDepositPaise / 100).toFixed(2));
+    setEditDueDay(String(al.dueDay));
+    setEditGstPercent(String((al.gstRateBps ?? 0) / 100));
+    setEditSacCode(al.sacCode ?? '');
+    setEditTaxInclusive(Boolean(al.taxInclusive));
+    setEditNotes(al.notes ?? '');
+    setEditReason('');
+  };
+
+  const handleUpdateAllocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editAllocTarget) return;
+    const feePaise = rupeesToPaiseExact(editFeeRupees || '0');
+    const depPaise = rupeesToPaiseExact(editDepositRupees || '0');
+    if (Number.isNaN(feePaise) || feePaise < 0) {
+      toast.error('Invalid fee amount', 'Enter a valid INR amount.');
+      return;
+    }
+    if (Number.isNaN(depPaise) || depPaise < 0) {
+      toast.error('Invalid deposit amount', 'Enter a valid INR amount.');
+      return;
+    }
+    const nextEnd = editEndDate.trim() || null;
+    const nextDueDay = Number.parseInt(editDueDay, 10) || 5;
+    const nextGstBps = Math.round((Number.parseFloat(editGstPercent || '0') || 0) * 100);
+    const nextSacCode = editSacCode.trim().toUpperCase() || null;
+
+    const sensitiveChanged =
+      editBedId !== editAllocTarget.bedId ||
+      editStartDate !== editAllocTarget.startDate ||
+      nextEnd !== (editAllocTarget.endDate ?? null) ||
+      editCycle !== editAllocTarget.billingCycle ||
+      feePaise !== editAllocTarget.feeAmountPaise ||
+      depPaise !== editAllocTarget.securityDepositPaise ||
+      nextDueDay !== editAllocTarget.dueDay ||
+      nextGstBps !== (editAllocTarget.gstRateBps ?? 0) ||
+      nextSacCode !== (editAllocTarget.sacCode ?? null) ||
+      editTaxInclusive !== Boolean(editAllocTarget.taxInclusive);
+
+    if (sensitiveChanged && editReason.trim().length < 5) {
+      toast.error(
+        'Reason required',
+        'Provide a clear reason (min 5 characters) for bed, date, fee, deposit, cycle, or GST changes.',
+      );
+      return;
+    }
+
+    setIsUpdatingAlloc(true);
+    try {
+      const payload: Parameters<typeof updateDormAllocation>[1] = {
+        notes: editNotes.trim() || null,
+        reason: editReason.trim() || undefined,
+      };
+      if (canManageDormAllocation(editAllocTarget)) {
+        payload.bedId = editBedId;
+        payload.startDate = editStartDate;
+        payload.endDate = nextEnd;
+        payload.billingCycle = editCycle;
+        payload.feeAmountPaise = feePaise;
+        payload.securityDepositPaise = depPaise;
+        payload.dueDay = nextDueDay;
+        payload.sacCode = nextSacCode;
+        payload.gstRateBps = nextGstBps;
+        payload.taxInclusive = editTaxInclusive;
+      }
+      const updated = await updateDormAllocation(editAllocTarget.id, payload);
+      toast.success(
+        'Allocation updated',
+        sensitiveChanged
+          ? `${updated.allocationNumber} · Changes logged in audit trail.`
+          : updated.allocationNumber,
+      );
+      if (ledgerAlloc?.id === updated.id) setLedgerAlloc(updated);
+      setEditAllocTarget(null);
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Update failed', err instanceof Error ? err.message : 'Unable to update allocation.');
+    } finally {
+      setIsUpdatingAlloc(false);
+    }
+  };
+
+  const handleRevertMoveIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revertTarget) return;
+    if (revertReason.trim().length < 5) {
+      toast.error('Reason required', 'Enter at least 5 characters explaining why move-in is reverted.');
+      return;
+    }
+    setIsRevertingMoveIn(true);
+    try {
+      const updated = await revertMoveInDormAllocation(revertTarget.id, revertReason.trim());
+      toast.success(
+        'Move-in reverted',
+        `${updated.allocationNumber} returned to reserved. Audit log preserved.`,
+      );
+      if (ledgerAlloc?.id === updated.id) setLedgerAlloc(updated);
+      setRevertTarget(null);
+      setRevertReason('');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error(
+        'Cannot revert move-in',
+        err instanceof Error ? err.message : 'Unable to revert move-in.',
+      );
+    } finally {
+      setIsRevertingMoveIn(false);
+    }
+  };
+
+  const openVoidCharge = (chargeId: string, chargeNumber: string) => {
+    setVoidTarget({ id: chargeId, chargeNumber });
+    setVoidReason('');
+  };
+
+  const handleVoidCharge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget) return;
+    const reason = voidReason.trim();
+    if (reason.length < 5) {
+      toast.error('Reason required', 'Enter at least 5 characters explaining why this charge is voided.');
+      return;
+    }
+    setIsVoidingCharge(true);
+    try {
+      const updated = await voidDormFeeCharge(voidTarget.id, reason);
+      setLedgerAlloc(updated);
+      toast.success('Charge voided', voidTarget.chargeNumber);
+      setVoidTarget(null);
+      setVoidReason('');
+      await loadData();
+    } catch (err: unknown) {
+      toast.error('Void failed', err instanceof Error ? err.message : 'Unable to void charge.');
+    } finally {
+      setIsVoidingCharge(false);
+    }
+  };
+
   const handleAction = async (
     action: 'move_in' | 'move_out' | 'cancel',
     id: string,
+    allocMeta?: DormAllocation,
   ) => {
     try {
       let updated: DormAllocation;
       if (action === 'move_in') {
+        if (allocMeta?.missingResidentId) {
+          const proceed = await confirm({
+            title: 'Resident ID missing — move in anyway?',
+            description:
+              'By law, every staying resident should have ID proof details or an uploaded ID scan stored securely in the vault. You can still proceed now and upload IDs immediately from the Resident IDs button.',
+            confirmLabel: 'Move in anyway',
+            variant: 'danger',
+          });
+          if (!proceed) return;
+        }
         updated = await moveInDormAllocation(id);
         toast.success('Resident moved in', updated.allocationNumber);
       } else if (action === 'move_out') {
@@ -827,9 +1219,11 @@ function DormitoryPageContent() {
         periodEnd: chgPeriodEnd,
         dueDate: chgDueDate,
         baseAmountPaise: basePaise,
+        replacesChargeId: chgReplacesId ?? undefined,
       });
       setLedgerAlloc(updated);
       setChgAmountRupees('');
+      setChgReplacesId(null);
       toast.success('Fee charge posted');
       await loadData();
     } catch (err: unknown) {
@@ -906,11 +1300,6 @@ function DormitoryPageContent() {
     }
   };
 
-  const visibleBeds = useMemo(() => {
-    if (!availableBedIds) return beds;
-    return beds.filter((b) => availableBedIds.has(b.id));
-  }, [beds, availableBedIds]);
-
   const selectedAllocBed = beds.find((b) => b.id === alBedId);
   const allocStayDays =
     alStartDate && alEndDate ? inclusiveDaysBetween(alStartDate, alEndDate) : 0;
@@ -936,11 +1325,12 @@ function DormitoryPageContent() {
         description="Manage bed inventory, resident allocations, transfers with full history, fee schedules, deposits, and Finance reconciliation."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <HospitalityOfflineSyncPill onSynced={loadData} />
             <Button
               variant="primary"
               size="sm"
-              disabled={beds.length === 0 || residents.length === 0}
-              onClick={openNewAllocation}
+              disabled={beds.length === 0}
+              onClick={() => openNewAllocation()}
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Allocate bed</span>
@@ -1115,7 +1505,7 @@ function DormitoryPageContent() {
             description="Register a resident and allocate them to an available dormitory bed."
             primaryAction={
               residents.length > 0 ? (
-                <Button variant="primary" size="lg" onClick={openNewAllocation}>
+                <Button variant="primary" size="lg" onClick={() => openNewAllocation()}>
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>Allocate bed</span>
                 </Button>
@@ -1158,6 +1548,13 @@ function DormitoryPageContent() {
                         <Badge variant="danger">Overdue {overdueDays}d</Badge>
                       )}
                       {endsToday && <Badge variant="warning">Ends today</Badge>}
+                      {(al.status === 'reserved' || al.status === 'active') &&
+                        al.missingResidentId && (
+                          <Badge variant="warning">
+                            <AlertTriangle className="w-3 h-3 mr-1 inline" aria-hidden="true" />
+                            ID missing
+                          </Badge>
+                        )}
                     </div>
                     <div className="text-sm font-semibold text-zinc-100">
                       {al.residentName}
@@ -1197,6 +1594,21 @@ function DormitoryPageContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={!al.residentId}
+                        aria-label={`Resident ID documents for ${al.residentName || al.allocationNumber}`}
+                        onClick={() =>
+                          setDocsResidentTarget({
+                            id: al.residentId,
+                            name: al.residentName || al.allocationNumber,
+                          })
+                        }
+                      >
+                        <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                        <span>IDs</span>
+                      </Button>
                       <Button variant="secondary" size="sm" onClick={() => openLedger(al.id)}>
                         <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Ledger</span>
@@ -1223,10 +1635,18 @@ function DormitoryPageContent() {
                           <Button
                             variant="primary"
                             size="sm"
-                            onClick={() => handleAction('move_in', al.id)}
+                            onClick={() => handleAction('move_in', al.id, al)}
                           >
                             <DoorOpen className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Move in</span>
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEditAllocation(al)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit</span>
                           </Button>
                           <Button
                             variant="ghost"
@@ -1240,6 +1660,27 @@ function DormitoryPageContent() {
                       )}
                       {al.status === 'active' && (
                         <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEditAllocation(al)}
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit</span>
+                          </Button>
+                          {canManageDormAllocation(al) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setRevertTarget(al);
+                                setRevertReason('');
+                              }}
+                            >
+                              <Undo2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                              <span>Revert move-in</span>
+                            </Button>
+                          )}
                           <Button
                             variant="secondary"
                             size="sm"
@@ -1278,58 +1719,310 @@ function DormitoryPageContent() {
         )
       ) : tab === 'beds' ? (
         <div className="space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-zinc-100">
-                Dormitory rooms ({rooms.length})
-              </h2>
-              <Button variant="secondary" size="sm" onClick={openAddRoomModal}>
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add room</span>
-              </Button>
+          <Card padding="sm" className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Floor">
+                <Select
+                  value={bedFloorFilter}
+                  onChange={(e) => setBedFloorFilter(e.target.value)}
+                  className="w-44"
+                >
+                  <option value="">All floors</option>
+                  {bedFloorOptions.map((fl) => (
+                    <option key={fl.id} value={fl.id}>
+                      {fl.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Search">
+                <Input
+                  value={bedSearch}
+                  onChange={(e) => setBedSearch(e.target.value)}
+                  placeholder="Bed #, room, floor..."
+                  className="w-44"
+                />
+              </Field>
             </div>
-            {rooms.length === 0 ? (
-              <Card padding="md" className="text-xs text-zinc-400">
-                No dormitory rooms yet. Create a room linked to an accommodation space (or a
-                standalone room), then add beds inside it.
-              </Card>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {rooms.map((room) => (
-                  <Card key={room.id} padding="md" className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-zinc-100 truncate">
-                          {room.roomLabel}
-                        </div>
-                        <div className="text-xs text-zinc-400">
-                          {[
-                            room.propertyName || 'Standalone',
-                            room.spaceIdentifier && room.spaceIdentifier !== room.roomLabel
-                              ? room.spaceIdentifier
-                              : null,
-                            room.genderPolicy,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      </div>
-                      <Badge variant="accent">{room.bedCount} bed(s)</Badge>
+            <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setBedsViewMode('list')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs ${
+                  bedsViewMode === 'list'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBedsViewMode('grid')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs ${
+                  bedsViewMode === 'grid'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Floor grid</span>
+              </button>
+            </div>
+          </Card>
+
+          {bedsViewMode === 'grid' ? (
+            <div className="space-y-4">
+              {groupedBedsByFloor.map((group) => (
+                <Card key={group.key} padding="md" className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100">{group.label}</h3>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <Badge variant="success">{group.cleanVacant} clean vacant</Badge>
+                      {group.dirty > 0 && <Badge variant="warning">{group.dirty} dirty</Badge>}
+                      <Badge variant="accent">{group.occupied} occupied</Badge>
                     </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+                    {group.beds.map((b) => {
+                      const isOccupied = b.operationalStatus === 'occupied';
+                      const isMaint =
+                        b.operationalStatus === 'maintenance' ||
+                        b.housekeepingStatus === 'out_of_order';
+                      const isDirty = b.housekeepingStatus === 'dirty';
+                      const tileCls = isMaint
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        : isOccupied
+                          ? 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                          : isDirty
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20';
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            if (!isOccupied && !isMaint) {
+                              openNewAllocation(b.id);
+                            } else if (isDirty) {
+                              void handleBedQuickUpdate(b.id, { housekeepingStatus: 'clean' });
+                            }
+                          }}
+                          className={`rounded-xl border p-2 text-left transition ${tileCls}`}
+                          title={`${b.spaceIdentifier} · ${b.roomLabel} · ${bedRateSummary(b)}`}
+                        >
+                          <div className="font-mono text-xs font-bold truncate">
+                            {b.spaceIdentifier}
+                          </div>
+                          <div className="text-[10px] opacity-80 truncate">
+                            {isOccupied
+                              ? b.activeResidentName || 'Occupied'
+                              : isMaint
+                                ? 'OOO/Maint'
+                                : isDirty
+                                  ? 'Dirty'
+                                  : b.roomLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Dormitory rooms ({rooms.length})
+                  </h2>
+                  <Button variant="secondary" size="sm" onClick={openAddRoomModal}>
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add room</span>
+                  </Button>
+                </div>
+                {rooms.length === 0 ? (
+                  <Card padding="md" className="text-xs text-zinc-400">
+                    No dormitory rooms yet. Create a room linked to an accommodation space (or a
+                    standalone room), then add beds inside it.
+                  </Card>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {rooms.map((room) => (
+                      <Card key={room.id} padding="md" className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-zinc-100 truncate">
+                              {room.roomLabel}
+                            </div>
+                            <div className="text-xs text-zinc-400">
+                              {[
+                                room.propertyName || 'Standalone',
+                                room.spaceIdentifier && room.spaceIdentifier !== room.roomLabel
+                                  ? room.spaceIdentifier
+                                  : null,
+                                room.genderPolicy,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          </div>
+                          <Badge variant="accent">{room.bedCount} bed(s)</Badge>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => openAddBedModal(room.id)}
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Add bed</span>
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={() => openEditRoomModal(room)}>
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Edit</span>
+                          </Button>
+                          <Button variant="danger" size="sm" onClick={() => handleDeleteRoom(room)}>
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Delete</span>
+                          </Button>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <Card padding="sm" className="flex flex-wrap items-end gap-3">
+                <Field label="Start date">
+                  <DateInput
+                    value={availStart}
+                    onChange={(e) => setAvailStart(e.target.value)}
+                    className="w-40"
+                  />
+                </Field>
+                <Field label="End date (optional)">
+                  <DateInput
+                    value={availEnd}
+                    onChange={(e) => setAvailEnd(e.target.value)}
+                    className="w-40"
+                  />
+                </Field>
+                <Button variant="secondary" size="sm" onClick={handleCheckAvailability}>
+                  Check vacant beds
+                </Button>
+                {availableBedIds && (
+                  <Button variant="ghost" size="sm" onClick={() => setAvailableBedIds(null)}>
+                    Show all beds
+                  </Button>
+                )}
+              </Card>
+
+              {beds.length === 0 && rooms.length > 0 && (
+                <Card padding="md" className="text-xs text-zinc-400">
+                  Rooms are ready. Add beds to them to start tracking vacancies and
+                  allocating residents — room details can still be edited above.
+                </Card>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredBeds.map((b) => (
+                  <Card key={b.id} padding="md" className="space-y-3 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-zinc-100">
+                            {b.bedIdentifier || b.spaceIdentifier} · {b.roomLabel}
+                          </div>
+                          <div className="text-xs text-zinc-400">
+                            {[b.propertyName || 'Standalone', b.bedType.replace('_', ' '), b.genderPolicy].join(' · ')}
+                          </div>
+                        </div>
+                        <Badge
+                          variant={
+                            b.operationalStatus === 'occupied'
+                              ? 'accent'
+                              : b.operationalStatus === 'maintenance'
+                                ? 'danger'
+                                : 'success'
+                          }
+                        >
+                          {b.operationalStatus}
+                        </Badge>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <Badge
+                          variant={
+                            b.housekeepingStatus === 'clean'
+                              ? 'success'
+                              : b.housekeepingStatus === 'dirty'
+                                ? 'warning'
+                                : 'danger'
+                          }
+                        >
+                          {b.housekeepingStatus}
+                        </Badge>
+                        <span className="font-semibold text-zinc-200 tabular-nums">
+                          {bedRateSummary(b)}
+                        </span>
+                        <span className="text-zinc-400 tabular-nums">
+                          Dep {formatPaise(b.securityDepositPaise)}
+                        </span>
+                      </div>
+
+                      {b.activeResidentName && (
+                        <div className="text-xs text-emerald-300">
+                          Resident: {b.activeResidentName}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => openAddBedModal(room.id)}
-                      >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Add bed</span>
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => openEditRoomModal(room)}>
+                      {b.housekeepingStatus !== 'clean' && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleBedQuickUpdate(b.id, { housekeepingStatus: 'clean' })}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mark clean</span>
+                        </Button>
+                      )}
+                      {b.housekeepingStatus === 'clean' && b.operationalStatus !== 'occupied' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleBedQuickUpdate(b.id, { housekeepingStatus: 'dirty' })}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mark dirty</span>
+                        </Button>
+                      )}
+                      {b.operationalStatus !== 'occupied' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            handleBedQuickUpdate(b.id, {
+                              operationalStatus:
+                                b.operationalStatus === 'maintenance' ? 'available' : 'maintenance',
+                            })
+                          }
+                        >
+                          <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {b.operationalStatus === 'maintenance' ? 'End maintenance' : 'Maintenance'}
+                          </span>
+                        </Button>
+                      )}
+                      <Button variant="secondary" size="sm" onClick={() => openEditBedModal(b)}>
                         <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Edit</span>
                       </Button>
-                      <Button variant="danger" size="sm" onClick={() => handleDeleteRoom(room)}>
+                      <Button variant="danger" size="sm" onClick={() => handleDeleteBed(b)}>
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Delete</span>
                       </Button>
@@ -1337,144 +2030,8 @@ function DormitoryPageContent() {
                   </Card>
                 ))}
               </div>
-            )}
-          </div>
-
-          <Card padding="sm" className="flex flex-wrap items-end gap-3">
-            <Field label="Start date">
-              <DateInput
-                value={availStart}
-                onChange={(e) => setAvailStart(e.target.value)}
-                className="w-40"
-              />
-            </Field>
-            <Field label="End date (optional)">
-              <DateInput
-                value={availEnd}
-                onChange={(e) => setAvailEnd(e.target.value)}
-                className="w-40"
-              />
-            </Field>
-            <Button variant="secondary" size="sm" onClick={handleCheckAvailability}>
-              Check vacant beds
-            </Button>
-            {availableBedIds && (
-              <Button variant="ghost" size="sm" onClick={() => setAvailableBedIds(null)}>
-                Show all beds
-              </Button>
-            )}
-          </Card>
-
-          {beds.length === 0 && rooms.length > 0 && (
-            <Card padding="md" className="text-xs text-zinc-400">
-              Rooms are ready. Add beds to them to start tracking vacancies and
-              allocating residents — room details can still be edited above.
-            </Card>
+            </>
           )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleBeds.map((b) => (
-              <Card key={b.id} padding="md" className="space-y-3 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-semibold text-zinc-100">
-                        {b.bedIdentifier || b.spaceIdentifier} · {b.roomLabel}
-                      </div>
-                      <div className="text-xs text-zinc-400">
-                        {[b.propertyName || 'Standalone', b.bedType.replace('_', ' '), b.genderPolicy].join(' · ')}
-                      </div>
-                    </div>
-                    <Badge
-                      variant={
-                        b.operationalStatus === 'occupied'
-                          ? 'accent'
-                          : b.operationalStatus === 'maintenance'
-                            ? 'danger'
-                            : 'success'
-                      }
-                    >
-                      {b.operationalStatus}
-                    </Badge>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <Badge
-                      variant={
-                        b.housekeepingStatus === 'clean'
-                          ? 'success'
-                          : b.housekeepingStatus === 'dirty'
-                            ? 'warning'
-                            : 'danger'
-                      }
-                    >
-                      {b.housekeepingStatus}
-                    </Badge>
-                    <span className="font-semibold text-zinc-200 tabular-nums">
-                      {bedRateSummary(b)}
-                    </span>
-                    <span className="text-zinc-400 tabular-nums">
-                      Dep {formatPaise(b.securityDepositPaise)}
-                    </span>
-                  </div>
-
-                  {b.activeResidentName && (
-                    <div className="text-xs text-emerald-300">
-                      Resident: {b.activeResidentName}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-800/80">
-                  {b.housekeepingStatus !== 'clean' && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleBedQuickUpdate(b.id, { housekeepingStatus: 'clean' })}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Mark clean</span>
-                    </Button>
-                  )}
-                  {b.housekeepingStatus === 'clean' && b.operationalStatus !== 'occupied' && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleBedQuickUpdate(b.id, { housekeepingStatus: 'dirty' })}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Mark dirty</span>
-                    </Button>
-                  )}
-                  {b.operationalStatus !== 'occupied' && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        handleBedQuickUpdate(b.id, {
-                          operationalStatus:
-                            b.operationalStatus === 'maintenance' ? 'available' : 'maintenance',
-                        })
-                      }
-                    >
-                      <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {b.operationalStatus === 'maintenance' ? 'End maintenance' : 'Maintenance'}
-                      </span>
-                    </Button>
-                  )}
-                  <Button variant="secondary" size="sm" onClick={() => openEditBedModal(b)}>
-                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Edit</span>
-                  </Button>
-                  <Button variant="danger" size="sm" onClick={() => handleDeleteBed(b)}>
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Delete</span>
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -1510,9 +2067,37 @@ function DormitoryPageContent() {
                   {r.guardianOrOrg && (
                     <div className="text-xs text-zinc-400">{r.guardianOrOrg}</div>
                   )}
-                  {r.idProofNumber && (
-                    <div className="text-xs text-zinc-500">ID: {r.idProofNumber}</div>
+                  {(r.idProofMasked || r.idProofNumber) && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+                      <span className="font-mono">
+                        {r.idProofType || 'ID'}: {r.idProofMasked || r.idProofNumber}
+                      </span>
+                      {canManageDorm && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setRevealResidentTarget({ id: r.id, name: r.name })
+                          }
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reveal</span>
+                        </Button>
+                      )}
+                    </div>
                   )}
+                  <div className="pt-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setDocsResidentTarget({ id: r.id, name: r.name })
+                      }
+                    >
+                      <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <span>ID documents</span>
+                    </Button>
+                  </div>
                 </Card>
               ))}
             </div>
@@ -1847,12 +2432,40 @@ function DormitoryPageContent() {
         }
       >
         <form id="new-dorm-alloc" onSubmit={handleCreateAllocation} className="space-y-4">
+          {bedFloorOptions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAlFloorFilter('')}
+                className={`rounded-full px-2.5 py-1 text-[11px] border ${
+                  !alFloorFilter
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                All floors
+              </button>
+              {bedFloorOptions.map((fl) => (
+                <button
+                  key={fl.id}
+                  type="button"
+                  onClick={() => setAlFloorFilter(fl.id)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] border ${
+                    alFloorFilter === fl.id
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {fl.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Bed" required>
-              <Select
+              <SearchablePicker
                 value={alBedId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setAlBedId(id);
                   const found = beds.find((b) => b.id === id);
                   if (found) {
@@ -1862,23 +2475,44 @@ function DormitoryPageContent() {
                     setAlDepositPaidRupees((found.securityDepositPaise / 100).toFixed(2));
                   }
                 }}
-                required
-              >
-                {beds.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.spaceIdentifier} ({b.roomLabel}) — {bedRateSummary(b)}
-                  </option>
-                ))}
-              </Select>
+                placeholder="Search bed #, room, floor..."
+                ariaLabel="Select dormitory bed"
+                options={beds
+                  .filter(
+                    (b) => !alFloorFilter || (b.floorId || 'unassigned') === alFloorFilter,
+                  )
+                  .map((b) => ({
+                    value: b.id,
+                    label: `${b.spaceIdentifier} (${b.roomLabel})`,
+                    sublabel: [b.floorName, bedRateSummary(b), b.genderPolicy]
+                      .filter(Boolean)
+                      .join(' · '),
+                    badge:
+                      b.operationalStatus === 'occupied'
+                        ? 'Occupied'
+                        : b.housekeepingStatus,
+                    searchText: `${b.buildingName ?? ''} ${b.floorName ?? ''} ${b.bedIdentifier ?? ''}`,
+                  }))}
+              />
             </Field>
             <Field label="Resident" required>
-              <Select value={alResidentId} onChange={(e) => setAlResidentId(e.target.value)} required>
-                {residents.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} {r.phone ? `(${r.phone})` : ''}
-                  </option>
-                ))}
-              </Select>
+              <SearchablePicker
+                value={alResidentId}
+                onChange={setAlResidentId}
+                placeholder="Search resident by name, phone, last 4 ID..."
+                ariaLabel="Select resident"
+                onCreateNew={() => setQuickResidentOpen(true)}
+                createNewLabel="New resident"
+                options={residents.map((r) => ({
+                  value: r.id,
+                  label: r.name,
+                  sublabel: [r.phone, r.idProofMasked || r.idProofNumber]
+                    .filter(Boolean)
+                    .join(' · '),
+                  badge: r.hasIdProof ? r.idProofType || 'ID' : 'No ID',
+                  searchText: r.idProofLast4 ?? '',
+                }))}
+              />
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2086,73 +2720,236 @@ function DormitoryPageContent() {
               </div>
             </div>
 
-            {/* Fee charges */}
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-zinc-100">Fee charges</h3>
-              {(ledgerAlloc.charges ?? []).map((c) => (
-                <div
-                  key={c.id}
-                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2"
+            {/* Quick actions inside ledger */}
+            {(ledgerAlloc.status === 'reserved' || ledgerAlloc.status === 'active') && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setDocsResidentTarget({
+                      id: ledgerAlloc.residentId,
+                      name: ledgerAlloc.residentName || ledgerAlloc.allocationNumber,
+                    })
+                  }
                 >
-                  <div>
-                    <div className="font-mono text-zinc-200">
-                      {c.chargeNumber} · {c.chargeType} ({c.status})
-                    </div>
-                    <div className="text-zinc-500">
-                      {c.periodStart} → {c.periodEnd} · Due {c.dueDate}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {c.balancePaise > 0 && c.status !== 'void' && (
-                      <NotificationActionButtons
-                        triggerType="dorm_fee_due"
-                        entityId={c.id}
-                        whatsAppLabel="Remind"
-                      />
-                    )}
-                    <div className="text-right tabular-nums">
-                      <div className="font-semibold text-zinc-100">{formatPaise(c.netAmountPaise)}</div>
-                      <div className="text-zinc-400">Bal: {formatPaise(c.balancePaise)}</div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-
-              <form onSubmit={handleAddCharge} className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2">
-                <Select
-                  value={chgType}
-                  onChange={(e) => setChgType(e.target.value as DormFeeChargeType)}
-                >
-                  <option value="bed_fee">Bed fee</option>
-                  <option value="mess_utility">Mess / Utility</option>
-                  <option value="late_fee">Late fee</option>
-                  <option value="discount">Discount</option>
-                  <option value="other">Other</option>
-                </Select>
-                <DateInput
-                  value={chgPeriodStart}
-                  onChange={(e) => setChgPeriodStart(e.target.value)}
-                />
-                <DateInput
-                  value={chgPeriodEnd}
-                  onChange={(e) => setChgPeriodEnd(e.target.value)}
-                />
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={chgAmountRupees}
-                  onChange={(e) => {
-                    setChgAmountRupees(e.target.value);
-                    setChgDueDate(chgPeriodStart);
-                  }}
-                  placeholder="Amount ₹"
-                  required
-                />
-                <Button type="submit" variant="secondary" size="sm" loading={isAddingCharge}>
-                  Add charge
+                  <FolderLock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                  <span>Resident IDs</span>
                 </Button>
-              </form>
-            </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openEditAllocation(ledgerAlloc)}
+                >
+                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Edit allocation</span>
+                </Button>
+                {ledgerAlloc.status === 'active' && canManageDormAllocation(ledgerAlloc) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRevertTarget(ledgerAlloc);
+                      setRevertReason('');
+                    }}
+                  >
+                    <Undo2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                    <span>Revert move-in</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Fee charges */}
+            {(() => {
+              const allCharges = ledgerAlloc.charges ?? [];
+              const activeCharges = allCharges.filter((c) => c.status !== 'void');
+              const voidedCharges = allCharges.filter((c) => c.status === 'void');
+              const prefillRepost = (c: (typeof allCharges)[number]) => {
+                setChgType(c.chargeType);
+                setChgPeriodStart(c.periodStart);
+                setChgPeriodEnd(c.periodEnd);
+                setChgDueDate(c.dueDate);
+                setChgAmountRupees((c.baseAmountPaise / 100).toFixed(2));
+                setChgReplacesId(c.id);
+              };
+              return (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Fee charges ({activeCharges.length})
+                  </h3>
+                  {activeCharges.length === 0 ? (
+                    <p className="text-zinc-500">No active fee charges.</p>
+                  ) : (
+                    activeCharges.map((c) => {
+                      const taxSummary = formatChargeTaxSummary(c);
+                      return (
+                        <div
+                          key={c.id}
+                          className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-start justify-between gap-2"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-mono text-zinc-200">
+                              {c.chargeNumber} · {c.chargeType} ({c.status})
+                              {c.replacesChargeId && (
+                                <Badge variant="warning" className="ml-2">
+                                  Amended
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="text-zinc-500">
+                              {c.periodStart} → {c.periodEnd} · Due {c.dueDate}
+                            </div>
+                            {taxSummary && (
+                              <div className="text-zinc-400 text-[11px] tabular-nums">
+                                {taxSummary}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {c.balancePaise > 0 && (
+                              <NotificationActionButtons
+                                triggerType="dorm_fee_due"
+                                entityId={c.id}
+                                whatsAppLabel="Remind"
+                              />
+                            )}
+                            {canManageDormAllocation(ledgerAlloc) &&
+                              c.status !== 'waived' &&
+                              c.paidAmountPaise === 0 && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => openVoidCharge(c.id, c.chargeNumber)}
+                                >
+                                  Void
+                                </Button>
+                              )}
+                            <div className="text-right tabular-nums">
+                              <div className="font-semibold text-zinc-100">
+                                {formatPaise(c.netAmountPaise)}
+                              </div>
+                              <div className="text-zinc-400">
+                                Bal: {formatPaise(c.balancePaise)}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {voidedCharges.length > 0 && (
+                    <details className="rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-2">
+                      <summary className="cursor-pointer select-none text-[11px] font-medium text-zinc-400">
+                        Voided charges ({voidedCharges.length})
+                      </summary>
+                      <div className="mt-2 space-y-1.5">
+                        {voidedCharges.map((c) => {
+                          const taxSummary = formatChargeTaxSummary(c);
+                          return (
+                            <div
+                              key={c.id}
+                              className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800/60 flex items-start justify-between gap-2"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="font-mono line-through text-zinc-500">
+                                  {c.chargeNumber} · {c.chargeType} (void)
+                                </div>
+                                <div className="text-zinc-500 text-[11px]">
+                                  {c.periodStart} → {c.periodEnd} · Due {c.dueDate}
+                                  {c.voidedAt ? ` · ${formatAuditTimestamp(c.voidedAt)}` : ''}
+                                </div>
+                                {c.voidReason && (
+                                  <div className="text-zinc-500 text-[11px]">
+                                    Reason: {c.voidReason}
+                                  </div>
+                                )}
+                                {taxSummary && (
+                                  <div className="text-zinc-600 text-[11px] tabular-nums">
+                                    {taxSummary}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="text-right tabular-nums">
+                                  <div className="font-semibold line-through text-zinc-500">
+                                    {formatPaise(c.netAmountPaise)}
+                                  </div>
+                                </div>
+                                {canManageDormAllocation(ledgerAlloc) &&
+                                  ledgerAlloc.status !== 'cancelled' && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => prefillRepost(c)}
+                                    >
+                                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                      <span>Repost</span>
+                                    </Button>
+                                  )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
+
+                  {chgReplacesId && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      <span>
+                        Reposting replacement for voided charge{' '}
+                        <span className="font-mono">{chgReplacesId}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="underline hover:text-amber-100"
+                        onClick={() => setChgReplacesId(null)}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleAddCharge} className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2">
+                    <Select
+                      value={chgType}
+                      onChange={(e) => setChgType(e.target.value as DormFeeChargeType)}
+                    >
+                      <option value="bed_fee">Bed fee</option>
+                      <option value="prorated_fee">Prorated bed fee</option>
+                      <option value="mess_utility">Mess / Utility</option>
+                      <option value="late_fee">Late fee</option>
+                      <option value="discount">Discount</option>
+                      <option value="other">Other</option>
+                    </Select>
+                    <DateInput
+                      value={chgPeriodStart}
+                      onChange={(e) => setChgPeriodStart(e.target.value)}
+                    />
+                    <DateInput
+                      value={chgPeriodEnd}
+                      onChange={(e) => setChgPeriodEnd(e.target.value)}
+                    />
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={chgAmountRupees}
+                      onChange={(e) => {
+                        setChgAmountRupees(e.target.value);
+                        setChgDueDate(chgPeriodStart);
+                      }}
+                      placeholder="Amount ₹"
+                      required
+                    />
+                    <Button type="submit" variant="secondary" size="sm" loading={isAddingCharge}>
+                      {chgReplacesId ? 'Post replacement' : 'Add charge'}
+                    </Button>
+                  </form>
+                </div>
+              );
+            })()}
 
             {/* Fee payments */}
             <div className="space-y-2 pt-2 border-t border-zinc-800">
@@ -2248,6 +3045,87 @@ function DormitoryPageContent() {
                   Record deposit
                 </Button>
               </form>
+            </div>
+
+            {/* Activity & Audit Trail */}
+            <div className="space-y-2 pt-2 border-t border-zinc-800">
+              <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                <History className="w-4 h-4 text-zinc-400" aria-hidden="true" />
+                <span>Activity &amp; audit trail</span>
+              </h3>
+              {(ledgerAlloc.auditLogs ?? []).length === 0 ? (
+                <p className="text-zinc-500">No audit entries recorded yet.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {(ledgerAlloc.auditLogs ?? []).map((entry) => {
+                    const meta = DORM_AUDIT_ACTION_META[entry.action] ?? {
+                      label: entry.action,
+                      variant: 'neutral' as BadgeVariant,
+                    };
+                    const chargeAdj = entry.changes?.chargeAdjustment as
+                      | { oldTotalPaise?: number; newTotalPaise?: number; deltaPaise?: number }
+                      | undefined;
+                    const fieldDiffs = formatHospitalityAuditDiffs(entry.changes, {
+                      bed: (bid) => {
+                        const found = beds.find((b) => b.id === bid);
+                        return found
+                          ? `${found.bedIdentifier} (${found.roomLabel})`
+                          : bid;
+                      },
+                    });
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                            <span className="text-zinc-300">
+                              {entry.actorName || entry.actorEmail || entry.actorUserId || 'System'}
+                            </span>
+                          </div>
+                          <span className="text-zinc-500 font-mono text-[11px]">
+                            {formatAuditTimestamp(entry.createdAt)}
+                          </span>
+                        </div>
+                        {entry.reason && (
+                          <div className="text-zinc-400">Reason: {entry.reason}</div>
+                        )}
+                        {fieldDiffs.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {fieldDiffs.map((d) => (
+                              <span
+                                key={d.key}
+                                className="rounded-md bg-zinc-900 border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 tabular-nums"
+                              >
+                                <span className="text-zinc-500">{d.label}:</span>{' '}
+                                <span className="text-zinc-400">{d.before}</span> →{' '}
+                                <span className="text-zinc-100 font-medium">{d.after}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {chargeAdj && (
+                          <div className="text-amber-300/90 tabular-nums text-[11px]">
+                            Bed fee voided &amp; reposted:{' '}
+                            {formatPaise(chargeAdj.oldTotalPaise ?? 0)} →{' '}
+                            {formatPaise(chargeAdj.newTotalPaise ?? 0)} (delta{' '}
+                            {formatPaise(chargeAdj.deltaPaise ?? 0)})
+                          </div>
+                        )}
+                        {entry.action === 'move_in_reverted' &&
+                          typeof entry.changes?.previousCheckedInAt === 'string' && (
+                            <div className="text-zinc-500 text-[11px]">
+                              Original move-in:{' '}
+                              {formatAuditTimestamp(entry.changes.previousCheckedInAt)}
+                            </div>
+                          )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2386,6 +3264,256 @@ function DormitoryPageContent() {
           </div>
         </form>
       </Modal>
+
+      {/* Edit Allocation Modal */}
+      <Modal
+        open={Boolean(editAllocTarget)}
+        onClose={() => setEditAllocTarget(null)}
+        title={`Edit allocation · ${editAllocTarget?.allocationNumber || ''}`}
+        description={
+          canManageEditAlloc
+            ? 'Changes to bed, dates, billing cycle, fee, due day, or GST void pending system-generated bed fee charges and repost amended charges with full audit history. Partially/fully paid charges must be reversed first; manually added charges are preserved.'
+            : 'Front-desk staff can update notes. Managers/owners are required to modify bed, dates, cycle, fee, deposit, due day, or GST.'
+        }
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditAllocTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="edit-dorm-alloc" variant="primary" loading={isUpdatingAlloc}>
+              Save changes
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-dorm-alloc" onSubmit={handleUpdateAllocation} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Bed">
+              <Select
+                value={editBedId}
+                onChange={(e) => setEditBedId(e.target.value)}
+                disabled={!canManageEditAlloc}
+              >
+                {beds.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.bedIdentifier} ({b.roomLabel}) — {bedRateSummary(b)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Billing cycle">
+              <Select
+                value={editCycle}
+                onChange={(e) => setEditCycle(e.target.value as DormBillingCycle)}
+                disabled={!canManageEditAlloc}
+              >
+                <option value="monthly">Monthly</option>
+                <option value="weekly">Weekly</option>
+                <option value="daily">Daily</option>
+              </Select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Start date">
+              <DateInput
+                value={editStartDate}
+                onChange={(e) => setEditStartDate(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+            <Field label="End date (blank = ongoing)">
+              <DateInput
+                value={editEndDate}
+                onChange={(e) => setEditEndDate(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Fee amount (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={editFeeRupees}
+                onChange={(e) => setEditFeeRupees(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+            <Field label="Security deposit (₹)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={editDepositRupees}
+                onChange={(e) => setEditDepositRupees(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+            <Field label="Due day (1-31)">
+              <Input
+                type="number"
+                min="1"
+                max="31"
+                value={editDueDay}
+                onChange={(e) => setEditDueDay(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <Field label="Tax / GST Rate (%)">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={editGstPercent}
+                onChange={(e) => setEditGstPercent(e.target.value)}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+            <Field label="SAC Code">
+              <Input
+                value={editSacCode}
+                onChange={(e) => setEditSacCode(e.target.value.toUpperCase())}
+                maxLength={16}
+                disabled={!canManageEditAlloc}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-xs text-zinc-300 pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editTaxInclusive}
+                onChange={(e) => setEditTaxInclusive(e.target.checked)}
+                disabled={!canManageEditAlloc}
+                className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+              />
+              <span>Fee includes tax</span>
+            </label>
+          </div>
+          <Field label="Notes">
+            <Textarea value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
+          </Field>
+          {canManageEditAlloc && (
+            <Field
+              label="Reason for amendment"
+              hint="Required (min 5 characters) whenever bed, dates, cycle, fee, deposit, due day, or GST changes. Logged permanently in the audit trail."
+            >
+              <Textarea
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="e.g. Corrected wrong monthly fee or start date"
+              />
+            </Field>
+          )}
+        </form>
+      </Modal>
+
+      {/* Revert Move-In Modal */}
+      <Modal
+        open={Boolean(revertTarget)}
+        onClose={() => setRevertTarget(null)}
+        title={`Revert move-in · ${revertTarget?.allocationNumber || ''}`}
+        description="Returns this allocation to Reserved and releases the bed back to Available without marking it dirty. Original move-in timestamp is preserved in the audit trail."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRevertTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="revert-dorm-movein"
+              variant="danger"
+              loading={isRevertingMoveIn}
+            >
+              Confirm revert move-in
+            </Button>
+          </>
+        }
+      >
+        <form id="revert-dorm-movein" onSubmit={handleRevertMoveIn} className="space-y-4">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+            Blocked if any fee charges, payments, or deposit transactions were recorded after
+            move-in — void or reverse those first so no money movement can be hidden.
+          </div>
+          <Field label="Reason for reverting move-in" required>
+            <Textarea
+              value={revertReason}
+              onChange={(e) => setRevertReason(e.target.value)}
+              placeholder="e.g. Clicked move-in on wrong bed; resident has not arrived"
+              required
+              minLength={5}
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Void Fee Charge Modal */}
+      <Modal
+        open={Boolean(voidTarget)}
+        onClose={() => setVoidTarget(null)}
+        title={`Void fee charge · ${voidTarget?.chargeNumber || ''}`}
+        description="This marks the charge void (never deleted) and records your user ID, timestamp, and reason in the audit trail. Charges with applied payments must have those payments reversed first."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setVoidTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="void-dorm-charge"
+              variant="danger"
+              loading={isVoidingCharge}
+            >
+              Confirm void charge
+            </Button>
+          </>
+        }
+      >
+        <form id="void-dorm-charge" onSubmit={handleVoidCharge} className="space-y-4">
+          <Field label="Reason for voiding charge" required>
+            <Textarea
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="e.g. Duplicate charge posted in error"
+              required
+              minLength={5}
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      <EntityDocumentsModal
+        open={Boolean(docsResidentTarget)}
+        title={`Resident ID · ${docsResidentTarget?.name ?? ''}`}
+        entityType="dorm_resident_id"
+        entityId={docsResidentTarget?.id ?? ''}
+        defaultCategory="aadhaar_kyc"
+        onClose={() => setDocsResidentTarget(null)}
+      />
+
+      <QuickGuestModal
+        open={quickResidentOpen}
+        onClose={() => setQuickResidentOpen(false)}
+        mode="dormitory"
+        existingRecords={residents}
+        onCreated={(record) => {
+          const res = record as DormResident;
+          setResidents((prev) => [res, ...prev.filter((r) => r.id !== res.id)]);
+          setAlResidentId(res.id);
+        }}
+      />
+
+      <RevealIdModal
+        open={Boolean(revealResidentTarget)}
+        onClose={() => setRevealResidentTarget(null)}
+        subjectName={revealResidentTarget?.name ?? ''}
+        onReveal={(reason) =>
+          revealDormResidentId(revealResidentTarget!.id, reason)
+        }
+      />
     </main>
   );
 }

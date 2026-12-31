@@ -269,7 +269,12 @@ export class ExportsService implements OnModuleInit {
       );
 
       const tenants = await q(
-        `SELECT * FROM public.tenants WHERE organization_id = $1 ORDER BY created_at;`,
+        `SELECT id, organization_id, tenant_type, name, contact_person, phone,
+                alternate_phone, email, id_proof_type, id_proof_masked,
+                id_proof_last4, permanent_address, emergency_contact_name,
+                emergency_contact_phone, notes, tax_id, tax_state_name,
+                status, created_at, updated_at
+         FROM public.tenants WHERE organization_id = $1 ORDER BY created_at;`,
       );
       const leases = await q(
         `SELECT * FROM public.leases WHERE organization_id = $1 ORDER BY created_at;`,
@@ -314,7 +319,10 @@ export class ExportsService implements OnModuleInit {
         `SELECT * FROM public.lodge_rooms WHERE organization_id = $1 ORDER BY created_at;`,
       );
       const lodge_guests = await q(
-        `SELECT * FROM public.lodge_guests WHERE organization_id = $1 ORDER BY created_at;`,
+        `SELECT id, organization_id, name, phone, email, id_proof_type,
+                id_proof_masked, id_proof_last4, address, nationality,
+                tax_id, tax_state_name, notes, status, created_at, updated_at
+         FROM public.lodge_guests WHERE organization_id = $1 ORDER BY created_at;`,
       );
       const lodge_reservations = await q(
         `SELECT * FROM public.lodge_reservations WHERE organization_id = $1 ORDER BY created_at;`,
@@ -333,7 +341,11 @@ export class ExportsService implements OnModuleInit {
         `SELECT * FROM public.dorm_beds WHERE organization_id = $1 ORDER BY created_at;`,
       );
       const dorm_residents = await q(
-        `SELECT * FROM public.dorm_residents WHERE organization_id = $1 ORDER BY created_at;`,
+        `SELECT id, organization_id, name, phone, email, id_proof_type,
+                id_proof_masked, id_proof_last4, emergency_contact_name,
+                emergency_contact_phone, guardian_or_org, permanent_address,
+                notes, status, created_at, updated_at
+         FROM public.dorm_residents WHERE organization_id = $1 ORDER BY created_at;`,
       );
       const dorm_allocations = await q(
         `SELECT * FROM public.dorm_allocations WHERE organization_id = $1 ORDER BY created_at;`,

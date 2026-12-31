@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
   Building2,
+  Eye,
   FileText,
   FolderLock,
   Mail,
@@ -18,14 +19,17 @@ import {
   Users,
 } from 'lucide-react';
 import type { Tenant, TenantStatus, TenantType } from '@/types';
-import { EntityDocumentsModal } from '@nexestate/pos-ui';
+import { EntityDocumentsModal, RevealIdModal } from '@nexestate/pos-ui';
 import {
   createTenant,
   deleteTenant,
   fetchTenantsPage,
   formatPaise,
+  revealTenantId,
   updateTenant,
 } from '@/lib/api';
+import { useAuth } from '@/context/auth-context';
+import { hasModuleAccess } from '@/lib/workspace-access';
 import {
   Badge,
   Button,
@@ -57,6 +61,8 @@ function TenantsPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const confirm = useConfirm();
+  const { profile } = useAuth();
+  const canManageTenancy = hasModuleAccess(profile, 'tenancy', 'manage');
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [page, setPage] = useState(1);
@@ -91,6 +97,7 @@ function TenantsPageContent() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [docsTenant, setDocsTenant] = useState<Tenant | null>(null);
+  const [revealTenantTarget, setRevealTenantTarget] = useState<Tenant | null>(null);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -168,7 +175,7 @@ function TenantsPageContent() {
     setAlternatePhone(t.alternatePhone || '');
     setEmail(t.email || '');
     setIdProofType(t.idProofType || 'aadhaar');
-    setIdProofNumber(t.idProofNumber || '');
+    setIdProofNumber('');
     setPermanentAddress(t.permanentAddress || '');
     setEmergencyContactName(t.emergencyContactName || '');
     setEmergencyContactPhone(t.emergencyContactPhone || '');
@@ -197,8 +204,11 @@ function TenantsPageContent() {
           phone: phone.trim() || null,
           alternatePhone: alternatePhone.trim() || null,
           email: email.trim() || null,
-          idProofType: idProofNumber.trim() ? idProofType : null,
-          idProofNumber: idProofNumber.trim() || null,
+          idProofType:
+            idProofNumber.trim() || editingTenant.hasIdProof
+              ? idProofType
+              : undefined,
+          idProofNumber: idProofNumber.trim() || undefined,
           permanentAddress: permanentAddress.trim() || null,
           emergencyContactName: emergencyContactName.trim() || null,
           emergencyContactPhone: emergencyContactPhone.trim() || null,
@@ -430,6 +440,15 @@ function TenantsPageContent() {
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {canManageTenancy && (t.hasIdProof || t.idProofMasked || t.idProofNumber) && (
+                        <IconButton
+                          aria-label={`Reveal ID for ${t.name}`}
+                          title="Reveal full ID (audit logged)"
+                          onClick={() => setRevealTenantTarget(t)}
+                        >
+                          <Eye className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                        </IconButton>
+                      )}
                       <IconButton
                         aria-label={`KYC documents for ${t.name}`}
                         title="KYC Documents (Government ID / Tax ID / Agreement)"
@@ -470,9 +489,10 @@ function TenantsPageContent() {
                         <span className="truncate">{t.email}</span>
                       </p>
                     )}
-                    {t.idProofNumber && (
+                    {(t.idProofMasked || t.idProofNumber) && (
                       <p className="text-[11px] text-zinc-500 uppercase tracking-wide">
-                        {t.idProofType || 'ID'}: <span className="font-mono">{t.idProofNumber}</span>
+                        {t.idProofType || 'ID'}:{' '}
+                        <span className="font-mono">{t.idProofMasked || t.idProofNumber}</span>
                       </p>
                     )}
                   </div>
@@ -653,11 +673,24 @@ function TenantsPageContent() {
               </Select>
             </Field>
             <Field label="ID proof number" hint={PRIVATE_RECORD_HINT}>
-              <Input
-                value={idProofNumber}
-                onChange={(e) => setIdProofNumber(e.target.value)}
-                placeholder="Masked / Reference ID"
-              />
+              <div className="space-y-1">
+                <Input
+                  value={idProofNumber}
+                  onChange={(e) => setIdProofNumber(e.target.value)}
+                  placeholder={
+                    editingTenant && (editingTenant.idProofMasked || editingTenant.idProofNumber)
+                      ? 'Leave blank to keep current ID'
+                      : 'Masked / Reference ID'
+                  }
+                  autoComplete="off"
+                />
+                {editingTenant && (editingTenant.idProofMasked || editingTenant.idProofNumber) && (
+                  <p className="text-[11px] text-zinc-500">
+                    Current: <span className="font-mono">{editingTenant.idProofMasked || editingTenant.idProofNumber}</span>.
+                    Enter a new value to replace it.
+                  </p>
+                )}
+              </div>
             </Field>
           </div>
 
@@ -721,6 +754,13 @@ function TenantsPageContent() {
         entityId={docsTenant?.id ?? ''}
         defaultCategory="aadhaar_kyc"
         onClose={() => setDocsTenant(null)}
+      />
+
+      <RevealIdModal
+        open={Boolean(revealTenantTarget)}
+        onClose={() => setRevealTenantTarget(null)}
+        subjectName={revealTenantTarget?.name ?? ''}
+        onReveal={(reason) => revealTenantId(revealTenantTarget!.id, reason)}
       />
     </main>
   );

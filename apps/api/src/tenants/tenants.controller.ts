@@ -23,6 +23,7 @@ import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentOrg } from '../common/decorators/current-org.decorator.js';
 import type { AccessLevel } from '../common/types.js';
 import { IdParamDto } from '../common/dto/params.dto.js';
+import { RevealIdProofDto } from '../common/dto/pii.dto.js';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
 import { TenantsQueryDto } from './dto/tenants-query.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
@@ -94,6 +95,22 @@ export class TenantsController {
   @RequireAccess('tenancy', 'manage')
   create(@CurrentOrg() orgId: string, @Body() dto: CreateTenantDto) {
     return this.tenantsService.createTenant(orgId, dto);
+  }
+
+  @Post(':id/reveal-id')
+  @RequireAccess('tenancy', 'manage')
+  async revealId(
+    @CurrentOrg() orgId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param() { id }: IdParamDto,
+    @Body() dto: RevealIdProofDto,
+  ) {
+    const propertyIds = await this.tenantsService.getPropertyIdsForTenant(
+      orgId,
+      id,
+    );
+    this.assertTenantScope(user, 'manage', propertyIds);
+    return this.tenantsService.revealTenantId(orgId, id, dto.reason, user);
   }
 
   @Put(':id')

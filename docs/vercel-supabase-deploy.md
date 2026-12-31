@@ -2,6 +2,8 @@
 
 Three Vercel projects (`apps/api`, `apps/property-web`, `apps/pos-web`) backed by one Supabase project.
 
+If you host the API container on Render Free or Railway Free instead (with GitHub Actions replacing Vercel Cron), see [`render-railway-deploy.md`](./render-railway-deploy.md).
+
 ## 1. Supabase Free tier settings
 
 1. Create a Supabase project. Pick the region closest to your users; the API
@@ -92,6 +94,8 @@ must set the database and auth values.
 | `PLATFORM_ADMIN_EMAILS`            | empty                         | comma-separated emails; production boot requires `SUPABASE_URL` + `SUPABASE_SECRET_KEY` so ownership can be verified                          |
 | `TWO_FACTOR_SECRET`                | dev fallback                  | required in production: long random value used to encrypt TOTP secrets and sign 2FA grants                                                    |
 | `COOKIE_SECRET`                    | dev fallback                  | required in production: long random value used to sign cookies                                                                                |
+| `PII_ENCRYPTION_KEY`               | dev fallback                  | required in production: long random value used to encrypt government ID proof numbers; keep stable or existing IDs become unreadable          |
+| `PII_KEY_VERSION`                  | `1`                           | integer key-version tag written with encrypted ID proof rows                                                                                  |
 | `TWO_FACTOR_ISSUER`                | `Nexestate`                   | label shown in authenticator apps                                                                                                             |
 | `TWO_FACTOR_GRANT_TTL_SECONDS`     | `43200`                       | lifetime of the signed post-2FA grant (12 hours)                                                                                              |
 | `SENTRY_DSN`                       | empty                         | optional Sentry DSN (SaaS or self-hosted); empty disables reporting                                                                           |

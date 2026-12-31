@@ -34,6 +34,70 @@ export class AvailableDormBedsQueryDto {
   @TrimOptionalString()
   @Matches(YMD_REGEX, { message: 'endDate must be YYYY-MM-DD' })
   endDate?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  propertyId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  buildingId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  floorId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  dormRoomId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsIn(DORM_GENDER_POLICIES)
+  genderPolicy?: DormGenderPolicy;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsIn(DORM_HOUSEKEEPING_STATUSES)
+  housekeepingStatus?: DormHousekeepingStatus;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  search?: string;
+}
+
+export class DormFloorAvailabilityQueryDto {
+  @IsOptional()
+  @TrimOptionalString()
+  @Matches(YMD_REGEX, { message: 'startDate must be YYYY-MM-DD' })
+  startDate?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @Matches(YMD_REGEX, { message: 'endDate must be YYYY-MM-DD' })
+  endDate?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  propertyId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  buildingId?: string;
 }
 
 export class DormBedsQueryDto {
@@ -63,6 +127,36 @@ export class DormBedsQueryDto {
   @TrimOptionalString()
   @IsIn(DORM_GENDER_POLICIES)
   genderPolicy?: DormGenderPolicy;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  buildingId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  floorId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  dormRoomId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(128)
+  search?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(64)
+  updatedSince?: string;
 }
 
 export class DormRoomsQueryDto extends DormBedsQueryDto {}
@@ -73,6 +167,12 @@ export class DormResidentsQueryDto {
   @IsString()
   @MaxLength(255)
   search?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(64)
+  updatedSince?: string;
 }
 
 export class DormAllocationsQueryDto {
@@ -92,4 +192,10 @@ export class DormAllocationsQueryDto {
   @IsString()
   @MaxLength(128)
   residentId?: string;
+
+  @IsOptional()
+  @TrimOptionalString()
+  @IsString()
+  @MaxLength(64)
+  updatedSince?: string;
 }

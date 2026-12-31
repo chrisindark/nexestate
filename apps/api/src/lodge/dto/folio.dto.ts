@@ -52,6 +52,11 @@ export class CreateLodgeChargeDto {
   @IsOptional()
   @IsBoolean()
   taxInclusive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(36)
+  replacesChargeId?: string;
 }
 
 export class VoidLodgeChargeDto {

@@ -1,0 +1,56 @@
+services:
+  - type: web
+    name: nexestate-api
+    runtime: docker
+    plan: free
+    branch: master
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PROJECT_NAME
+        value: nexestate
+      - key: API_PREFIX
+        value: api
+      - key: SWAGGER_ENABLED
+        value: "false"
+      - key: THROTTLE_ENABLED
+        value: "true"
+      - key: DATABASE_POOL_MAX
+        value: "3"
+      - key: DATABASE_IDLE_TIMEOUT_MS
+        value: "15000"
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      - key: SUPABASE_JWT_ALGORITHMS
+        value: ES256,RS256
+      - key: SIGNUP_GATE_MODE
+        value: approval_required
+      - key: CORS_ALLOW_CREDENTIALS
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: COOKIE_SECRET
+        sync: false
+      - key: TWO_FACTOR_SECRET
+        sync: false
+      - key: PII_ENCRYPTION_KEY
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM_EMAIL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false

@@ -68,6 +68,10 @@ export interface AppConfiguration {
     issuer: string;
     grantTtlSeconds: number;
   };
+  security: {
+    piiEncryptionKey: string;
+    piiKeyVersion: number;
+  };
   mail: {
     brevoApiKey?: string;
     fromEmail?: string;
@@ -112,6 +116,7 @@ export const LOCAL_DATABASE_URL =
  */
 export const DEV_COOKIE_SECRET = 'nexestate-dev-only-cookie-secret-change-me';
 export const DEV_TWO_FACTOR_SECRET = 'nexestate-dev-only-totp-secret-change-me';
+export const DEV_PII_ENCRYPTION_KEY = 'nexestate-dev-only-pii-key-change-me';
 
 function readString(key: string, fallback: string): string {
   const value = process.env[key]?.trim();
@@ -375,6 +380,13 @@ export default function configuration(): AppConfiguration {
         300,
         7 * 24 * 60 * 60,
       ),
+    },
+    security: {
+      piiEncryptionKey: readString(
+        'PII_ENCRYPTION_KEY',
+        DEV_PII_ENCRYPTION_KEY,
+      ),
+      piiKeyVersion: readInteger('PII_KEY_VERSION', 1, 1, 999),
     },
     mail: {
       // Brevo HTTP API transport. Both values are optional: when unset the

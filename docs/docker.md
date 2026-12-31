@@ -141,4 +141,6 @@ docker build -f apps/pos-web/Dockerfile -t nexestate-pos-web:local \
 `NEXT_PUBLIC_*` values are inlined at build time for production images, so
 pass live Supabase/Sentry/API values when building or deploying to Vercel /
 Render / Railway. Vercel setup is documented in
-[`vercel-supabase-deploy.md`](./vercel-supabase-deploy.md).
+[`vercel-supabase-deploy.md`](./vercel-supabase-deploy.md); Render Free and
+Railway Free API hosting (with GitHub Actions cron) is documented in
+[`render-railway-deploy.md`](./render-railway-deploy.md).

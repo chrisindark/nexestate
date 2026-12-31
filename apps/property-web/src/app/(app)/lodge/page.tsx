@@ -10,9 +10,12 @@ import {
   CheckCircle2,
   DoorClosed,
   DoorOpen,
+  Eye,
   FolderLock,
   History,
   IndianRupee,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
   Receipt,
@@ -44,7 +47,15 @@ import type {
 } from '@/types';
 import {
   EntityDocumentsModal,
+  HospitalityOfflineSyncPill,
   NotificationActionButtons,
+  QuickGuestModal,
+  RevealIdModal,
+  enqueueLodgeReservation,
+  isLikelyNetworkError,
+  readHospitalityCache,
+  saveHospitalitySyncMeta,
+  writeHospitalityCache,
 } from '@nexestate/pos-ui';
 import {
   addLodgeFolioCharge,
@@ -71,6 +82,7 @@ import {
   markNoShowLodgeReservation,
   recordLodgePayment,
   removeLodgeReservationGuest,
+  revealLodgeGuestId,
   reverseLodgePayment,
   revertCheckInLodgeReservation,
   rupeesToPaiseExact,
@@ -79,6 +91,10 @@ import {
   voidLodgeFolioCharge,
 } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
+import {
+  formatChargeTaxSummary,
+  formatHospitalityAuditDiffs,
+} from '@/lib/hospitality-display';
 import { useTabParam } from '@/lib/use-tab-param';
 import { hasModuleAccess } from '@/lib/workspace-access';
 import {
@@ -91,6 +107,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  SearchablePicker,
   Select,
   Skeleton,
   TabBar,
@@ -247,7 +264,17 @@ function LodgePageContent() {
   const [resSacCode, setResSacCode] = useState('996311');
   const [resTaxInclusive, setResTaxInclusive] = useState(false);
   const [resNotes, setResNotes] = useState('');
+  const [resCheckInNow, setResCheckInNow] = useState(false);
+  const [resFloorFilter, setResFloorFilter] = useState('');
   const [isSavingRes, setIsSavingRes] = useState(false);
+
+  // Fast flow: quick-add guest modal, floor grid, reveal ID
+  const [quickGuestOpen, setQuickGuestOpen] = useState(false);
+  const [quickGuestTarget, setQuickGuestTarget] = useState<'primary' | 'co_guest'>('primary');
+  const [roomsViewMode, setRoomsViewMode] = useState<'list' | 'grid'>('list');
+  const [roomSearch, setRoomSearch] = useState('');
+  const [roomFloorFilter, setRoomFloorFilter] = useState('');
+  const [revealTarget, setRevealTarget] = useState<{ id: string; name: string } | null>(null);
 
   // Edit Reservation Modal
   const [editResTarget, setEditResTarget] = useState<LodgeReservation | null>(null);
@@ -285,6 +312,7 @@ function LodgePageContent() {
   const [chgDesc, setChgDesc] = useState('');
   const [chgQty, setChgQty] = useState('1');
   const [chgAmountRupees, setChgAmountRupees] = useState('');
+  const [chgReplacesId, setChgReplacesId] = useState<string | null>(null);
   const [isAddingCharge, setIsAddingCharge] = useState(false);
 
   // Extend Stay Modal
@@ -334,8 +362,28 @@ function LodgePageContent() {
       setGuests(guestRows);
       setReservations(resRows);
       setFinanceAccounts(accRows.filter((a) => a.status === 'active'));
+      void writeHospitalityCache('lodge:rooms', roomRows);
+      void writeHospitalityCache('lodge:guests', guestRows);
+      void writeHospitalityCache('lodge:reservations', resRows);
+      void saveHospitalitySyncMeta('lodge:syncedAt', new Date().toISOString());
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load lodge data right now.');
+      if (isLikelyNetworkError(err)) {
+        const [cachedRooms, cachedGuests, cachedRes] = await Promise.all([
+          readHospitalityCache<LodgeRoom[]>('lodge:rooms'),
+          readHospitalityCache<LodgeGuest[]>('lodge:guests'),
+          readHospitalityCache<LodgeReservation[]>('lodge:reservations'),
+        ]);
+        if (cachedRooms || cachedGuests || cachedRes) {
+          if (cachedRooms) setRooms(cachedRooms);
+          if (cachedGuests) setGuests(cachedGuests);
+          if (cachedRes) setReservations(cachedRes);
+          setError('Offline mode: showing cached lodge snapshot. New bookings will queue for sync.');
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load lodge data right now.');
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load lodge data right now.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -398,20 +446,94 @@ function LodgePageContent() {
     return list;
   }, [unconfiguredSpaces, editingRoom]);
 
-  const openNewReservation = useCallback(() => {
-    const firstRoom = rooms.find((r) => r.isSellable && r.operationalStatus !== 'maintenance') ?? rooms[0];
-    setResRoomId(firstRoom?.id || '');
-    setResRateRupees(firstRoom ? (firstRoom.baseNightlyRatePaise / 100).toFixed(2) : '');
-    setResGuestId(guests[0]?.id || '');
-    setResAdditionalGuestIds([]);
-    const today = todayKolkataInput();
-    setResCheckIn(today);
-    setResCheckOut(addDaysYmdClient(today, 1));
-    setResAdults('1');
-    setResChildren('0');
-    setResNotes('');
-    setIsResOpen(true);
-  }, [rooms, guests]);
+  const openNewReservation = useCallback(
+    (prefillRoomId?: string) => {
+      const targetRoom =
+        (prefillRoomId ? rooms.find((r) => r.id === prefillRoomId) : undefined) ??
+        rooms.find((r) => r.isSellable && r.operationalStatus !== 'maintenance') ??
+        rooms[0];
+      setResRoomId(targetRoom?.id || '');
+      setResRateRupees(targetRoom ? (targetRoom.baseNightlyRatePaise / 100).toFixed(2) : '');
+      setResGuestId(guests[0]?.id || '');
+      setResAdditionalGuestIds([]);
+      setResFloorFilter('');
+      setResCheckInNow(false);
+      const today = todayKolkataInput();
+      setResCheckIn(today);
+      setResCheckOut(addDaysYmdClient(today, 1));
+      setResAdults('1');
+      setResChildren('0');
+      setResNotes('');
+      setIsResOpen(true);
+    },
+    [rooms, guests],
+  );
+
+  const floorOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const rm of rooms) {
+      const key = rm.floorId || 'unassigned';
+      if (!map.has(key)) {
+        map.set(
+          key,
+          [rm.buildingName, rm.floorName || 'Unassigned Floor']
+            .filter(Boolean)
+            .join(' · '),
+        );
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [rooms]);
+
+  const visibleRooms = useMemo(() => {
+    if (!availableRoomIds) return rooms;
+    return rooms.filter((r) => availableRoomIds.has(r.id));
+  }, [rooms, availableRoomIds]);
+
+  const filteredGridRooms = useMemo(() => {
+    const q = roomSearch.trim().toLowerCase();
+    return visibleRooms.filter((rm) => {
+      if (roomFloorFilter && (rm.floorId || 'unassigned') !== roomFloorFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return `${rm.spaceIdentifier} ${rm.spaceDisplayName} ${rm.roomCategory} ${rm.floorName ?? ''} ${rm.buildingName ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [visibleRooms, roomFloorFilter, roomSearch]);
+
+  const groupedRoomsByFloor = useMemo(() => {
+    const map = new Map<
+      string,
+      { label: string; rooms: LodgeRoom[]; cleanVacant: number; dirty: number; occupied: number }
+    >();
+    for (const rm of filteredGridRooms) {
+      const key = rm.floorId || 'unassigned';
+      const label = [rm.propertyName, rm.buildingName, rm.floorName || 'Unassigned Floor']
+        .filter(Boolean)
+        .join(' · ');
+      const group = map.get(key) ?? {
+        label,
+        rooms: [],
+        cleanVacant: 0,
+        dirty: 0,
+        occupied: 0,
+      };
+      group.rooms.push(rm);
+      if (rm.operationalStatus === 'occupied') group.occupied += 1;
+      else if (rm.housekeepingStatus === 'dirty') group.dirty += 1;
+      else if (
+        rm.isSellable &&
+        rm.operationalStatus !== 'maintenance' &&
+        rm.housekeepingStatus === 'clean'
+      ) {
+        group.cleanVacant += 1;
+      }
+      map.set(key, group);
+    }
+    return Array.from(map.entries()).map(([key, value]) => ({ key, ...value }));
+  }, [filteredGridRooms]);
 
   const openEditReservation = (res: LodgeReservation) => {
     setEditResTarget(res);
@@ -455,6 +577,7 @@ function LodgePageContent() {
       setPayRef('');
       setChgDesc('');
       setChgAmountRupees('');
+      setChgReplacesId(null);
       setCoGuestId('');
       setCoGuestRole('co_guest');
     } catch (err: unknown) {
@@ -581,26 +704,51 @@ function LodgePageContent() {
       return;
     }
     setIsSavingRes(true);
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? `idem-lres-${crypto.randomUUID().slice(0, 12)}`
+        : undefined;
+    const payload = {
+      roomId: resRoomId,
+      guestId: resGuestId,
+      additionalGuestIds: resAdditionalGuestIds.filter((gid) => gid !== resGuestId),
+      checkInDate: resCheckIn,
+      checkOutDate: resCheckOut,
+      adultsCount: Number.parseInt(resAdults, 10) || 1,
+      childrenCount: Number.parseInt(resChildren, 10) || 0,
+      nightlyRatePaise: ratePaise,
+      sacCode: resSacCode.trim() || undefined,
+      gstRateBps: Math.round((Number.parseFloat(resGstPercent || '0') || 0) * 100),
+      taxInclusive: resTaxInclusive,
+      notes: resNotes.trim() || undefined,
+      checkInImmediately: resCheckInNow,
+      clientIdempotencyKey: idempotencyKey,
+    };
     try {
-      const created = await createLodgeReservation({
-        roomId: resRoomId,
-        guestId: resGuestId,
-        additionalGuestIds: resAdditionalGuestIds.filter((gid) => gid !== resGuestId),
-        checkInDate: resCheckIn,
-        checkOutDate: resCheckOut,
-        adultsCount: Number.parseInt(resAdults, 10) || 1,
-        childrenCount: Number.parseInt(resChildren, 10) || 0,
-        nightlyRatePaise: ratePaise,
-        sacCode: resSacCode.trim() || undefined,
-        gstRateBps: Math.round((Number.parseFloat(resGstPercent || '0') || 0) * 100),
-        taxInclusive: resTaxInclusive,
-        notes: resNotes.trim() || undefined,
-      });
-      toast.success('Reservation confirmed', created.reservationNumber);
+      const created = await createLodgeReservation(payload);
+      toast.success(
+        resCheckInNow ? 'Walk-in checked in' : 'Reservation confirmed',
+        created.reservationNumber,
+      );
       setIsResOpen(false);
       await loadData();
     } catch (err: unknown) {
-      toast.error('Booking failed', err instanceof Error ? err.message : 'Unable to book room.');
+      if (isLikelyNetworkError(err)) {
+        const rm = rooms.find((r) => r.id === resRoomId);
+        const gst = guests.find((g) => g.id === resGuestId);
+        const queued = await enqueueLodgeReservation(
+          payload,
+          `${rm?.spaceIdentifier ?? 'Room'} · ${gst?.name ?? 'Guest'} (${resCheckIn} → ${resCheckOut})`,
+          resGuestId.startsWith('offline-lgst-') ? resGuestId : null,
+        );
+        toast.success(
+          'Booking queued offline',
+          `${queued.provisionalRef} will sync automatically when online.`,
+        );
+        setIsResOpen(false);
+      } else {
+        toast.error('Booking failed', err instanceof Error ? err.message : 'Unable to book room.');
+      }
     } finally {
       setIsSavingRes(false);
     }
@@ -875,10 +1023,13 @@ function LodgePageContent() {
         description: chgDesc.trim(),
         quantity: Number.parseInt(chgQty, 10) || 1,
         unitAmountPaise: unitPaise,
+        replacesChargeId: chgReplacesId ?? undefined,
       });
       setFolioRes(updated);
       setChgDesc('');
+      setChgQty('1');
       setChgAmountRupees('');
+      setChgReplacesId(null);
       toast.success('Charge posted to folio');
       await loadData();
     } catch (err: unknown) {
@@ -943,11 +1094,6 @@ function LodgePageContent() {
     }
   };
 
-  const visibleRooms = useMemo(() => {
-    if (!availableRoomIds) return rooms;
-    return rooms.filter((r) => availableRoomIds.has(r.id));
-  }, [rooms, availableRoomIds]);
-
   return (
     <main
       id="main-content"
@@ -958,11 +1104,12 @@ function LodgePageContent() {
         description="Manage room inventory, reservations, check-in/out, housekeeping, and guest folios synced with Finance."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <HospitalityOfflineSyncPill onSynced={loadData} />
             <Button
               variant="primary"
               size="sm"
-              disabled={rooms.length === 0 || guests.length === 0}
-              onClick={openNewReservation}
+              disabled={rooms.length === 0}
+              onClick={() => openNewReservation()}
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>New reservation</span>
@@ -1133,7 +1280,7 @@ function LodgePageContent() {
             description="Create a guest profile and book a room stay to manage check-in, check-out, and guest folios."
             primaryAction={
               guests.length > 0 ? (
-                <Button variant="primary" size="lg" onClick={openNewReservation}>
+                <Button variant="primary" size="lg" onClick={() => openNewReservation()}>
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   <span>New reservation</span>
                 </Button>
@@ -1156,9 +1303,9 @@ function LodgePageContent() {
                 <Card
                   key={res.id}
                   padding="md"
-                  className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="flex flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-6"
                 >
-                  <div className="space-y-1.5 min-w-0">
+                  <div className="min-w-0 flex-1 space-y-1.5 max-h-44 overflow-y-auto overscroll-contain pr-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-zinc-400">
                         {res.reservationNumber}
@@ -1204,8 +1351,8 @@ function LodgePageContent() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 shrink-0">
-                    <div className="text-right tabular-nums">
+                  <div className="flex shrink-0 flex-col gap-3 border-t border-zinc-800/80 pt-3 lg:sticky lg:right-0 lg:top-4 lg:w-80 lg:self-start lg:justify-center lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 xl:w-[22rem]">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 tabular-nums lg:justify-end lg:text-right">
                       <div
                         className={`text-sm font-bold ${
                           res.balanceDuePaise > 0 ? 'text-amber-300' : 'text-emerald-400'
@@ -1344,33 +1491,137 @@ function LodgePageContent() {
         )
       ) : tab === 'rooms' ? (
         <div className="space-y-4">
-          <Card padding="sm" className="flex flex-wrap items-end gap-3">
-            <Field label="Check-in">
-              <DateInput
-                value={availCheckIn}
-                onChange={(e) => setAvailCheckIn(e.target.value)}
-                className="w-40"
-              />
-            </Field>
-            <Field label="Check-out">
-              <DateInput
-                value={availCheckOut}
-                onChange={(e) => setAvailCheckOut(e.target.value)}
-                className="w-40"
-              />
-            </Field>
-            <Button variant="secondary" size="sm" onClick={handleCheckAvailability}>
-              Check availability
-            </Button>
-            {availableRoomIds && (
-              <Button variant="ghost" size="sm" onClick={() => setAvailableRoomIds(null)}>
-                Show all rooms
+          <Card padding="sm" className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Check-in">
+                <DateInput
+                  value={availCheckIn}
+                  onChange={(e) => setAvailCheckIn(e.target.value)}
+                  className="w-36"
+                />
+              </Field>
+              <Field label="Check-out">
+                <DateInput
+                  value={availCheckOut}
+                  onChange={(e) => setAvailCheckOut(e.target.value)}
+                  className="w-36"
+                />
+              </Field>
+              <Field label="Floor">
+                <Select
+                  value={roomFloorFilter}
+                  onChange={(e) => setRoomFloorFilter(e.target.value)}
+                  className="w-44"
+                >
+                  <option value="">All floors</option>
+                  {floorOptions.map((fl) => (
+                    <option key={fl.id} value={fl.id}>
+                      {fl.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Search">
+                <Input
+                  value={roomSearch}
+                  onChange={(e) => setRoomSearch(e.target.value)}
+                  placeholder="Room #, category..."
+                  className="w-40"
+                />
+              </Field>
+              <Button variant="secondary" size="sm" onClick={handleCheckAvailability}>
+                Check availability
               </Button>
-            )}
+              {availableRoomIds && (
+                <Button variant="ghost" size="sm" onClick={() => setAvailableRoomIds(null)}>
+                  Show all
+                </Button>
+              )}
+            </div>
+            <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setRoomsViewMode('list')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs ${
+                  roomsViewMode === 'list'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomsViewMode('grid')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs ${
+                  roomsViewMode === 'grid'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Floor grid</span>
+              </button>
+            </div>
           </Card>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleRooms.map((rm) => {
+          {roomsViewMode === 'grid' ? (
+            <div className="space-y-4">
+              {groupedRoomsByFloor.map((group) => (
+                <Card key={group.key} padding="md" className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100">{group.label}</h3>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <Badge variant="success">{group.cleanVacant} clean vacant</Badge>
+                      {group.dirty > 0 && <Badge variant="warning">{group.dirty} dirty</Badge>}
+                      <Badge variant="accent">{group.occupied} occupied</Badge>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+                    {group.rooms.map((rm) => {
+                      const isOccupied = rm.operationalStatus === 'occupied';
+                      const isMaint =
+                        rm.operationalStatus === 'maintenance' ||
+                        rm.housekeepingStatus === 'out_of_order';
+                      const isDirty = rm.housekeepingStatus === 'dirty';
+                      const tileCls = isMaint
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        : isOccupied
+                          ? 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                          : isDirty
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20';
+                      return (
+                        <button
+                          key={rm.id}
+                          type="button"
+                          onClick={() => {
+                            if (!isOccupied && !isMaint) {
+                              openNewReservation(rm.id);
+                            } else if (isDirty) {
+                              void handleRoomQuickUpdate(rm.id, { housekeepingStatus: 'clean' });
+                            }
+                          }}
+                          className={`rounded-xl border p-2 text-left transition ${tileCls}`}
+                          title={`${rm.spaceIdentifier} · ${rm.roomCategory} · ${formatPaise(rm.baseNightlyRatePaise)}/nt`}
+                        >
+                          <div className="font-mono text-xs font-bold truncate">
+                            {rm.spaceIdentifier}
+                          </div>
+                          <div className="text-[10px] opacity-80 truncate">
+                            {isOccupied ? rm.activeGuestName || 'Occupied' : isMaint ? 'OOO/Maint' : isDirty ? 'Dirty' : 'Vacant'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredGridRooms.map((rm) => {
               const hkMeta = HK_META[rm.housekeepingStatus];
               return (
                 <Card key={rm.id} padding="md" className="space-y-3 flex flex-col justify-between">
@@ -1479,7 +1730,8 @@ function LodgePageContent() {
                 </Card>
               );
             })}
-          </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -1524,9 +1776,21 @@ function LodgePageContent() {
                     </div>
                   </div>
                   {g.phone && <div className="text-xs text-zinc-400">{g.phone}</div>}
-                  {g.idProofNumber && (
-                    <div className="text-xs text-zinc-400">
-                      {g.idProofType}: {g.idProofNumber}
+                  {(g.idProofMasked || g.idProofNumber) && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+                      <span className="font-mono">
+                        {g.idProofType || 'ID'}: {g.idProofMasked || g.idProofNumber}
+                      </span>
+                      {canManageLodge && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setRevealTarget({ id: g.id, name: g.name })}
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reveal</span>
+                        </Button>
+                      )}
                     </div>
                   )}
                   {g.address && <div className="text-xs text-zinc-500">{g.address}</div>}
@@ -1743,35 +2007,96 @@ function LodgePageContent() {
         }
       >
         <form id="new-lodge-res" onSubmit={handleCreateReservation} className="space-y-4">
+          {floorOptions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setResFloorFilter('')}
+                className={`rounded-full px-2.5 py-1 text-[11px] border ${
+                  !resFloorFilter
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                All floors
+              </button>
+              {floorOptions.map((fl) => (
+                <button
+                  key={fl.id}
+                  type="button"
+                  onClick={() => setResFloorFilter(fl.id)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] border ${
+                    resFloorFilter === fl.id
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {fl.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Room" required>
-              <Select
+              <SearchablePicker
                 value={resRoomId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setResRoomId(id);
                   const found = rooms.find((r) => r.id === id);
                   if (found) setResRateRupees((found.baseNightlyRatePaise / 100).toFixed(2));
                 }}
-                required
-              >
-                {rooms.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.spaceIdentifier} ({r.roomCategory}) — {formatPaise(r.baseNightlyRatePaise)}/nt
-                  </option>
-                ))}
-              </Select>
+                placeholder="Search room #, floor, category..."
+                ariaLabel="Select lodge room"
+                options={rooms
+                  .filter(
+                    (r) => !resFloorFilter || (r.floorId || 'unassigned') === resFloorFilter,
+                  )
+                  .map((r) => ({
+                    value: r.id,
+                    label: `${r.spaceIdentifier} (${r.roomCategory})`,
+                    sublabel: [r.floorName, `${formatPaise(r.baseNightlyRatePaise)}/nt`, `Max ${r.maxOccupancy}`]
+                      .filter(Boolean)
+                      .join(' · '),
+                    badge:
+                      r.operationalStatus === 'occupied'
+                        ? 'Occupied'
+                        : r.housekeepingStatus,
+                    searchText: `${r.buildingName ?? ''} ${r.floorName ?? ''} ${r.spaceDisplayName}`,
+                  }))}
+              />
             </Field>
             <Field label="Guest" required>
-              <Select value={resGuestId} onChange={(e) => setResGuestId(e.target.value)} required>
-                {guests.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} {g.phone ? `(${g.phone})` : ''}
-                  </option>
-                ))}
-              </Select>
+              <SearchablePicker
+                value={resGuestId}
+                onChange={setResGuestId}
+                placeholder="Search guest by name, phone, last 4 ID..."
+                ariaLabel="Select primary guest"
+                onCreateNew={() => {
+                  setQuickGuestTarget('primary');
+                  setQuickGuestOpen(true);
+                }}
+                createNewLabel="New guest"
+                options={guests.map((g) => ({
+                  value: g.id,
+                  label: g.name,
+                  sublabel: [g.phone, g.idProofMasked || g.idProofNumber]
+                    .filter(Boolean)
+                    .join(' · '),
+                  badge: g.hasIdProof ? g.idProofType || 'ID' : 'No ID',
+                  searchText: g.idProofLast4 ?? '',
+                }))}
+              />
             </Field>
           </div>
+          <label className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={resCheckInNow}
+              onChange={(e) => setResCheckInNow(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500"
+            />
+            <span>Walk-in: check in immediately on save</span>
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <Field label="Check-in" required>
               <DateInput
@@ -1846,17 +2171,31 @@ function LodgePageContent() {
           <Field label="Notes">
             <Textarea value={resNotes} onChange={(e) => setResNotes(e.target.value)} />
           </Field>
-          {guests.length > 1 && (
-            <Field
-              label="Additional co-guests (optional)"
-              hint="Register everyone staying in this room so each guest's ID documents can be stored for police compliance."
-            >
+          <Field
+            label="Additional co-guests (optional)"
+            hint="Register everyone staying in this room so each guest's ID documents can be stored for police compliance."
+          >
+            <div className="space-y-2">
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setQuickGuestTarget('co_guest');
+                    setQuickGuestOpen(true);
+                  }}
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add new co-guest</span>
+                </Button>
+              </div>
               <div className="max-h-36 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-2 space-y-1">
                 {guests
                   .filter((g) => g.id !== resGuestId)
                   .map((g) => {
                     const checked = resAdditionalGuestIds.includes(g.id);
-                    const hasId = Boolean(g.idProofType && g.idProofNumber);
+                    const hasId = Boolean(g.hasIdProof || (g.idProofType && (g.idProofMasked || g.idProofNumber)));
                     return (
                       <label
                         key={g.id}
@@ -1881,14 +2220,14 @@ function LodgePageContent() {
                           {g.phone && <span className="text-zinc-500">{g.phone}</span>}
                         </span>
                         <Badge variant={hasId ? 'success' : 'warning'}>
-                          {hasId ? `${g.idProofType}` : 'No ID yet'}
+                          {hasId ? `${g.idProofType || 'ID'}` : 'No ID yet'}
                         </Badge>
                       </label>
                     );
                   })}
               </div>
-            </Field>
-          )}
+            </div>
+          </Field>
         </form>
       </Modal>
 
@@ -2077,78 +2416,221 @@ function LodgePageContent() {
             </div>
 
             {/* Charges */}
-            <div className="space-y-2 pt-2 border-t border-zinc-800">
-              <h3 className="text-sm font-semibold text-zinc-100">Folio charges</h3>
-              {(folioRes.charges ?? []).map((c) => (
-                <div
-                  key={c.id}
-                  className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-2"
-                >
-                  <div>
-                    <div className={c.status === 'void' ? 'line-through text-zinc-500' : 'text-zinc-100'}>
-                      {c.description} ({c.quantity} × {formatPaise(c.unitAmountPaise)})
-                      {c.replacesChargeId && (
-                        <Badge variant="warning" className="ml-2">
-                          Amended
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="text-zinc-500 font-mono">
-                      {c.chargeDate} · {c.chargeType} · {c.status}
-                      {c.status === 'void' && c.voidReason ? ` · ${c.voidReason}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold tabular-nums">{formatPaise(c.totalPaise)}</span>
-                    {c.status === 'posted' && (
-                      <Button variant="ghost" size="sm" onClick={() => handleVoidCharge(c.id)}>
-                        Void
+            {(() => {
+              const allCharges = folioRes.charges ?? [];
+              const postedCharges = allCharges.filter((c) => c.status !== 'void');
+              const voidedCharges = allCharges.filter((c) => c.status === 'void');
+              const hasPostedTariff = postedCharges.some(
+                (c) => c.chargeType === 'room_tariff',
+              );
+              const latestVoidedTariff = voidedCharges.find(
+                (c) => c.chargeType === 'room_tariff',
+              );
+              const canRepostTariff =
+                (folioRes.status === 'confirmed' ||
+                  folioRes.status === 'checked_in') &&
+                folioRes.nightlyRatePaise > 0 &&
+                !hasPostedTariff;
+
+              const prefillRepost = (c: (typeof allCharges)[number]) => {
+                setChgType(c.chargeType);
+                setChgDesc(
+                  c.description.startsWith('Repost:')
+                    ? c.description
+                    : `Repost: ${c.description}`,
+                );
+                setChgQty(String(Math.max(1, c.quantity)));
+                setChgAmountRupees((c.unitAmountPaise / 100).toFixed(2));
+                setChgReplacesId(c.id);
+              };
+
+              const prefillRoomTariff = () => {
+                setChgType('room_tariff');
+                setChgDesc(
+                  `Room tariff (${folioRes.nights} night${folioRes.nights === 1 ? '' : 's'}) — ${folioRes.reservationNumber}`,
+                );
+                setChgQty(String(Math.max(1, folioRes.nights)));
+                setChgAmountRupees((folioRes.nightlyRatePaise / 100).toFixed(2));
+                setChgReplacesId(latestVoidedTariff?.id ?? null);
+              };
+
+              return (
+                <div className="space-y-2 pt-2 border-t border-zinc-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      Folio charges ({postedCharges.length})
+                    </h3>
+                    {canRepostTariff && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={prefillRoomTariff}
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        <span>Re-post room tariff</span>
                       </Button>
                     )}
                   </div>
-                </div>
-              ))}
 
-              <form onSubmit={handleAddCharge} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2">
-                <Select
-                  value={chgType}
-                  onChange={(e) => setChgType(e.target.value as LodgeChargeType)}
-                >
-                  <option value="food_beverage">Food &amp; Bev</option>
-                  <option value="extra_bed">Extra bed</option>
-                  <option value="laundry">Laundry</option>
-                  <option value="damage">Damage</option>
-                  <option value="discount">Discount</option>
-                  <option value="other">Other</option>
-                </Select>
-                <Input
-                  value={chgDesc}
-                  onChange={(e) => setChgDesc(e.target.value)}
-                  placeholder="Description"
-                  required
-                />
-                <div className="flex gap-1.5">
-                  <Input
-                    type="number"
-                    min="1"
-                    value={chgQty}
-                    onChange={(e) => setChgQty(e.target.value)}
-                    className="w-16"
-                  />
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={chgAmountRupees}
-                    onChange={(e) => setChgAmountRupees(e.target.value)}
-                    placeholder="₹ unit"
-                    required
-                  />
+                  {postedCharges.length === 0 ? (
+                    <p className="text-zinc-500">No active charges on this folio.</p>
+                  ) : (
+                    postedCharges.map((c) => {
+                      const taxSummary = formatChargeTaxSummary(c);
+                      return (
+                        <div
+                          key={c.id}
+                          className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-start justify-between gap-2"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="text-zinc-100">
+                              {c.description} ({c.quantity} × {formatPaise(c.unitAmountPaise)})
+                              {c.replacesChargeId && (
+                                <Badge variant="warning" className="ml-2">
+                                  Amended
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="text-zinc-500 font-mono text-[11px]">
+                              {c.chargeDate} · {c.chargeType} · {c.status}
+                            </div>
+                            {taxSummary && (
+                              <div className="text-zinc-400 text-[11px] tabular-nums">
+                                {taxSummary}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-semibold tabular-nums text-zinc-100">
+                              {formatPaise(c.totalPaise)}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleVoidCharge(c.id)}
+                            >
+                              Void
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {voidedCharges.length > 0 && (
+                    <details className="rounded-xl border border-zinc-800/70 bg-zinc-950/50 p-2">
+                      <summary className="cursor-pointer select-none text-[11px] font-medium text-zinc-400">
+                        Voided charges ({voidedCharges.length})
+                      </summary>
+                      <div className="mt-2 space-y-1.5">
+                        {voidedCharges.map((c) => {
+                          const taxSummary = formatChargeTaxSummary(c);
+                          return (
+                            <div
+                              key={c.id}
+                              className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800/60 flex items-start justify-between gap-2"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="line-through text-zinc-500">
+                                  {c.description} ({c.quantity} × {formatPaise(c.unitAmountPaise)})
+                                </div>
+                                <div className="text-zinc-500 font-mono text-[11px]">
+                                  {c.chargeDate} · {c.chargeType} · void
+                                  {c.voidedAt ? ` · ${formatAuditTimestamp(c.voidedAt)}` : ''}
+                                </div>
+                                {c.voidReason && (
+                                  <div className="text-zinc-500 text-[11px]">
+                                    Reason: {c.voidReason}
+                                  </div>
+                                )}
+                                {taxSummary && (
+                                  <div className="text-zinc-600 text-[11px] tabular-nums">
+                                    {taxSummary}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-semibold tabular-nums line-through text-zinc-500">
+                                  {formatPaise(c.totalPaise)}
+                                </span>
+                                {folioRes.status !== 'cancelled' &&
+                                  folioRes.status !== 'no_show' && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => prefillRepost(c)}
+                                    >
+                                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                      <span>Repost</span>
+                                    </Button>
+                                  )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
+
+                  {chgReplacesId && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                      <span>
+                        Reposting replacement for voided charge{' '}
+                        <span className="font-mono">{chgReplacesId}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="underline hover:text-amber-100"
+                        onClick={() => setChgReplacesId(null)}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleAddCharge} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2">
+                    <Select
+                      value={chgType}
+                      onChange={(e) => setChgType(e.target.value as LodgeChargeType)}
+                    >
+                      <option value="room_tariff">Room tariff</option>
+                      <option value="food_beverage">Food &amp; Bev</option>
+                      <option value="extra_bed">Extra bed</option>
+                      <option value="laundry">Laundry</option>
+                      <option value="damage">Damage</option>
+                      <option value="discount">Discount</option>
+                      <option value="other">Other</option>
+                    </Select>
+                    <Input
+                      value={chgDesc}
+                      onChange={(e) => setChgDesc(e.target.value)}
+                      placeholder="Description"
+                      required
+                    />
+                    <div className="flex gap-1.5">
+                      <Input
+                        type="number"
+                        min="1"
+                        value={chgQty}
+                        onChange={(e) => setChgQty(e.target.value)}
+                        className="w-16"
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={chgAmountRupees}
+                        onChange={(e) => setChgAmountRupees(e.target.value)}
+                        placeholder="₹ unit"
+                        required
+                      />
+                    </div>
+                    <Button type="submit" variant="secondary" size="sm" loading={isAddingCharge}>
+                      {chgReplacesId ? 'Post replacement' : 'Add charge'}
+                    </Button>
+                  </form>
                 </div>
-                <Button type="submit" variant="secondary" size="sm" loading={isAddingCharge}>
-                  Add charge
-                </Button>
-              </form>
-            </div>
+              );
+            })()}
 
             {/* Payments */}
             <div className="space-y-2 pt-2 border-t border-zinc-800">
@@ -2234,6 +2716,10 @@ function LodgePageContent() {
                     const tariffAdj = entry.changes?.tariffAdjustment as
                       | { oldTariffTotalPaise?: number; newTariffTotalPaise?: number; deltaPaise?: number }
                       | undefined;
+                    const fieldDiffs = formatHospitalityAuditDiffs(entry.changes, {
+                      room: (rid) =>
+                        rooms.find((r) => r.id === rid)?.spaceIdentifier ?? rid,
+                    });
                     return (
                       <div
                         key={entry.id}
@@ -2252,6 +2738,20 @@ function LodgePageContent() {
                         </div>
                         {entry.reason && (
                           <div className="text-zinc-400">Reason: {entry.reason}</div>
+                        )}
+                        {fieldDiffs.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {fieldDiffs.map((d) => (
+                              <span
+                                key={d.key}
+                                className="rounded-md bg-zinc-900 border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 tabular-nums"
+                              >
+                                <span className="text-zinc-500">{d.label}:</span>{' '}
+                                <span className="text-zinc-400">{d.before}</span> →{' '}
+                                <span className="text-zinc-100 font-medium">{d.after}</span>
+                              </span>
+                            ))}
+                          </div>
                         )}
                         {tariffAdj && (
                           <div className="text-amber-300/90 tabular-nums text-[11px]">
@@ -2599,6 +3099,31 @@ function LodgePageContent() {
         entityId={docsGuestTarget?.id ?? ''}
         defaultCategory="form_c_id"
         onClose={() => setDocsGuestTarget(null)}
+      />
+
+      <QuickGuestModal
+        open={quickGuestOpen}
+        onClose={() => setQuickGuestOpen(false)}
+        mode="lodge"
+        existingRecords={guests}
+        onCreated={(record) => {
+          const guest = record as LodgeGuest;
+          setGuests((prev) => [guest, ...prev.filter((g) => g.id !== guest.id)]);
+          if (quickGuestTarget === 'primary') {
+            setResGuestId(guest.id);
+          } else {
+            setResAdditionalGuestIds((prev) =>
+              prev.includes(guest.id) ? prev : [...prev, guest.id],
+            );
+          }
+        }}
+      />
+
+      <RevealIdModal
+        open={Boolean(revealTarget)}
+        onClose={() => setRevealTarget(null)}
+        subjectName={revealTarget?.name ?? ''}
+        onReveal={(reason) => revealLodgeGuestId(revealTarget!.id, reason)}
       />
     </main>
   );

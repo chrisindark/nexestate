@@ -19,6 +19,11 @@ export class HealthController {
     return this.health.check([() => this.database.isHealthy()]);
   }
 
+  @Get('live')
+  live() {
+    return { status: 'ok', service: 'nexestate-api' };
+  }
+
   @Get('cache')
   cache() {
     return this.redisCache.getHealth();

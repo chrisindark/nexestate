@@ -8,6 +8,9 @@
  *   DATABASE_URL=... ORG_ID=... BUSINESS_ID=... node apps/api/scripts/audit-money-invariants.mjs
  */
 import pg from 'pg';
+import { loadApiEnv } from './env.mjs';
+
+loadApiEnv();
 
 const dbUrl = process.env.DATABASE_URL;
 const orgId = process.env.ORG_ID;

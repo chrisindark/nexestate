@@ -45,6 +45,8 @@ const SENSITIVE_STRING_PATTERNS: ReadonlyArray<[RegExp, string]> = [
     /((?:postgres(?:ql)?|redis|rediss):\/\/[^:\s/]+:)[^@\s/]+(@)/gi,
     '$1[REDACTED]$2',
   ],
+  [/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[PAN_REDACTED]'],
+  [/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g, '[AADHAAR_REDACTED]'],
 ];
 
 export function redactLogString(text: string): string {
