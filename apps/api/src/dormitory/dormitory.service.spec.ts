@@ -577,6 +577,86 @@ describe('DormitoryService amendment, revert move-in, and void charge', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('blocks reducing the agreed deposit below the amount currently held', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('SELECT * FROM dorm_allocations')) {
+        return {
+          rows: [
+            baseAllocRow({
+              status: 'active',
+              security_deposit_paise: 500000,
+              deposit_paid_paise: 200000,
+            }),
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.updateAllocation(
+        'org-1',
+        'dalc-1',
+        { securityDepositPaise: 0, reason: 'Erase deposit target' },
+        'user-mgr',
+        { canManage: true },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(
+      client.query.mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE dorm_allocations'),
+      ),
+    ).toBe(false);
+  });
+
+  it('allows audited deposit amendment on an active allocation when no deposit is held', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('SELECT * FROM dorm_allocations')) {
+        return {
+          rows: [
+            baseAllocRow({
+              status: 'active',
+              security_deposit_paise: 500000,
+              deposit_paid_paise: 0,
+            }),
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.updateAllocation(
+      'org-1',
+      'dalc-1',
+      { securityDepositPaise: 0, reason: 'Deposit waived by management' },
+      'user-mgr',
+      { canManage: true },
+    );
+
+    const updateCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('UPDATE dorm_allocations'),
+    );
+    expect(updateCall?.[1]?.[5]).toBe(0);
+
+    const auditCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_allocation_audit_logs'),
+    );
+    const changes = JSON.parse(String(auditCall?.[1]?.[8])) as Record<
+      string,
+      unknown
+    >;
+    expect(changes.securityDepositPaise).toEqual({
+      before: 500000,
+      after: 0,
+    });
+    expect(changes.depositHeldPaiseAtChange).toBe(0);
+    expect(changes.allocationStatusAtChange).toBe('active');
+    expect(auditCall?.[1]?.[7]).toBe('Deposit waived by management');
+  });
+
   it('blocks allocation billing edit when an existing bed fee charge already has payments applied', async () => {
     const { service, client } = makeService();
     client.query.mockImplementation(async (sql: string) => {
@@ -953,7 +1033,7 @@ describe('DormitoryService amendment, revert move-in, and void charge', () => {
     const postQueries = client.query.mock.calls.filter(([sql]) =>
       String(sql).includes('created_at > $3::timestamptz'),
     );
-    expect(postQueries).toHaveLength(3);
+    expect(postQueries).toHaveLength(2);
     for (const [, params] of postQueries) {
       expect(params?.[2]).toBe(createdAt);
     }
@@ -966,6 +1046,80 @@ describe('DormitoryService amendment, revert move-in, and void charge', () => {
     expect(String(chargeQuery?.[0])).not.toContain(
       "charge_type NOT IN ('bed_fee', 'prorated_fee')",
     );
+  });
+
+  it('blocks revert move-in when deposit held differs from amount held at move-in', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow()] };
+      }
+      if (text.includes('FROM dorm_allocation_audit_logs')) {
+        return { rows: [] };
+      }
+      if (text.includes('COUNT(*)::int AS cnt')) {
+        return { rows: [{ cnt: 0 }] };
+      }
+      if (text.includes('baselineHeldPaise')) {
+        return {
+          rows: [{ baselineHeldPaise: '50000', currentHeldPaise: '200000' }],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(
+      service.revertMoveInAllocation(
+        'org-1',
+        'dalc-1',
+        { reason: 'Move-in entered on wrong bed' },
+        'user-mgr',
+      ),
+    ).rejects.toThrow(/differs from the amount held at move-in/i);
+    expect(
+      client.query.mock.calls.some(([sql]) =>
+        String(sql).includes("SET status = 'reserved'"),
+      ),
+    ).toBe(false);
+  });
+
+  it('allows revert move-in when deposit transactions net back to the move-in baseline', async () => {
+    const { service, client } = makeService();
+    client.query.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM dorm_allocations')) {
+        return { rows: [baseAllocRow({ deposit_paid_paise: 50000 })] };
+      }
+      if (text.includes('COUNT(*)::int AS cnt')) {
+        return { rows: [{ cnt: 0 }] };
+      }
+      if (text.includes('baselineHeldPaise')) {
+        return {
+          rows: [{ baselineHeldPaise: '50000', currentHeldPaise: '50000' }],
+        };
+      }
+      return { rows: [] };
+    });
+    vi.spyOn(service, 'getAllocationById').mockResolvedValue({} as never);
+
+    await service.revertMoveInAllocation(
+      'org-1',
+      'dalc-1',
+      { reason: 'Deposit collected and refunded before correcting move-in' },
+      'user-mgr',
+    );
+
+    const auditCall = client.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO dorm_allocation_audit_logs'),
+    );
+    const changes = JSON.parse(String(auditCall?.[1]?.[8])) as Record<
+      string,
+      unknown
+    >;
+    expect(changes.depositHeldPaiseAtMoveIn).toBe(50000);
+    expect(changes.depositHeldPaiseAtRevert).toBe(50000);
+    expect(changes.nextStatus).toBe('reserved');
   });
 
   it('voids unpaid dorm fee charge with actor and rejects paid charges', async () => {

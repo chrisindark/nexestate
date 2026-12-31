@@ -19,4 +19,9 @@ WORKDIR /app/apps/api
 
 EXPOSE 4000
 
+# Dependencies were installed from the frozen lockfile during build; skip
+# pnpm's per-run workspace re-verification/auto-install in the container
+# (it installs the whole workspace and spikes memory on first start).
+ENV pnpm_config_verify_deps_before_run=false
+
 CMD ["pnpm", "start:dev"]

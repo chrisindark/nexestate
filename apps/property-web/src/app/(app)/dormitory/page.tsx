@@ -1037,6 +1037,18 @@ function DormitoryPageContent() {
       toast.error('Invalid deposit amount', 'Enter a valid INR amount.');
       return;
     }
+    const heldDepositPaise = editAllocTarget.depositPaidPaise ?? 0;
+    if (
+      canManageDormAllocation(editAllocTarget) &&
+      depPaise !== editAllocTarget.securityDepositPaise &&
+      depPaise < heldDepositPaise
+    ) {
+      toast.error(
+        'Deposit below held amount',
+        `${formatPaise(heldDepositPaise)} is currently held. Record a refund or deduction in the deposit ledger first.`,
+      );
+      return;
+    }
     const nextEnd = editEndDate.trim() || null;
     const nextDueDay = Number.parseInt(editDueDay, 10) || 5;
     const nextGstBps = Math.round((Number.parseFloat(editGstPercent || '0') || 0) * 100);
@@ -3272,7 +3284,7 @@ function DormitoryPageContent() {
         title={`Edit allocation · ${editAllocTarget?.allocationNumber || ''}`}
         description={
           canManageEditAlloc
-            ? 'Changes to bed, dates, billing cycle, fee, due day, or GST void pending system-generated bed fee charges and repost amended charges with full audit history. Partially/fully paid charges must be reversed first; manually added charges are preserved.'
+            ? 'Changes to bed, dates, billing cycle, fee, due day, or GST void pending system-generated bed fee charges and repost amended charges with full audit history. Partially/fully paid charges must be reversed first; manually added charges are preserved. Deposit amendments are audited and cannot reduce the agreed deposit below the amount currently held.'
             : 'Front-desk staff can update notes. Managers/owners are required to modify bed, dates, cycle, fee, deposit, due day, or GST.'
         }
         size="lg"
@@ -3341,7 +3353,10 @@ function DormitoryPageContent() {
                 disabled={!canManageEditAlloc}
               />
             </Field>
-            <Field label="Security deposit (₹)">
+            <Field
+              label="Security deposit (₹)"
+              hint={`Held: ${formatPaise(editAllocTarget?.depositPaidPaise ?? 0)} · Cannot go below held amount; refund or deduct via deposit ledger first. Changes are audited.`}
+            >
               <Input
                 type="number"
                 step="0.01"

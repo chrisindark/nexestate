@@ -142,6 +142,95 @@ describe('NotificationsService', () => {
     );
   });
 
+  it.each(['lodge_confirmation', 'lodge_checkout_reminder'] as const)(
+    'resolves lodge notification scope through the room space without querying a nonexistent rm.property_id column (%s)',
+    async (triggerType) => {
+      const { service, db, audit } = setup();
+      db.tenantQuery.mockImplementation(async (_orgId: string, sql: string) => {
+        if (sql.includes('FROM public.notification_settings')) {
+          return { rows: [] };
+        }
+        if (sql.includes('FROM public.organizations')) {
+          return { rows: [{ name: 'Sunrise Lodge' }] };
+        }
+        // Mirrors PostgreSQL failing with "column rm.property_id does not exist".
+        if (sql.includes('rm.property_id')) {
+          throw new Error('column rm.property_id does not exist');
+        }
+        if (sql.includes('FROM public.lodge_reservations')) {
+          if (sql.includes('g.id AS "guestId"')) {
+            return {
+              rows: [
+                {
+                  id: 'res-1',
+                  reservationNumber: 'RES-2026-01',
+                  checkInDate: '2026-12-30',
+                  checkOutDate: '2027-01-02',
+                  nightlyRatePaise: 250000,
+                  status: 'checked_in',
+                  roomNumber: '101',
+                  businessId: 'biz-1',
+                  propertyId: 'prop-1',
+                  guestId: 'guest-1',
+                  guestName: 'Arjun Rao',
+                  guestEmail: 'arjun@example.in',
+                  guestPhone: '9876543210',
+                },
+              ],
+            };
+          }
+          return {
+            rows: [{ propertyId: 'prop-1', businessId: 'biz-1' }],
+          };
+        }
+        if (sql.includes('INSERT INTO public.notification_logs')) {
+          return {
+            rows: [
+              {
+                id: 'ntf-1',
+                organizationId: 'org-1',
+                triggerType,
+                channel: 'whatsapp_link',
+                recipientType: 'lodge_guest',
+                recipientId: 'guest-1',
+                recipientName: 'Arjun Rao',
+                recipientContact: '9876543210',
+                entityType: 'lodge_reservation',
+                entityId: 'res-1',
+                subject: 'Lodge notice',
+                messagePreview: 'Hi Arjun Rao',
+                whatsappUrl: 'https://wa.me/919876543210?text=...',
+                status: 'prepared',
+                idempotencyKey: 'manual:lodge:1',
+                errorMessage: null,
+                triggeredBy: 'user-owner',
+                sentAt: '2026-12-31T10:00:00.000Z',
+                createdAt: '2026-12-31T10:00:00.000Z',
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      });
+
+      const result = await service.sendManualNotification(
+        'org-1',
+        { triggerType, channel: 'whatsapp_link', entityId: 'res-1' },
+        ownerUser,
+      );
+
+      expect(result.whatsappUrl).toContain('https://wa.me/919876543210?text=');
+      expect(result.log.status).toBe('prepared');
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'notification.whatsapp_prepared',
+          resourceType: 'lodge_reservation',
+          resourceId: 'res-1',
+        }),
+      );
+    },
+  );
+
   it('rejects email send when disabled in settings or recipient lacks an email', async () => {
     const { service, db } = setup();
     db.tenantQuery.mockResolvedValueOnce({
