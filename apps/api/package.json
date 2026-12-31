@@ -45,7 +45,7 @@
     "@nexestate/types": "workspace:*",
     "@sentry/nestjs": "11.23.0",
     "@sentry/profiling-node": "11.23.0",
-    "@supabase/supabase-js": "2.119.2",
+    "@supabase/supabase-js": "2.121.0",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "csv-parse": "7.0.3",
