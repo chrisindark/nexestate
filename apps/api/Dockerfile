@@ -33,6 +33,7 @@ COPY --from=builder --chown=node:node /app/apps/api/scripts ./scripts
 USER node
 EXPOSE 4000
 
+# Compose readiness probe (checks database); deploy platforms use /api/v1/health/live.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
