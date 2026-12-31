@@ -12,6 +12,7 @@ import {
   Building2,
   DoorOpen,
   FileText,
+  Hotel,
   Link2,
   Link2Off,
   MapPin,
@@ -92,6 +93,12 @@ const BUSINESS_TYPE_META: Record<
     icon: Bed,
     badgeVariant: 'accent',
     example: 'e.g. Hostel or paying-guest room',
+  },
+  hotel: {
+    label: 'Hotel',
+    icon: Hotel,
+    badgeVariant: 'accent',
+    example: 'e.g. Hotel with rooms and front desk',
   },
   service: {
     label: 'Service / Office',
