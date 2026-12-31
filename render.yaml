@@ -3,7 +3,7 @@ services:
     name: nexestate-api
     runtime: docker
     plan: free
-    branch: staging
+    branch: master
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /api/v1/health/live
