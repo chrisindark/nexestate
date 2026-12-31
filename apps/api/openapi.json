@@ -1416,6 +1416,20 @@
         ]
       }
     },
+    "/api/v1/health/live": {
+      "get": {
+        "operationId": "HealthController_live_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response"
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/v1/health/cache": {
       "get": {
         "operationId": "HealthController_cache_v1",
