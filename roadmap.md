@@ -670,6 +670,23 @@ A dashboard presents mock data as live data.
 - [x] **Dependabot coverage & label sync**: Added `/apps/pos-web` Docker updates to `.github/dependabot.yml`, kept `.github/workflows/sync-labels.yml` active, and added `issues: write` to `.github/workflows/dependabot-automation.yml`.
 - [ ] **Dependabot Auto-Merge (intentionally disabled/commented out)**: Kept commented out in `.github/workflows/dependabot-automation.yml` because CI checks alone cannot guarantee dependency upgrades will not introduce subtle behavioral regressions.
 
+### Review follow-ups: CI a11y and coverage gate *(2027-01-01)*
+
+- [x] **Dependabot Docker directories are valid**: `/apps/api`, `/apps/property-web`, and `/apps/pos-web` are correct; no action needed.
+- [x] **Verify the coverage thresholds are intentional**: `scripts/coverage-thresholds.mjs` uses 70% for lines, statements, functions, and branches (raised from 64/63/59/51); the earlier 40–53% figures are stale.
+- [x] **Verify coverage paths and reporters match CI**: reproduced the exact `ci.yml` command locally (147 files / 1034 tests pass; 85.47% lines, 84.52% statements, 84.81% functions, 70.23% branches); `apps/api/coverage/coverage-summary.json` is generated and `scripts/check-coverage.mjs` plus the PR comment read the same paths. The current workflow uses `actions/github-script`, not `@vercel/ncc`.
+- [ ] **Document the 70% floors as deliberate ratchets** and decide the branch-margin policy: branches are 70.23% against a 70% floor, so either add branch tests or lower the branch floor to 68–69. Update the threshold comment/README/ADR accordingly.
+- [ ] **Make coverage output paths deterministic** — set explicit `coverage.reportsDirectory`/reporters in `apps/api/vitest.config.ts` (or pass `--coverage.dir=apps/api/coverage` in CI) so the JSON/Markdown paths no longer depend on runner/package defaults.
+- [ ] **Remove/verify any stale `@vercel/ncc` references** in workflows or docs; keep `pull-requests: write`, and document the fork-PR comment limitation.
+- [ ] **Harden coverage PR feedback** — write the summary to `$GITHUB_STEP_SUMMARY`, add failure annotations naming the metric, and confirm upload/comment steps still run with `if: always()` while the gate fails the job.
+- [ ] **Prove the gate catches regressions** — temporarily lower a threshold or remove a spec, confirm CI fails and the PR comment shows the failing metric, then restore; add the coverage job to branch protection.
+- [ ] **Add a Playwright/a11y CI job** — in `.github/workflows/ci.yml`: checkout, pnpm/Node 22, frozen install, `playwright install --with-deps chromium`, run `pnpm --filter property-web run test:e2e`, upload `test-results/` and `playwright-report/` on failure, and make the job a required check after green. Keep it separate from the fast `web` job; optionally limit it to pull_request.
+- [ ] **Fix the root `test:e2e` script** — make root `test:e2e` run the property-web Playwright suite (or add `test:e2e:a11y`) and rename the API's Vitest integration script (e.g. `test:integration`) so commands match what they run.
+- [ ] **Expand the a11y spec beyond `/login`** — cover representative public/authenticated pages, forms/validation, tables/filters, modals/dialogs, menus, and error/loading states; use a seeded Supabase test account or mocked auth for authenticated routes; keep failing on serious/critical WCAG A/AA violations and allowlist exclusions with justification.
+- [ ] **Add a no-op guard to the a11y job** — ensure at least one test actually runs (JUnit/report assertion or `playwright test --list` plus the suite) so config changes cannot silently skip the suite.
+- [ ] **Document and verify the a11y job** — add local/CI instructions (`playwright install --with-deps chromium`, `pnpm --filter property-web run test:e2e`), confirm env needs, run once on a test PR, and add it to branch protection.
+- [ ] **Consider web coverage gating later** — if coverage should apply beyond the API, add separate thresholds/jobs for `property-web`/`pos-web`; current scope is API-only.
+
 For each feature:
 
 1.  **Inspect:** Check existing code and schema before editing.
