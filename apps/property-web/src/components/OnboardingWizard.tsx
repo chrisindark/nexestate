@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/auth-context';
 import { completeOnboarding, updateOrganizationModules } from '@/lib/api';
+import { getPmsUrl } from '@/lib/cross-app';
+import { ExternalAppLink } from '@/components/ExternalAppLink';
 import {
   isOwnerProfile,
   MODULE_CATALOG,
@@ -205,6 +207,33 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
             );
           })}
         </div>
+
+        {(selectedPreset === 'lodge' ||
+          selectedPreset === 'dormitory' ||
+          selectedPreset === 'hotel') && (
+          <p className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2.5 text-xs text-zinc-300">
+            {selectedPreset === 'lodge'
+              ? 'Lodge'
+              : selectedPreset === 'dormitory'
+                ? 'Dormitory'
+                : 'Hotel'}{' '}
+            runs in the standalone{' '}
+            <ExternalAppLink
+              href={getPmsUrl(
+                selectedPreset === 'lodge'
+                  ? '/lodge'
+                  : selectedPreset === 'dormitory'
+                    ? '/dormitory'
+                    : '/stays',
+              )}
+              fallbackHref="/businesses"
+              className="font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
+            >
+              Nexestate PMS app
+            </ExternalAppLink>{' '}
+            with zero property hierarchy — open it from the navigation after setup.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Workspace / Company Name" hint="Shown in your header and team invites">

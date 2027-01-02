@@ -74,15 +74,27 @@ describe('Workspace module access (UX layer)', () => {
     expect(isRouteEnabled(profile, '/dashboard')).toBe(true);
   });
 
-  it('supports standalone lodge/dormitory workspaces', () => {
+  it('lands standalone lodge/dormitory workspaces on businesses and hides retired routes', () => {
     const lodge = makeProfile(['lodge']);
-    expect(getDefaultLandingRoute(lodge)).toBe('/lodge');
-    expect(isRouteEnabled(lodge, '/lodge')).toBe(true);
+    expect(getDefaultLandingRoute(lodge)).toBe('/businesses');
+    expect(isRouteEnabled(lodge, '/lodge')).toBe(false);
+    expect(isRouteEnabled(lodge, '/lodge/123')).toBe(false);
     expect(isRouteEnabled(lodge, '/dormitory')).toBe(false);
+    expect(isRouteEnabled(lodge, '/businesses')).toBe(true);
 
     const dorm = makeProfile(['dormitory']);
-    expect(getDefaultLandingRoute(dorm)).toBe('/dormitory');
-    expect(isRouteEnabled(dorm, '/dormitory')).toBe(true);
+    expect(getDefaultLandingRoute(dorm)).toBe('/businesses');
+    expect(isRouteEnabled(dorm, '/dormitory')).toBe(false);
+    expect(isRouteEnabled(dorm, '/dormitory/123')).toBe(false);
+    expect(isRouteEnabled(dorm, '/lodge')).toBe(false);
+    expect(isRouteEnabled(dorm, '/businesses')).toBe(true);
+  });
+
+  it('treats all retired sibling-app routes as disabled in property-web', () => {
+    const profile = makeProfile(['pos', 'lodge', 'dormitory', 'hotel', 'finance']);
+    for (const path of ['/pos', '/pos/1', '/lodge', '/lodge/room-1', '/dormitory', '/dormitory/bed-1']) {
+      expect(isRouteEnabled(profile, path), path).toBe(false);
+    }
   });
 
   it('falls back to a valid home for custom module sets without a dashboard', () => {
@@ -96,7 +108,8 @@ describe('Workspace module access (UX layer)', () => {
     expect(getDefaultLandingRoute(profile)).toBe('/dashboard');
     expect(isRouteEnabled(profile, '/properties')).toBe(true);
     expect(isRouteEnabled(profile, '/pos')).toBe(false);
-    expect(isRouteEnabled(profile, '/dormitory')).toBe(true);
+    expect(isRouteEnabled(profile, '/lodge')).toBe(false);
+    expect(isRouteEnabled(profile, '/dormitory')).toBe(false);
   });
 
   it('exposes a hotel onboarding preset with hotel and finance modules', () => {

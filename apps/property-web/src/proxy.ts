@@ -8,8 +8,6 @@ export const proxy = createSessionProxy([
   '/leases',
   '/rent',
   '/finance',
-  '/lodge',
-  '/dormitory',
   '/maintenance',
   '/utilities',
   '/payment-links',

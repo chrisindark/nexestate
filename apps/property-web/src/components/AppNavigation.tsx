@@ -35,8 +35,9 @@ import {
   hasModuleAccess,
   isRouteEnabled,
 } from '@/lib/workspace-access';
-import { getPosUrl } from '@/lib/cross-app';
+import { getPmsUrl, getPosUrl } from '@/lib/cross-app';
 import { CommandPalette } from '@nexestate/pos-ui';
+import { ExternalAppLink } from './ExternalAppLink';
 import { CreateMenu, QUICK_CREATE_ACTIONS } from './CreateMenu';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu } from './UserMenu';
@@ -57,8 +58,6 @@ const NAV_ITEMS: NavEntry[] = [
   { label: 'Leases', href: '/leases', icon: FileText, description: 'Rental agreements' },
   { label: 'Rent', href: '/rent', icon: IndianRupee, description: 'Rent bills and payments' },
   { label: 'Finance', href: '/finance', icon: Landmark, description: 'Income, expenses, and accounts' },
-  { label: 'Lodge', href: '/lodge', icon: BedDouble, description: 'Room stays, guests, and folios' },
-  { label: 'Dormitory', href: '/dormitory', icon: Bed, description: 'Bed allocations, residents, and fees' },
 ];
 
 const STATIC_MORE_ITEMS = [
@@ -111,6 +110,28 @@ export function AppNavigation() {
   );
   const posAppUrl =
     hasModuleAccess(activeProfile, 'pos', 'read') ? getPosUrl('/pos') : null;
+  const externalNavItems: Array<{
+    label: string;
+    description: string;
+    icon: LucideIcon;
+    href: string | null;
+  }> = [];
+  if (hasModuleAccess(activeProfile, 'lodge', 'read')) {
+    externalNavItems.push({
+      label: 'Lodge',
+      description: 'Room stays, guests, and folios',
+      icon: BedDouble,
+      href: getPmsUrl('/lodge'),
+    });
+  }
+  if (hasModuleAccess(activeProfile, 'dormitory', 'read')) {
+    externalNavItems.push({
+      label: 'Dormitory',
+      description: 'Bed allocations, residents, and fees',
+      icon: Bed,
+      href: getPmsUrl('/dormitory'),
+    });
+  }
   const quickCreateLinks = QUICK_CREATE_ACTIONS.filter((action) =>
     hasModuleAccess(activeProfile, action.module, action.level),
   ).map((action) => ({
@@ -244,6 +265,28 @@ export function AppNavigation() {
                           <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span className="hidden min-[1420px]:inline">{item.label}</span>
                         </Link>
+                      </Tooltip>
+                    );
+                  })}
+                  {externalNavItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Tooltip
+                        key={item.label}
+                        label={`${item.label} (PMS app)`}
+                        description={item.description}
+                        placement="bottom"
+                      >
+                        <ExternalAppLink
+                          href={item.href}
+                          fallbackHref="/businesses"
+                          ariaLabel={`${item.label} (opens PMS app)`}
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-transparent px-2.5 py-2 text-[11px] font-semibold text-zinc-300 transition-colors hover:bg-zinc-900 hover:text-zinc-100"
+                        >
+                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span className="hidden min-[1420px]:inline">{item.label}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                        </ExternalAppLink>
                       </Tooltip>
                     );
                   })}
@@ -394,6 +437,27 @@ export function AppNavigation() {
             onClick={() => setMoreOpen(false)}
           />
         ))}
+        {externalNavItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <ExternalAppLink
+              key={item.label}
+              href={item.href}
+              fallbackHref="/businesses"
+              onClick={() => setMoreOpen(false)}
+              className="flex items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-zinc-800/80"
+            >
+              <Icon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-sm font-medium text-zinc-100">
+                  <span>Open {item.label} App</span>
+                  <ExternalLink className="h-3 w-3 text-zinc-400" aria-hidden="true" />
+                </div>
+                <div className="text-xs text-zinc-400">{item.description}</div>
+              </div>
+            </ExternalAppLink>
+          );
+        })}
         {posAppUrl && (
           <a
             href={posAppUrl}

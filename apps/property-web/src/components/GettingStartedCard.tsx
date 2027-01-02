@@ -27,7 +27,7 @@ import {
   isModuleEnabled,
   isOwnerProfile,
 } from '@/lib/workspace-access';
-import { getPosUrl } from '@/lib/cross-app';
+import { getPmsUrl, getPosUrl } from '@/lib/cross-app';
 import { Badge, Button, Card, IconButton, useToast } from '@/components/ui';
 
 interface GettingStartedStep {
@@ -144,7 +144,7 @@ export function GettingStartedCard({
           title: 'Add your standalone lodge rooms',
           description: 'Create room numbers, categories, and nightly tariffs.',
           completed: (lodgeSummary?.totalRooms ?? 0) > 0,
-          href: '/lodge',
+          href: getPmsUrl('/lodge') ?? '/businesses',
           ctaLabel: 'Open Lodge',
         });
       }
@@ -154,7 +154,7 @@ export function GettingStartedCard({
           title: 'Add your dormitory beds',
           description: 'Configure bed identifiers, gender policies, and monthly/daily fees.',
           completed: (dormSummary?.totalBeds ?? 0) > 0,
-          href: '/dormitory',
+          href: getPmsUrl('/dormitory') ?? '/businesses',
           ctaLabel: 'Open Dormitory',
         });
       }
@@ -412,6 +412,16 @@ export function GettingStartedCard({
         label: 'Open POS billing',
         href: getPosUrl('/pos') ?? '/businesses',
         description: 'Scan items or tap saved cafe/OTC quick picks.',
+      },
+      lodgeEnabled && {
+        label: 'Open lodge front desk',
+        href: getPmsUrl('/lodge') ?? '/businesses',
+        description: 'Run reservations, check-ins, and guest folios in the PMS app.',
+      },
+      dormEnabled && {
+        label: 'Open dormitory desks',
+        href: getPmsUrl('/dormitory') ?? '/businesses',
+        description: 'Manage beds, resident allocations, and fees in the PMS app.',
       },
       tenancyEnabled && {
         label: 'Manage tenants & rent',

@@ -139,6 +139,7 @@ docker build -f apps/property-web/Dockerfile -t nexestate-web:local \
   --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 \
   --build-arg NEXT_PUBLIC_APP_URL=http://localhost:3000 \
   --build-arg NEXT_PUBLIC_POS_URL=http://localhost:3001 \
+  --build-arg NEXT_PUBLIC_PMS_URL=http://localhost:3002 \
   --build-arg NEXT_PUBLIC_API_PROXY=true .
 docker build -f apps/pos-web/Dockerfile -t nexestate-pos-web:local \
   --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 \
@@ -156,6 +157,12 @@ docker build -f apps/pms-web/Dockerfile -t nexestate-pms-web:local \
   --build-arg NEXT_PUBLIC_PMS_URL=http://localhost:3002 \
   --build-arg NEXT_PUBLIC_API_PROXY=true .
 ```
+
+`/lodge` and `/dormitory` are served only by the standalone `pms-web` app;
+`property-web` redirects those paths to `NEXT_PUBLIC_PMS_URL` (default
+`http://localhost:3002`), so set that build arg for any non-local host. The
+standalone `apps/pms-web` app runs Lodge, Dormitory, and Hotel workspaces with
+zero property/building/floor/space setup.
 
 `NEXT_PUBLIC_*` values are inlined at build time for production images, so
 pass live Supabase/Sentry/API values when building or deploying to Vercel /
