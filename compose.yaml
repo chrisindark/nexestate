@@ -5,7 +5,7 @@ name: nexestate
 # Core infrastructure (Postgres 17.12 + Redis 7) starts with plain:
 #   docker compose up -d
 #
-# The full containerised stack (migrate + API + property web + POS web) uses
+# The full containerised stack (migrate + API + property web + POS web + PMS web) uses
 # the `full` profile:
 #   docker compose --env-file .env.local --profile full up -d --build
 #
@@ -14,11 +14,12 @@ name: nexestate
 #   API:          http://localhost:4000/api/v1
 #   property-web: http://localhost:3000
 #   pos-web:      http://localhost:3001
+#   pms-web:      http://localhost:3002
 #   Postgres:     localhost:5432
 #   Redis:        localhost:6379
 #
 # Override host-side ports with POSTGRES_PORT / REDIS_PORT / API_PORT /
-# WEB_PORT / POS_WEB_PORT (defaults match the local dev ports).
+# WEB_PORT / POS_WEB_PORT / PMS_WEB_PORT (defaults match the local dev ports).
 # Containers still reach each other over the compose network by service name
 # (postgres:5432, redis:6379, api:4000); the Next.js /api rewrite uses the
 # internal WEB_API_PROXY_URL so browser-facing URLs can stay on localhost.
@@ -116,7 +117,7 @@ services:
       NODE_ENV: development
       PORT: 4000
       APP_URL: ${APP_URL:-http://localhost:3000}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,http://web:3000,http://pos-web:3001}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002,http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:3002,http://web:3000,http://pos-web:3001,http://pms-web:3002}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-nexestate}
@@ -177,6 +178,7 @@ services:
       WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       NEXT_PUBLIC_POS_URL: ${NEXT_PUBLIC_POS_URL:-http://localhost:3001}
+      NEXT_PUBLIC_PMS_URL: ${NEXT_PUBLIC_PMS_URL:-http://localhost:3002}
       NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
     volumes:
       - ./apps/property-web:/app/apps/property-web
@@ -226,6 +228,7 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3001}
       NEXT_PUBLIC_PROPERTY_URL: ${NEXT_PUBLIC_PROPERTY_URL:-http://localhost:3000}
+      NEXT_PUBLIC_PMS_URL: ${NEXT_PUBLIC_PMS_URL:-http://localhost:3002}
       NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
     volumes:
       - ./apps/pos-web:/app/apps/pos-web
@@ -243,6 +246,51 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3001/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
         ]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 90s
+
+  pms-web:
+    profiles: ["full"]
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: apps/pms-web/Dockerfile.dev
+    working_dir: /app/apps/pms-web
+    ports:
+      - "127.0.0.1:${PMS_WEB_PORT:-3002}:3002"
+    # PMS shares the public Supabase/Sentry browser config with property-web;
+    # apps/pms-web/.env, when present, overrides it.
+    env_file:
+      - path: apps/property-web/.env
+        required: false
+      - path: apps/pms-web/.env
+        required: false
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      WEB_API_PROXY_URL: ${WEB_API_PROXY_URL:-http://api:4000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3002}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3002}
+      NEXT_PUBLIC_PROPERTY_URL: ${NEXT_PUBLIC_PROPERTY_URL:-http://localhost:3000}
+      NEXT_PUBLIC_POS_URL: ${NEXT_PUBLIC_POS_URL:-http://localhost:3001}
+      NEXT_PUBLIC_PMS_URL: ${NEXT_PUBLIC_PMS_URL:-http://localhost:3002}
+      NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-true}
+    volumes:
+      - ./apps/pms-web:/app/apps/pms-web
+      - /app/node_modules
+      - /app/apps/pms-web/node_modules
+      - /app/apps/pms-web/.next
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
       timeout: 10s
       retries: 8

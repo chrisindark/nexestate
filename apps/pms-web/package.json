@@ -1,0 +1,32 @@
+{
+  "name": "pms-web",
+  "version": "0.1.0",
+  "description": "Nexestate PMS — Standalone Hospitality PMS Frontend (Next.js)",
+  "private": true,
+  "scripts": {
+    "dev": "node ../../scripts/run-next-with-env.mjs dev -p 3002",
+    "build": "node ../../scripts/run-next-with-env.mjs build",
+    "start": "node ../../scripts/run-next-with-env.mjs start -p 3002",
+    "lint": "eslint",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nexestate/api-client": "workspace:*",
+    "@nexestate/auth": "workspace:*",
+    "@nexestate/supabase": "workspace:*",
+    "@nexestate/types": "workspace:*",
+    "@supabase/supabase-js": "2.119.2",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

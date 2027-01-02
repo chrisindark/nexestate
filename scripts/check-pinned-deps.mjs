@@ -12,6 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFESTS = [
   'package.json',
   'apps/api/package.json',
+  'apps/pms-web/package.json',
   'apps/pos-web/package.json',
   'apps/property-web/package.json',
   'packages/types/package.json',
