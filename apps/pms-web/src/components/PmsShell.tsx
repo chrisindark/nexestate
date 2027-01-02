@@ -15,6 +15,7 @@ import { getPosUrl, getPropertyUrl } from '../lib/cross-app';
 const PMS_NAV_ITEMS = [
   { href: '/stays', label: 'Stays' },
   { href: '/lodge', label: 'Lodge' },
+  { href: '/dormitory', label: 'Dormitory' },
   { href: '/settings', label: 'Settings' },
 ] as const;
 

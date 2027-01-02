@@ -1,6 +1,6 @@
 import { createSessionProxy } from '@nexestate/auth/session-proxy';
 
-export const PMS_PROTECTED_PREFIXES = ['/stays', '/lodge', '/settings'];
+export const PMS_PROTECTED_PREFIXES = ['/stays', '/lodge', '/dormitory', '/settings'];
 
 export const proxy = createSessionProxy(PMS_PROTECTED_PREFIXES);
 
