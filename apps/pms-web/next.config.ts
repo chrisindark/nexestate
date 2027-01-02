@@ -28,6 +28,9 @@ const nextConfig: NextConfig = {
     '@nexestate/supabase',
     '@nexestate/api-client',
     '@nexestate/auth',
+    '@nexestate/pms-ui',
+    '@nexestate/pos-ui',
+    '@nexestate/ui',
   ],
   async headers() {
     return [
@@ -52,6 +55,14 @@ const nextConfig: NextConfig = {
     proxyApi
       ? [{ source: '/api/:path*', destination: `${apiOrigin}/api/:path*` }]
       : [],
+  turbopack: {
+    rules: {
+      '*.css': {
+        loaders: ['@tailwindcss/turbopack'],
+        as: '*.css',
+      },
+    },
+  },
 };
 
 export default nextConfig;

@@ -14,6 +14,7 @@ import { getPosUrl, getPropertyUrl } from '../lib/cross-app';
 
 const PMS_NAV_ITEMS = [
   { href: '/stays', label: 'Stays' },
+  { href: '/lodge', label: 'Lodge' },
   { href: '/settings', label: 'Settings' },
 ] as const;
 
@@ -72,12 +73,22 @@ export function PmsNavigation() {
   );
 }
 
-export function PmsAppShell({ children }: { children: React.ReactNode }) {
+export function PmsAppShell({
+  children,
+  hasOwnMain = false,
+}: {
+  children: React.ReactNode;
+  hasOwnMain?: boolean;
+}) {
   return (
     <div className="pms-shell">
       <PmsNavigation />
       <PmsOnboardingGate />
-      <main id="main-content" className="pms-main">{children}</main>
+      {hasOwnMain ? (
+        children
+      ) : (
+        <main id="main-content" className="pms-main">{children}</main>
+      )}
       <footer className="pms-footer">© 2026 Nexestate PMS · INR ₹ · Asia/Kolkata</footer>
     </div>
   );

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import React from 'react';
 import { AuthProvider } from '@nexestate/auth';
 import { initSentryStub } from '../lib/pms';
+import './globals.css';
 
 initSentryStub('server');
 

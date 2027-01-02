@@ -21,7 +21,10 @@
       "@nexestate/supabase/server": ["../../packages/supabase/src/supabase-server.ts"],
       "@nexestate/api-client": ["../../packages/api-client/src/index.ts"],
       "@nexestate/auth": ["../../packages/auth/src/index.ts"],
-      "@nexestate/auth/session-proxy": ["../../packages/auth/src/session-proxy.ts"]
+      "@nexestate/auth/session-proxy": ["../../packages/auth/src/session-proxy.ts"],
+      "@nexestate/pms-ui": ["../../packages/pms-ui/src/index.ts"],
+      "@nexestate/pos-ui": ["../../packages/pos-ui/src/index.ts"],
+      "@nexestate/ui": ["../../packages/ui/src/index.ts"]
     }
   },
   "include": [
