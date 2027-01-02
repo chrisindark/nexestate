@@ -144,6 +144,7 @@ const DASHBOARD_MODULES: AppModuleKey[] = [
   'businesses',
   'lodge',
   'dormitory',
+  'hotel',
 ];
 
 const SINGLE_MODULE_ROUTES: Partial<Record<AppModuleKey, string>> = {
@@ -154,6 +155,7 @@ const SINGLE_MODULE_ROUTES: Partial<Record<AppModuleKey, string>> = {
   pos: '/pos',
   lodge: '/lodge',
   dormitory: '/dormitory',
+  hotel: '/hotel',
 };
 
 const MODULE_ROUTES: Array<{ prefix: string; module: AppModuleKey }> = [
@@ -165,6 +167,7 @@ const MODULE_ROUTES: Array<{ prefix: string; module: AppModuleKey }> = [
   { prefix: '/finance', module: 'finance' },
   { prefix: '/lodge', module: 'lodge' },
   { prefix: '/dormitory', module: 'dormitory' },
+  { prefix: '/hotel', module: 'hotel' },
 ];
 
 /**
@@ -435,9 +438,35 @@ export function isPosRouteEnabled(
     return hasModuleAccess(profile, 'pos', 'manage');
   }
   if (pathname === '/shops' || pathname.startsWith('/shops/')) {
-    return ['pos', 'businesses', 'lodge', 'dormitory', 'finance'].some((m) =>
-      isModuleEnabled(profile, m as AppModuleKey),
+    return ['pos', 'businesses', 'lodge', 'dormitory', 'hotel', 'finance'].some(
+      (m) => isModuleEnabled(profile, m as AppModuleKey),
     );
   }
   return hasModuleAccess(profile, 'pos', 'read');
+}
+
+const PMS_MODULES: AppModuleKey[] = ['hotel', 'lodge', 'dormitory'];
+
+/** Route gating for the standalone Hospitality PMS app (`apps/pms-web`). */
+export function isPmsRouteEnabled(
+  profile: UserProfile | null | undefined,
+  pathname: string,
+): boolean {
+  if (!profile) return true;
+  if (pathname === '/settings' || pathname.startsWith('/settings/')) return true;
+  if (pathname === '/import' || pathname.startsWith('/import/')) {
+    return PMS_MODULES.some((m) => hasModuleAccess(profile, m, 'manage'));
+  }
+  if (pathname === '/stays' || pathname.startsWith('/stays/')) {
+    return ['hotel', 'lodge', 'dormitory', 'businesses', 'finance'].some((m) =>
+      isModuleEnabled(profile, m as AppModuleKey),
+    );
+  }
+  const match = MODULE_ROUTES.find(
+    ({ prefix }) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+  if (match && PMS_MODULES.includes(match.module)) {
+    return hasModuleAccess(profile, match.module, 'read');
+  }
+  return PMS_MODULES.some((m) => hasModuleAccess(profile, m, 'read'));
 }

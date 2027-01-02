@@ -12,6 +12,7 @@
   "dependencies": {
     "@nexestate/api-client": "workspace:*",
     "@nexestate/auth": "workspace:*",
+    "@nexestate/pos-ui": "workspace:*",
     "@nexestate/types": "workspace:*",
     "@nexestate/ui": "workspace:*",
     "lucide-react": "1.80.0",

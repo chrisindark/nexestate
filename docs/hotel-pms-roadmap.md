@@ -11,31 +11,31 @@
 
 Update this table as each milestone is completed and verified.
 
-| ID | Phase | Milestone | Status | Depends On | Notes / PR |
-|---|---|---|---|---|---|
-| `M0.1` | 0 — Standalone Extraction | Add `'hotel'` module key, presets, role templates, DB constraint & `packages/pms-ui` scaffold | `[ ]` Pending | Baseline committed | Land/commit pending `068_lodge_reservation_audit_and_guests.sql` changes first |
-| `M0.2` | 0 — Standalone Extraction | Scaffold `apps/pms-web` (:3002) with auth, settings, cross-app links, Docker/env/CI wiring | `[ ]` Pending | `M0.1` | Mirrors `apps/pos-web` |
-| `M0.3` | 0 — Standalone Extraction | Extract & modularize Lodge UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web` | `[ ]` Pending | `M0.2` | Break up 2,573-line `lodge/page.tsx` |
-| `M0.4` | 0 — Standalone Extraction | Extract & modularize Dormitory UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web` | `[ ]` Pending | `M0.2` | Break up 2,406-line `dormitory/page.tsx` |
-| `M0.5` | 0 — Standalone Extraction | Retire `/lodge` & `/dormitory` routes from `apps/property-web` with `ExternalAppLink` & redirects | `[ ]` Pending | `M0.3`, `M0.4` | Parity + e2e smoke gate |
-| `M1.1` | 1 — Hotel Core MVP | Core Hotel schema migration (`hotel_settings`, room types, rooms, blocks, rates, rules, guests, reservations) | `[ ]` Pending | `M0.1` | RLS, `nexestate_app`, paise, `DATE` |
-| `M1.2` | 1 — Hotel Core MVP | Deterministic `HotelPricingService` (slab/fixed GST, seasons, rate/meal plans, guardrails, cancel rules) | `[ ]` Pending | `M1.1` | Pure unit-tested money engine |
-| `M1.3` | 1 — Hotel Core MVP | `HotelModule` CRUD & reservation lifecycle API (check-in/out/revert, move, extend, cancel, GRC, audit log) | `[ ]` Pending | `M1.2` | Scope guards + overlap/overbooking checks |
-| `M1.4` | 1 — Hotel Core MVP | `apps/pms-web` Hotel setup UI (standalone onboarding, room types, rooms, rate/meal plans, rules, add-ons) | `[ ]` Pending | `M0.2`, `M1.3` | Zero-property setup wizard |
-| `M1.5` | 1 — Hotel Core MVP | `apps/pms-web` Front Desk UI (Today screen, walk-in, Calendar, Tape Chart, Guests & GRC/Form C + ID vault) | `[ ]` Pending | `M1.4` | Reuses `DocumentsModule` |
-| `M2.1` | 2 — Folios, AR & Night Audit | Folios & Corporate AR schema migration (guest/company/group folios, billing rules, city ledger, cashier, night audit) | `[ ]` Pending | `M1.1` | Append-only invoice/payment lineage |
-| `M2.2` | 2 — Folios, AR & Night Audit | Split/routed billing, tax invoice numbering (FY), credit notes, TDS (`194C`/`194-I`) & `FinanceModule` posting | `[ ]` Pending | `M2.1`, `M1.3` | `source_type = 'hotel_payment'` |
-| `M2.3` | 2 — Folios, AR & Night Audit | Cashier shifts (denomination close) & Night Audit precheck, manual/scheduled run (`JobsModule`), KPI snapshots | `[ ]` Pending | `M2.2` | Idempotent per `(business_id, business_date)` |
-| `M2.4` | 2 — Folios, AR & Night Audit | Folios, City Ledger, Cashier & Night Audit UI + `PaymentLinksModule` & GSTR-1 export integration | `[ ]` Pending | `M2.3`, `M1.5` | Reuses `AccountingModule` & `ExportsModule` |
-| `M3.1` | 3 — Housekeeping, Groups & POS Bridge | Housekeeping tasks, discrepancies, lost & found, laundry, shift handover API + mobile `/hk` UI | `[ ]` Pending | `M1.5` | Arrival-prioritized queue + photo proof |
-| `M3.2` | 3 — Housekeeping, Groups & POS Bridge | Group bookings, room blocks, rooming list import, group folio routing API + UI | `[ ]` Pending | `M2.2` | Cutoff dates + deposit tracking |
-| `M3.3` | 3 — Housekeeping, Groups & POS Bridge | POS room-charge bridge (`sales_orders.hotel_folio_id`) across `apps/api/src/pos` & `apps/pos-web` | `[ ]` Pending | `M2.2` | Mirrors migration `061` |
-| `M4.1` | 4 — Direct Booking, Channels & Analytics | Public commission-free booking engine (`/book/[slug]`) with live deterministic quote + deposit link | `[ ]` Pending | `M1.2`, `M2.4` | Reuses `PaymentLinksModule` |
-| `M4.2` | 4 — Direct Booking, Channels & Analytics | Guest self pre-check-in portal (`PortalModule`) + Form C register export | `[ ]` Pending | `M1.5` | Token-scoped guest ID & ETA upload |
-| `M4.3` | 4 — Direct Booking, Channels & Analytics | iCal feed sync (import/export) & channel manager ARI outbox schema (Channex.io-ready) | `[ ]` Pending | `M1.3` | Changed-dates-only outbox |
-| `M4.4` | 4 — Direct Booking, Channels & Analytics | Analytics dashboards (Manager Flash, Occupancy, ADR, RevPAR, source mix) & CSV booking import presets | `[ ]` Pending | `M2.3` | Reuses `ImportsModule` |
-| `M5.1` | 5 — Optional AI & Channel Adapters | Channel manager live adapters (Channex.io first, then STAAH / AioSell) | `[ ]` Pending | `M4.3` | Partner credentials required |
-| `M5.2` | 5 — Optional AI & Channel Adapters | Governed MCP / AI front-desk assistant (single write path, rate guardrails, full audit log) | `[ ]` Pending | `M2.4`, `M3.1` | Zero LLM-computed prices |
+| ID     | Phase                                    | Milestone                                                                                                             | Status        | Depends On         | Notes / PR                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `M0.1` | 0 — Standalone Extraction                | Add `'hotel'` module key, presets, role templates, DB constraint & `packages/pms-ui` scaffold                         | `[x]` Done    | Baseline committed | Verified 2027-01-01: migration `073_hotel_module_key_and_preset.sql` idempotent (drop/add constraint + default); `hotel` preset enables `['hotel','finance']` with no property setup; `isPmsRouteEnabled` + `SINGLE_MODULE_ROUTES`/`MODULE_ROUTES`/`MODULE_CATALOG`/`ONBOARDING_PRESETS`/`INVITE_TEMPLATE_META` hotel coverage; hotel unit tests for `hasModuleAccess`, `isPmsRouteEnabled`, `assertCanManageBusinesses`; made date-dependent `rent.service.coverage.spec.ts` proration deterministic; gate green (`lint:api`, `test:api` 1034 passed, `@nexestate/pms-ui` typecheck, `check:pins`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `M0.2` | 0 — Standalone Extraction                | Scaffold `apps/pms-web` (:3002) with auth, settings, cross-app links, Docker/env/CI wiring                            | `[x]` Done    | `M0.1`             | Verified 2027-01-02: `apps/pms-web` (Next.js 16, `:3002`) mirrors `apps/pos-web` with standalone `[[...slug]]` shell serving `/`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/pending-approval`, `/two-factor`, `(app)/stays`, `(app)/settings`, `(app)/settings/two-factor`, plus `/auth/callback` route handler; `src/proxy.ts` (`PMS_PROTECTED_PREFIXES`), CSP + `Permissions-Policy` (`camera=(self)`), Sentry stubs, `PmsNavigation`/`PmsOnboardingGate`/`PmsUserMenu`, `src/lib/cross-app.ts` (`NEXT_PUBLIC_PROPERTY_URL`, `NEXT_PUBLIC_POS_URL`, `NEXT_PUBLIC_PMS_URL`); `NEXT_PUBLIC_PMS_URL` (`http://localhost:3002`) wired into `property-web`/`pos-web` `cross-app.ts`, `env.ts`, `.env.example`, tests, and `Dockerfile`; API CORS default, `compose.yaml` pms-web service, `.env.docker.example`, pms-web `Dockerfile`/`Dockerfile.dev`, docker workflow matrix, `docs/docker.md`, root `package.json` scripts + `check-pinned-deps.mjs`, and CI web-apps job; pms-web 4, property-web 147, pos-web 14, api 1034 passed; runtime `:3002` routes 200 (`/auth/callback` 307) with security headers verified; gate green (`pnpm run lint`, `test:api`, `build:pms-web`, `check:pins`) |
+| `M0.3` | 0 — Standalone Extraction                | Extract & modularize Lodge UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web`                        | `[x]` Done    | `M0.2`             | Verified 2027-01-02: decomposed 3,145-line `lodge/page.tsx` into `packages/pms-ui/src/lodge/` (`LodgePage`, `ReservationList`, `ReservationFilters`, `RoomsTab` + `RoomModal`, `GuestsTab` + `GuestIdVaultModal`, `FolioModal` + `CheckoutSettlementModal`, `ReservationActionModals` for extend/revert, `AuditTimeline`, shared `utils`) with no `property-web` imports; wired `apps/pms-web/src/app/(app)/lodge/page.tsx` inside `PmsAppShell`, added `/lodge` nav/proxy protection and Tailwind globals; `apps/property-web` Lodge route left unchanged (duplicated until M0.5); added `apps/pms-web/src/tests/lodge-{utils,components,page}.*` specs (18 pms-web tests passed); gate green (`lint:pms-web`, `test:pms-web`, `build:pms-web`, `lint:property-web`, `test:property-web` 147 passed, `build:property-web`, `@nexestate/pms-ui` typecheck, `check:pins`) |
+| `M0.4` | 0 — Standalone Extraction                | Extract & modularize Dormitory UI from `apps/property-web` into `packages/pms-ui` + `apps/pms-web`                    | `[x]` Done    | `M0.2`             | Verified 2027-01-02: decomposed 3,549-line `dormitory/page.tsx` into `packages/pms-ui/src/dormitory/` (`DormitoryPage`, `AllocationList`/`AllocationFilters`, `RoomsAndBedsTab` + `DormRoomModal`/`DormBedModal`, `ResidentsTab` + `NewResidentModal`, `AllocationLedgerModal` + `VoidFeeChargeModal`, `AllocationModals` for new/edit/transfer/revert, `ExtendAllocationModal`/`MoveOutSettlementModal`, shared `utils`) with no `property-web` imports; wired `apps/pms-web/src/app/(app)/dormitory/page.tsx` inside `PmsAppShell`, added `/dormitory` nav/proxy protection; preserved bounded `max-h-44` active allocation row layout + sticky action rail (`2da6147`); `apps/property-web` `/dormitory` left unchanged until M0.5; added `apps/pms-web/src/tests/dormitory-{utils,components,page}.*` specs (35 pms-web tests passed); gate green (`lint:pms-web`, `test:pms-web`, `build:pms-web`, `lint:property-web`, `test:property-web` 147 passed, `build:property-web`, `@nexestate/pms-ui` typecheck) |
+| `M0.5` | 0 — Standalone Extraction                | Retire `/lodge` & `/dormitory` routes from `apps/property-web` with `ExternalAppLink` & redirects                     | `[x]` Done    | `M0.3`, `M0.4`     | Verified 2027-01-02: removed `apps/property-web/src/app/(app)/lodge` + `dormitory` routes and property-web-only `hospitality-display` (plus its spec); `next.config.ts` redirects `/lodge` and `/dormitory` (including nested paths and query strings) to `NEXT_PUBLIC_PMS_URL`; `proxy.ts` no longer protects retired routes; `workspace-access.ts` treats retired `/pos`, `/lodge`, `/dormitory` as disabled and lands standalone lodge/dormitory workspaces on `/businesses`; `AppNavigation`, `CreateMenu`, dashboard, help glossary, `GettingStartedCard`, and `OnboardingWizard` use `ExternalAppLink`/`getPmsUrl`; updated `cross-app`, `workspace-access`, `ui-navigation-modal` tests, added `pms-web` shell-navigation spec and `property-web` Playwright `e2e/legacy-routes.spec.ts` (4 passed); deployment docs (`docs/vercel-supabase-deploy.md`, `docs/docker.md`) cover standalone `apps/pms-web`; gate green (`pnpm run lint`, `test:api` 1034, `test:property-web` 148, `test:pms-web` 37, `pnpm run build`, `pnpm run check:docs`) |
+| `M1.1` | 1 — Hotel Core MVP                       | Core Hotel schema migration (`hotel_settings`, room types, rooms, blocks, rates, rules, guests, reservations)         | `[x]` Done    | `M0.1`             | Verified 2027-01-03: migration `074_hotel_core_schema.sql` adds all 16 additive `hotel_*` tables on fresh PostgreSQL 16 (001–074 applied) and re-runs idempotently; every table scoped by `organization_id` with `nexestate_app` grants, enabled RLS + `public.current_organization_id()` policies, `BIGINT` paise and `DATE` columns; `hotel_reservation_audit_logs` append-only (`SELECT, INSERT` only); `uq_hotel_checked_in_room` partial unique index blocks double check-in; bidirectional space-exclusivity trigger enforces nullable `space_id` mutual exclusion with `lodge_rooms`/`dorm_rooms`; FY-scoped reservation identity (`financial_year` + `reservation_number`) and locked nightly rate/tax snapshot table; gate green (`lint:api`, `test:api` 1034 passed, `check:pins`) |
+| `M1.2` | 1 — Hotel Core MVP                       | Deterministic `HotelPricingService` (slab/fixed GST, seasons, rate/meal plans, guardrails, cancel rules)              | `[x]` Done    | `M1.1`             | Verified 2027-01-03: pure `HotelPricingService` (`apps/api/src/hotel/hotel-pricing.service.ts`) documents and implements the 9-stage nightly resolution order with BigInt integer-paise half-up math (`sum(nightly) === total`), India GST slab `<= threshold`/`>` threshold + fixed per-room-type mode, CGST+SGST odd-paise split, IGST inter-state, priority-sorted rule overlap, guardrail clamping, per-night seasonal pricing, restriction validator (`stop_sell`/CTA/CTD/min_los/max_los) and tiered cancellation preview; 29 unit tests in `hotel-pricing.service.spec.ts` cover all acceptance cases; gate green (`pnpm run lint:api`, `pnpm run test:api` 1063 passed, `pnpm run build:api`) |
+| `M1.3` | 1 — Hotel Core MVP                       | `HotelModule` CRUD & reservation lifecycle API (check-in/out/revert, move, extend, cancel, GRC, audit log)            | `[ ]` Pending | `M1.2`             | Scope guards + overlap/overbooking checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `M1.4` | 1 — Hotel Core MVP                       | `apps/pms-web` Hotel setup UI (standalone onboarding, room types, rooms, rate/meal plans, rules, add-ons)             | `[ ]` Pending | `M0.2`, `M1.3`     | Zero-property setup wizard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `M1.5` | 1 — Hotel Core MVP                       | `apps/pms-web` Front Desk UI (Today screen, walk-in, Calendar, Tape Chart, Guests & GRC/Form C + ID vault)            | `[ ]` Pending | `M1.4`             | Reuses `DocumentsModule`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `M2.1` | 2 — Folios, AR & Night Audit             | Folios & Corporate AR schema migration (guest/company/group folios, billing rules, city ledger, cashier, night audit) | `[ ]` Pending | `M1.1`             | Append-only invoice/payment lineage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `M2.2` | 2 — Folios, AR & Night Audit             | Split/routed billing, tax invoice numbering (FY), credit notes, TDS (`194C`/`194-I`) & `FinanceModule` posting        | `[ ]` Pending | `M2.1`, `M1.3`     | `source_type = 'hotel_payment'`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `M2.3` | 2 — Folios, AR & Night Audit             | Cashier shifts (denomination close) & Night Audit precheck, manual/scheduled run (`JobsModule`), KPI snapshots        | `[ ]` Pending | `M2.2`             | Idempotent per `(business_id, business_date)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `M2.4` | 2 — Folios, AR & Night Audit             | Folios, City Ledger, Cashier & Night Audit UI + `PaymentLinksModule` & GSTR-1 export integration                      | `[ ]` Pending | `M2.3`, `M1.5`     | Reuses `AccountingModule` & `ExportsModule`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `M3.1` | 3 — Housekeeping, Groups & POS Bridge    | Housekeeping tasks, discrepancies, lost & found, laundry, shift handover API + mobile `/hk` UI                        | `[ ]` Pending | `M1.5`             | Arrival-prioritized queue + photo proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `M3.2` | 3 — Housekeeping, Groups & POS Bridge    | Group bookings, room blocks, rooming list import, group folio routing API + UI                                        | `[ ]` Pending | `M2.2`             | Cutoff dates + deposit tracking                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `M3.3` | 3 — Housekeeping, Groups & POS Bridge    | POS room-charge bridge (`sales_orders.hotel_folio_id`) across `apps/api/src/pos` & `apps/pos-web`                     | `[ ]` Pending | `M2.2`             | Mirrors migration `061`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `M4.1` | 4 — Direct Booking, Channels & Analytics | Public commission-free booking engine (`/book/[slug]`) with live deterministic quote + deposit link                   | `[ ]` Pending | `M1.2`, `M2.4`     | Reuses `PaymentLinksModule`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `M4.2` | 4 — Direct Booking, Channels & Analytics | Guest self pre-check-in portal (`PortalModule`) + Form C register export                                              | `[ ]` Pending | `M1.5`             | Token-scoped guest ID & ETA upload                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `M4.3` | 4 — Direct Booking, Channels & Analytics | iCal feed sync (import/export) & channel manager ARI outbox schema (Channex.io-ready)                                 | `[ ]` Pending | `M1.3`             | Changed-dates-only outbox                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `M4.4` | 4 — Direct Booking, Channels & Analytics | Analytics dashboards (Manager Flash, Occupancy, ADR, RevPAR, source mix) & CSV booking import presets                 | `[ ]` Pending | `M2.3`             | Reuses `ImportsModule`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `M5.1` | 5 — Optional AI & Channel Adapters       | Channel manager live adapters (Channex.io first, then STAAH / AioSell)                                                | `[ ]` Pending | `M4.3`             | Partner credentials required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `M5.2` | 5 — Optional AI & Channel Adapters       | Governed MCP / AI front-desk assistant (single write path, rate guardrails, full audit log)                           | `[ ]` Pending | `M2.4`, `M3.1`     | Zero LLM-computed prices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 **Status legend:** `[ ]` Pending · `[~]` In Progress · `[x]` Done · `[!]` Blocked
 
@@ -53,9 +53,10 @@ Update this table as each milestone is completed and verified.
 ## 3. Target Capabilities Summary
 
 ### Core Hotel Operations & Compliance
+
 - **Property kind presets**: setup/presentation presets (`hotel`, `boutique`, `resort`, `str_villa`) without forking core pricing/availability logic.
 - **Today Front-Desk Screen**: arrivals, departures, in-house, live room board, payment chips (`Paid`, `₹X due`, `Unpaid`), one-screen walk-in, copy pre-check-in link, guided check-in with ID & GRC.
-- **Calendar vs Tape Chart**: Calendar sells by *Room Type* (rate/availability grid); Tape Chart operates *physical rooms* (move, extend, overlap-checked).
+- **Calendar vs Tape Chart**: Calendar sells by _Room Type_ (rate/availability grid); Tape Chart operates _physical rooms_ (move, extend, overlap-checked).
 - **Deterministic Pricing Engine**: per-night resolution order `season/occupancy → long-stay/early-bird/last-minute → guardrail floor/ceiling → rate plan → meal plan → voucher → tax`. Snapshot every night's computed rate & tax.
 - **Split & Routed Folios**: `guest`, `company`, and `group` folios; company billing rules (room → company, F&B/alcohol → guest); line splitting by `%` or fixed amount; bulk move; proforma vs GST tax invoice; credit notes.
 - **Night Audit & Business Date**: read-only precheck with `block` / `warn` / `info` severities (open tills, open POS bills, departures due), idempotent close, automatic room-night posting, no-show fee posting, stored JSON audit pack + daily KPI snapshot (`occupancy`, `ADR`, `RevPAR`).
@@ -65,6 +66,7 @@ Update this table as each milestone is completed and verified.
 - **Channel Manager ARI Outbox**: push only changed dates to Channex.io / STAAH / AioSell, plus direct `/book` engine and iCal feeds.
 
 ### Merchandising, Rules & Room Controls
+
 - **Connecting/Adjoining Rooms**: symmetric room-pair links for family bookings.
 - **Dynamic Feature Pricing Rules**: date-range or specific-date overrides with `increase | decrease | fixed_price` and `percentage | fixed_paise`.
 - **Tiered Cancellation/Refund Rules**: days-before-check-in brackets mapping to refund `%` or fee formula.
@@ -73,11 +75,13 @@ Update this table as each milestone is completed and verified.
 - **Room Disable / OOO Windows**: maintenance/renovation date blocks separate from reservations.
 
 ### Reuse Directly from Nexestate
+
 - Standalone multi-module foundation: [014_workspaces_standalone_and_access.sql](../apps/api/migrations/014_workspaces_standalone_and_access.sql), [064_accommodation_dorm_rooms_and_room_lifecycle.sql](../apps/api/migrations/064_accommodation_dorm_rooms_and_room_lifecycle.sql), [068_lodge_reservation_audit_and_guests.sql](../apps/api/migrations/068_lodge_reservation_audit_and_guests.sql).
 - Backend modules: `FinanceModule`, `AccountingModule`, `DocumentsModule`, `PaymentLinksModule`, `PortalModule`, `JobsModule`, `NotificationsModule`, `ExportsModule`, `ImportsModule`, `AuditModule`, and `PosModule` ([061_sales_order_folio_and_payment_correction.sql](../apps/api/migrations/061_sales_order_folio_and_payment_correction.sql) already bridges `sales_orders` to `lodge_reservation_id`).
 - Shared web packages: `@nexestate/types`, `@nexestate/api-client`, `@nexestate/auth`, `@nexestate/supabase`, `@nexestate/ui`, and settings/vault/palette components from `@nexestate/pos-ui`.
 
 ### Explicitly Out of Scope (Skip)
+
 - Full e-commerce cart, CMS, blog, newsletter, and marketing theme engine.
 - PBX/Asterisk telephony, spa/recreation club memberships, and banquet enterprise suite (separate epic later if needed).
 
@@ -115,6 +119,7 @@ flowchart LR
 ```
 
 ### Non-Negotiable Nexestate Invariants (Apply to Every Milestone)
+
 - **RLS & Tenant Isolation:** Every new table has `organization_id`, `GRANT ... TO nexestate_app`, `ENABLE ROW LEVEL SECURITY`, and strict `public.current_organization_id()` policies. Append-only audit logs revoke `UPDATE`, `DELETE`, `TRUNCATE`.
 - **Money & Dates:** All amounts stored as `BIGINT` integer paise (`1 INR = 100 paise`). Calendar dates stored as `DATE` (`Asia/Kolkata`). Tax rates stored in basis points (`bps`, e.g. `500` = `5%`, `1800` = `18%`).
 - **Exact Dependency Pinning:** No `^` or `~` in any `package.json` (`pnpm run check:pins`).
@@ -128,6 +133,7 @@ flowchart LR
 ### Phase 0 — Extract Standalone `apps/pms-web` & `packages/pms-ui`
 
 #### `M0.1` — Module Key, Presets, DB Constraint & `packages/pms-ui` Scaffold
+
 - **Prerequisite:** Commit/land current working-tree lodge audit & multi-guest changes (`068_lodge_reservation_audit_and_guests.sql`, `lodge.service.ts`, `lodge/page.tsx`).
 - **Scope:**
   - Migration `069_hotel_module_and_business_type.sql`: extend `member_scopes.module` `CHECK` constraint to include `'hotel'` (keeping existing 7 modules intact).
@@ -144,6 +150,7 @@ flowchart LR
 - **Out of scope:** Hotel DB domain tables, moving Lodge/Dorm UI yet.
 
 #### `M0.2` — Scaffold `apps/pms-web` (:3002) & Cross-App Wiring
+
 - **Depends on:** `M0.1`
 - **Scope:**
   - Create `apps/pms-web` (Next.js 16, port `3002`) mirroring `apps/pos-web`: auth routes (`/login`, `/signup`, `/forgot-password`, `/reset-password`, `/pending-approval`, `/two-factor`, `/auth/callback`), `src/proxy.ts`, CSP, Sentry stubs, `(app)/settings`, `(app)/properties` (or `(app)/stays` — standalone entity list for Hotels/Lodges/Dorms), `PmsNavigation`, `PmsOnboardingGate`, `PmsUserMenu`, `cross-app.ts` (`NEXT_PUBLIC_PROPERTY_URL`, `NEXT_PUBLIC_POS_URL`).
@@ -155,6 +162,7 @@ flowchart LR
 - **Out of scope:** Hotel pages (just shell + placeholder/landing route).
 
 #### `M0.3` — Extract & Modularize Lodge UI into `packages/pms-ui` & `apps/pms-web`
+
 - **Depends on:** `M0.2`
 - **Scope:**
   - Decompose `apps/property-web/src/app/(app)/lodge/page.tsx` (2,573 lines) into focused components inside `packages/pms-ui/src/lodge/` (Reservations table/filters, Rooms grid/modal, Guests + ID Vault, Folio/Settlement modal, Audit timeline, Extension/Revert modals).
@@ -166,6 +174,7 @@ flowchart LR
 - **Out of scope:** New Hotel features or Lodge backend schema changes.
 
 #### `M0.4` — Extract & Modularize Dormitory UI into `packages/pms-ui` & `apps/pms-web`
+
 - **Depends on:** `M0.2`
 - **Scope:**
   - Decompose `apps/property-web/src/app/(app)/dormitory/page.tsx` (2,406 lines) into focused components inside `packages/pms-ui/src/dormitory/` (Allocations, Rooms & Beds, Residents, Ledger/Deposits/Transfers, Extension & Move-out Settlement modals).
@@ -175,6 +184,7 @@ flowchart LR
 - **Out of scope:** Dormitory backend schema changes.
 
 #### `M0.5` — Retire `/lodge` & `/dormitory` from `apps/property-web`
+
 - **Depends on:** `M0.3`, `M0.4`
 - **Scope:**
   - Mirror commit `b946f3f`: remove `/lodge` & `/dormitory` app routes from `apps/property-web`, add `ExternalAppLink` entries in `AppNavigation.tsx` pointing to `getPmsUrl('/lodge')` and `getPmsUrl('/dormitory')`.
@@ -190,6 +200,7 @@ flowchart LR
 ### Phase 1 — Hotel Core MVP (`apps/api/src/hotel/` + `apps/pms-web`)
 
 #### `M1.1` — Core Hotel Database Schema Migration
+
 - **Depends on:** `M0.1`
 - **Tables (all with `organization_id`, `BIGINT` paise, `DATE`, `GRANT ... TO nexestate_app`, RLS):**
   - `hotel_settings` (1:1 per `business_id`: `property_kind`, `business_date`, `check_in_time`, `check_out_time`, `night_audit_time`, `gst_mode` `'slab'|'fixed'`, `gst_slab_threshold_paise` default `750000`, `gst_rate_low_bps` default `500`, `gst_rate_high_bps` default `1800`, `na_block_open_tills`, `na_block_open_pos`, `na_block_departures`, `overbooking_pct`, `booking_slug`, `booking_mode`)
@@ -212,6 +223,7 @@ flowchart LR
   - Migration applies cleanly on fresh & existing DBs; non-overlapping partial unique index prevents double check-in of the same physical room; `space_id` nullable and mutually exclusive with `lodge_rooms`/`dorm_rooms` when set.
 
 #### `M1.2` — Deterministic `HotelPricingService`
+
 - **Depends on:** `M1.1`
 - **Scope:**
   - Pure, side-effect-free pricing calculation module in `apps/api/src/hotel/hotel-pricing.service.ts`.
@@ -223,6 +235,7 @@ flowchart LR
   - Comprehensive unit tests covering: ₹7,499 vs ₹7,500 vs ₹7,501 GST slab boundary, CGST+SGST odd-paise split, IGST inter-state, fixed mode override, overlapping rules priority, guardrail clamping, multi-night stays crossing seasons, CTA/CTD/LOS rejections, and cancellation brackets.
 
 #### `M1.3` — `HotelModule` Core API
+
 - **Depends on:** `M1.2`
 - **Scope:**
   - Register `HotelModule` in [apps/api/src/app.module.ts](../apps/api/src/app.module.ts).
@@ -239,6 +252,7 @@ flowchart LR
   - Unit tests cover overlap prevention, overbooking cap enforcement, scope isolation across two businesses, check-in/revert state machine, audit log entries, and OpenAPI sync (`pnpm run check:openapi`).
 
 #### `M1.4` — `apps/pms-web` Hotel Setup UI
+
 - **Depends on:** `M0.2`, `M1.3`
 - **Scope:**
   - Zero-property Hotel Onboarding wizard (Hotel name, GSTIN, state, check-in/out times, GST mode, quick-create room types & numbered rooms).
@@ -247,6 +261,7 @@ flowchart LR
   - Brand-new `hotel_only` user can go from signup to fully configured 20-room hotel in under 3 minutes without seeing any Property/Building/Floor/Space screens.
 
 #### `M1.5` — `apps/pms-web` Front Desk UI (Today, Calendar, Tape Chart, Guests & GRC)
+
 - **Depends on:** `M1.4`
 - **Scope:**
   - **Today Desk:** Arrivals, departures, in-house, unassigned arrivals, live room board with housekeeping & occupancy badges, quick walk-in modal.
@@ -261,6 +276,7 @@ flowchart LR
 ### Phase 2 — Split/Routed Folios, Corporate AR & Night Audit
 
 #### `M2.1` — Folios, Corporate AR, Cashier & Night Audit Schema Migration
+
 - **Depends on:** `M1.1`
 - **Tables (all RLS + `nexestate_app` + integer paise):**
   - `hotel_folios` (`folio_number`, `folio_type` `'guest'|'company'|'group'`, `status` `'open'|'closed'|'void'`, `reservation_id`, `group_booking_id`, `corporate_account_id`, `invoice_number`, `invoice_type` `'proforma'|'tax_invoice'|'credit_note'`, `tax_exempt`, `rounding_paise`)
@@ -277,6 +293,7 @@ flowchart LR
   - Migration applies cleanly; unique constraints prevent duplicate FY invoice numbers or duplicate Night Audit runs per business date.
 
 #### `M2.2` — Split/Routed Billing, Tax Invoices, TDS & Finance Linkage
+
 - **Depends on:** `M2.1`, `M1.3`
 - **Scope:**
   - Automatic folio routing using `hotel_company_billing_rules` on charge posting.
@@ -288,6 +305,7 @@ flowchart LR
   - Unit tests prove split math conserves exact paise, reversed payments reverse Finance entries, closed invoices refuse direct mutation (must use credit note), and tax invoice sequences stay contiguous per business + FY.
 
 #### `M2.3` — Cashier Shifts & Night Audit Engine (`JobsModule`)
+
 - **Depends on:** `M2.2`
 - **Scope:**
   - Cashier shift open, cash movement, denomination count & close report.
@@ -298,6 +316,7 @@ flowchart LR
   - Re-running night audit for the same date never double-posts room nights or no-show fees; blocking check prevents manual close unless supervisor acknowledges with reason.
 
 #### `M2.4` — Folios, City Ledger, Cashier & Night Audit UI + Payment Links & GSTR-1
+
 - **Depends on:** `M2.3`, `M1.5`
 - **Scope:**
   - Folio screen inside `apps/pms-web`: tabbed `Guest | Company | Group` folios, post charge/void, split/move modal, record payment + TDS, generate payment link (`PaymentLinksModule`), printable GST Tax Invoice & Proforma.
@@ -312,6 +331,7 @@ flowchart LR
 ### Phase 3 — Housekeeping Mobile (`/hk`), Groups & POS Room-Charge Bridge
 
 #### `M3.1` — Housekeeping Operations API + Mobile `/hk` UI
+
 - **Depends on:** `M1.5`
 - **Scope:**
   - Migrations & API for `hotel_housekeeping_tasks` (turn/stayover/deep-clean/inspect, SLA deadline, assignee, photo doc ID), `hotel_room_discrepancies`, `hotel_lost_and_found`, `hotel_shift_handovers`, `hotel_laundry_orders` (posts to folio).
@@ -320,6 +340,7 @@ flowchart LR
   - Staff with `hotel_housekeeping` scope can access `/hk`, update room status, attach photos, and cannot modify rates/invoices/payments.
 
 #### `M3.2` — Group Bookings & Room Blocks
+
 - **Depends on:** `M2.2`
 - **Scope:**
   - Migrations & API for `hotel_group_bookings` and `hotel_group_room_blocks` (group rate, cutoff date, held vs picked-up count, deposit, shared group folio).
@@ -328,6 +349,7 @@ flowchart LR
   - Held blocks reduce room-type availability immediately; pickup converts block slots into individual reservations linked to the group folio.
 
 #### `M3.3` — POS Room-Charge Bridge (Hotel & Lodge)
+
 - **Depends on:** `M2.2`
 - **Scope:**
   - Migration extending `sales_orders` with nullable `hotel_folio_id` and `hotel_folio_charge_id` (mirroring [061_sales_order_folio_and_payment_correction.sql](../apps/api/migrations/061_sales_order_folio_and_payment_correction.sql)).
@@ -340,6 +362,7 @@ flowchart LR
 ### Phase 4 — Direct Booking Engine, Self Check-In, Channels & Analytics
 
 #### `M4.1` — Commission-Free Direct Booking Engine (`/book/[slug]`)
+
 - **Depends on:** `M1.2`, `M2.4`
 - **Scope:**
   - Public rate-limited endpoints (`@Public()`) keyed by `hotel_settings.booking_slug`: availability search, live quote (reusing `HotelPricingService`), add-ons, instant-book or request-to-book, deposit payment via `PaymentLinksModule`, confirmation email via `NotificationsModule`.
@@ -348,6 +371,7 @@ flowchart LR
   - Guest can search dates, view live room types + meal plans + cancellation policy, add extras, pay deposit, and land as a confirmed reservation on the hotel's Today Desk.
 
 #### `M4.2` — Guest Pre-Check-In Portal & Form C Export
+
 - **Depends on:** `M1.5`
 - **Scope:**
   - Reuse `PortalModule` token links for guest online pre-check-in (ETA, co-guests, nationality, ID photo upload, Form C visa/OCI fields).
@@ -356,6 +380,7 @@ flowchart LR
   - Token-scoped guest link expires cleanly, enforces strict rate limits, never exposes other guests' data, and populates the reservation GRC immediately.
 
 #### `M4.3` — iCal Sync & Channel Manager ARI Outbox
+
 - **Depends on:** `M1.3`
 - **Scope:**
   - `hotel_ical_feeds`: export per-room/room-type `.ics` feed + scheduled import parser to block dates from Airbnb/Booking iCal URLs.
@@ -364,6 +389,7 @@ flowchart LR
   - Creating/amending a reservation enqueues only the affected `(room_type_id, date)` deltas in `hotel_channel_ari_outbox` without blocking the booking transaction.
 
 #### `M4.4` — Analytics Dashboards & CSV Booking Imports
+
 - **Depends on:** `M2.3`
 - **Scope:**
   - Portfolio & single-property dashboards: Manager Flash, Occupancy %, ADR, RevPAR, revenue by category, booking source mix, cancellation/no-show trends (powered by `hotel_daily_kpi_snapshots`).
@@ -376,10 +402,12 @@ flowchart LR
 ### Phase 5 — Optional Ecosystem Extensions
 
 #### `M5.1` — Live Channel Manager Adapters
+
 - **Depends on:** `M4.3`
 - **Scope:** Implement adapter workers against `hotel_channel_ari_outbox` starting with **Channex.io**, then STAAH / AioSell as partner credentials become available.
 
 #### `M5.2` — Governed AI / MCP Front-Desk Assistant
+
 - **Depends on:** `M2.4`, `M3.1`
 - **Scope:** Expose read/quote/action tools over a governed MCP layer using the exact same role-checked API write path and audit log. Rule: **no LLM ever computes prices, taxes, deposits, or availability** — always call `HotelPricingService` and respect rate guardrails.
 

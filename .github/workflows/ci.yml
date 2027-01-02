@@ -62,7 +62,7 @@ jobs:
         run: pnpm run check:openapi
 
   web:
-    name: Web Apps (property-web + pos-web lint, vitest, next build)
+    name: Web Apps (property-web + pos-web + pms-web lint, vitest, next build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -95,6 +95,15 @@ jobs:
 
       - name: Build pos-web (next build)
         run: pnpm --filter pos-web run build
+
+      - name: Lint pms-web (eslint)
+        run: pnpm --filter pms-web run lint
+
+      - name: Unit tests pms-web (vitest)
+        run: pnpm --filter pms-web run test
+
+      - name: Build pms-web (next build)
+        run: pnpm --filter pms-web run build
 
   coverage:
     name: Coverage gate (api)

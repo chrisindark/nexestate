@@ -13,43 +13,44 @@ export {
   hasBusinessManageAccess,
   getAllowedScopeIds,
   canInviteTeamMembers,
+  isPmsRouteEnabled,
   MODULE_CATALOG,
   ONBOARDING_PRESETS,
   ROLE_LABELS,
   INVITE_TEMPLATE_META,
 } from '@nexestate/auth';
 
-const REMOVED_POS_PREFIX = '/pos';
-const PROPERTY_POS_FALLBACK_ROUTE = '/businesses';
+const REMOVED_ROUTE_PREFIXES = ['/pos', '/lodge', '/dormitory'];
+const PROPERTY_REMOVED_ROUTE_FALLBACK = '/businesses';
 
-function isRemovedPosPath(pathname: string): boolean {
-  return (
-    pathname === REMOVED_POS_PREFIX ||
-    pathname.startsWith(`${REMOVED_POS_PREFIX}/`)
+function isRemovedAppPath(pathname: string): boolean {
+  return REMOVED_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 }
 
 /**
- * property-web no longer hosts /pos (POS lives in apps/pos-web). Treat those
- * paths as disabled here so guards do not consider them reachable.
+ * property-web no longer hosts /pos, /lodge or /dormitory (POS and PMS live in
+ * apps/pos-web and apps/pms-web). Treat those paths as disabled here so guards
+ * do not consider them reachable.
  */
 export function isRouteEnabled(
   profile: UserProfile | null | undefined,
   pathname: string,
 ): boolean {
-  if (isRemovedPosPath(pathname)) return false;
+  if (isRemovedAppPath(pathname)) return false;
   return isSharedRouteEnabled(profile, pathname);
 }
 
 /**
- * Shared landing logic can return /pos for POS-only or POS-only-fallback
- * workspaces. In property-web POS is a separate app, so land on the local
- * businesses page (POS management entry point) instead of a 404.
+ * Shared landing logic can return /pos, /lodge or /dormitory for standalone
+ * workspaces. In property-web those apps are separate, so land on the local
+ * businesses page instead of a redirect loop or 404.
  */
 export function getDefaultLandingRoute(
   profile?: UserProfile | null,
 ): string {
   const route = getSharedDefaultLandingRoute(profile);
-  if (isRemovedPosPath(route)) return PROPERTY_POS_FALLBACK_ROUTE;
+  if (isRemovedAppPath(route)) return PROPERTY_REMOVED_ROUTE_FALLBACK;
   return route;
 }

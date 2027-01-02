@@ -97,6 +97,17 @@ describe('UI Modal, Menu, Tooltip, and AppNavigation fixes', () => {
     expect(html).toContain('aria-label="More sections"');
   });
 
+  it('links Lodge and Dormitory to the standalone PMS app instead of local routes', () => {
+    const html = renderToStaticMarkup(<AppNavigation />);
+
+    expect(html).toContain('href="http://localhost:3002/lodge"');
+    expect(html).toContain('href="http://localhost:3002/dormitory"');
+    expect(html).toContain('aria-label="Lodge (opens PMS app)"');
+    expect(html).toContain('aria-label="Dormitory (opens PMS app)"');
+    expect(html).not.toContain('href="/lodge"');
+    expect(html).not.toContain('href="/dormitory"');
+  });
+
   it('renders Pagination controls with range summary and page-size selector', () => {
     const html = renderToStaticMarkup(
       <Pagination

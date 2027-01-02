@@ -1,9 +1,11 @@
 import React from 'react';
 import Link from 'next/link';
 import { ExternalAppLink } from '@/components/ExternalAppLink';
-import { getPosUrl } from '@/lib/cross-app';
+import { getPmsUrl, getPosUrl } from '@/lib/cross-app';
 import {
   ArrowRight,
+  Bed,
+  BedDouble,
   BookOpen,
   Briefcase,
   Building2,
@@ -15,11 +17,21 @@ import {
   ShieldCheck,
   ShoppingBag,
   Users,
+  type LucideIcon,
 } from 'lucide-react';
 import { Badge, Card, GuideSteps, PageHeader } from '@/components/ui';
 import { SupportSection } from '@/components/SupportSection';
 
-const GLOSSARY = [
+interface GlossaryItem {
+  icon: LucideIcon;
+  term: string;
+  plain: string;
+  example: string;
+  href: string;
+  external?: { app: 'pos' | 'pms'; path: string };
+}
+
+const GLOSSARY: GlossaryItem[] = [
   {
     icon: Building2,
     term: 'Property',
@@ -68,6 +80,23 @@ const GLOSSARY = [
     plain: 'A sale recorded at the shop counter in the POS app. It is also called a receipt when printed.',
     example: 'Example: 2 packets of chips sold for ₹50.',
     href: '/businesses',
+    external: { app: 'pos', path: '/pos' },
+  },
+  {
+    icon: BedDouble,
+    term: 'Lodge stay',
+    plain: 'A room booking with guest records, check-in/out, and folio payments, managed in the PMS app.',
+    example: 'Example: Room 101 for 2 nights from Friday.',
+    href: '/businesses',
+    external: { app: 'pms', path: '/lodge' },
+  },
+  {
+    icon: Bed,
+    term: 'Dormitory bed',
+    plain: 'A bed allocated to a resident with recurring fees and deposits, managed in the PMS app.',
+    example: 'Example: Upper bunk B-04 for the semester.',
+    href: '/businesses',
+    external: { app: 'pms', path: '/dormitory' },
   },
   {
     icon: Landmark,
@@ -123,6 +152,11 @@ export default function HelpPage() {
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {GLOSSARY.map((item) => {
             const Icon = item.icon;
+            const externalHref = !item.external
+              ? null
+              : item.external.app === 'pos'
+                ? getPosUrl(item.external.path)
+                : getPmsUrl(item.external.path);
             return (
               <Card key={item.term} padding="md" className="space-y-2.5">
                 <div className="flex items-start justify-between gap-3">
@@ -136,7 +170,7 @@ export default function HelpPage() {
                 <p className="text-sm leading-relaxed text-zinc-300">{item.plain}</p>
                 <p className="text-xs leading-relaxed text-zinc-500">{item.example}</p>
                 <ExternalAppLink
-                  href={item.term === 'Bill' ? getPosUrl('/pos') : null}
+                  href={externalHref}
                   fallbackHref={item.href}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
                 >

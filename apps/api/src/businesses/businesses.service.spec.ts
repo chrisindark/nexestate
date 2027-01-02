@@ -413,6 +413,68 @@ describe('BusinessesService space assignment & lease coexistence', () => {
       assertCanManageBusinesses(financeManager, { businessId: 'biz-1' }),
     ).toThrow(ForbiddenException);
   });
+
+  it('allows hotel owners and hotel:manage staff to manage hotel businesses', () => {
+    const hotelOwner: AuthenticatedUser = {
+      userId: 'u-5',
+      email: 'owner@hotel.in',
+      organizationId: 'org-1',
+      memberRole: 'owner',
+      enabledModules: ['hotel', 'finance'],
+      scopes: [],
+    };
+    expect(() => assertCanReadBusinesses(hotelOwner)).not.toThrow();
+    expect(() => assertCanManageBusinesses(hotelOwner)).not.toThrow();
+    expect(() =>
+      assertCanManageBusinesses(hotelOwner, { businessId: 'biz-hotel' }),
+    ).not.toThrow();
+
+    const hotelManager: AuthenticatedUser = {
+      userId: 'u-6',
+      email: 'manager@hotel.in',
+      organizationId: 'org-1',
+      memberRole: 'staff',
+      enabledModules: ['hotel', 'finance'],
+      scopes: [
+        {
+          id: 'scope-hotel-1',
+          module: 'hotel',
+          scopeType: 'business',
+          scopeId: 'biz-hotel',
+          accessLevel: 'manage',
+        },
+      ],
+    };
+    expect(() =>
+      assertCanManageBusinesses(hotelManager, { businessId: 'biz-hotel' }),
+    ).not.toThrow();
+    expect(() =>
+      assertCanManageBusinesses(hotelManager, { businessId: 'biz-other' }),
+    ).toThrow(ForbiddenException);
+    expect(() => assertCanManageBusinesses(hotelManager)).toThrow(
+      ForbiddenException,
+    );
+
+    const hotelFrontDesk: AuthenticatedUser = {
+      userId: 'u-7',
+      email: 'desk@hotel.in',
+      organizationId: 'org-1',
+      memberRole: 'staff',
+      enabledModules: ['hotel', 'finance'],
+      scopes: [
+        {
+          id: 'scope-hotel-2',
+          module: 'hotel',
+          scopeType: 'business',
+          scopeId: 'biz-hotel',
+          accessLevel: 'operate',
+        },
+      ],
+    };
+    expect(() =>
+      assertCanManageBusinesses(hotelFrontDesk, { businessId: 'biz-hotel' }),
+    ).toThrow(ForbiddenException);
+  });
 });
 
 describe('BusinessesService caching', () => {

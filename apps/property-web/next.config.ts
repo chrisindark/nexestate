@@ -15,6 +15,10 @@ const posAppOrigin = (
   publicEnv.NEXT_PUBLIC_POS_URL?.trim() ||
   (process.env.NODE_ENV === "production" ? "" : "http://localhost:3001")
 ).replace(/\/+$/, "");
+const pmsAppOrigin = (
+  publicEnv.NEXT_PUBLIC_PMS_URL?.trim() ||
+  (process.env.NODE_ENV === "production" ? "" : "http://localhost:3002")
+).replace(/\/+$/, "");
 
 const contentSecurityPolicy = buildContentSecurityPolicy({
   apiUrl: apiOrigin,
@@ -62,24 +66,47 @@ const nextConfig: NextConfig = {
       ? [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }]
       : [],
   async redirects() {
-    if (!posAppOrigin) return [];
-    return [
-      {
-        source: "/pos/checkout",
-        destination: `${posAppOrigin}/checkout`,
-        permanent: false,
-      },
-      {
-        source: "/pos",
-        destination: `${posAppOrigin}/pos`,
-        permanent: false,
-      },
-      {
-        source: "/pos/:path*",
-        destination: `${posAppOrigin}/pos/:path*`,
-        permanent: false,
-      },
-    ];
+    const redirects: Array<{
+      source: string;
+      destination: string;
+      permanent: boolean;
+    }> = [];
+    if (posAppOrigin) {
+      redirects.push(
+        {
+          source: "/pos/checkout",
+          destination: `${posAppOrigin}/checkout`,
+          permanent: false,
+        },
+        {
+          source: "/pos",
+          destination: `${posAppOrigin}/pos`,
+          permanent: false,
+        },
+        {
+          source: "/pos/:path*",
+          destination: `${posAppOrigin}/pos/:path*`,
+          permanent: false,
+        },
+      );
+    }
+    if (pmsAppOrigin) {
+      for (const prefix of ["/lodge", "/dormitory"]) {
+        redirects.push(
+          {
+            source: prefix,
+            destination: `${pmsAppOrigin}${prefix}`,
+            permanent: false,
+          },
+          {
+            source: `${prefix}/:path*`,
+            destination: `${pmsAppOrigin}${prefix}/:path*`,
+            permanent: false,
+          },
+        );
+      }
+    }
+    return redirects;
   },
   turbopack: {
     rules: {

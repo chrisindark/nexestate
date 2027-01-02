@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { getPosUrl } from '@/lib/cross-app';
+import { getPmsUrl, getPosUrl } from '@/lib/cross-app';
 import { ExternalAppLink } from '@/components/ExternalAppLink';
 import {
   AlertCircle,
@@ -225,16 +225,26 @@ export default function DashboardPage() {
               </ExternalAppLink>
             )}
             {canReadLodge && !canReadPos && (
-              <LinkButton href="/lodge" variant="primary" size="sm">
+              <ExternalAppLink
+                href={getPmsUrl('/lodge')}
+                fallbackHref="/businesses"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+              >
                 <BedDouble className="w-4 h-4" aria-hidden="true" />
                 <span>Open Lodge</span>
-              </LinkButton>
+                <ExternalLink className="w-3.5 h-3.5 opacity-75" aria-hidden="true" />
+              </ExternalAppLink>
             )}
             {canReadDormitory && !canReadPos && !canReadLodge && (
-              <LinkButton href="/dormitory" variant="primary" size="sm">
+              <ExternalAppLink
+                href={getPmsUrl('/dormitory')}
+                fallbackHref="/businesses"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+              >
                 <Bed className="w-4 h-4" aria-hidden="true" />
                 <span>Open Dormitory</span>
-              </LinkButton>
+                <ExternalLink className="w-3.5 h-3.5 opacity-75" aria-hidden="true" />
+              </ExternalAppLink>
             )}
             <>
               <button
@@ -721,13 +731,14 @@ export default function DashboardPage() {
                     Live room occupancy and front desk as of {lodgeSummary.asOfDate} ({lodgeSummary.timezone})
                   </p>
                 </div>
-                <Link
-                  href="/lodge"
+                <ExternalAppLink
+                  href={getPmsUrl('/lodge')}
+                  fallbackHref="/businesses"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
                 >
                   <span>Open lodge front desk</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </Link>
+                </ExternalAppLink>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -771,13 +782,14 @@ export default function DashboardPage() {
                     Live bed allocations and collections as of {dormSummary.asOfDate} ({dormSummary.timezone})
                   </p>
                 </div>
-                <Link
-                  href="/dormitory"
+                <ExternalAppLink
+                  href={getPmsUrl('/dormitory')}
+                  fallbackHref="/businesses"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
                 >
                   <span>Open dormitory</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </Link>
+                </ExternalAppLink>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

@@ -1,2 +1,20 @@
-// Shared Lodging/Dormitory UI components will be extracted here in M0.3/M0.4.
-export {};
+// Shared Lodging/Dormitory UI components (Lodge extracted in M0.3; Dormitory in M0.4).
+export * from './lodge/utils';
+export * from './lodge/AuditTimeline';
+export * from './lodge/ReservationFilters';
+export * from './lodge/ReservationList';
+export * from './lodge/RoomsTab';
+export * from './lodge/GuestsTab';
+export * from './lodge/ReservationActionModals';
+export * from './lodge/FolioModal';
+export * from './lodge/LodgePage';
+export * from './dormitory/utils';
+export * from './dormitory/AllocationList';
+export * from './dormitory/AllocationModals';
+export * from './dormitory/BedModal';
+export * from './dormitory/RoomModal';
+export * from './dormitory/RoomsAndBedsTab';
+export * from './dormitory/ResidentsTab';
+export * from './dormitory/LedgerModal';
+export * from './dormitory/ExtensionMoveOutModals';
+export * from './dormitory/DormitoryPage';

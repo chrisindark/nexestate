@@ -1,6 +1,6 @@
 # Deploying Nexestate to Vercel + Supabase (Free tier)
 
-Three Vercel projects (`apps/api`, `apps/property-web`, `apps/pos-web`) backed by one Supabase project.
+Four Vercel projects (`apps/api`, `apps/property-web`, `apps/pos-web`, `apps/pms-web`) backed by one Supabase project.
 
 If you host the API container on Render Free or Railway Free instead (with GitHub Actions replacing Vercel Cron), see [`render-railway-deploy.md`](./render-railway-deploy.md).
 
@@ -147,6 +147,7 @@ Step" option must stay enabled so the `packages/*` workspace dependencies are av
 | `NEXT_PUBLIC_API_URL`                   | `https://<api-domain>` (no trailing slash)                     |
 | `NEXT_PUBLIC_APP_URL`                   | `https://<web-domain>`                                         |
 | `NEXT_PUBLIC_POS_URL`                   | `https://<pos-web-domain>` (no trailing slash)                 |
+| `NEXT_PUBLIC_PMS_URL`                   | `https://<pms-web-domain>` (no trailing slash)                 |
 | `NEXT_PUBLIC_SUPABASE_URL`              | `https://<REF>.supabase.co`                                    |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`  | publishable/anon key (never `sb_secret_...` or `service_role`) |
 | `NEXT_PUBLIC_SENTRY_DSN`                | empty                                                          | optional browser SDK DSN; empty disables browser reporting                    |
@@ -187,6 +188,35 @@ workspace requirement). Copy the property-web public values for
 Also add `https://nexestate-pos-web.vercel.app` to the API `CORS_ORIGINS` and
 register `https://nexestate-pos-web.vercel.app/auth/callback` in Supabase Auth
 → URL Configuration → Redirect URLs.
+
+### PMS web project (`apps/pms-web`)
+
+Vercel project `nexestate-pms-web` uses root directory `apps/pms-web` with
+**Include source files outside of the Root Directory** enabled (same pnpm
+workspace requirement). Copy the property-web public values for
+`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and use:
+
+| Variable | Value |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | `https://nexestate-eta.vercel.app` |
+| `NEXT_PUBLIC_APP_URL` | `https://nexestate-pms-web.vercel.app` |
+| `NEXT_PUBLIC_SITE_URL` | `https://nexestate-pms-web.vercel.app` |
+| `NEXT_PUBLIC_PROPERTY_URL` | `https://<web-domain>` (property-web domain, no trailing slash) |
+| `NEXT_PUBLIC_POS_URL` | `https://<pos-web-domain>` (no trailing slash) |
+| `NEXT_PUBLIC_PMS_URL` | `https://nexestate-pms-web.vercel.app` (no trailing slash) |
+| `NEXT_PUBLIC_SENTRY_DSN` / `SENTRY_DSN` | Sentry project `nexestate-pms-web` DSN |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_AUTH_TOKEN` | `christopher-paul` / `nexestate-pms-web` / Sensitive release token |
+| `SENTRY_ENVIRONMENT` | `production` (Production), `preview` (Preview) |
+
+Also add `https://nexestate-pms-web.vercel.app` to the API `CORS_ORIGINS` and
+register `https://nexestate-pms-web.vercel.app/auth/callback` in Supabase Auth
+→ URL Configuration → Redirect URLs.
+
+`/lodge` and `/dormitory` are retired from `apps/property-web`; Lodge and
+Dormitory (and Hotel) run only in the standalone PMS app with zero property
+hierarchy setup. Set `NEXT_PUBLIC_PMS_URL` on the property-web project too so
+navigation links open the PMS deployment and legacy `/lodge` / `/dormitory`
+URLs redirect there.
 
 ## 6. Post-deploy
 

@@ -3,8 +3,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import {
-  Bed,
-  BedDouble,
   Briefcase,
   Building2,
   ChevronDown,
@@ -74,24 +72,6 @@ export const QUICK_CREATE_ACTIONS: QuickCreateAction[] = [
     href: '/finance?new=1',
     icon: Landmark,
     module: 'finance',
-    level: 'operate',
-  },
-  {
-    prefix: '/lodge',
-    label: 'New reservation',
-    menuLabel: 'Lodge reservation',
-    href: '/lodge?new=1',
-    icon: BedDouble,
-    module: 'lodge',
-    level: 'operate',
-  },
-  {
-    prefix: '/dormitory',
-    label: 'Allocate bed',
-    menuLabel: 'Dormitory bed allocation',
-    href: '/dormitory?new=1',
-    icon: Bed,
-    module: 'dormitory',
     level: 'operate',
   },
   {
