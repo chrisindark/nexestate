@@ -27,4 +27,17 @@ describe('pos-web cross-app URLs', () => {
     const { getPropertyUrl } = await import('@/lib/cross-app');
     expect(getPropertyUrl('/dashboard')).toBeNull();
   });
+
+  it('falls back to localhost PMS URL outside production', async () => {
+    vi.resetModules();
+    const { getPmsUrl } = await import('@/lib/cross-app');
+    expect(getPmsUrl('/stays')).toBe('http://localhost:3002/stays');
+  });
+
+  it('uses NEXT_PUBLIC_PMS_URL and trims trailing slashes', async () => {
+    vi.stubEnv('NEXT_PUBLIC_PMS_URL', 'https://pms.example.com/');
+    vi.resetModules();
+    const { getPmsUrl } = await import('@/lib/cross-app');
+    expect(getPmsUrl('/stays')).toBe('https://pms.example.com/stays');
+  });
 });

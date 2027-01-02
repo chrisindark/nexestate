@@ -7,7 +7,7 @@ afterEach(() => {
 
 describe('pms-web cross-app URLs', () => {
   it('falls back to localhost URLs outside production', async () => {
-    const { getPropertyUrl, getPosUrl, getPmsUrl } = await import('../lib/pms');
+    const { getPropertyUrl, getPosUrl, getPmsUrl } = await import('../lib/cross-app');
     expect(getPropertyUrl('/dashboard')).toBe('http://localhost:3000/dashboard');
     expect(getPosUrl('/pos')).toBe('http://localhost:3001/pos');
     expect(getPmsUrl('/stays')).toBe('http://localhost:3002/stays');
@@ -16,12 +16,12 @@ describe('pms-web cross-app URLs', () => {
   it('uses configured URLs, trims slashes, and returns null in production when unset', async () => {
     vi.stubEnv('NEXT_PUBLIC_PMS_URL', 'https://pms.example.com/');
     vi.resetModules();
-    expect((await import('../lib/pms')).getPmsUrl('settings')).toBe('https://pms.example.com/settings');
+    expect((await import('../lib/cross-app')).getPmsUrl('settings')).toBe('https://pms.example.com/settings');
     vi.unstubAllEnvs();
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('NEXT_PUBLIC_PMS_URL', '');
     vi.resetModules();
-    expect((await import('../lib/pms')).getPmsUrl('/stays')).toBeNull();
+    expect((await import('../lib/cross-app')).getPmsUrl('/stays')).toBeNull();
   });
 });
 

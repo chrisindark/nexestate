@@ -13,6 +13,7 @@ Nexestate is structured as a monorepo containing:
 - **`apps/api`**: NestJS v12 backend modular monolith (ESM, Vitest, API scoped to `/api/v1`, running on port `4000`).
 - **`apps/property-web`**: Next.js property-management frontend (App Router, React 19, Tailwind CSS 4, port `3000`).
 - **`apps/pos-web`**: Standalone Next.js POS frontend (billing, inventory, GST; port `3001`).
+- **`apps/pms-web`**: Standalone Next.js hospitality PMS frontend (hotels, lodges, dormitories; port `3002`).
 - **`docs/`**: Architecture Decision Records (ADRs) and technical notes (including the [`OpenAPI export`](./docs/openapi.md) contract for chain-mcp).
 - **`roadmap.md`**: Complete product and engineering roadmap from Phase 0 baseline through operational modules.
 
@@ -28,7 +29,7 @@ In accordance with project standards, all packages in all `package.json` files a
 
 - **Node.js**: `>= 22.0.0`
 - **pnpm**: `>= 11.0.0`
-- **Docker / OrbStack** (for local PostgreSQL 17.12 Alpine — matches production Supabase — Redis 7 Alpine, API, and both web apps; see [`docs/docker.md`](./docs/docker.md))
+- **Docker / OrbStack** (for local PostgreSQL 17.12 Alpine — matches production Supabase — Redis 7 Alpine, API, and all three web apps; see [`docs/docker.md`](./docs/docker.md))
 
 ### 1. Installation
 
@@ -61,11 +62,13 @@ cp apps/property-web/.env.example apps/property-web/.env.development
 cp apps/property-web/.env.example apps/property-web/.env.local
 cp apps/pos-web/.env.example apps/pos-web/.env.development
 cp apps/pos-web/.env.example apps/pos-web/.env.local
+cp apps/pms-web/.env.example apps/pms-web/.env.development
+cp apps/pms-web/.env.example apps/pms-web/.env.local
 ```
 
 ### 3. Running Development Servers
 
-`compose.yaml` publishes Postgres, Redis, API, property-web, and pos-web on host loopback (`127.0.0.1`) ports so host tools and local processes can connect via `localhost`: Postgres `5432`, Redis `6379`, API `4000`, property-web `3000`, pos-web `3001`. Override them with `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `WEB_PORT`, and `POS_WEB_PORT` when sibling local stacks need different ports. Containers still reach each other over the Compose network by service name.
+`compose.yaml` publishes Postgres, Redis, API, property-web, pos-web, and pms-web on host loopback (`127.0.0.1`) ports so host tools and local processes can connect via `localhost`: Postgres `5432`, Redis `6379`, API `4000`, property-web `3000`, pos-web `3001`, pms-web `3002`. Override them with `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `WEB_PORT`, `POS_WEB_PORT`, and `PMS_WEB_PORT` when sibling local stacks need different ports. Containers still reach each other over the Compose network by service name.
 
 #### Option A: Hybrid Local Development (Recommended Daily Workflow)
 
@@ -90,11 +93,17 @@ pnpm dev:api
 
 # Frontend only (next dev on http://localhost:3000)
 pnpm dev:property-web
+
+# POS web only (next dev on http://localhost:3001)
+pnpm dev:pos-web
+
+# PMS web only (next dev on http://localhost:3002)
+pnpm dev:pms-web
 ```
 
-#### Option B: Full Containerized Development (All 6 Services)
+#### Option B: Full Containerized Development (All 7 Services)
 
-Spin up `postgres` (`postgres:17.12-alpine`), `redis` (`redis:7-alpine`), one-shot `migrate`, `api` (`apps/api/Dockerfile.dev`), `web` (`apps/property-web/Dockerfile.dev`), and `pos-web` (`apps/pos-web/Dockerfile.dev`):
+Spin up `postgres` (`postgres:17.12-alpine`), `redis` (`redis:7-alpine`), one-shot `migrate`, `api` (`apps/api/Dockerfile.dev`), `web` (`apps/property-web/Dockerfile.dev`), `pos-web` (`apps/pos-web/Dockerfile.dev`), and `pms-web` (`apps/pms-web/Dockerfile.dev`):
 
 ```bash
 # one-time: copy the local stack env template and fill required values
@@ -102,12 +111,13 @@ cp .env.docker.example .env
 
 docker compose --profile full up -d --build
 docker compose --profile full ps
-docker compose --profile full logs -f api web pos-web
+docker compose --profile full logs -f api web pos-web pms-web
 ```
 
 Open:
 - Property web: `http://localhost:3000`
 - POS web: `http://localhost:3001`
+- PMS web: `http://localhost:3002`
 - API health: `http://localhost:4000/api/v1/health`
 - Swagger UI: `http://localhost:4000/api/docs`
 
@@ -145,7 +155,7 @@ For large-table `CREATE INDEX CONCURRENTLY` migrations, add `-- migrate:no-trans
 ## Production Deployment
 
 - **Vercel + Supabase (Web & API)** → See [`docs/vercel-supabase-deploy.md`](./docs/vercel-supabase-deploy.md) for deploying both `apps/property-web` (Next.js) and `apps/api` (NestJS serverless via `apps/api/vercel.json` + `apps/api/api/index.mjs`) to Vercel backed by Supabase PostgreSQL and Auth.
-- **Containers (Render / Railway)** → Build `apps/api/Dockerfile`, `apps/property-web/Dockerfile`, and `apps/pos-web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
+- **Containers (Render / Railway)** → Build `apps/api/Dockerfile`, `apps/property-web/Dockerfile`, `apps/pos-web/Dockerfile`, and `apps/pms-web/Dockerfile` with build context `.`. Run `node scripts/migrate.mjs` as a pre-deploy command against Supabase (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
 - **PostgreSQL** → Managed on **Supabase**.
 
 ---

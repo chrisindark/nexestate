@@ -32,6 +32,9 @@ jobs:
           - service: pos-web
             dockerfile: apps/pos-web/Dockerfile
             image: ghcr.io/chrisindark/nexestate-pos-web
+          - service: pms-web
+            dockerfile: apps/pms-web/Dockerfile
+            image: ghcr.io/chrisindark/nexestate-pms-web
     permissions:
       contents: read
       packages: write

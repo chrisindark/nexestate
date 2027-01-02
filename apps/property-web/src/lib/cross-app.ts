@@ -5,7 +5,7 @@ const rawPosUrl =
   (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3001');
 
 const rawPmsUrl =
-  process.env.NEXT_PUBLIC_PMS_URL?.trim() ||
+  publicEnv.NEXT_PUBLIC_PMS_URL?.trim() ||
   (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3002');
 
 export const POS_APP_URL = rawPosUrl.replace(/\/+$/, '');

@@ -19,7 +19,7 @@
     "lint:pms-web": "pnpm --filter pms-web run lint",
     "lint:pos-web": "pnpm --filter pos-web run lint",
     "lint:property-web": "pnpm --filter property-web run lint",
-    "test": "pnpm --filter api run test && pnpm --filter property-web run test && pnpm --filter pms-web run test",
+    "test": "pnpm --filter api run test && pnpm --filter property-web run test && pnpm --filter pos-web run test && pnpm --filter pms-web run test",
     "test:api": "pnpm --filter api run test",
     "test:pms-web": "pnpm --filter pms-web run test",
     "test:property-web": "pnpm --filter property-web run test",

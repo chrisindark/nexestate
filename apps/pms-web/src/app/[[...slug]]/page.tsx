@@ -9,9 +9,8 @@ import {
   verifyTwoFactorChallenge,
 } from '@nexestate/api-client';
 import { isModuleEnabled, useAuth } from '@nexestate/auth';
+import { getPosUrl, getPropertyUrl } from '../../lib/cross-app';
 import {
-  getPosUrl,
-  getPropertyUrl,
   getSafeNextPath,
   initSentryStub,
 } from '../../lib/pms';

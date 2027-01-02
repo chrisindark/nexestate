@@ -10,7 +10,7 @@ import {
   useAuth,
 } from '@nexestate/auth';
 import { completeOnboarding, updateOrganizationModules } from '@nexestate/api-client';
-import { getPosUrl, getPropertyUrl } from '../lib/pms';
+import { getPosUrl, getPropertyUrl } from '../lib/cross-app';
 
 const PMS_NAV_ITEMS = [
   { href: '/stays', label: 'Stays' },
